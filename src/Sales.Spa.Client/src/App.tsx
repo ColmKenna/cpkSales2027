@@ -9,6 +9,13 @@ import {
   getOrders
 } from './api/bffClient';
 
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException || err instanceof Error) &&
+    err.name === 'AbortError'
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<BffUser | null>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
@@ -19,35 +26,50 @@ export default function App() {
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-    async function load() {
+    async function loadCatalog() {
       try {
-        const [sessionUser, items] = await Promise.all([fetchBffUser(), getCatalogItems()]);
-        if (!active) return;
+        const items = await getCatalogItems(signal);
+        if (signal.aborted) return;
 
-        setUser(sessionUser);
         setCatalog(items);
         if (items.length > 0) {
-          setSelectedItemId(items[0].id);
-        }
-
-        if (sessionUser.isAuthenticated) {
-          const userOrders = await getOrders();
-          if (active) {
-            setOrders(userOrders);
-          }
+          setSelectedItemId((current) => current || items[0].id);
         }
       } catch (err) {
-        if (active) {
+        if (!signal.aborted && !isAbortError(err)) {
           setError(err instanceof Error ? err.message : 'Unable to load application data.');
         }
       }
     }
 
-    void load();
+    async function loadSessionAndOrders() {
+      try {
+        const sessionUser = await fetchBffUser(signal);
+        if (signal.aborted) return;
+
+        setUser(sessionUser);
+
+        if (sessionUser.isAuthenticated) {
+          const userOrders = await getOrders(signal);
+          if (!signal.aborted) {
+            setOrders(userOrders);
+          }
+        }
+      } catch (err) {
+        if (!signal.aborted && !isAbortError(err)) {
+          setError(err instanceof Error ? err.message : 'Unable to load application data.');
+        }
+      }
+    }
+
+    void loadCatalog();
+    void loadSessionAndOrders();
+
     return () => {
-      active = false;
+      controller.abort();
     };
   }, []);
 

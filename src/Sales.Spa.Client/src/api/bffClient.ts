@@ -33,10 +33,11 @@ export interface ApiInfo {
   serverTimeUtc: string;
 }
 
-export async function fetchBffUser(): Promise<BffUser> {
+export async function fetchBffUser(signal?: AbortSignal): Promise<BffUser> {
   const response = await fetch('/bff/user', {
     credentials: 'same-origin',
-    cache: 'no-store'
+    cache: 'no-store',
+    ...(signal ? { signal } : {})
   });
 
   if (!response.ok) {
@@ -66,12 +67,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await response.json()) as T;
 }
 
-export function getCatalogItems(): Promise<CatalogItem[]> {
-  return apiFetch<CatalogItem[]>('/api/v1/catalog/items');
+export function getCatalogItems(signal?: AbortSignal): Promise<CatalogItem[]> {
+  return apiFetch<CatalogItem[]>('/api/v1/catalog/items', signal ? { signal } : undefined);
 }
 
-export function getOrders(): Promise<OrderSummary[]> {
-  return apiFetch<OrderSummary[]>('/api/v1/orders');
+export function getOrders(signal?: AbortSignal): Promise<OrderSummary[]> {
+  return apiFetch<OrderSummary[]>('/api/v1/orders', signal ? { signal } : undefined);
 }
 
 export function createOrder(catalogItemId: string, quantity: number): Promise<OrderSummary> {
