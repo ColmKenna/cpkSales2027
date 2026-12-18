@@ -1,0 +1,24 @@
+@model Sales.Web.Pages.Shared.DataTableModel
+
+<table class="@Model.CssClass">
+    <caption class="@(Model.VisuallyHiddenCaption ? "sr-only" : null)">@Model.Caption</caption>
+    <thead>
+        <tr>
+            @foreach (string header in Model.Headers)
+            {
+                <th scope="col">@header</th>
+            }
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (IReadOnlyList<string> row in Model.Rows)
+        {
+            <tr>
+                @foreach (string cell in row)
+                {
+                    <td>@cell</td>
+                }
+            </tr>
+        }
+    </tbody>
+</table>

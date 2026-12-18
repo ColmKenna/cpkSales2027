@@ -42,26 +42,16 @@
     }
     else
     {
-        <table class="table">
-            <thead>
-                <tr>
-                    <th>Item</th>
-                    <th>Quantity</th>
-                    <th>Total</th>
-                    <th>Created (UTC)</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (OrderDto order in Model.Orders)
-                {
-                    <tr>
-                        <td>@order.ItemName</td>
-                        <td>@order.Quantity</td>
-                        <td>@order.TotalPrice.ToString("C")</td>
-                        <td>@order.CreatedAtUtc.ToString("u")</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
+        <partial name="_DataTable" model='new DataTableModel(
+            "Your orders",
+            ["Item", "Quantity", "Total", "Created (UTC)"],
+            Model.Orders
+                .Select(order => (IReadOnlyList<string>)[
+                    order.ItemName,
+                    order.Quantity.ToString(),
+                    order.TotalPrice.ToString("C"),
+                    order.CreatedAtUtc.ToString("u")
+                ])
+                .ToArray())' />
     }
 </section>

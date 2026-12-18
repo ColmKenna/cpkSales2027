@@ -1,0 +1,49 @@
+import { ReactNode } from 'react';
+
+export interface DataTableColumn<T> {
+  header: string;
+  key?: string;
+  render: (row: T) => ReactNode;
+}
+
+export interface DataTableProps<T> {
+  caption: string;
+  columns: readonly DataTableColumn<T>[];
+  rows: readonly T[];
+  getRowKey: (row: T) => string;
+  className?: string;
+  visuallyHiddenCaption?: boolean;
+}
+
+export function DataTable<T>({
+  caption,
+  columns,
+  rows,
+  getRowKey,
+  className = 'table',
+  visuallyHiddenCaption = true
+}: DataTableProps<T>) {
+  return (
+    <table className={className}>
+      <caption className={visuallyHiddenCaption ? 'sr-only' : undefined}>{caption}</caption>
+      <thead>
+        <tr>
+          {columns.map((column) => (
+            <th key={column.key ?? column.header} scope="col">
+              {column.header}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={getRowKey(row)}>
+            {columns.map((column) => (
+              <td key={column.key ?? column.header}>{column.render(row)}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
