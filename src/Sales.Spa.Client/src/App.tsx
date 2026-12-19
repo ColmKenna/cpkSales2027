@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BffUser,
   CatalogItem,
@@ -12,13 +12,13 @@ import { DataTable, DataTableColumn } from './components/DataTable';
 import { SkipLink } from './components/SkipLink';
 
 const catalogColumns: readonly DataTableColumn<CatalogItem>[] = [
-  { header: 'SKU', render: (item) => item.sku },
-  { header: 'Name', render: (item) => item.name },
+  { header: 'SKU', cellClassName: 'cell-wrap', render: (item) => item.sku },
+  { header: 'Name', cellClassName: 'cell-wrap', render: (item) => item.name },
   { header: 'Unit Price', render: (item) => `$${item.unitPrice.toFixed(2)}` }
 ];
 
 const orderColumns: readonly DataTableColumn<OrderSummary>[] = [
-  { header: 'Item', render: (order) => order.itemName },
+  { header: 'Item', cellClassName: 'cell-wrap', render: (order) => order.itemName },
   { header: 'Quantity', render: (order) => order.quantity },
   { header: 'Total', render: (order) => `$${order.totalPrice.toFixed(2)}` },
   { header: 'Created (UTC)', render: (order) => new Date(order.createdAtUtc).toISOString() }
@@ -31,12 +31,42 @@ export default function App() {
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const statusFrameRef = useRef<number | null>(null);
+
+  const announceStatus = useCallback((message: string) => {
+    if (statusFrameRef.current !== null) {
+      window.cancelAnimationFrame(statusFrameRef.current);
+      statusFrameRef.current = null;
+    }
+
+    setStatusMessage('');
+    if (!message) {
+      return;
+    }
+
+    statusFrameRef.current = window.requestAnimationFrame(() => {
+      statusFrameRef.current = null;
+      setStatusMessage(message);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (statusFrameRef.current !== null) {
+        window.cancelAnimationFrame(statusFrameRef.current);
+        statusFrameRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
 
     async function load() {
+      announceStatus('Loading catalog and orders...');
       try {
         const [sessionUser, items] = await Promise.all([fetchBffUser(), getCatalogItems()]);
         if (!active) return;
@@ -57,6 +87,11 @@ export default function App() {
         if (active) {
           setError(err instanceof Error ? err.message : 'Unable to load application data.');
         }
+      } finally {
+        if (active) {
+          setLoading(false);
+          announceStatus('');
+        }
       }
     }
 
@@ -64,7 +99,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [announceStatus]);
 
   async function handleOrderSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,11 +107,14 @@ export default function App() {
 
     setSubmitting(true);
     setError(null);
+    announceStatus('Placing order...');
     try {
       const created = await createOrder(selectedItemId, quantity);
       setOrders((prev) => [created, ...prev]);
+      announceStatus(`Order placed for ${created.quantity} ${created.itemName}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Order creation failed.');
+      announceStatus('');
     } finally {
       setSubmitting(false);
     }
@@ -109,20 +147,26 @@ export default function App() {
       </header>
 
       <main id="main-content" className="container main-content" tabIndex={-1}>
+        <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+          {statusMessage}
+        </div>
         {error && (
           <div className="alert-error" role="alert">
             {error}
           </div>
         )}
 
-        <section className="card">
-          <h1>Public Catalog</h1>
+        <section className="card" aria-busy={loading}>
+          <h1 id="catalog-heading">Public Catalog</h1>
           <p>Loaded through the YARP BFF (`/api/v1/catalog/items`) with zero tokens in the browser.</p>
-          {catalog.length === 0 ? (
+          {loading ? (
+            <p>Loading catalog...</p>
+          ) : catalog.length === 0 ? (
             <p>No catalog items available.</p>
           ) : (
             <DataTable
               caption="Public catalog items"
+              ariaLabelledBy="catalog-heading"
               columns={catalogColumns}
               rows={catalog}
               getRowKey={(item) => item.id}
@@ -130,9 +174,11 @@ export default function App() {
           )}
         </section>
 
-        <section className="card">
-          <h2>Orders</h2>
-          {!user?.isAuthenticated ? (
+        <section className="card" aria-busy={loading}>
+          <h2 id="orders-heading">Orders</h2>
+          {loading ? (
+            <p>Loading orders...</p>
+          ) : !user?.isAuthenticated ? (
             <p>Sign in to view your orders or place a new order.</p>
           ) : (
             <>
@@ -172,6 +218,7 @@ export default function App() {
               ) : (
                 <DataTable
                   caption="Your orders"
+                  ariaLabelledBy="orders-heading"
                   columns={orderColumns}
                   rows={orders}
                   getRowKey={(order) => order.id}

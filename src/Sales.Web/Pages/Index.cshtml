@@ -5,7 +5,7 @@
 }
 
 <section class="card">
-    <h1>Public Catalog</h1>
+    <h1 id="catalog-heading">Public Catalog</h1>
     <p>
         Served by <strong>Sales.Web</strong> (ASP.NET Core Razor Pages) from <strong>Sales.Api</strong>.
         @if (Model.ApiInfo is not null)
@@ -29,6 +29,8 @@
             ["SKU", "Name", "Unit Price"],
             Model.Items
                 .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
-                .ToArray())' />
+                .ToArray(),
+            AriaLabelledBy: "catalog-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1 })' />
     }
 </section>
