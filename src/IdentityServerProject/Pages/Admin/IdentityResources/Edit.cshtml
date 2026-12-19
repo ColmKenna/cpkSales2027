@@ -94,7 +94,9 @@
             <partial name="_RequiredFieldsLegend" />
             <div class="form-field">
                 <label class="form-label" for="new-claim-type">Claim type <span class="required" aria-hidden="true">*</span></label>
-                <input class="form-control" id="new-claim-type" name="claimType" required aria-required="true" aria-describedby="new-claim-type-help"/>
+                <input class="form-control" id="new-claim-type" asp-for="Claim.ClaimType" required
+                       asp-help-id="new-claim-type-help" aria-describedby="new-claim-type-error"/>
+                <span asp-validation-for="Claim.ClaimType" id="new-claim-type-error" class="field-validation-error"></span>
                 <small id="new-claim-type-help" class="form-text">Examples: email, phone_number, address, name, given_name, family_name, website,
                     etc.</small>
             </div>
