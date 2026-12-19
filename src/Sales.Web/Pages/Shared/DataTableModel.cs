@@ -5,4 +5,5 @@ public sealed record DataTableModel(
     IReadOnlyList<string> Headers,
     IReadOnlyList<IReadOnlyList<string>> Rows,
     string CssClass = "table",
-    bool VisuallyHiddenCaption = true);
+    bool VisuallyHiddenCaption = true,
+    IReadOnlyList<string?>? ColumnCellClasses = null);

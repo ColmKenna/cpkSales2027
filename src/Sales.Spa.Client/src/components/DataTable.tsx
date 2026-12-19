@@ -3,6 +3,7 @@ import { ReactNode } from 'react';
 export interface DataTableColumn<T> {
   header: string;
   key?: string;
+  cellClassName?: string;
   render: (row: T) => ReactNode;
 }
 
@@ -39,7 +40,9 @@ export function DataTable<T>({
         {rows.map((row) => (
           <tr key={getRowKey(row)}>
             {columns.map((column) => (
-              <td key={column.key ?? column.header}>{column.render(row)}</td>
+              <td key={column.key ?? column.header} className={column.cellClassName}>
+                {column.render(row)}
+              </td>
             ))}
           </tr>
         ))}

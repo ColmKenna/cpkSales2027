@@ -12,13 +12,13 @@ import { DataTable, DataTableColumn } from './components/DataTable';
 import { SkipLink } from './components/SkipLink';
 
 const catalogColumns: readonly DataTableColumn<CatalogItem>[] = [
-  { header: 'SKU', render: (item) => item.sku },
-  { header: 'Name', render: (item) => item.name },
+  { header: 'SKU', cellClassName: 'cell-wrap', render: (item) => item.sku },
+  { header: 'Name', cellClassName: 'cell-wrap', render: (item) => item.name },
   { header: 'Unit Price', render: (item) => `$${item.unitPrice.toFixed(2)}` }
 ];
 
 const orderColumns: readonly DataTableColumn<OrderSummary>[] = [
-  { header: 'Item', render: (order) => order.itemName },
+  { header: 'Item', cellClassName: 'cell-wrap', render: (order) => order.itemName },
   { header: 'Quantity', render: (order) => order.quantity },
   { header: 'Total', render: (order) => `$${order.totalPrice.toFixed(2)}` },
   { header: 'Created (UTC)', render: (order) => new Date(order.createdAtUtc).toISOString() }
@@ -116,22 +116,24 @@ export default function App() {
         )}
 
         <section className="card">
-          <h1>Public Catalog</h1>
+          <h1 id="catalog-heading">Public Catalog</h1>
           <p>Loaded through the YARP BFF (`/api/v1/catalog/items`) with zero tokens in the browser.</p>
           {catalog.length === 0 ? (
             <p>No catalog items available.</p>
           ) : (
-            <DataTable
-              caption="Public catalog items"
-              columns={catalogColumns}
-              rows={catalog}
-              getRowKey={(item) => item.id}
-            />
+            <div className="table-scroll" role="region" aria-labelledby="catalog-heading" tabIndex={0}>
+              <DataTable
+                caption="Public catalog items"
+                columns={catalogColumns}
+                rows={catalog}
+                getRowKey={(item) => item.id}
+              />
+            </div>
           )}
         </section>
 
         <section className="card">
-          <h2>Orders</h2>
+          <h2 id="orders-heading">Orders</h2>
           {!user?.isAuthenticated ? (
             <p>Sign in to view your orders or place a new order.</p>
           ) : (
@@ -170,12 +172,14 @@ export default function App() {
               {orders.length === 0 ? (
                 <p>No orders placed yet.</p>
               ) : (
-                <DataTable
-                  caption="Your orders"
-                  columns={orderColumns}
-                  rows={orders}
-                  getRowKey={(order) => order.id}
-                />
+                <div className="table-scroll" role="region" aria-labelledby="orders-heading" tabIndex={0}>
+                  <DataTable
+                    caption="Your orders"
+                    columns={orderColumns}
+                    rows={orders}
+                    getRowKey={(order) => order.id}
+                  />
+                </div>
               )}
             </>
           )}

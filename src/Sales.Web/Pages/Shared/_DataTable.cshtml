@@ -14,9 +14,12 @@
         @foreach (IReadOnlyList<string> row in Model.Rows)
         {
             <tr>
-                @foreach (string cell in row)
+                @for (int i = 0; i < row.Count; i++)
                 {
-                    <td>@cell</td>
+                    string? cellClass = Model.ColumnCellClasses is not null && i < Model.ColumnCellClasses.Count
+                        ? Model.ColumnCellClasses[i]
+                        : null;
+                    <td class="@cellClass">@row[i]</td>
                 }
             </tr>
         }

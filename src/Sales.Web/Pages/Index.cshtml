@@ -5,7 +5,7 @@
 }
 
 <section class="card">
-    <h1>Public Catalog</h1>
+    <h1 id="catalog-heading">Public Catalog</h1>
     <p>
         Served by <strong>Sales.Web</strong> (ASP.NET Core Razor Pages) from <strong>Sales.Api</strong>.
         @if (Model.ApiInfo is not null)
@@ -24,11 +24,14 @@
     }
     else
     {
-        <partial name="_DataTable" model='new DataTableModel(
-            "Public catalog items",
-            ["SKU", "Name", "Unit Price"],
-            Model.Items
-                .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
-                .ToArray())' />
+        <div class="table-scroll" role="region" aria-labelledby="catalog-heading" tabindex="0">
+            <partial name="_DataTable" model='new DataTableModel(
+                "Public catalog items",
+                ["SKU", "Name", "Unit Price"],
+                Model.Items
+                    .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
+                    .ToArray(),
+                ColumnCellClasses: ["cell-wrap", "cell-wrap", null])' />
+        </div>
     }
 </section>
