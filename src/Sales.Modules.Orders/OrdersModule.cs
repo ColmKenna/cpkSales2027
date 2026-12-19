@@ -16,7 +16,7 @@ namespace Sales.Modules.Orders;
 /// </summary>
 public sealed class OrdersModule : ISalesModule
 {
-    public const string SysAdminRole = "SysAdmin";
+    public const string SysAdminRole = SalesAuthPolicies.SysAdminRole;
     public const int MaxQuantity = 1000;
     public const int DefaultPageLimit = InMemoryOrderStore.DefaultPageLimit;
     public const int MaxPageLimit = InMemoryOrderStore.MaxPageLimit;
