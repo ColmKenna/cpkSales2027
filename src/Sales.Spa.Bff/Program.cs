@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using Duende.AccessTokenManagement;
@@ -6,6 +7,8 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.ResponseCompression;
+using Sales.Spa.Bff;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
 
@@ -18,6 +21,20 @@ builder.Services.AddAntiforgery(options =>
     options.HeaderName = "X-CSRF-TOKEN";
     options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
 });
+
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(["text/javascript", "image/svg+xml"]);
+});
+
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+    options.Level = CompressionLevel.Optimal);
+
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+    options.Level = CompressionLevel.Optimal);
 
 string authority = builder.Configuration["Auth:Authority"] ?? "https://localhost:7201";
 string clientId = builder.Configuration["Auth:ClientId"] ?? "sales-spa-bff";
@@ -91,8 +108,42 @@ List<RouteConfig> routes =
 [
     new RouteConfig
     {
+        RouteId = "api-public-info-route",
+        ClusterId = "sales-api",
+        Order = 1,
+        Match = new RouteMatch
+        {
+            Path = "/api/v1/info",
+            Methods = ["GET"]
+        }
+    },
+    new RouteConfig
+    {
+        RouteId = "api-public-catalog-items-route",
+        ClusterId = "sales-api",
+        Order = 1,
+        Match = new RouteMatch
+        {
+            Path = "/api/v1/catalog/items",
+            Methods = ["GET"]
+        }
+    },
+    new RouteConfig
+    {
+        RouteId = "api-public-catalog-item-route",
+        ClusterId = "sales-api",
+        Order = 1,
+        Match = new RouteMatch
+        {
+            Path = "/api/v1/catalog/items/{id}",
+            Methods = ["GET"]
+        }
+    },
+    new RouteConfig
+    {
         RouteId = "api-route",
         ClusterId = "sales-api",
+        Order = 10,
         Match = new RouteMatch { Path = "/api/{**catch-all}" }
     }
 ];
@@ -135,8 +186,20 @@ builder.Services
     .AddServiceDiscoveryDestinationResolver()
     .AddTransforms(transformBuilderContext =>
     {
-        if (!string.Equals(transformBuilderContext.Route.RouteId, "api-route", StringComparison.Ordinal))
+        if (!string.Equals(transformBuilderContext.Route.ClusterId, "sales-api", StringComparison.Ordinal))
             return;
+
+        if (!string.Equals(transformBuilderContext.Route.RouteId, "api-route", StringComparison.Ordinal))
+        {
+            transformBuilderContext.AddRequestTransform(transformContext =>
+            {
+                // Never forward the BFF session cookie or any Authorization header on public anonymous routes.
+                transformContext.ProxyRequest.Headers.Remove("Cookie");
+                transformContext.ProxyRequest.Headers.Remove("Authorization");
+                return ValueTask.CompletedTask;
+            });
+            return;
+        }
 
         transformBuilderContext.AddRequestTransform(async transformContext =>
         {
@@ -227,7 +290,7 @@ app.MapGet("/bff/user", (HttpContext httpContext, IAntiforgery antiforgery) =>
 
 app.MapGet("/bff/login", (string? returnUrl) =>
     {
-        string safeReturnUrl = IsSafeLocalUrl(returnUrl) ? returnUrl! : "/";
+        string safeReturnUrl = LocalUrlValidator.IsSafeLocalUrl(returnUrl) ? returnUrl! : "/";
         return Results.Challenge(
             new AuthenticationProperties { RedirectUri = safeReturnUrl },
             [OpenIdConnectDefaults.AuthenticationScheme]);
@@ -255,9 +318,27 @@ app.MapPost("/bff/logout", async (HttpContext httpContext, IAntiforgery antiforg
 
 if (!app.Environment.IsDevelopment())
 {
+    app.UseWhen(
+        context => !IsApiOrBffRequest(context.Request.Path),
+        branch => branch.UseResponseCompression());
+
+    StaticFileOptions staticFileOptions = new()
+    {
+        OnPrepareResponse = context =>
+        {
+            bool isHashedAsset = context.Context.Request.Path.StartsWithSegments(
+                "/assets",
+                StringComparison.OrdinalIgnoreCase);
+
+            context.Context.Response.Headers.CacheControl = isHashedAsset
+                ? "public, max-age=31536000, immutable"
+                : "no-cache";
+        }
+    };
+
     app.UseDefaultFiles();
-    app.UseStaticFiles();
-    app.MapFallbackToFile("index.html").AllowAnonymous();
+    app.UseStaticFiles(staticFileOptions);
+    app.MapFallbackToFile("index.html", staticFileOptions).AllowAnonymous();
 }
 
 app.MapReverseProxy();
@@ -268,12 +349,6 @@ app.Run();
 static bool IsApiOrBffRequest(PathString path) =>
     path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) ||
     path.StartsWithSegments("/bff", StringComparison.OrdinalIgnoreCase);
-
-static bool IsSafeLocalUrl(string? url) =>
-    !string.IsNullOrEmpty(url) &&
-    url.StartsWith('/') &&
-    !url.StartsWith("//", StringComparison.Ordinal) &&
-    !url.StartsWith("/\\", StringComparison.Ordinal);
 
 namespace Sales.Spa.Bff
 {

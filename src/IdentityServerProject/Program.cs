@@ -77,6 +77,23 @@ IdentityServerCachingOptions cachingOptions = builder.Configuration
     .GetSection(IdentityServerCachingOptions.SectionName)
     .Get<IdentityServerCachingOptions>() ?? new IdentityServerCachingOptions();
 
+builder.Services.AddOptions<BackChannelLogoutOptions>()
+    .Bind(builder.Configuration.GetSection(BackChannelLogoutOptions.SectionName))
+    .Validate(
+        options => options.IsValid,
+        $"IdentityServer:BackChannelLogout:TimeoutSeconds must be between {BackChannelLogoutOptions.MinTimeoutSeconds} and {BackChannelLogoutOptions.MaxTimeoutSeconds}.")
+    .ValidateOnStart();
+
+BackChannelLogoutOptions backChannelLogoutOptions = builder.Configuration
+    .GetSection(BackChannelLogoutOptions.SectionName)
+    .Get<BackChannelLogoutOptions>() ?? new BackChannelLogoutOptions();
+
+bool isDevelopmentOrTesting =
+    builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
+BackChannelLogoutPolicy backChannelLogoutPolicy =
+    BackChannelLogoutPolicy.Create(isDevelopmentOrTesting, backChannelLogoutOptions);
+builder.Services.AddSingleton(backChannelLogoutPolicy);
+
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
     {
@@ -86,9 +103,14 @@ builder.Services
     .AddEntityFrameworkStores<ApplicationDbContext>()
     .AddDefaultTokenProviders();
 
-// Admin mutations rotate the Identity security stamp. Validate it on every
-// authenticated request with a single scalar lookup so revoked cookies fail
-// immediately without rebuilding claims or re-encrypting the cookie.
+// Admin mutations rotate the Identity security stamp and evict the cached stamp
+// immediately after commit. Validate on every authenticated request via the
+// short-TTL in-memory cache backed by a single scalar lookup so steady-state
+// requests avoid IdentityDb reads while revoked cookies still fail immediately.
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<MemorySecurityStampCache>();
+builder.Services.AddSingleton<ISecurityStampCache>(sp => sp.GetRequiredService<MemorySecurityStampCache>());
+builder.Services.AddSingleton<ISecurityStampCacheInvalidator>(sp => sp.GetRequiredService<MemorySecurityStampCache>());
 builder.Services.Configure<SecurityStampValidatorOptions>(options =>
     options.ValidationInterval = TimeSpan.Zero);
 builder.Services.Replace(ServiceDescriptor.Scoped<ISecurityStampValidator, ScalarSecurityStampValidator>());
@@ -174,7 +196,18 @@ IIdentityServerBuilder isBuilder = builder.Services
         // consumer's call, not a default worth propagating.
     });
 
-if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+isBuilder
+    .AddBackChannelLogoutHttpClient(client =>
+    {
+        client.Timeout = backChannelLogoutPolicy.RequestTimeout;
+    })
+    .AddHttpMessageHandler(sp =>
+        new BackChannelLogoutRequestValidationHandler(sp.GetRequiredService<BackChannelLogoutPolicy>()))
+    .ConfigurePrimaryHttpMessageHandler(sp =>
+        BackChannelLogoutHttpClientHandlerFactory.CreateSocketsHttpHandler(
+            sp.GetRequiredService<BackChannelLogoutPolicy>()));
+
+if (isDevelopmentOrTesting)
     isBuilder.AddDeveloperSigningCredential(false);
 else
 {
@@ -190,7 +223,6 @@ else
     X509Certificate2 cert = Pkcs12CertificateLoader.LoadFromFile(resolvedCertPath, certPassword);
     isBuilder.AddSigningCredential(cert);
 
-    HostSecurityConfiguration.ValidateAllowedHosts(builder.Configuration[HostSecurityConfiguration.AllowedHostsKey]);
     HostSecurityConfiguration.ValidateIssuerUri(configuredIssuerUri, requireHttps: true);
 }
 
