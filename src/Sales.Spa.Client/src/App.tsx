@@ -53,7 +53,7 @@ export default function App() {
         setUser(sessionUser);
 
         if (sessionUser.isAuthenticated) {
-          const userOrders = await getOrders(signal);
+          const userOrders = await getOrders({ signal });
           if (!signal.aborted) {
             setOrders(userOrders);
           }

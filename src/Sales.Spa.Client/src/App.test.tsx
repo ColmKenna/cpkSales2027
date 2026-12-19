@@ -87,7 +87,7 @@ describe('App startup loading', () => {
       const url = String(input);
       if (url === '/bff/user') return userDeferred.promise;
       if (url === '/api/v1/catalog/items') return catalogDeferred.promise;
-      if (url === '/api/v1/orders') return ordersDeferred.promise;
+      if (url === '/api/v1/orders?limit=50') return ordersDeferred.promise;
       throw new Error(`Unexpected fetch URL: ${url}`);
     });
 
@@ -116,7 +116,7 @@ describe('App startup loading', () => {
     // Regression assertion: /api/v1/orders MUST start before catalog resolves.
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/orders',
+        '/api/v1/orders?limit=50',
         expect.objectContaining({
           credentials: 'same-origin',
           signal: expect.any(AbortSignal)
@@ -154,7 +154,7 @@ describe('App startup loading', () => {
         catalogEndedAt = performance.now() - startedAt;
         return jsonResponse(sampleCatalog);
       }
-      if (url === '/api/v1/orders') {
+      if (url === '/api/v1/orders?limit=50') {
         ordersStartedAt = performance.now() - startedAt;
         await delay(200);
         ordersEndedAt = performance.now() - startedAt;
@@ -191,14 +191,14 @@ describe('App startup loading', () => {
     expect(requestedUrls).toEqual(
       expect.arrayContaining(['/bff/user', '/api/v1/catalog/items'])
     );
-    expect(requestedUrls).not.toContain('/api/v1/orders');
+    expect(requestedUrls.some((url) => url.startsWith('/api/v1/orders'))).toBe(false);
   });
 
   it('renders orders and error alert when catalog request fails', async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
       if (url === '/bff/user') return jsonResponse(authenticatedUser);
-      if (url === '/api/v1/orders') return jsonResponse(sampleOrders);
+      if (url === '/api/v1/orders?limit=50') return jsonResponse(sampleOrders);
       if (url === '/api/v1/catalog/items') return jsonResponse({ error: 'boom' }, 503);
       throw new Error(`Unexpected fetch URL: ${url}`);
     });
@@ -215,7 +215,7 @@ describe('App startup loading', () => {
       const url = String(input);
       if (url === '/bff/user') return jsonResponse(authenticatedUser);
       if (url === '/api/v1/catalog/items') return jsonResponse(sampleCatalog);
-      if (url === '/api/v1/orders') return jsonResponse({ error: 'boom' }, 500);
+      if (url === '/api/v1/orders?limit=50') return jsonResponse({ error: 'boom' }, 500);
       throw new Error(`Unexpected fetch URL: ${url}`);
     });
 
@@ -274,13 +274,13 @@ describe('bffClient request contracts', () => {
       const url = String(input);
       if (url === '/bff/user') return jsonResponse(anonymousUser);
       if (url === '/api/v1/catalog/items') return jsonResponse(sampleCatalog);
-      if (url === '/api/v1/orders') return jsonResponse(sampleOrders);
+      if (url === '/api/v1/orders?limit=50') return jsonResponse(sampleOrders);
       throw new Error(`Unexpected URL: ${url}`);
     });
 
     await fetchBffUser(controller.signal);
     await getCatalogItems(controller.signal);
-    await getOrders(controller.signal);
+    await getOrders({ signal: controller.signal });
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, '/bff/user', {
       credentials: 'same-origin',
