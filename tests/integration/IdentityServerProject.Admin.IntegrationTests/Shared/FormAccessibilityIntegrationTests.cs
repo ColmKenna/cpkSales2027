@@ -319,4 +319,301 @@ public class FormAccessibilityIntegrationTests : IDisposable
         Assert.DoesNotContain("visually-hidden", deleteLabel!.ClassList);
         Assert.NotNull(deleteError);
     }
+
+    [Fact]
+    public async Task UpdatedForms_ExposeHelpTextLinksRequiredStateLegendAndValidHeadingHierarchy()
+    {
+        AdminWebFactory factory = CreateFactory();
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            ConfigurationDbContext db = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+            db.Clients.Add(new Client
+            {
+                ClientId = "forms-a11y-client",
+                ClientName = "Forms A11y Client",
+                Enabled = true
+            });
+            db.ApiResources.Add(new ApiResource
+            {
+                Name = "forms.a11y.api",
+                DisplayName = "Forms A11y API",
+                Enabled = true
+            });
+            db.ApiScopes.Add(new ApiScope
+            {
+                Name = "forms.a11y.scope",
+                DisplayName = "Forms A11y Scope",
+                Enabled = true
+            });
+            db.IdentityResources.Add(new IdentityResource
+            {
+                Name = "forms.a11y.resource",
+                DisplayName = "Forms A11y Resource",
+                Enabled = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        // 1. Account/Login: novalidate preserved, aria-required="true", required legend, aria-hidden on asterisks
+        IDocument loginDoc = await GetDocumentAsync(await client.GetAsync("/Account/Login"));
+        Assert.NotNull(loginDoc.QuerySelector("form[novalidate]"));
+        Assert.NotNull(loginDoc.QuerySelector(".required-fields-legend"));
+        Assert.Equal("true", loginDoc.QuerySelector("input[name='Input.Username']")?.GetAttribute("aria-required"));
+        Assert.Equal("true", loginDoc.QuerySelector("input[name='Input.Password']")?.GetAttribute("aria-required"));
+        AssertAllRequiredAsterisksHidden(loginDoc);
+
+        // 2. Clients/TokenSettings: help text linked before error IDs, multi-ID help on selects, h2 heading (no h3)
+        IDocument tokenDoc = await GetDocumentAsync(await client.GetAsync("/Admin/Clients/TokenSettings/forms-a11y-client"));
+        Assert.Equal("access-token-lifetime-help access-token-lifetime-error",
+            tokenDoc.QuerySelector("input[name='Input.AccessTokenLifetime']")?.GetAttribute("aria-describedby"));
+        Assert.Equal("identity-token-lifetime-help identity-token-lifetime-error",
+            tokenDoc.QuerySelector("input[name='Input.IdentityTokenLifetime']")?.GetAttribute("aria-describedby"));
+        Assert.Equal("refresh-token-usage-reuse-help refresh-token-usage-onetime-help",
+            tokenDoc.QuerySelector("select[name='Input.RefreshTokenUsage']")?.GetAttribute("aria-describedby"));
+        Assert.Equal("refresh-token-expiration-absolute-help refresh-token-expiration-sliding-help",
+            tokenDoc.QuerySelector("select[name='Input.RefreshTokenExpiration']")?.GetAttribute("aria-describedby"));
+        Assert.Null(tokenDoc.QuerySelector("input[type='checkbox'][aria-required='true']"));
+        Assert.NotNull(tokenDoc.QuerySelector("h2.subsection-heading"));
+        Assert.Empty(tokenDoc.QuerySelectorAll("h3.subsection-heading"));
+
+        // 3. Clients/Authentication: legend, aria-hidden asterisk inside fieldset/legend, h2 heading (no h3)
+        IDocument authDoc = await GetDocumentAsync(await client.GetAsync("/Admin/Clients/Authentication/forms-a11y-client"));
+        Assert.NotNull(authDoc.QuerySelector(".required-fields-legend"));
+        Assert.NotNull(authDoc.QuerySelector("fieldset[aria-describedby='grant-types-requirement'] > legend .required[aria-hidden='true']"));
+        Assert.NotNull(authDoc.QuerySelector("h2.subsection-heading"));
+        Assert.Empty(authDoc.QuerySelectorAll("h3.subsection-heading"));
+        AssertAllRequiredAsterisksHidden(authDoc);
+
+        // 4. Apis/Editor: no skipped h3.section-title headings, required legends and markers present
+        IDocument apiEditorDoc = await GetDocumentAsync(await client.GetAsync("/Admin/Apis/Editor?name=forms.a11y.api&tab=scopes"));
+        Assert.Empty(apiEditorDoc.QuerySelectorAll("h3.section-title"));
+        Assert.True(apiEditorDoc.QuerySelectorAll("h2.section-title").Length >= 4);
+        Assert.NotEmpty(apiEditorDoc.QuerySelectorAll(".required-fields-legend"));
+        Assert.Equal("true", apiEditorDoc.QuerySelector("input#basics-name")?.GetAttribute("aria-required"));
+        Assert.Equal("true", apiEditorDoc.QuerySelector("input#new-scope-name")?.GetAttribute("aria-required"));
+        Assert.Equal("true", apiEditorDoc.QuerySelector("input#new-claim-type")?.GetAttribute("aria-required"));
+        AssertAllRequiredAsterisksHidden(apiEditorDoc);
+
+        // 5. Basics, Clone, ApiScopes/Create, ApiScopes/Edit, IdentityResources/Create, IdentityResources/Edit:
+        //    all <small class="form-text"> linked via aria-describedby and all asterisks hidden.
+        string[] formUrls =
+        [
+            "/Admin/Clients/Basics/forms-a11y-client",
+            "/Admin/Clients/Clone/forms-a11y-client",
+            "/Admin/ApiScopes/Create",
+            "/Admin/ApiScopes/Edit?name=forms.a11y.scope",
+            "/Admin/IdentityResources/Create",
+            "/Admin/IdentityResources/Edit?name=forms.a11y.resource"
+        ];
+
+        foreach (string url in formUrls)
+        {
+            IDocument doc = await GetDocumentAsync(await client.GetAsync(url));
+            Assert.NotEmpty(doc.QuerySelectorAll(".required-fields-legend"));
+            AssertAllRequiredAsterisksHidden(doc);
+
+            foreach (IElement help in doc.QuerySelectorAll("small.form-text"))
+            {
+                Assert.False(string.IsNullOrWhiteSpace(help.Id), $"{url}: <small class='form-text'> is missing an id.");
+                bool referenced = doc.QuerySelectorAll("[aria-describedby]")
+                    .Any(el => el.GetAttribute("aria-describedby")!
+                        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                        .Contains(help.Id, StringComparer.Ordinal));
+                Assert.True(referenced, $"{url}: help text #{help.Id} is not referenced by any aria-describedby.");
+            }
+        }
+    }
+
+    private static void AssertAllRequiredAsterisksHidden(IDocument document)
+    {
+        IHtmlCollection<IElement> requiredMarkers = document.QuerySelectorAll("span.required");
+        Assert.NotEmpty(requiredMarkers);
+        foreach (IElement marker in requiredMarkers)
+        {
+            Assert.Equal("true", marker.GetAttribute("aria-hidden"));
+        }
+    }
+
+    [Fact]
+    public async Task ClientsCreate_AndAuthentication_InvalidUris_RenderGroupErrorAndSetAriaInvalidOnUriInputs()
+    {
+        AdminWebFactory factory = CreateFactory();
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            ConfigurationDbContext db = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+            db.Clients.Add(new Client
+            {
+                ClientId = "uri-a11y-client",
+                ClientName = "URI A11y Client",
+                Enabled = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        // Clients/Create invalid URIs
+        (string createToken, string? createCookie) = await GetAntiForgeryAsync(client, "/Admin/Clients/Create");
+        HttpResponseMessage createPost = await PostFormAsync(client, "/Admin/Clients/Create", createToken, createCookie, new Dictionary<string, string>
+        {
+            ["Input.ClientId"] = "valid-client-id",
+            ["Input.ClientName"] = "Valid Client Name",
+            ["Input.GrantTypes"] = "authorization_code",
+            ["Input.RedirectUris"] = "not-a-valid-uri",
+            ["Input.PostLogoutRedirectUris"] = "also-invalid",
+            ["Input.CorsOrigins"] = "https://example.com/with-path"
+        });
+        Assert.Equal(HttpStatusCode.OK, createPost.StatusCode);
+        IDocument createDoc = await GetDocumentAsync(createPost);
+
+        AssertInvalidControlHasValidErrorLink(createDoc, "input[name='Input.RedirectUris']");
+        AssertInvalidControlHasValidErrorLink(createDoc, "input[name='Input.PostLogoutRedirectUris']");
+        AssertInvalidControlHasValidErrorLink(createDoc, "input[name='Input.CorsOrigins']");
+        Assert.False(string.IsNullOrWhiteSpace(createDoc.GetElementById("redirect-uris-container-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(createDoc.GetElementById("postlogout-uris-container-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(createDoc.GetElementById("cors-origins-container-error")?.TextContent));
+
+        // Clients/Authentication invalid URIs
+        (string authToken, string? authCookie) = await GetAntiForgeryAsync(client, "/Admin/Clients/Authentication/uri-a11y-client");
+        HttpResponseMessage authPost = await PostFormAsync(client, "/Admin/Clients/Authentication/uri-a11y-client", authToken, authCookie, new Dictionary<string, string>
+        {
+            ["Input.GrantTypes"] = "authorization_code",
+            ["Input.RedirectUris"] = "ftp://invalid.example",
+            ["Input.PostLogoutRedirectUris"] = "invalid-postlogout",
+            ["Input.CorsOrigins"] = "not-an-origin"
+        });
+        Assert.Equal(HttpStatusCode.OK, authPost.StatusCode);
+        IDocument authDoc = await GetDocumentAsync(authPost);
+
+        AssertInvalidControlHasValidErrorLink(authDoc, "input[name='Input.RedirectUris']");
+        AssertInvalidControlHasValidErrorLink(authDoc, "input[name='Input.PostLogoutRedirectUris']");
+        AssertInvalidControlHasValidErrorLink(authDoc, "input[name='Input.CorsOrigins']");
+        Assert.False(string.IsNullOrWhiteSpace(authDoc.GetElementById("redirect-uris-container-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(authDoc.GetElementById("post-logout-uris-container-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(authDoc.GetElementById("cors-origins-container-error")?.TextContent));
+    }
+
+    [Fact]
+    public async Task ClientsDetails_InvalidDeleteConfirmation_RedisplaysWithPreservedValueAriaInvalidAndInlineError()
+    {
+        AdminWebFactory factory = CreateFactory();
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            ConfigurationDbContext db = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+            db.Clients.Add(new Client
+            {
+                ClientId = "delete-a11y-client",
+                ClientName = "Delete A11y Client",
+                Enabled = false
+            });
+            await db.SaveChangesAsync();
+        }
+
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        (string token, string? cookie) = await GetAntiForgeryAsync(client, "/Admin/Clients/Details/delete-a11y-client");
+
+        HttpResponseMessage post = await PostFormAsync(client, "/Admin/Clients/Details/delete-a11y-client?handler=Delete", token, cookie, new Dictionary<string, string>
+        {
+            ["DeleteConfirmation"] = "WRONG"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+        IDocument doc = await GetDocumentAsync(post);
+
+        AssertInvalidControlHasValidErrorLink(doc, "#delete-confirmation");
+        var input = doc.QuerySelector("#delete-confirmation") as IHtmlInputElement;
+        Assert.NotNull(input);
+        Assert.Equal("WRONG", input!.Value);
+        Assert.Equal("delete-confirmation-error", input.GetAttribute("aria-describedby"));
+        Assert.Contains("Type DELETE exactly", doc.GetElementById("delete-confirmation-error")?.TextContent ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task ApisEditor_InvalidBasicsDisplayNameAndDescription_RenderInlineErrorsWithMatchingDescribedBy()
+    {
+        AdminWebFactory factory = CreateFactory();
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            ConfigurationDbContext db = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+            db.ApiResources.Add(new ApiResource
+            {
+                Name = "basics-a11y-api",
+                DisplayName = "Basics API",
+                Enabled = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        (string token, string? cookie) = await GetAntiForgeryAsync(client, "/Admin/Apis/Editor?name=basics-a11y-api");
+
+        HttpResponseMessage post = await PostFormAsync(client, "/Admin/Apis/Editor?handler=SaveBasics", token, cookie, new Dictionary<string, string>
+        {
+            ["Name"] = "basics-a11y-api",
+            ["Basics.Name"] = "basics-a11y-api",
+            ["Basics.DisplayName"] = new string('d', 300),
+            ["Basics.Description"] = new string('e', 1500)
+        });
+
+        Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+        IDocument doc = await GetDocumentAsync(post);
+
+        AssertInvalidControlHasValidErrorLink(doc, "#basics-display-name");
+        AssertInvalidControlHasValidErrorLink(doc, "#basics-description");
+        Assert.False(string.IsNullOrWhiteSpace(doc.GetElementById("basics-display-name-error")?.TextContent));
+        Assert.False(string.IsNullOrWhiteSpace(doc.GetElementById("basics-description-error")?.TextContent));
+    }
+
+    [Fact]
+    public async Task ApiScopesEdit_AndIdentityResourcesEdit_InvalidClaimType_RenderInlineErrorAndPreserveHelpText()
+    {
+        AdminWebFactory factory = CreateFactory();
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            ConfigurationDbContext db = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+            db.ApiScopes.Add(new ApiScope
+            {
+                Name = "claim-a11y.scope",
+                DisplayName = "Claim Scope",
+                Enabled = true
+            });
+            db.IdentityResources.Add(new IdentityResource
+            {
+                Name = "claim-a11y.resource",
+                DisplayName = "Claim Resource",
+                Enabled = true
+            });
+            await db.SaveChangesAsync();
+        }
+
+        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        // ApiScopes/Edit invalid claim type
+        (string scopeToken, string? scopeCookie) = await GetAntiForgeryAsync(client, "/Admin/ApiScopes/Edit?name=claim-a11y.scope");
+        HttpResponseMessage scopePost = await PostFormAsync(client, "/Admin/ApiScopes/Edit?handler=AddClaim&name=claim-a11y.scope", scopeToken, scopeCookie, new Dictionary<string, string>
+        {
+            ["Claim.ClaimType"] = "   "
+        });
+        Assert.Equal(HttpStatusCode.OK, scopePost.StatusCode);
+        IDocument scopeDoc = await GetDocumentAsync(scopePost);
+        AssertInvalidControlHasValidErrorLink(scopeDoc, "#new-claim-type");
+        Assert.False(string.IsNullOrWhiteSpace(scopeDoc.GetElementById("new-claim-type-error")?.TextContent));
+
+        // IdentityResources/Edit invalid claim type
+        (string resToken, string? resCookie) = await GetAntiForgeryAsync(client, "/Admin/IdentityResources/Edit?name=claim-a11y.resource");
+        HttpResponseMessage resPost = await PostFormAsync(client, "/Admin/IdentityResources/Edit?handler=AddClaim&name=claim-a11y.resource", resToken, resCookie, new Dictionary<string, string>
+        {
+            ["Claim.ClaimType"] = "   "
+        });
+        Assert.Equal(HttpStatusCode.OK, resPost.StatusCode);
+        IDocument resDoc = await GetDocumentAsync(resPost);
+        AssertInvalidControlHasValidErrorLink(resDoc, "#new-claim-type");
+        string? resDescribedBy = resDoc.QuerySelector("#new-claim-type")?.GetAttribute("aria-describedby");
+        Assert.Contains("new-claim-type-help", resDescribedBy ?? string.Empty);
+        Assert.Contains("new-claim-type-error", resDescribedBy ?? string.Empty);
+        Assert.NotNull(resDoc.GetElementById("new-claim-type-help"));
+        Assert.False(string.IsNullOrWhiteSpace(resDoc.GetElementById("new-claim-type-error")?.TextContent));
+    }
 }

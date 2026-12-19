@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BffUser,
   CatalogItem,
@@ -8,6 +8,28 @@ import {
   getCatalogItems,
   getOrders
 } from './api/bffClient';
+import { DataTable, DataTableColumn } from './components/DataTable';
+import { SkipLink } from './components/SkipLink';
+
+const catalogColumns: readonly DataTableColumn<CatalogItem>[] = [
+  { header: 'SKU', cellClassName: 'cell-wrap', render: (item) => item.sku },
+  { header: 'Name', cellClassName: 'cell-wrap', render: (item) => item.name },
+  { header: 'Unit Price', render: (item) => `$${item.unitPrice.toFixed(2)}` }
+];
+
+const orderColumns: readonly DataTableColumn<OrderSummary>[] = [
+  { header: 'Item', cellClassName: 'cell-wrap', render: (order) => order.itemName },
+  { header: 'Quantity', render: (order) => order.quantity },
+  { header: 'Total', render: (order) => `$${order.totalPrice.toFixed(2)}` },
+  { header: 'Created (UTC)', render: (order) => new Date(order.createdAtUtc).toISOString() }
+];
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException || err instanceof Error) &&
+    err.name === 'AbortError'
+  );
+}
 
 export default function App() {
   const [user, setUser] = useState<BffUser | null>(null);
@@ -16,40 +38,105 @@ export default function App() {
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
   const [error, setError] = useState<string | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const statusFrameRef = useRef<number | null>(null);
+
+  const announceStatus = useCallback((message: string) => {
+    if (statusFrameRef.current !== null) {
+      window.cancelAnimationFrame(statusFrameRef.current);
+      statusFrameRef.current = null;
+    }
+
+    setStatusMessage('');
+    if (!message) {
+      return;
+    }
+
+    statusFrameRef.current = window.requestAnimationFrame(() => {
+      statusFrameRef.current = null;
+      setStatusMessage(message);
+    });
+  }, []);
 
   useEffect(() => {
-    let active = true;
+    return () => {
+      if (statusFrameRef.current !== null) {
+        window.cancelAnimationFrame(statusFrameRef.current);
+        statusFrameRef.current = null;
+      }
+    };
+  }, []);
 
-    async function load() {
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let remaining = 2;
+
+    const markDone = () => {
+      remaining -= 1;
+      if (remaining === 0 && !signal.aborted) {
+        announceStatus('');
+      }
+    };
+
+    announceStatus('Loading catalog and orders...');
+
+    async function loadCatalog() {
       try {
-        const [sessionUser, items] = await Promise.all([fetchBffUser(), getCatalogItems()]);
-        if (!active) return;
+        const items = await getCatalogItems(signal);
+        if (signal.aborted) return;
 
-        setUser(sessionUser);
         setCatalog(items);
         if (items.length > 0) {
-          setSelectedItemId(items[0].id);
+          setSelectedItemId((current) => current || items[0].id);
         }
+      } catch (err) {
+        if (!signal.aborted && !isAbortError(err)) {
+          setError(err instanceof Error ? err.message : 'Unable to load application data.');
+        }
+      } finally {
+        if (!signal.aborted) {
+          setCatalogLoading(false);
+        }
+        markDone();
+      }
+    }
+
+    async function loadSessionAndOrders() {
+      try {
+        const sessionUser = await fetchBffUser(signal);
+        if (signal.aborted) return;
+
+        setUser(sessionUser);
 
         if (sessionUser.isAuthenticated) {
-          const userOrders = await getOrders();
-          if (active) {
+          const userOrders = await getOrders({ signal });
+          if (!signal.aborted) {
             setOrders(userOrders);
           }
         }
       } catch (err) {
-        if (active) {
+        if (!signal.aborted && !isAbortError(err)) {
           setError(err instanceof Error ? err.message : 'Unable to load application data.');
         }
+      } finally {
+        if (!signal.aborted) {
+          setOrdersLoading(false);
+        }
+        markDone();
       }
     }
 
-    void load();
+    void loadCatalog();
+    void loadSessionAndOrders();
+
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, []);
+  }, [announceStatus]);
 
   async function handleOrderSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,11 +144,14 @@ export default function App() {
 
     setSubmitting(true);
     setError(null);
+    announceStatus('Placing order...');
     try {
       const created = await createOrder(selectedItemId, quantity);
       setOrders((prev) => [created, ...prev]);
+      announceStatus(`Order placed for ${created.quantity} ${created.itemName}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Order creation failed.');
+      announceStatus('');
     } finally {
       setSubmitting(false);
     }
@@ -69,6 +159,7 @@ export default function App() {
 
   return (
     <>
+      <SkipLink />
       <header className="site-header">
         <div className="container header-row">
           <span className="brand">Sales SPA (React + TypeScript + BFF)</span>
@@ -92,43 +183,39 @@ export default function App() {
         </div>
       </header>
 
-      <main className="container main-content">
+      <main id="main-content" className="container main-content" tabIndex={-1}>
+        <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+          {statusMessage}
+        </div>
         {error && (
           <div className="alert-error" role="alert">
             {error}
           </div>
         )}
 
-        <section className="card">
-          <h1>Public Catalog</h1>
+        <section className="card" aria-busy={catalogLoading}>
+          <h1 id="catalog-heading">Public Catalog</h1>
           <p>Loaded through the YARP BFF (`/api/v1/catalog/items`) with zero tokens in the browser.</p>
-          {catalog.length === 0 ? (
+          {catalogLoading ? (
+            <p>Loading catalog...</p>
+          ) : catalog.length === 0 ? (
             <p>No catalog items available.</p>
           ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>SKU</th>
-                  <th>Name</th>
-                  <th>Unit Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                {catalog.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.sku}</td>
-                    <td>{item.name}</td>
-                    <td>${item.unitPrice.toFixed(2)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <DataTable
+              caption="Public catalog items"
+              ariaLabelledBy="catalog-heading"
+              columns={catalogColumns}
+              rows={catalog}
+              getRowKey={(item) => item.id}
+            />
           )}
         </section>
 
-        <section className="card">
-          <h2>Orders</h2>
-          {!user?.isAuthenticated ? (
+        <section className="card" aria-busy={ordersLoading}>
+          <h2 id="orders-heading">Orders</h2>
+          {ordersLoading ? (
+            <p>Loading orders...</p>
+          ) : !user?.isAuthenticated ? (
             <p>Sign in to view your orders or place a new order.</p>
           ) : (
             <>
@@ -166,26 +253,13 @@ export default function App() {
               {orders.length === 0 ? (
                 <p>No orders placed yet.</p>
               ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Item</th>
-                      <th>Quantity</th>
-                      <th>Total</th>
-                      <th>Created (UTC)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {orders.map((order) => (
-                      <tr key={order.id}>
-                        <td>{order.itemName}</td>
-                        <td>{order.quantity}</td>
-                        <td>${order.totalPrice.toFixed(2)}</td>
-                        <td>{new Date(order.createdAtUtc).toISOString()}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <DataTable
+                  caption="Your orders"
+                  ariaLabelledBy="orders-heading"
+                  columns={orderColumns}
+                  rows={orders}
+                  getRowKey={(order) => order.id}
+                />
               )}
             </>
           )}

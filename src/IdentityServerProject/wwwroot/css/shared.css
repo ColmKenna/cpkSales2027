@@ -64,8 +64,11 @@
     --tab-border: var(--border);
     --tab-text: var(--text-muted-light);
     --tab-hover-bg: #f5f6f8;
+    --tab-active-bg: var(--bg);
+    --tab-active-text: var(--accent-dark);
+    --tab-active-border: var(--accent);
     --primary-color: var(--accent);
-    --primary-hover: var(--bg);
+    --primary-hover: var(--accent-dark);
     --text-light: #ffffff;
     --tab-content-bg: var(--bg);
     --tab-content-text: var(--ink);
@@ -111,6 +114,7 @@ body {
 .btn-primary {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 10px;
     background: var(--ink);
     color: #fff;
@@ -120,7 +124,8 @@ body {
     font-weight: 600;
     font-size: 1rem;
     text-decoration: none;
-    white-space: nowrap;
+    white-space: normal;
+    text-align: center;
     cursor: pointer;
     transition: background .15s;
 }
@@ -258,6 +263,38 @@ ck-responsive-table {
     margin-top: 4px;
     font-size: 0.82rem;
     color: var(--danger);
+}
+
+.form-text {
+    display: block;
+    margin-top: 6px;
+    font-size: 0.82rem;
+    color: var(--text-muted-light);
+}
+
+.required {
+    color: var(--danger);
+    font-weight: 700;
+    margin-left: 2px;
+}
+
+.required-fields-legend {
+    margin: 0 0 16px;
+    font-size: 0.85rem;
+    color: var(--text-muted-light);
+}
+
+/* Accessible screen-reader-only utility */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 .text-danger {

@@ -412,4 +412,247 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             Assert.Null(basics);
         });
     }
+
+    [Fact]
+    public async Task ToggleClientStatusAsync_UsesSplitQueriesAndFiltersDisabledAtProperty()
+    {
+        string clientId = "toggle-split-" + Guid.NewGuid().ToString("N");
+        Client model = MakeClient(clientId, "Toggle Split Client", enabled: true);
+        model.AllowedCorsOrigins = Enumerable.Range(0, 10)
+            .Select(i => $"https://origin-{i}.example.test")
+            .ToList();
+        model.Properties = Enumerable.Range(0, 10)
+            .ToDictionary(i => $"custom:prop{i}", i => $"value-{i}");
+        await SeedAsync(model);
+
+        _factory.ConfigurationCommands.Reset();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            bool disabled = await service.ToggleClientStatusAsync(ClientId.Create(clientId));
+            Assert.True(disabled);
+        });
+
+        AssertSplitLifecycleQueries(_factory.ConfigurationCommands, expectedPropertiesRows: 0, expectedCorsRows: 10);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            Duende.IdentityServer.EntityFramework.Entities.Client entity = await configDb.Clients
+                .AsNoTracking()
+                .Include(c => c.Properties)
+                .SingleAsync(c => c.ClientId == clientId);
+
+            Assert.False(entity.Enabled);
+            Assert.Equal(11, entity.Properties.Count);
+            Assert.Contains(entity.Properties, p => p.Key == ClientDetailsService.DisabledAtPropertyKey);
+            for (int i = 0; i < 10; i++)
+                Assert.Contains(entity.Properties, p => p.Key == $"custom:prop{i}" && p.Value == $"value-{i}");
+        });
+
+        _factory.ConfigurationCommands.Reset();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            bool reEnabled = await service.ToggleClientStatusAsync(ClientId.Create(clientId));
+            Assert.True(reEnabled);
+        });
+
+        AssertSplitLifecycleQueries(_factory.ConfigurationCommands, expectedPropertiesRows: 1, expectedCorsRows: 10);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            Duende.IdentityServer.EntityFramework.Entities.Client entity = await configDb.Clients
+                .AsNoTracking()
+                .Include(c => c.Properties)
+                .SingleAsync(c => c.ClientId == clientId);
+
+            Assert.True(entity.Enabled);
+            Assert.Equal(10, entity.Properties.Count);
+            Assert.DoesNotContain(entity.Properties, p => p.Key == ClientDetailsService.DisabledAtPropertyKey);
+            for (int i = 0; i < 10; i++)
+                Assert.Contains(entity.Properties, p => p.Key == $"custom:prop{i}" && p.Value == $"value-{i}");
+        });
+    }
+
+    [Fact]
+    public async Task DeleteClientAsync_UsesSplitQueriesAndFiltersDisabledAtProperty()
+    {
+        string clientId = "delete-split-" + Guid.NewGuid().ToString("N");
+        Client model = MakeClient(clientId, "Delete Split Client", enabled: false);
+        model.AllowedCorsOrigins = Enumerable.Range(0, 10)
+            .Select(i => $"https://delete-origin-{i}.example.test")
+            .ToList();
+        model.Properties = Enumerable.Range(1, 9)
+            .ToDictionary(i => $"custom:prop{i}", i => $"value-{i}");
+        model.Properties[ClientDetailsService.DisabledAtPropertyKey] =
+            DateTime.UtcNow.AddDays(-91).ToString("O");
+        await SeedAsync(model);
+
+        int entityId = 0;
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            entityId = await configDb.Clients
+                .Where(c => c.ClientId == clientId)
+                .Select(c => c.Id)
+                .SingleAsync();
+        });
+
+        _factory.ConfigurationCommands.Reset();
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
+            Assert.True(result.Success, result.ErrorMessage);
+        });
+
+        AssertSplitLifecycleQueries(_factory.ConfigurationCommands, expectedPropertiesRows: 1, expectedCorsRows: 10);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            Assert.False(await configDb.Clients.AnyAsync(c => c.ClientId == clientId));
+            Assert.Equal(0, await configDb.Set<ClientProperty>().CountAsync(p => p.ClientId == entityId));
+            Assert.Equal(0, await configDb.Set<ClientCorsOrigin>().CountAsync(o => o.ClientId == entityId));
+        });
+    }
+
+    private static void AssertSplitLifecycleQueries(
+        ConfigurationDbCommandCounter counter,
+        int expectedPropertiesRows,
+        int expectedCorsRows)
+    {
+        string[] selectCommands = counter.Commands
+            .Where(c => c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        IReadOnlyList<int> rowCounts = counter.SelectRowCounts;
+
+        Assert.True(
+            counter.ReadCount == 3 && selectCommands.Length == 3,
+            $"Expected 3 SELECT commands, got {selectCommands.Length} with row counts [{string.Join(", ", rowCounts)}].\nSQL:\n{string.Join("\n---\n", selectCommands)}");
+
+        string rootSql = selectCommands[0];
+        Assert.DoesNotContain("ClientProperties", rootSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClientCorsOrigins", rootSql, StringComparison.Ordinal);
+        Assert.Equal(1, rowCounts[0]);
+
+        int propertiesIndex = Array.FindIndex(selectCommands,
+            sql => sql.Contains("ClientProperties", StringComparison.Ordinal));
+        Assert.True(propertiesIndex > 0, "Expected a dedicated SELECT for ClientProperties.");
+        Assert.DoesNotContain("ClientCorsOrigins", selectCommands[propertiesIndex], StringComparison.Ordinal);
+        Assert.Contains(ClientDetailsService.DisabledAtPropertyKey, selectCommands[propertiesIndex],
+            StringComparison.Ordinal);
+        Assert.Equal(expectedPropertiesRows, rowCounts[propertiesIndex]);
+
+        int corsIndex = Array.FindIndex(selectCommands,
+            sql => sql.Contains("ClientCorsOrigins", StringComparison.Ordinal));
+        Assert.True(corsIndex > 0, "Expected a dedicated SELECT for ClientCorsOrigins.");
+        Assert.NotEqual(propertiesIndex, corsIndex);
+        Assert.DoesNotContain("ClientProperties", selectCommands[corsIndex], StringComparison.Ordinal);
+        Assert.Equal(expectedCorsRows, rowCounts[corsIndex]);
+    }
+
+    [Fact]
+    public async Task UpdateClientBasicsAsync_ExistingClient_UsesSingleReadCommandAndPreservesChildCollections()
+    {
+        string clientId = "basics-single-read-" + Guid.NewGuid().ToString("N");
+        Client model = MakeClient(clientId, "Original Basics Name", "Original Basics Description");
+        model.PostLogoutRedirectUris = new List<string> { "https://localhost:5001/signout-callback-oidc" };
+        model.AllowedCorsOrigins = new List<string> { "https://localhost:5001" };
+        model.Properties = new Dictionary<string, string> { ["custom:tag"] = "keep-me" };
+        await SeedAsync(model);
+
+        _factory.ConfigurationCommands.Reset();
+
+        AdminMutationResult result = default!;
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            result = await service.UpdateClientBasicsAsync(
+                ClientId.Create(clientId),
+                "Updated Basics Name",
+                "Updated Basics Description");
+        });
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(1, _factory.ConfigurationCommands.ReadCount);
+        string sql = Assert.Single(_factory.ConfigurationCommands.Commands,
+            c => c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain("ClientScopes", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClientCorsOrigins", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClientPostLogoutRedirectUris", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"ClientClaims\"", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClientIdPRestrictions", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ClientProperties", sql, StringComparison.Ordinal);
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            Duende.IdentityServer.EntityFramework.Entities.Client persisted = await configDb.Clients
+                .AsNoTracking()
+                .AsSplitQuery()
+                .Include(c => c.AllowedGrantTypes)
+                .Include(c => c.RedirectUris)
+                .Include(c => c.PostLogoutRedirectUris)
+                .Include(c => c.AllowedCorsOrigins)
+                .Include(c => c.AllowedScopes)
+                .Include(c => c.ClientSecrets)
+                .Include(c => c.Properties)
+                .SingleAsync(c => c.ClientId == clientId);
+
+            Assert.Equal("Updated Basics Name", persisted.ClientName);
+            Assert.Equal("Updated Basics Description", persisted.Description);
+            Assert.Equal(new[] { "authorization_code" }, persisted.AllowedGrantTypes.Select(g => g.GrantType));
+            Assert.Equal(2, persisted.RedirectUris.Count);
+            Assert.Single(persisted.PostLogoutRedirectUris);
+            Assert.Single(persisted.AllowedCorsOrigins);
+            Assert.Equal(3, persisted.AllowedScopes.Count);
+            Assert.Single(persisted.ClientSecrets);
+            Assert.Contains(persisted.Properties, p => p.Key == "custom:tag" && p.Value == "keep-me");
+        });
+    }
+
+    [Fact]
+    public async Task UpdateClientBasicsAsync_InvalidDuendeConfiguration_PreservesErrorWithoutMutating()
+    {
+        string clientId = "basics-invalid-config-" + Guid.NewGuid().ToString("N");
+        Client model = MakeClient(clientId, "Original Invalid Name", "Original Invalid Description",
+            requireClientSecret: true);
+        model.ClientSecrets = new List<Secret>();
+        await SeedAsync(model);
+
+        _factory.ConfigurationCommands.Reset();
+
+        AdminMutationResult result = default!;
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            result = await service.UpdateClientBasicsAsync(
+                ClientId.Create(clientId),
+                "Should Not Persist",
+                "Should Not Persist Description");
+        });
+
+        Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
+        Assert.True(result.Errors.ContainsKey("Input.ClientName"));
+        Assert.Equal(1, _factory.ConfigurationCommands.ReadCount);
+        Assert.DoesNotContain(_factory.ConfigurationCommands.Commands,
+            c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            Duende.IdentityServer.EntityFramework.Entities.Client persisted = await sp
+                .GetRequiredService<ConfigurationDbContext>().Clients
+                .AsNoTracking()
+                .SingleAsync(c => c.ClientId == clientId);
+
+            Assert.Equal("Original Invalid Name", persisted.ClientName);
+            Assert.Equal("Original Invalid Description", persisted.Description);
+        });
+    }
 }
