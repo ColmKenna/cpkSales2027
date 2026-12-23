@@ -1,0 +1,157 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using Sales.Api;
+using Sales.Api.Auth;
+using Sales.Web;
+using Sales.Web.Services;
+
+namespace Sales.Platform.IntegrationTests;
+
+// Real Web cookies, API bearer authentication and SQLite. Only the identity provider is simulated.
+public sealed class StaffSite : IAsyncLifetime
+{
+    private const string Issuer = "https://identity.test";
+    private static readonly Uri WebUri = new("https://localhost:7203");
+    private readonly SymmetricSecurityKey _key = new(RandomNumberGenerator.GetBytes(32));
+    private readonly ConcurrentDictionary<string, Account> _accounts = new();
+    private readonly WebApplicationFactory<SalesApiEntryPoint> _api;
+    private readonly WebApplicationFactory<SalesWebEntryPoint> _web;
+
+    public StaffSite()
+    {
+        _api = new WebApplicationFactory<SalesApiEntryPoint>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development").UseSqliteOrderingDatabase();
+            builder.ConfigureTestServices(services =>
+            {
+                services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                {
+                    options.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
+                    options.TokenValidationParameters.IssuerSigningKey = _key;
+                });
+                services.AddHttpClient<StaffRoleClient>()
+                    .ConfigureAdditionalHttpMessageHandlers((handlers, _) => handlers.Clear())
+                    .ConfigurePrimaryHttpMessageHandler(() => new DirectoryHandler(_accounts));
+            });
+        });
+        _web = new WebApplicationFactory<SalesWebEntryPoint>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("Auth:ClientSecret", "test-secret");
+            builder.ConfigureTestServices(services =>
+            {
+                services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+                    options.Configuration = new OpenIdConnectConfiguration
+                    {
+                        Issuer = Issuer,
+                        AuthorizationEndpoint = Issuer + "/connect/authorize",
+                        TokenEndpoint = Issuer + "/connect/token",
+                        EndSessionEndpoint = Issuer + "/connect/endsession"
+                    });
+                services.AddHttpClient<SalesAuthorizedApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
+                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+            });
+        });
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    internal IServiceProvider ApiServices => _api.Services;
+
+    public async Task DisposeAsync()
+    {
+        await _web.DisposeAsync();
+        await _api.DisposeAsync();
+    }
+
+    public sealed class Account(string subject, string token, string[] roles)
+    {
+        public string Subject { get; } = subject;
+        public string Token { get; } = token;
+        public string[] Roles { get; set; } = roles;
+        public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    }
+
+    public Account CreateAccount(string[] roles, string scope = "api")
+    {
+        string subject = Guid.NewGuid().ToString();
+        string token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer,
+            Audience = "api-resource",
+            SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256),
+            Subject = Principal(subject, roles, scope)
+        });
+        return _accounts[token] = new Account(subject, token, roles);
+    }
+
+    private static ClaimsIdentity Principal(string subject, string[] roles, string scope) =>
+        new([new Claim("sub", subject), new Claim("name", "Staff member"), new Claim("scope", scope),
+            .. roles.Select(role => new Claim("role", role))], "Cookies", "name", "role");
+
+    public HttpClient Api(Account? account = null)
+    {
+        HttpClient client = _api.CreateDefaultClient(new Uri("https://localhost"));
+        if (account is not null)
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.Token);
+        return client;
+    }
+
+    public HttpClient Browser(Account? account = null, bool expired = false)
+    {
+        var cookies = new CookieContainer();
+        if (account is not null)
+        {
+            const string scheme = CookieAuthenticationDefaults.AuthenticationScheme;
+            var options = _web.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+            var ticket = new AuthenticationTicket(new ClaimsPrincipal(Principal(account.Subject, account.Roles, "api")), scheme);
+            ticket.Properties.ExpiresUtc = expired ? DateTimeOffset.UnixEpoch : DateTimeOffset.MaxValue;
+            ticket.Properties.StoreTokens([
+                new AuthenticationToken { Name = "access_token", Value = account.Token },
+                new AuthenticationToken { Name = "expires_at", Value = DateTimeOffset.MaxValue.ToString("o") },
+                new AuthenticationToken { Name = "token_type", Value = "Bearer" }
+            ]);
+            cookies.Add(WebUri, new Cookie(options.Cookie.Name!, options.TicketDataFormat.Protect(ticket), "/"));
+        }
+
+        return _web.CreateDefaultClient(WebUri, new CookieContainerHandler(cookies));
+    }
+
+    public string? ReturnUrl(Uri challenge)
+    {
+        var options = _web.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
+            .Get(OpenIdConnectDefaults.AuthenticationScheme);
+        string state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(challenge.Query)["state"].ToString();
+        return options.StateDataFormat.Unprotect(state)?.RedirectUri;
+    }
+
+    private sealed class DirectoryHandler(ConcurrentDictionary<string, Account> accounts) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("/api/me/roles", request.RequestUri?.AbsolutePath);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Account account = accounts[request.Headers.Authorization!.Parameter!];
+            return Task.FromResult(new HttpResponseMessage(account.Status)
+            {
+                Content = JsonContent.Create(new { sub = account.Subject, account.Roles })
+            });
+        }
+    }
+}

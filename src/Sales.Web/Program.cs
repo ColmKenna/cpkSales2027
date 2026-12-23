@@ -1,4 +1,5 @@
 using Duende.AccessTokenManagement.OpenIdConnect;
+using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -20,7 +21,13 @@ builder.Services.AddHttpClient<SalesAuthorizedApiClient>(client =>
 })
 .AddUserAccessTokenHandler();
 
-builder.Services.AddRazorPages();
+builder.Services.AddScoped<StaffAccessFilter>();
+builder.Services.AddRazorPages(options =>
+{
+    options.Conventions.AuthorizeFolder("/Staff");
+    options.Conventions.AddFolderApplicationModelConvention("/Staff",
+        page => page.Filters.Add(new ServiceFilterAttribute<StaffAccessFilter>()));
+});
 
 WebApplication app = builder.Build();
 

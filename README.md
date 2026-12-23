@@ -193,6 +193,26 @@ Press Ctrl+C to stop. SQL Server takes about 15 seconds to shut down. Wait for t
 
 These accounts are created only in Development, and only if they don't exist yet. Changing a password in user secrets later doesn't change an existing account.
 
+<!-- samples:begin -->
+### 5. Try the field sales MVP
+
+Open [Roles](https://localhost:7201/Admin/Roles) as the administrator and create the roles below using their exact names. In **Users**, open a confirmed account, select **Roles** and assign one or more roles. Use a separate browser profile to sign in at [Staff](https://localhost:7203/staff) with that account.
+
+| Role | Starting page |
+|---|---|
+| Field Salesperson | [Rep home](https://localhost:7203/rep/home) |
+| Sales Manager | [Visit planning overview](https://localhost:7203/manager/visits) |
+| Head Office User | [Worklist](https://localhost:7203/head-office/worklist) |
+
+For staff with several roles, the first matching row opens and the header links to each permitted area. The existing test user keeps the public catalogue and customer orders unless given a staff role. `SysAdmin` alone grants no staff access.
+
+**ST-001 and ST-002** cover staff sign-in and access. Each staff request checks current role assignments through IdentityServer. The client needs the `api` and `roles` scopes. To verify revocation, remove a role in the admin console and reload the corresponding staff page in the other browser.
+
+**CD-007A** is available under **Worklist → Manage geography**. Add a region, then a county within that region, then a town within that county. Development applies the `AddDirectoryGeography` migration on startup. Other environments need the updated ordering migration bundle.
+
+The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **CD-001**, creating customers and their locations in these towns.
+<!-- samples:end -->
+
 ---
 
 ## Make it yours

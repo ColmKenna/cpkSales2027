@@ -19,6 +19,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />
         <ProjectReference Include="..\ServiceDefaults\ServiceDefaults.csproj" />
     </ItemGroup>
 

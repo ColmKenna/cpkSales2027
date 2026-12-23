@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
+using Duende.IdentityServer;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Options;
 using IdentityServerProject;
@@ -258,8 +259,15 @@ builder.Services.AddHealthChecks()
     .AddDbContextCheck<ConfigurationDbContext>("ConfigurationDb")
     .AddDbContextCheck<PersistedGrantDbContext>("OperationalDb");
 
+builder.Services.AddAuthentication().AddLocalApi(options => options.ExpectedScope = Config.ApiScopeName);
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("CurrentRoles", policy => policy
+        .AddAuthenticationSchemes(IdentityServerConstants.LocalApi.AuthenticationScheme)
+        .RequireAuthenticatedUser()
+        .RequireClaim("sub")
+        .RequireClaim("scope", "roles"));
+
     options.AddPolicy("SysAdminOnly", policy => policy.RequireRole(Config.SysAdminRole));
 
     // Protection by omission. An endpoint that declares no authorisation is denied rather
@@ -347,6 +355,7 @@ app.MapGet("/", (ClaimsPrincipal user) => Results.Redirect(
     .ExcludeFromDescription()
     .AllowAnonymous();
 
+app.MapGet("/api/me/roles", CurrentRoles.ReadAsync).RequireAuthorization("CurrentRoles");
 app.MapRazorPages();
 app.MapDefaultEndpoints();
 

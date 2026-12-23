@@ -1,5 +1,9 @@
+using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
+using Polly;
 
 namespace Sales.Web.Services;
 
@@ -23,7 +27,13 @@ public sealed record CatalogPageDto(IReadOnlyList<CatalogItemDto> Items, string?
 
 public sealed record OrderPageDto(IReadOnlyList<OrderDto> Items, string? NextCursor);
 
-public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMessage);
+public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMessage)
+{
+    internal HttpStatusCode? StatusCode { get; init; }
+}
+
+public sealed record PlaceDto(int Id, string Name);
+public sealed record GeographyDto(PlaceDto? Region, PlaceDto? County, PlaceDto[] Items, string? Next);
 
 public sealed class SalesPublicApiClient(HttpClient httpClient, IMemoryCache? memoryCache = null)
 {
@@ -101,8 +111,51 @@ public sealed class SalesPublicApiClient(HttpClient httpClient, IMemoryCache? me
 
 public sealed class SalesAuthorizedApiClient(HttpClient httpClient)
 {
+    private const string GeographyPath = "/api/v1/staff/head-office/geography";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiClientHelper.NextCursorHeaderName;
+
+    internal Task<ApiCallResult<string[]>> GetStaffRolesAsync(CancellationToken cancellationToken) =>
+        SendStaffRequestAsync<string[]>(new HttpRequestMessage(HttpMethod.Get, "/api/v1/staff/access"), cancellationToken);
+
+    internal Task<ApiCallResult<GeographyDto>> GetGeographyAsync(
+        int? regionId, int? countyId, string? after, CancellationToken cancellationToken)
+    {
+        string path = QueryHelpers.AddQueryString(GeographyPath, new Dictionary<string, string?>
+        {
+            ["regionId"] = regionId?.ToString(),
+            ["countyId"] = countyId?.ToString(),
+            ["after"] = after
+        });
+        return SendStaffRequestAsync<GeographyDto>(new HttpRequestMessage(HttpMethod.Get, path), cancellationToken);
+    }
+
+    internal Task<ApiCallResult<PlaceDto>> AddPlaceAsync(
+        string name, int? regionId, int? countyId, CancellationToken cancellationToken)
+    {
+        string level = countyId.HasValue ? "towns" : regionId.HasValue ? "counties" : "regions";
+        return SendStaffRequestAsync<PlaceDto>(new HttpRequestMessage(HttpMethod.Post, $"{GeographyPath}/{level}")
+        {
+            Content = JsonContent.Create(new { name, regionId, countyId })
+        }, cancellationToken);
+    }
+
+    private async Task<ApiCallResult<T>> SendStaffRequestAsync<T>(
+        HttpRequestMessage request, CancellationToken cancellationToken) where T : class
+    {
+        using (request)
+            return await SalesApiClientHelper.ExecuteAsync<T>(async () =>
+            {
+                using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                    return new ApiCallResult<T>(false, null, "The request failed.") { StatusCode = response.StatusCode };
+
+                T? result = await response.Content.ReadFromJsonAsync<T>(cancellationToken);
+                return result is null
+                    ? new ApiCallResult<T>(false, null, "Sales.Api returned an empty response.")
+                    : new ApiCallResult<T>(true, result, null);
+            }, null, cancellationToken);
+    }
 
     public Task<ApiCallResult<IReadOnlyList<OrderDto>>> GetOrdersAsync(CancellationToken cancellationToken) =>
         GetOrdersAsync(DefaultOrdersPageLimit, cursor: null, cancellationToken);
@@ -209,11 +262,12 @@ file static class SalesApiClientHelper
         {
             return await operation();
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or ExecutionRejectedException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new ApiCallResult<T>(false, fallbackValue, UnreachableErrorMessage);
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return new ApiCallResult<T>(false, fallbackValue, TimeoutErrorMessage);
         }

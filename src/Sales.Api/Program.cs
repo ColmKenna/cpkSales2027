@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Sales;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -21,6 +23,7 @@ builder.Services
     .AddJwtBearer(options =>
     {
         options.Authority = authority;
+        options.SaveToken = true;
         options.MapInboundClaims = false;
         options.TokenValidationParameters.ValidAudiences = ["api-resource"];
         options.TokenValidationParameters.NameClaimType = "name";
@@ -44,6 +47,9 @@ builder.Services.AddAuthorization(options =>
             .RequireRole(SalesAuthPolicies.SysAdminRole)
             .RequireAssertion(context => SalesAuthPolicies.HasRequiredScope(context.User)));
 });
+
+builder.Services.AddHttpClient<StaffRoleClient>(client => client.BaseAddress = new Uri(authority))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 
 builder.AddSqlServerDbContext<OrderingDbContext>("OrderingDb");
 builder.Services.AddHostedService<OrderingDatabaseInitializer>();
@@ -88,6 +94,12 @@ app.MapGet("/api/v1/me", (ClaimsPrincipal user) =>
     })
     .RequireAuthorization(SalesAuthPolicies.ApiScopePolicy)
     .WithTags("Platform");
+
+RouteGroupBuilder staff = app.MapGroup("/api/v1/staff")
+    .RequireAuthorization(SalesAuthPolicies.ApiScopePolicy)
+    .WithTags("Staff");
+staff.MapGet("/access", StaffRoleClient.GetAccessAsync);
+staff.MapGroup("/head-office").RequireStaffRole(StaffRoles.HeadOffice).MapGeographyEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

@@ -60,6 +60,7 @@ public sealed class AccountSite : IDisposable
     }
 
     public Mailbox Mailbox { get; } = new();
+    internal IServiceProvider Services => _factory.Services;
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 

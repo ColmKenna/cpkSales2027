@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221221418_InitialCreate";
+    public override string LastMigrationId => "20261223134556_AddDirectoryGeography";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -54,6 +54,93 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("CatalogItems");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("RegionId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RegionId", "NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("Counties");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("Regions");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Town", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CountyId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CountyId", "NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("Towns");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Orders.Order", b =>
@@ -105,6 +192,28 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("CustomerSubjectId", "CreatedAtUtc", "Sequence");
 
                 b.ToTable("Orders");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Region", "Region")
+                    .WithMany()
+                    .HasForeignKey("RegionId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Region");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Town", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.County", "County")
+                    .WithMany()
+                    .HasForeignKey("CountyId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("County");
             });
 #pragma warning restore 612, 618
     }

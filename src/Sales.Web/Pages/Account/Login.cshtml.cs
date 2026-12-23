@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Account;
 [AllowAnonymous]
 public sealed class LoginModel : PageModel
 {
-    public IActionResult OnGet(string? returnUrl = "/")
+    public IActionResult OnGet(string? returnUrl = "/staff")
     {
         string safeReturnUrl = !string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : "/";
         return Challenge(

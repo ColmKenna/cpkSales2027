@@ -1,0 +1,74 @@
+@page "/head-office/geography"
+@model Sales.Web.Pages.Staff.HeadOffice.GeographyModel
+@{
+    ViewData["Title"] = Model.Heading;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Geography" aria-current="@(Model.RegionId is null ? "page" : null)">Regions</a>
+    @if (Model.Geography.Region is { } region)
+    {
+        <a asp-page="./Geography" asp-route-regionId="@region.Id"
+           aria-current="@(Model.CountyId is null ? "page" : null)">@region.Name</a>
+    }
+    @if (Model.Geography.County is { } county)
+    {
+        <span aria-current="page">@county.Name</span>
+    }
+</nav>
+<h1>@Model.Heading</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <form method="post" class="form-row" asp-route-regionId="@Model.RegionId" asp-route-countyId="@Model.CountyId">
+        <div class="field">
+            <label asp-for="Name">New @Model.Level name</label>
+            <input asp-for="Name" required maxlength="100" aria-describedby="name-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add @Model.Level</button>
+    </form>
+    @if (Model.Geography.Items.Length == 0)
+    {
+        <p>No entries here yet.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (PlaceDto item in Model.Geography.Items)
+            {
+                <li>
+                    @if (Model.CountyId.HasValue)
+                    {
+                        <span>@item.Name</span>
+                    }
+                    else
+                    {
+                        <a asp-page="./Geography" asp-route-regionId="@(Model.RegionId ?? item.Id)"
+                           asp-route-countyId="@(Model.RegionId.HasValue ? item.Id : (int?)null)">
+                            @item.Name <span>@(Model.RegionId.HasValue ? "Towns" : "Counties") →</span>
+                        </a>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.After is not null || Model.Geography.Next is not null)
+    {
+        <nav class="pagination" aria-label="Geography pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Geography" asp-route-regionId="@Model.RegionId" asp-route-countyId="@Model.CountyId">First page</a>
+            }
+            @if (Model.Geography.Next is not null)
+            {
+                <a asp-page="./Geography" asp-route-regionId="@Model.RegionId" asp-route-countyId="@Model.CountyId"
+                   asp-route-after="@Model.Geography.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>

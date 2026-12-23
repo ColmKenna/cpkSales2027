@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 
 namespace Sales.Api.Data;
@@ -18,9 +19,35 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
     public DbSet<Order> Orders => Set<Order>();
+    public DbSet<Region> Regions => Set<Region>();
+    public DbSet<County> Counties => Set<County>();
+    public DbSet<Town> Towns => Set<Town>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<Region>(region =>
+        {
+            region.Property(r => r.Name).HasMaxLength(IPlace.MaxNameLength);
+            UseCaseSensitiveCollation(region.Property(r => r.NormalizedName).HasMaxLength(IPlace.MaxNameLength));
+            region.HasIndex(r => r.NormalizedName).IsUnique();
+        });
+
+        modelBuilder.Entity<County>(county =>
+        {
+            county.Property(c => c.Name).HasMaxLength(IPlace.MaxNameLength);
+            UseCaseSensitiveCollation(county.Property(c => c.NormalizedName).HasMaxLength(IPlace.MaxNameLength));
+            county.HasOne(c => c.Region).WithMany().HasForeignKey(c => c.RegionId).OnDelete(DeleteBehavior.Restrict);
+            county.HasIndex(c => new { c.RegionId, c.NormalizedName }).IsUnique();
+        });
+
+        modelBuilder.Entity<Town>(town =>
+        {
+            town.Property(t => t.Name).HasMaxLength(IPlace.MaxNameLength);
+            UseCaseSensitiveCollation(town.Property(t => t.NormalizedName).HasMaxLength(IPlace.MaxNameLength));
+            town.HasOne(t => t.County).WithMany().HasForeignKey(t => t.CountyId).OnDelete(DeleteBehavior.Restrict);
+            town.HasIndex(t => new { t.CountyId, t.NormalizedName }).IsUnique();
+        });
+
         modelBuilder.Entity<CatalogItem>(item =>
         {
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogItem.MaxSkuLength));
