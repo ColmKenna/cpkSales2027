@@ -1,6 +1,5 @@
 using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -29,22 +28,6 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
     public void Dispose()
     {
         _client.Dispose();
-    }
-
-    private async Task<(string Token, string Cookie)> GetAntiforgeryTokenAndCookieAsync()
-    {
-        using HttpResponseMessage getResponse = await _client.GetAsync("/Admin/ApiScopes/Create");
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        IDocument doc = await GetDocumentAsync(getResponse);
-        var tokenInput = doc.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
-        Assert.NotNull(tokenInput);
-
-        IEnumerable<string> cookies = getResponse.Headers.GetValues("Set-Cookie");
-        string? cookie = cookies.FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery"));
-        Assert.NotNull(cookie);
-
-        return (tokenInput!.Value, cookie!);
     }
 
     [Fact]
@@ -77,7 +60,7 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
     [Fact]
     public async Task Should_CreateScopeAndRedirectToEdit_When_OnPostWithUniqueName()
     {
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -119,7 +102,7 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -150,7 +133,7 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -172,7 +155,7 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
     [Fact]
     public async Task Should_ShowValidationError_When_OnPostWithEmptyName()
     {
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
         var content = new FormUrlEncodedContent(new[]
         {

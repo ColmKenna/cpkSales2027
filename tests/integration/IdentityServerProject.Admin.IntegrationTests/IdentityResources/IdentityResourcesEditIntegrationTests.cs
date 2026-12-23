@@ -1,6 +1,5 @@
 using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -29,22 +28,6 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
     public void Dispose()
     {
         _client.Dispose();
-    }
-
-    private async Task<(string Token, string Cookie)> GetAntiforgeryTokenAndCookieAsync(string resourceName)
-    {
-        using HttpResponseMessage getResponse = await _client.GetAsync($"/Admin/IdentityResources/Edit?name={resourceName}");
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        IDocument doc = await GetDocumentAsync(getResponse);
-        var tokenInput = doc.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
-        Assert.NotNull(tokenInput);
-
-        IEnumerable<string> cookies = getResponse.Headers.GetValues("Set-Cookie");
-        string? cookie = cookies.FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery"));
-        Assert.NotNull(cookie);
-
-        return (tokenInput!.Value, cookie!);
     }
 
     [Fact]
@@ -104,7 +87,8 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync("test.update");
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
+            _client, "/Admin/IdentityResources/Edit?name=test.update");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -154,7 +138,8 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync("test.openid.protection");
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
+            _client, "/Admin/IdentityResources/Edit?name=test.openid.protection");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -191,7 +176,8 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync("test.add.claim");
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
+            _client, "/Admin/IdentityResources/Edit?name=test.add.claim");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -239,7 +225,8 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync("test.openid.removal");
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
+            _client, "/Admin/IdentityResources/Edit?name=test.openid.removal");
 
         var content = new FormUrlEncodedContent(new[]
         {
@@ -296,7 +283,8 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
             await configDb.SaveChangesAsync();
         });
 
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync("test.remove.claim");
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
+            _client, "/Admin/IdentityResources/Edit?name=test.remove.claim");
 
         var content = new FormUrlEncodedContent(new[]
         {

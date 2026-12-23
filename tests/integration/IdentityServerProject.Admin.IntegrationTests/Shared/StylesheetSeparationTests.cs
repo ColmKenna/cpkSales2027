@@ -1,5 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -25,9 +25,7 @@ public class StylesheetSeparationTests(AdminWebFactory fixture) : IClassFixture<
         using HttpResponseMessage response = await client.GetAsync(url);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        string html = await response.Content.ReadAsStringAsync();
-        IDocument document = await context.OpenAsync(request => request.Content(html));
+        IDocument document = await GetDocumentAsync(response);
 
         return document.QuerySelectorAll("link[rel=stylesheet]")
             .Select(link => link.GetAttribute("href")!.Split('?')[0])

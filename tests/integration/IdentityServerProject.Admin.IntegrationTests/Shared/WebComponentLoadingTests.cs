@@ -1,6 +1,6 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
 using System.Text.RegularExpressions;
-using AngleSharp;
 using AngleSharp.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
@@ -66,9 +66,7 @@ public class WebComponentLoadingTests(AdminWebFactory fixture) : IClassFixture<A
         using HttpResponseMessage response = await client.GetAsync(url);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string html = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(request => request.Content(html));
+        IDocument document = await GetDocumentAsync(response);
 
         string[] scripts = document.QuerySelectorAll("script[src]")
             .Select(script => script.GetAttribute("src")!)

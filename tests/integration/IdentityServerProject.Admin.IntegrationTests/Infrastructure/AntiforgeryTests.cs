@@ -1,7 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
-using AngleSharp.Dom;
-using AngleSharp.Html.Dom;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
@@ -77,18 +75,6 @@ public class AntiforgeryTests : IClassFixture<AdminWebFactory>
     private HttpClient CreateAdminClient() =>
         _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
-    private static async Task<string> ExtractTokenAsync(HttpClient client, string url)
-    {
-        HttpResponseMessage response = await client.GetAsync(url);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        string html = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(html));
-
-        var input = document.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
-        Assert.NotNull(input);
-
-        return input.Value;
-    }
+    private static async Task<string> ExtractTokenAsync(HttpClient client, string url) =>
+        (await ExtractAntiForgeryTokenAndCookieAsync(client, url)).Token;
 }

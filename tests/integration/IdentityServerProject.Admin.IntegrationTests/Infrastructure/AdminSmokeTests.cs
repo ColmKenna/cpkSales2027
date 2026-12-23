@@ -1,5 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
@@ -22,11 +22,7 @@ public class AdminSmokeTests : IClassFixture<AdminWebFactory>
         // Assert it returns a 200 OK
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        // Read the content and use AngleSharp to parse the HTML
-        string content = await response.Content.ReadAsStringAsync();
-
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         // Basic heuristic to verify that a full layout was rendered
         // rather than just a partial or an unstyled view
@@ -44,9 +40,7 @@ public class AdminSmokeTests : IClassFixture<AdminWebFactory>
         HttpResponseMessage response = await _client.GetAsync("/Admin/Clients");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("aside.sidebar"));
     }
@@ -57,9 +51,7 @@ public class AdminSmokeTests : IClassFixture<AdminWebFactory>
         HttpResponseMessage response = await _client.GetAsync("/Account/Login");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.Null(document.QuerySelector("aside.sidebar"));
     }

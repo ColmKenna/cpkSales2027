@@ -1,5 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.Clients;
@@ -65,9 +65,7 @@ public class GrantsIndexIntegrationTests(AdminPageFactory<IGrantListService> fix
         using HttpResponseMessage response = await client.GetAsync("/Admin/Grants");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("h1.page-title"));
         Assert.Equal("Persisted Grants", document.QuerySelector("h1.page-title")?.TextContent?.Trim());
@@ -93,9 +91,7 @@ public class GrantsIndexIntegrationTests(AdminPageFactory<IGrantListService> fix
         using HttpResponseMessage response = await client.GetAsync("/Admin/Grants");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         IElement? emptyState = document.QuerySelector(".empty-state");
         Assert.NotNull(emptyState);
@@ -119,9 +115,7 @@ public class GrantsIndexIntegrationTests(AdminPageFactory<IGrantListService> fix
                 "/Admin/Grants?SubjectId=user-101&ClientId=client-1&TypeFilter=refresh_token&PageNumber=2");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("ck-responsive-table"));
         Assert.Equal("user-101", document.QuerySelector("input[name=SubjectId]")?.GetAttribute("value"));

@@ -1,5 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
@@ -94,9 +94,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
         using HttpResponseMessage response = await client.GetAsync("/Admin/AuditLogs");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("h1.page-title"));
         Assert.Equal("Audit Log", document.QuerySelector("h1.page-title")?.TextContent?.Trim());
@@ -132,9 +130,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
         using HttpResponseMessage response = await client.GetAsync("/Admin/AuditLogs");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         IElement? emptyState = document.QuerySelector(".empty-state");
         Assert.NotNull(emptyState);
@@ -150,9 +146,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
         using HttpResponseMessage response = await client.GetAsync("/Admin/AuditLogs");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("ck-responsive-table"));
         Assert.NotNull(document.QuerySelector("input[name='Filter.ActorSubjectId']"));
@@ -212,9 +206,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
                 $"/Admin/AuditLogs?Filter.ActorSubjectId={tag}-subject&Filter.Category=Test&PageNumber=1");
         Assert.Equal(HttpStatusCode.OK, page1Response.StatusCode);
 
-        string page1Content = await page1Response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument page1Document = await context.OpenAsync(req => req.Content(page1Content));
+        IDocument page1Document = await GetDocumentAsync(page1Response);
 
         IHtmlCollection<IElement> page1Rows = page1Document.QuerySelectorAll("ck-responsive-row");
         Assert.Equal(2, page1Rows.Length);
@@ -226,8 +218,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
         Assert.Contains("Filter.Category=Test", next);
         using var second = await client.GetAsync(next);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
-        string html = await second.Content.ReadAsStringAsync();
-        var page2 = await context.OpenAsync(req => req.Content(html));
+        IDocument page2 = await GetDocumentAsync(second);
         Assert.Contains($"{tag}-action-3", Assert.Single(page2.QuerySelectorAll("ck-responsive-row")).TextContent);
     }
 }

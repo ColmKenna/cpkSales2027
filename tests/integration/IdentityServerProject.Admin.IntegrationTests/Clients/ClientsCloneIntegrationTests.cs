@@ -1,7 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
-using AngleSharp.Dom;
-using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
@@ -78,22 +76,13 @@ public class ClientsCloneIntegrationTests : IClassFixture<AdminWebFactory>
 
         var capture = _factory.ConfigurationCommands;
         int beforeGet = capture.ReadCount;
-        using HttpResponseMessage getResponse = await httpClient.GetAsync($"/Admin/Clients/Clone/{sourceClientId}");
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
+            httpClient, $"/Admin/Clients/Clone/{sourceClientId}");
         Assert.Equal(1, capture.ReadCount - beforeGet);
-
-        string html = await getResponse.Content.ReadAsStringAsync();
-        IBrowsingContext browsingContext = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await browsingContext.OpenAsync(req => req.Content(html));
-        var tokenInput = document.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
-        Assert.NotNull(tokenInput);
-        string? antiforgeryCookie = getResponse.Headers.GetValues("Set-Cookie")
-            .FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery", StringComparison.Ordinal));
-        Assert.NotNull(antiforgeryCookie);
 
         var formValues = new Dictionary<string, string>
         {
-            ["__RequestVerificationToken"] = tokenInput!.Value,
+            ["__RequestVerificationToken"] = token,
             ["Input.ClientId"] = clonedClientId,
             ["Input.ClientName"] = "Cloned Via Page",
             ["Input.Description"] = "Cloned description"
@@ -103,7 +92,7 @@ public class ClientsCloneIntegrationTests : IClassFixture<AdminWebFactory>
         {
             Content = new FormUrlEncodedContent(formValues)
         };
-        postRequest.Headers.Add("Cookie", antiforgeryCookie!);
+        postRequest.Headers.Add("Cookie", cookie);
 
         int beforePost = capture.ReadCount;
         using HttpResponseMessage postResponse = await httpClient.SendAsync(postRequest);
@@ -116,8 +105,8 @@ public class ClientsCloneIntegrationTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnNotFound_When_ClonePageWithMissingSource()
     {
         using var httpClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        var (token, cookie) = await HtmlTestHelpers.ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Create");
-        using var request = HtmlTestHelpers.CreatePostWithAntiforgery("/Admin/Clients/Clone/missing-source-page", cookie,
+        var (token, cookie) = await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Clients/Create");
+        using var request = CreatePostWithAntiforgery("/Admin/Clients/Clone/missing-source-page", cookie,
             new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["__RequestVerificationToken"] = token,

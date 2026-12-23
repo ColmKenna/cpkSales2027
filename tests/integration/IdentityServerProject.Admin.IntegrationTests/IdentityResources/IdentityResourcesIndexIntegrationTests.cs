@@ -1,5 +1,5 @@
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.IdentityResources;
@@ -62,9 +62,7 @@ public class IdentityResourcesIndexIntegrationTests(AdminPageFactory<IIdentityRe
         using HttpResponseMessage response = await client.GetAsync("/Admin/IdentityResources");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("h1.page-title"));
         Assert.Equal("Identity Resources", document.QuerySelector("h1.page-title")?.TextContent?.Trim());
@@ -85,9 +83,7 @@ public class IdentityResourcesIndexIntegrationTests(AdminPageFactory<IIdentityRe
         using HttpResponseMessage response = await client.GetAsync("/Admin/IdentityResources");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         IElement? emptyState = document.QuerySelector(".empty-state");
         Assert.NotNull(emptyState);
@@ -103,9 +99,7 @@ public class IdentityResourcesIndexIntegrationTests(AdminPageFactory<IIdentityRe
         using HttpResponseMessage response = await client.GetAsync("/Admin/IdentityResources");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        string content = await response.Content.ReadAsStringAsync();
-        IBrowsingContext context = BrowsingContext.New(AngleSharp.Configuration.Default);
-        IDocument document = await context.OpenAsync(req => req.Content(content));
+        IDocument document = await GetDocumentAsync(response);
 
         Assert.NotNull(document.QuerySelector("ck-responsive-table"));
         Assert.NotNull(document.QuerySelector("#delete-resource-modal"));

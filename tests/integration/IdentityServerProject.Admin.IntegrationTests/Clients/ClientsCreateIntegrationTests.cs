@@ -1,6 +1,5 @@
 using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -32,22 +31,6 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
     public void Dispose()
     {
         _client.Dispose();
-    }
-
-    private async Task<(string Token, string Cookie)> GetAntiforgeryTokenAndCookieAsync()
-    {
-        using HttpResponseMessage getResponse = await _client.GetAsync("/Admin/Clients/Create");
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        IDocument doc = await GetDocumentAsync(getResponse);
-        var tokenInput = doc.QuerySelector("input[name='__RequestVerificationToken']") as IHtmlInputElement;
-        Assert.NotNull(tokenInput);
-
-        IEnumerable<string> cookies = getResponse.Headers.GetValues("Set-Cookie");
-        string? cookie = cookies.FirstOrDefault(c => c.StartsWith(".AspNetCore.Antiforgery"));
-        Assert.NotNull(cookie);
-
-        return (tokenInput!.Value, cookie!);
     }
 
     private async Task SeedIdentityScopesAsync()
@@ -95,7 +78,7 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
     public async Task Should_CreateClientAndDisplaySecretRevealBanner_When_OnPost()
     {
         await SeedIdentityScopesAsync();
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/Clients/Create");
 
         string clientId = $"web-app-{Guid.NewGuid():N}";
         var formData = new Dictionary<string, string>
@@ -185,7 +168,7 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
     [Fact]
     public async Task Should_ShowValidationError_When_OnPostWithClientIdIsMissing()
     {
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/Clients/Create");
 
         var formData = new Dictionary<string, string>
         {
@@ -212,7 +195,7 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
     [Fact]
     public async Task Should_ReturnFieldErrorsAndNotCreateClient_When_OnPostWithOverlongCollectionValues()
     {
-        (string token, string cookie) = await GetAntiforgeryTokenAndCookieAsync();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/Clients/Create");
         string clientId = $"overlong-http-{Guid.NewGuid():N}";
         var formData = new Dictionary<string, string>
         {
