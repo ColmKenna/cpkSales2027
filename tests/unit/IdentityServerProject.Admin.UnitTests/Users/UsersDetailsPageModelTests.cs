@@ -192,7 +192,7 @@ public class UsersDetailsPageModelTests
     public async Task Should_ReturnWithStatus_When_OnPostSuspendWithSuccess()
     {
         var service = new Mock<IUserDetailsService>(MockBehavior.Strict);
-        service.Setup(s => s.SuspendUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default)).ReturnsAsync(UserSuspendResult.Succeeded());
+        service.Setup(s => s.SuspendUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default)).ReturnsAsync(UserActionResult.Succeeded());
         var model = CreateModel(service);
         model.Id = "user-1";
 
@@ -207,7 +207,7 @@ public class UsersDetailsPageModelTests
     public async Task Should_ReturnWithStatus_When_OnPostDeleteWithSuccess()
     {
         var service = new Mock<IUserDetailsService>(MockBehavior.Strict);
-        service.Setup(s => s.DeleteUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default)).ReturnsAsync(UserDeleteResult.Succeeded());
+        service.Setup(s => s.DeleteUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default)).ReturnsAsync(UserActionResult.Succeeded());
         var model = CreateModel(service);
         model.Id = "user-1";
         model.DeleteConfirmation = "DELETE";
@@ -320,9 +320,9 @@ public class UsersDetailsPageModelTests
         service.Setup(s => s.RevokeUserAccessAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(UserAccessRevokeResult.Failed("User not found."));
         service.Setup(s => s.SuspendUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserSuspendResult.Failed("User not found."));
+            .ReturnsAsync(UserActionResult.Failed("User not found."));
         service.Setup(s => s.DeleteUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserDeleteResult.Failed("User not found."));
+            .ReturnsAsync(UserActionResult.Failed("User not found."));
 
         DetailsModel model = CreateModel(service);
         model.Id = "user-1";
@@ -363,9 +363,9 @@ public class UsersDetailsPageModelTests
         service.Setup(s => s.RemoveClaimAsync(It.IsAny<UserId>(), It.IsAny<UserClaim>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClaimChangeResult.Failed(errorMessage));
         service.Setup(s => s.SuspendUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserSuspendResult.Failed(errorMessage));
+            .ReturnsAsync(UserActionResult.Failed(errorMessage));
         service.Setup(s => s.DeleteUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserDeleteResult.Failed(errorMessage));
+            .ReturnsAsync(UserActionResult.Failed(errorMessage));
 
         DetailsModel model = CreateModel(service);
         model.Id = "user-1";

@@ -877,7 +877,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
             userId = user.Id;
 
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserSuspendResult result =
+            UserActionResult result =
                 await service.SuspendUserAsync(new UserActionContext(UserId.Create(user.Id),
                     UserId.Create("another-administrator")));
 
@@ -900,7 +900,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserSuspendResult result = await service.SuspendUserAsync(
+            UserActionResult result = await service.SuspendUserAsync(
                 new UserActionContext(UserId.Create($"missing-{Guid.NewGuid():N}"),
                     UserId.Create("another-administrator")));
 
@@ -935,7 +935,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
             await grantDb.SaveChangesAsync();
 
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserDeleteResult result =
+            UserActionResult result =
                 await service.DeleteUserAsync(new UserActionContext(UserId.Create(user.Id),
                     UserId.Create("another-administrator")));
 
@@ -1018,7 +1018,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserDeleteResult result =
+            UserActionResult result =
                 await service.DeleteUserAsync(new UserActionContext(UserId.Create(targetUserId),
                     UserId.Create("another-administrator")));
 
@@ -1072,7 +1072,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
             await grantDb.DisposeAsync();
 
-            UserDeleteResult result =
+            UserActionResult result =
                 await service.DeleteUserAsync(new UserActionContext(UserId.Create(user.Id),
                     UserId.Create("another-administrator")));
 

@@ -22,19 +22,15 @@ public sealed partial class UserDetailsService
                 AuditAction.ResetPassword, AuditReasonCode.ValidationFailed, userId, userId,
                 "Password is required.", PasswordResetResult.Failed("Password is required."), cancellationToken);
 
-        PasswordResetOutcome outcome = await _store.ResetPasswordAsync(userId, newPassword, cancellationToken);
-        switch (outcome.Status)
+        UserActionOutcome outcome = await _store.ResetPasswordAsync(userId, newPassword, cancellationToken);
+        if (outcome.Status != UserActionStatus.Succeeded)
         {
-            case PasswordResetStatus.UserNotFound:
-                await _audit.AuditDeniedAsync(AuditAction.ResetPassword, AuditReasonCode.NotFound, userId, outcome.TargetName,
-                    "User not found.", cancellationToken);
-                return PasswordResetResult.Failed("User not found.");
-
-            case PasswordResetStatus.ValidationFailed:
-                await _audit.AuditDeniedAsync(AuditAction.ResetPassword, AuditReasonCode.ValidationFailed, userId,
-                    outcome.TargetName,
-                    outcome.ErrorMessage!, cancellationToken);
-                return PasswordResetResult.Failed(outcome.ErrorMessage!);
+            (AuditReasonCode reasonCode, string message) = outcome.Status == UserActionStatus.UserNotFound
+                ? (AuditReasonCode.NotFound, "User not found.")
+                : (AuditReasonCode.ValidationFailed, outcome.ErrorMessage!);
+            return await _audit.AuditDeniedAsync(
+                AuditAction.ResetPassword, reasonCode, userId, outcome.TargetName,
+                message, PasswordResetResult.Failed(message), cancellationToken);
         }
 
         await _audit.AuditSucceededAsync(
@@ -55,119 +51,102 @@ public sealed partial class UserDetailsService
         return PasswordResetResult.Succeeded(warningMessage);
     }
 
-    public Task<TwoFactorResetResult> ResetTwoFactorAsync(UserActionContext context,
-        CancellationToken cancellationToken = default) =>
-        _audit.ExecuteAuditedAsync(
+    public Task<UserActionResult> ResetTwoFactorAsync(UserActionContext context,
+        CancellationToken cancellationToken = default)
+    {
+        const string selfActionMessage = "Turn off your own two-factor sign-in on your account page.";
+        return ExecuteUserActionAsync(
             AuditAction.ResetTwoFactor,
-            context.Target.Value,
-            context.Target.Value,
-            () => ResetTwoFactorCoreAsync(context, cancellationToken),
+            context,
+            _store.ResetTwoFactorAsync,
+            new UserActionText(
+                SucceededDetails: "Two-factor sign-in was turned off by administrator",
+                SelfActionDetails: selfActionMessage,
+                SelfActionMessage: selfActionMessage),
             cancellationToken);
-
-    private async Task<TwoFactorResetResult> ResetTwoFactorCoreAsync(UserActionContext context,
-        CancellationToken cancellationToken)
-    {
-        UserId userId = context.Target;
-        TwoFactorResetOutcome outcome = await _store.ResetTwoFactorAsync(context, cancellationToken);
-        switch (outcome.Status)
-        {
-            case TwoFactorResetStatus.UserNotFound:
-                return await _audit.AuditDeniedAsync(AuditAction.ResetTwoFactor, AuditReasonCode.NotFound, userId,
-                    outcome.TargetName, "User not found.", TwoFactorResetResult.Failed("User not found."), cancellationToken);
-
-            case TwoFactorResetStatus.SelfActionBlocked:
-                const string message = "Turn off your own two-factor sign-in on your account page.";
-                return await _audit.AuditDeniedAsync(AuditAction.ResetTwoFactor, AuditReasonCode.SelfAction, userId,
-                    outcome.TargetName, message, TwoFactorResetResult.Failed(message), cancellationToken);
-
-            case TwoFactorResetStatus.ValidationFailed:
-                return await _audit.AuditDeniedAsync(AuditAction.ResetTwoFactor, AuditReasonCode.ValidationFailed, userId,
-                    outcome.TargetName, outcome.ErrorMessage!, TwoFactorResetResult.Failed(outcome.ErrorMessage!), cancellationToken);
-        }
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.ResetTwoFactor, userId, outcome.TargetName,
-            "Two-factor sign-in was turned off by administrator", cancellationToken);
-        return TwoFactorResetResult.Succeeded();
     }
 
-    public Task<UserSuspendResult> SuspendUserAsync(UserActionContext context,
+    public Task<UserActionResult> SuspendUserAsync(UserActionContext context,
         CancellationToken cancellationToken = default) =>
-        _audit.ExecuteAuditedAsync(
+        ExecuteUserActionAsync(
             AuditAction.SuspendUser,
-            context.Target.Value,
-            context.Target.Value,
-            () => SuspendUserCoreAsync(context, cancellationToken),
+            context,
+            _store.SuspendUserAsync,
+            new UserActionText(
+                SucceededDetails: "User suspended manually by administrator",
+                SelfActionDetails: "Cannot suspend your own account.",
+                SelfActionMessage: "You cannot suspend your own account.",
+                FailureMessage: "Failed to suspend user."),
             cancellationToken);
-
-    private async Task<UserSuspendResult> SuspendUserCoreAsync(UserActionContext context,
-        CancellationToken cancellationToken)
-    {
-        UserId userId = context.Target;
-        UserSuspendOutcome outcome = await _store.SuspendUserAsync(context, cancellationToken);
-        switch (outcome.Status)
-        {
-            case UserSuspendStatus.UserNotFound:
-                await _audit.AuditDeniedAsync(AuditAction.SuspendUser, AuditReasonCode.NotFound, userId, outcome.TargetName,
-                    "User not found.", cancellationToken);
-                return UserSuspendResult.Failed("User not found.");
-
-            case UserSuspendStatus.SelfActionBlocked:
-                await _audit.AuditDeniedAsync(AuditAction.SuspendUser, AuditReasonCode.SelfAction, userId, outcome.TargetName,
-                    "Cannot suspend your own account.", cancellationToken);
-                return UserSuspendResult.Failed("You cannot suspend your own account.");
-
-            case UserSuspendStatus.ValidationFailed:
-                await _audit.AuditDeniedAsync(AuditAction.SuspendUser, AuditReasonCode.ValidationFailed, userId,
-                    outcome.TargetName,
-                    "Failed to suspend user.", cancellationToken);
-                return UserSuspendResult.Failed("Failed to suspend user.");
-        }
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.SuspendUser, userId, outcome.TargetName,
-            "User suspended manually by administrator", cancellationToken);
-
-        return UserSuspendResult.Succeeded();
-    }
 
     public Task<UserUnlockResult> UnlockUserAsync(UserId userId, CancellationToken cancellationToken = default) =>
         UserUnlockWorkflow.UnlockAsync(_store, _audit, userId, cancellationToken);
 
-    public Task<UserDeleteResult> DeleteUserAsync(UserActionContext context,
+    public Task<UserActionResult> DeleteUserAsync(UserActionContext context,
         CancellationToken cancellationToken = default) =>
-        _audit.ExecuteAuditedAsync(
+        ExecuteUserActionAsync(
             AuditAction.DeleteUser,
+            context,
+            _store.DeleteUserAsync,
+            new UserActionText(
+                SucceededDetails: "User deleted manually by administrator",
+                SelfActionDetails: "Cannot delete your own account.",
+                SelfActionMessage: "You cannot delete your own account.",
+                FailureMessage: "Failed to delete user."),
+            cancellationToken,
+            onSucceeded: targetName => DeleteGrantsOfDeletedUserAsync(context.Target, targetName, cancellationToken));
+
+    private Task<UserActionResult> ExecuteUserActionAsync(
+        AuditAction action,
+        UserActionContext context,
+        Func<UserActionContext, CancellationToken, Task<UserActionOutcome>> execute,
+        UserActionText text,
+        CancellationToken cancellationToken,
+        Func<string, Task>? onSucceeded = null) =>
+        _audit.ExecuteAuditedAsync(
+            action,
             context.Target.Value,
             context.Target.Value,
-            () => DeleteUserCoreAsync(context, cancellationToken),
+            async () =>
+            {
+                UserActionOutcome outcome = await execute(context, cancellationToken);
+                if (outcome.Status != UserActionStatus.Succeeded)
+                    return await DenyUserActionAsync(action, context.Target, outcome, text, cancellationToken);
+
+                if (onSucceeded is not null)
+                    await onSucceeded(outcome.TargetName);
+
+                await _audit.AuditSucceededAsync(
+                    action, context.Target, outcome.TargetName, text.SucceededDetails, cancellationToken);
+                return UserActionResult.Succeeded();
+            },
             cancellationToken);
 
-    private async Task<UserDeleteResult> DeleteUserCoreAsync(UserActionContext context,
+    private Task<UserActionResult> DenyUserActionAsync(
+        AuditAction action,
+        UserId userId,
+        UserActionOutcome outcome,
+        UserActionText text,
         CancellationToken cancellationToken)
     {
-        UserId userId = context.Target;
-        UserDeleteOutcome outcome = await _store.DeleteUserAsync(context, cancellationToken);
-        switch (outcome.Status)
+        string failureMessage = text.FailureMessage ?? outcome.ErrorMessage ?? string.Empty;
+        (AuditReasonCode reasonCode, string details, string message) = outcome.Status switch
         {
-            case UserDeleteStatus.UserNotFound:
-                await _audit.AuditDeniedAsync(AuditAction.DeleteUser, AuditReasonCode.NotFound, userId, outcome.TargetName,
-                    "User not found.", cancellationToken);
-                return UserDeleteResult.Failed("User not found.");
+            UserActionStatus.UserNotFound => (AuditReasonCode.NotFound, "User not found.", "User not found."),
+            UserActionStatus.SelfActionBlocked =>
+                (AuditReasonCode.SelfAction, text.SelfActionDetails, text.SelfActionMessage),
+            _ => (AuditReasonCode.ValidationFailed, failureMessage, failureMessage)
+        };
 
-            case UserDeleteStatus.SelfActionBlocked:
-                await _audit.AuditDeniedAsync(AuditAction.DeleteUser, AuditReasonCode.SelfAction, userId, outcome.TargetName,
-                    "Cannot delete your own account.", cancellationToken);
-                return UserDeleteResult.Failed("You cannot delete your own account.");
+        return _audit.AuditDeniedAsync(
+            action, reasonCode, userId, outcome.TargetName,
+            details, UserActionResult.Failed(message), cancellationToken);
+    }
 
-            case UserDeleteStatus.ValidationFailed:
-                await _audit.AuditDeniedAsync(AuditAction.DeleteUser, AuditReasonCode.ValidationFailed, userId,
-                    outcome.TargetName,
-                    "Failed to delete user.", cancellationToken);
-                return UserDeleteResult.Failed("Failed to delete user.");
-        }
-
-        // Delete grants for the user as well.
+    // The user is already gone, so a failure here is recorded without failing the deletion.
+    private async Task DeleteGrantsOfDeletedUserAsync(
+        UserId userId, string targetName, CancellationToken cancellationToken)
+    {
         try
         {
             await _persistedGrantDbContext.ExecuteInTransactionAsync(async (transaction, ct) =>
@@ -181,14 +160,16 @@ public sealed partial class UserDetailsService
         }
         catch (Exception ex)
         {
-            await _audit.AuditFailedAsync(AuditAction.RemoveGrantsOnUserDelete, userId, outcome.TargetName, ex,
-                cancellationToken);
+            await _audit.AuditFailedAsync(
+                AuditAction.RemoveGrantsOnUserDelete, userId, targetName, ex, cancellationToken);
         }
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.DeleteUser, userId, outcome.TargetName,
-            "User deleted manually by administrator", cancellationToken);
-
-        return UserDeleteResult.Succeeded();
     }
+
+    /// <summary>What an action writes to the audit log ("Details") and tells the administrator ("Message").</summary>
+    /// <param name="FailureMessage">Used for both. Null uses the reason that Identity gave.</param>
+    private sealed record UserActionText(
+        string SucceededDetails,
+        string SelfActionDetails,
+        string SelfActionMessage,
+        string? FailureMessage = null);
 }

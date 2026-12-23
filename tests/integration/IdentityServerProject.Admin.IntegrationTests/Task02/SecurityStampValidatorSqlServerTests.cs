@@ -237,7 +237,7 @@ public sealed class SecurityStampValidatorSqlServerTests
             await _factory.RunInScopeAsync(async services =>
             {
                 IUserDetailsService service = services.GetRequiredService<IUserDetailsService>();
-                UserDeleteResult result = await service.DeleteUserAsync(
+                UserActionResult result = await service.DeleteUserAsync(
                     new UserActionContext(UserId.Create(userId), UserId.Create("another-administrator")));
                 Assert.True(result.Success);
             });
@@ -256,9 +256,9 @@ public sealed class SecurityStampValidatorSqlServerTests
             await _factory.RunInScopeAsync(async services =>
             {
                 IIdentityUserAdministrationStore store = services.GetRequiredService<IIdentityUserAdministrationStore>();
-                SecurityStampRotationOutcome outcome = await store.RotateSecurityStampAsync(
+                UserActionOutcome outcome = await store.RotateSecurityStampAsync(
                     new UserActionContext(UserId.Create(userId), UserId.Create("another-administrator")));
-                Assert.Equal(SecurityStampRotationStatus.Succeeded, outcome.Status);
+                Assert.Equal(UserActionStatus.Succeeded, outcome.Status);
             });
 
             await AssertRedirectsToLoginAsync(client);

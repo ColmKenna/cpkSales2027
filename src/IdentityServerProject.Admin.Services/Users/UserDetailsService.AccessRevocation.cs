@@ -26,15 +26,15 @@ public sealed partial class UserDetailsService
 
         try
         {
-            SecurityStampRotationOutcome rotation = await _store.RotateSecurityStampAsync(context, cancellationToken);
+            UserActionOutcome rotation = await _store.RotateSecurityStampAsync(context, cancellationToken);
             targetName = rotation.TargetName;
 
-            if (rotation.Status == SecurityStampRotationStatus.UserNotFound)
+            if (rotation.Status == UserActionStatus.UserNotFound)
                 return await _audit.AuditDeniedAsync(
                     AuditAction.RevokeUserAccess, AuditReasonCode.NotFound, userId, userId,
                     "User not found.", UserAccessRevokeResult.Failed("User not found."), cancellationToken);
 
-            if (rotation.Status == SecurityStampRotationStatus.SelfActionBlocked)
+            if (rotation.Status == UserActionStatus.SelfActionBlocked)
             {
                 const string message =
                     "You cannot revoke your own access from this page. Ask another administrator to do this if needed.";

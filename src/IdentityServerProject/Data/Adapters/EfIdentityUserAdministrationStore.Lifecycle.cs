@@ -52,115 +52,91 @@ public sealed partial class EfIdentityUserAdministrationStore
         return new UserCreateOutcome(UserCreateResult.Succeeded(user.Id), AuditReasonCode.Succeeded);
     }
 
-    public Task<SecurityStampRotationOutcome> RotateSecurityStampAsync(
+    public async Task<UserActionOutcome> RotateSecurityStampAsync(
         UserActionContext context, CancellationToken cancellationToken = default)
     {
-        string userIdValue = context.Target.Value ?? string.Empty;
-        string? actingUserIdValue = context.ActingUser?.Value;
-
-        return ExecuteWithUserAsync(
-            userIdValue,
-            () => new SecurityStampRotationOutcome(SecurityStampRotationStatus.UserNotFound, userIdValue),
-            (user, targetName) =>
-                IsSelfAction(actingUserIdValue, user.Id)
-                    ? Task.FromResult(new SecurityStampRotationOutcome(
-                        SecurityStampRotationStatus.SelfActionBlocked, targetName))
-                    : ExecuteIdentityTransactionAsync(
-                        () => _userManager.UpdateSecurityStampAsync(user),
-                        () => new SecurityStampRotationOutcome(SecurityStampRotationStatus.Succeeded, targetName),
-                        _ => throw new InvalidOperationException("The user's security stamp could not be updated."),
-                        cancellationToken,
-                        onCommitted: () => _securityStampCacheInvalidator.InvalidateUserAsync(user.Id, cancellationToken)),
+        UserActionOutcome outcome = await ExecuteOnAnotherUserAsync(
+            context,
+            user => _userManager.UpdateSecurityStampAsync(user),
+            endsSessions: true,
             cancellationToken);
+        return outcome.Status == UserActionStatus.ValidationFailed
+            ? throw new InvalidOperationException("The user's security stamp could not be updated.")
+            : outcome;
     }
 
-    public Task<PasswordResetOutcome> ResetPasswordAsync(
-        UserId userId, string newPassword, CancellationToken cancellationToken = default)
+    public Task<UserActionOutcome> ResetPasswordAsync(
+        UserId userId, string newPassword, CancellationToken cancellationToken = default) =>
+        ExecuteUserActionAsync(
+            userId,
+            async user =>
+            {
+                string token = await _userManager.GeneratePasswordResetTokenAsync(user);
+                return await _userManager.ResetPasswordAsync(user, token, newPassword);
+            },
+            endsSessions: true,
+            cancellationToken);
+
+    public Task<UserActionOutcome> ResetTwoFactorAsync(
+        UserActionContext context, CancellationToken cancellationToken = default) =>
+        ExecuteOnAnotherUserAsync(
+            context,
+            async user =>
+            {
+                IdentityResult disabled = await _userManager.SetTwoFactorEnabledAsync(user, false);
+                // A new key, so the lost device cannot be used if two-factor is turned on again.
+                return disabled.Succeeded ? await _userManager.ResetAuthenticatorKeyAsync(user) : disabled;
+            },
+            endsSessions: true,
+            cancellationToken);
+
+    public Task<UserActionOutcome> SuspendUserAsync(
+        UserActionContext context, CancellationToken cancellationToken = default) =>
+        ExecuteOnAnotherUserAsync(
+            context,
+            user => _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue),
+            endsSessions: false,
+            cancellationToken);
+
+    public Task<UserActionOutcome> DeleteUserAsync(
+        UserActionContext context, CancellationToken cancellationToken = default) =>
+        ExecuteOnAnotherUserAsync(
+            context,
+            user => _userManager.DeleteAsync(user),
+            endsSessions: true,
+            cancellationToken);
+
+    /// <summary>Runs an action that administrators may not use on themselves.</summary>
+    private Task<UserActionOutcome> ExecuteOnAnotherUserAsync(
+        UserActionContext context,
+        Func<ApplicationUser, Task<IdentityResult>> action,
+        bool endsSessions,
+        CancellationToken cancellationToken) =>
+        ExecuteUserActionAsync(context.Target, action, endsSessions, cancellationToken, context.ActingUser?.Value);
+
+    private Task<UserActionOutcome> ExecuteUserActionAsync(
+        UserId userId,
+        Func<ApplicationUser, Task<IdentityResult>> action,
+        bool endsSessions,
+        CancellationToken cancellationToken,
+        string? blockedUserId = null)
     {
         string userIdValue = userId.Value ?? string.Empty;
 
         return ExecuteWithUserAsync(
             userIdValue,
-            () => new PasswordResetOutcome(PasswordResetStatus.UserNotFound, userIdValue, null),
-            (user, targetName) => ExecuteIdentityTransactionAsync(
-                async () =>
-                {
-                    string token = await _userManager.GeneratePasswordResetTokenAsync(user);
-                    return await _userManager.ResetPasswordAsync(user, token, newPassword);
-                },
-                () => new PasswordResetOutcome(PasswordResetStatus.Succeeded, targetName, null),
-                error => new PasswordResetOutcome(PasswordResetStatus.ValidationFailed, targetName, error),
-                cancellationToken,
-                onCommitted: () => _securityStampCacheInvalidator.InvalidateUserAsync(user.Id, cancellationToken)),
-            cancellationToken);
-    }
-
-    public Task<TwoFactorResetOutcome> ResetTwoFactorAsync(
-        UserActionContext context, CancellationToken cancellationToken = default)
-    {
-        string userIdValue = context.Target.Value ?? string.Empty;
-        string? actingUserIdValue = context.ActingUser?.Value;
-
-        return ExecuteWithUserAsync(
-            userIdValue,
-            () => new TwoFactorResetOutcome(TwoFactorResetStatus.UserNotFound, userIdValue),
+            () => new UserActionOutcome(UserActionStatus.UserNotFound, userIdValue),
             (user, targetName) =>
-                IsSelfAction(actingUserIdValue, user.Id)
-                    ? Task.FromResult(new TwoFactorResetOutcome(TwoFactorResetStatus.SelfActionBlocked, targetName))
+                IsSelfAction(blockedUserId, user.Id)
+                    ? Task.FromResult(new UserActionOutcome(UserActionStatus.SelfActionBlocked, targetName))
                     : ExecuteIdentityTransactionAsync(
-                        async () =>
-                        {
-                            IdentityResult disabled = await _userManager.SetTwoFactorEnabledAsync(user, false);
-                            // A new key, so the lost device cannot be used if two-factor is turned on again.
-                            return disabled.Succeeded ? await _userManager.ResetAuthenticatorKeyAsync(user) : disabled;
-                        },
-                        () => new TwoFactorResetOutcome(TwoFactorResetStatus.Succeeded, targetName),
-                        error => new TwoFactorResetOutcome(TwoFactorResetStatus.ValidationFailed, targetName, error),
+                        () => action(user),
+                        () => new UserActionOutcome(UserActionStatus.Succeeded, targetName),
+                        error => new UserActionOutcome(UserActionStatus.ValidationFailed, targetName, error),
                         cancellationToken,
-                        onCommitted: () => _securityStampCacheInvalidator.InvalidateUserAsync(user.Id, cancellationToken)),
-            cancellationToken);
-    }
-
-    public Task<UserSuspendOutcome> SuspendUserAsync(
-        UserActionContext context, CancellationToken cancellationToken = default)
-    {
-        string userIdValue = context.Target.Value ?? string.Empty;
-        string? actingUserIdValue = context.ActingUser?.Value;
-
-        return ExecuteWithUserAsync(
-            userIdValue,
-            () => new UserSuspendOutcome(UserSuspendStatus.UserNotFound, userIdValue),
-            (user, targetName) =>
-                IsSelfAction(actingUserIdValue, user.Id)
-                    ? Task.FromResult(new UserSuspendOutcome(UserSuspendStatus.SelfActionBlocked, targetName))
-                    : ExecuteIdentityTransactionAsync(
-                        () => _userManager.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue),
-                        () => new UserSuspendOutcome(UserSuspendStatus.Succeeded, targetName),
-                        _ => new UserSuspendOutcome(UserSuspendStatus.ValidationFailed, targetName),
-                        cancellationToken),
-            cancellationToken);
-    }
-
-    public Task<UserDeleteOutcome> DeleteUserAsync(
-        UserActionContext context, CancellationToken cancellationToken = default)
-    {
-        string userIdValue = context.Target.Value ?? string.Empty;
-        string? actingUserIdValue = context.ActingUser?.Value;
-
-        return ExecuteWithUserAsync(
-            userIdValue,
-            () => new UserDeleteOutcome(UserDeleteStatus.UserNotFound, userIdValue),
-            (user, targetName) =>
-                IsSelfAction(actingUserIdValue, user.Id)
-                    ? Task.FromResult(new UserDeleteOutcome(UserDeleteStatus.SelfActionBlocked, targetName))
-                    : ExecuteIdentityTransactionAsync(
-                        // Note: Since DeleteAsync doesn't always automatically persist everything depending on how
-                        // UserManager is configured, ExecuteIdentityTransactionAsync ensures SaveChangesAsync is called.
-                        () => _userManager.DeleteAsync(user),
-                        () => new UserDeleteOutcome(UserDeleteStatus.Succeeded, targetName),
-                        _ => new UserDeleteOutcome(UserDeleteStatus.ValidationFailed, targetName),
-                        cancellationToken,
-                        onCommitted: () => _securityStampCacheInvalidator.InvalidateUserAsync(user.Id, cancellationToken)),
+                        onCommitted: endsSessions
+                            ? () => _securityStampCacheInvalidator.InvalidateUserAsync(user.Id, cancellationToken)
+                            : null),
             cancellationToken);
     }
 }

@@ -148,6 +148,51 @@ public sealed class UserMutationFailureTests
         VerifyAudit(revoke ? AuditAction.RevokeUserAccess : AuditAction.RemoveRole, AuditOutcome.Failed);
     }
 
+    [Theory]
+    [InlineData("suspend", UserActionStatus.UserNotFound, "User not found.", "User not found.")]
+    [InlineData("suspend", UserActionStatus.SelfActionBlocked,
+        "You cannot suspend your own account.", "Cannot suspend your own account.")]
+    [InlineData("suspend", UserActionStatus.ValidationFailed, "Failed to suspend user.", "Failed to suspend user.")]
+    [InlineData("delete", UserActionStatus.UserNotFound, "User not found.", "User not found.")]
+    [InlineData("delete", UserActionStatus.SelfActionBlocked,
+        "You cannot delete your own account.", "Cannot delete your own account.")]
+    [InlineData("delete", UserActionStatus.ValidationFailed, "Failed to delete user.", "Failed to delete user.")]
+    [InlineData("two-factor", UserActionStatus.UserNotFound, "User not found.", "User not found.")]
+    [InlineData("two-factor", UserActionStatus.SelfActionBlocked,
+        "Turn off your own two-factor sign-in on your account page.",
+        "Turn off your own two-factor sign-in on your account page.")]
+    [InlineData("two-factor", UserActionStatus.ValidationFailed, "Store rejected user", "Store rejected user")]
+    public async Task Should_ExplainAndAuditDenial_When_StoreRefusesUserAction(
+        string userAction, UserActionStatus status, string expectedMessage, string expectedAuditDetails)
+    {
+        var context = new UserActionContext(Target, UserId.Create("admin"));
+        var outcome = new UserActionOutcome(status, "Alice", "Store rejected user");
+        _store.Setup(s => s.SuspendUserAsync(context, default)).ReturnsAsync(outcome);
+        _store.Setup(s => s.DeleteUserAsync(context, default)).ReturnsAsync(outcome);
+        _store.Setup(s => s.ResetTwoFactorAsync(context, default)).ReturnsAsync(outcome);
+
+        (AuditAction action, Task<UserActionResult> execution) = userAction switch
+        {
+            "suspend" => (AuditAction.SuspendUser, _service.SuspendUserAsync(context)),
+            "delete" => (AuditAction.DeleteUser, _service.DeleteUserAsync(context)),
+            _ => (AuditAction.ResetTwoFactor, _service.ResetTwoFactorAsync(context))
+        };
+        UserActionResult result = await execution;
+
+        Assert.False(result.Success);
+        Assert.Equal(expectedMessage, result.ErrorMessage);
+        AuditReasonCode expectedReason = status switch
+        {
+            UserActionStatus.UserNotFound => AuditReasonCode.NotFound,
+            UserActionStatus.SelfActionBlocked => AuditReasonCode.SelfAction,
+            _ => AuditReasonCode.ValidationFailed
+        };
+        _audit.Verify(a => a.WriteAsync(It.Is<AdminAuditEvent>(e =>
+            e.Action == action && e.Outcome == AuditOutcome.Denied && e.ReasonCode == expectedReason &&
+            e.TargetName == "Alice" && e.Details == expectedAuditDetails), It.IsAny<CancellationToken>()), Times.Once);
+        _audit.VerifyNoOtherCalls();
+    }
+
     private void VerifyAudit(AuditAction action, AuditOutcome outcome) =>
         _audit.Verify(a => a.WriteAsync(It.Is<AdminAuditEvent>(e => e.Action == action && e.Outcome == outcome &&
             e.TargetId == Target.Value), It.IsAny<CancellationToken>()), Times.Once);

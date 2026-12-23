@@ -150,14 +150,14 @@ public interface IUserDetailsService
     ///     Turns off two-factor sign-in for a user who has lost their authenticator app and recovery codes, and
     ///     ends their sessions. Blocked when the target is the current administrator.
     /// </summary>
-    Task<TwoFactorResetResult> ResetTwoFactorAsync(UserActionContext context,
+    Task<UserActionResult> ResetTwoFactorAsync(UserActionContext context,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Suspends a user by setting their lockout end date to the maximum value. Blocked when the target is the current
     ///     administrator.
     /// </summary>
-    Task<UserSuspendResult> SuspendUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
+    Task<UserActionResult> SuspendUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Unlocks a locked-out user account.
@@ -167,7 +167,7 @@ public interface IUserDetailsService
     /// <summary>
     ///     Deletes a user account entirely. Blocked when the target is the current administrator.
     /// </summary>
-    Task<UserDeleteResult> DeleteUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
+    Task<UserActionResult> DeleteUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
 }
 
 public sealed class PasswordResetResult
@@ -183,35 +183,14 @@ public sealed class PasswordResetResult
         new() { Success = false, ErrorMessage = errorMessage };
 }
 
-public sealed class TwoFactorResetResult
+/// <summary>The result of resetting two-factor sign-in, or of suspending or deleting a user.</summary>
+public sealed class UserActionResult
 {
     public bool Success { get; init; }
     public string? ErrorMessage { get; init; }
 
-    public static TwoFactorResetResult Succeeded() => new() { Success = true };
+    public static UserActionResult Succeeded() => new() { Success = true };
 
-    public static TwoFactorResetResult Failed(string errorMessage) =>
-        new() { Success = false, ErrorMessage = errorMessage };
-}
-
-public sealed class UserSuspendResult
-{
-    public bool Success { get; init; }
-    public string? ErrorMessage { get; init; }
-
-    public static UserSuspendResult Succeeded() => new() { Success = true };
-
-    public static UserSuspendResult Failed(string errorMessage) =>
-        new() { Success = false, ErrorMessage = errorMessage };
-}
-
-public sealed class UserDeleteResult
-{
-    public bool Success { get; init; }
-    public string? ErrorMessage { get; init; }
-
-    public static UserDeleteResult Succeeded() => new() { Success = true };
-
-    public static UserDeleteResult Failed(string errorMessage) =>
+    public static UserActionResult Failed(string errorMessage) =>
         new() { Success = false, ErrorMessage = errorMessage };
 }

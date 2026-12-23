@@ -234,7 +234,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            TwoFactorResetResult result = await sp.GetRequiredService<IUserDetailsService>().ResetTwoFactorAsync(
+            UserActionResult result = await sp.GetRequiredService<IUserDetailsService>().ResetTwoFactorAsync(
                 new UserActionContext(UserId.Create(user.Id), UserId.Create(isSelf ? user.Id : "another-admin")));
             Assert.Equal(!isSelf, result.Success);
         });
@@ -257,7 +257,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         string missingId = $"missing-{Guid.NewGuid():N}";
         await _factory.RunInScopeAsync(async sp =>
         {
-            TwoFactorResetResult result = await sp.GetRequiredService<IUserDetailsService>().ResetTwoFactorAsync(
+            UserActionResult result = await sp.GetRequiredService<IUserDetailsService>().ResetTwoFactorAsync(
                 new UserActionContext(UserId.Create(missingId), null));
             Assert.Equal("User not found.", result.ErrorMessage);
         });
@@ -351,7 +351,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserSuspendResult result =
+            UserActionResult result =
                 await service.SuspendUserAsync(new UserActionContext(UserId.Create(target.Id),
                     UserId.Create(admin.Id)));
             Assert.True(result.Success);
@@ -371,7 +371,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserSuspendResult result =
+            UserActionResult result =
                 await service.SuspendUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
             Assert.False(result.Success);
         });
@@ -391,7 +391,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserDeleteResult result =
+            UserActionResult result =
                 await service.DeleteUserAsync(new UserActionContext(UserId.Create(target.Id), UserId.Create(admin.Id)));
             Assert.True(result.Success);
         });
@@ -410,7 +410,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            UserDeleteResult result =
+            UserActionResult result =
                 await service.DeleteUserAsync(new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
             Assert.False(result.Success);
         });

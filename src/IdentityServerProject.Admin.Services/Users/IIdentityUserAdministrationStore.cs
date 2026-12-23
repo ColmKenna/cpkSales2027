@@ -66,25 +66,8 @@ public enum ClaimMutationStatus
 
 public sealed record ClaimMutationOutcome(ClaimMutationStatus Status, string TargetName, string? ErrorMessage);
 
-public enum SecurityStampRotationStatus
-{
-    Succeeded,
-    UserNotFound,
-    SelfActionBlocked
-}
-
-public sealed record SecurityStampRotationOutcome(SecurityStampRotationStatus Status, string TargetName);
-
-public enum PasswordResetStatus
-{
-    Succeeded,
-    UserNotFound,
-    ValidationFailed
-}
-
-public sealed record PasswordResetOutcome(PasswordResetStatus Status, string TargetName, string? ErrorMessage);
-
-public enum TwoFactorResetStatus
+/// <summary>How an account action on one user ended.</summary>
+public enum UserActionStatus
 {
     Succeeded,
     UserNotFound,
@@ -92,31 +75,11 @@ public enum TwoFactorResetStatus
     ValidationFailed
 }
 
-public sealed record TwoFactorResetOutcome(TwoFactorResetStatus Status, string TargetName, string? ErrorMessage = null);
+public sealed record UserActionOutcome(UserActionStatus Status, string TargetName, string? ErrorMessage = null);
 
 public sealed record UserUnlockOutcome(UserUnlockResult Result, string TargetName);
 
 public sealed record UserCreateOutcome(UserCreateResult Result, AuditReasonCode ReasonCode);
-
-public enum UserSuspendStatus
-{
-    Succeeded,
-    UserNotFound,
-    SelfActionBlocked,
-    ValidationFailed
-}
-
-public sealed record UserSuspendOutcome(UserSuspendStatus Status, string TargetName, string? ErrorMessage = null);
-
-public enum UserDeleteStatus
-{
-    Succeeded,
-    UserNotFound,
-    SelfActionBlocked,
-    ValidationFailed
-}
-
-public sealed record UserDeleteOutcome(UserDeleteStatus Status, string TargetName, string? ErrorMessage = null);
 
 /// <summary>
 ///     Host-owned persistence for Identity user administration: listing, unlock, creation, role and
@@ -156,18 +119,18 @@ public interface IIdentityUserAdministrationStore
     Task<ClaimMutationOutcome> RemoveClaimAsync(
         UserId userId, UserClaim claim, CancellationToken cancellationToken = default);
 
-    Task<SecurityStampRotationOutcome> RotateSecurityStampAsync(
+    Task<UserActionOutcome> RotateSecurityStampAsync(
         UserActionContext context, CancellationToken cancellationToken = default);
 
-    Task<TwoFactorResetOutcome> ResetTwoFactorAsync(
+    Task<UserActionOutcome> ResetTwoFactorAsync(
         UserActionContext context, CancellationToken cancellationToken = default);
 
-    Task<PasswordResetOutcome> ResetPasswordAsync(
+    Task<UserActionOutcome> ResetPasswordAsync(
         UserId userId, string newPassword, CancellationToken cancellationToken = default);
 
-    Task<UserSuspendOutcome> SuspendUserAsync(
+    Task<UserActionOutcome> SuspendUserAsync(
         UserActionContext context, CancellationToken cancellationToken = default);
 
-    Task<UserDeleteOutcome> DeleteUserAsync(
+    Task<UserActionOutcome> DeleteUserAsync(
         UserActionContext context, CancellationToken cancellationToken = default);
 }

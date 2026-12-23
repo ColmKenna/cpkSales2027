@@ -129,7 +129,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
             return RedirectToUserTab(DetailsTab.Danger);
         }
 
-        UserDeleteResult result = await _userDetailsService.DeleteUserAsync(Context, cancellationToken);
+        UserActionResult result = await _userDetailsService.DeleteUserAsync(Context, cancellationToken);
         if (!result.Success)
         {
             if (result.ErrorMessage == UserNotFoundMessage)

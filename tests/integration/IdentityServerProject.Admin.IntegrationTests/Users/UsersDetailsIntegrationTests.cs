@@ -499,7 +499,7 @@ public class UsersDetailsIntegrationTests(AdminPageFactory<IUserDetailsService> 
             .ReturnsAsync((UserActionContext context, CancellationToken __) => SampleUser(context.Target.Value));
         mock.Setup(s => s.SuspendUserAsync(It.Is<UserActionContext>(c => c.Target == UserId.Create("target-user")),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserSuspendResult.Succeeded());
+            .ReturnsAsync(UserActionResult.Succeeded());
 
         using HttpClient httpClient = CreateClient(mock.Object, false);
         (string token, string cookie) =
@@ -577,7 +577,7 @@ public class UsersDetailsIntegrationTests(AdminPageFactory<IUserDetailsService> 
             .ReturnsAsync((UserActionContext context, CancellationToken __) => SampleUser(context.Target.Value));
         mock.Setup(s => s.DeleteUserAsync(It.Is<UserActionContext>(c => c.Target == UserId.Create("target-user")),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserDeleteResult.Succeeded());
+            .ReturnsAsync(UserActionResult.Succeeded());
 
         using HttpClient httpClient = CreateClient(mock.Object, false);
         (string token, string cookie) =

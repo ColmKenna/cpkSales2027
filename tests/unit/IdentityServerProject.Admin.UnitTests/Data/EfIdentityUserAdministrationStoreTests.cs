@@ -197,10 +197,10 @@ public class EfIdentityUserAdministrationStoreTests
         await using TestFixture fixture = await TestFixture.CreateAsync();
         fixture.UserManager.Setup(m => m.FindByIdAsync("missing-user")).ReturnsAsync((ApplicationUser?)null);
 
-        SecurityStampRotationOutcome outcome = await fixture.Store.RotateSecurityStampAsync(
+        UserActionOutcome outcome = await fixture.Store.RotateSecurityStampAsync(
             new UserActionContext(UserId.Create("missing-user"), UserId.Create("actor")));
 
-        Assert.Equal(SecurityStampRotationStatus.UserNotFound, outcome.Status);
+        Assert.Equal(UserActionStatus.UserNotFound, outcome.Status);
         Assert.Equal("missing-user", outcome.TargetName);
         Assert.Null(fixture.DbContext.Database.CurrentTransaction);
         fixture.UserManager.Verify(m => m.UpdateSecurityStampAsync(It.IsAny<ApplicationUser>()), Times.Never);
@@ -214,10 +214,10 @@ public class EfIdentityUserAdministrationStoreTests
         ApplicationUser user = await fixture.SeedUserAsync("self-user");
         fixture.UserManager.Setup(m => m.FindByIdAsync(user.Id)).ReturnsAsync(user);
 
-        SecurityStampRotationOutcome outcome = await fixture.Store.RotateSecurityStampAsync(
+        UserActionOutcome outcome = await fixture.Store.RotateSecurityStampAsync(
             new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
 
-        Assert.Equal(SecurityStampRotationStatus.SelfActionBlocked, outcome.Status);
+        Assert.Equal(UserActionStatus.SelfActionBlocked, outcome.Status);
         Assert.Equal(user.UserName, outcome.TargetName);
         Assert.Null(fixture.DbContext.Database.CurrentTransaction);
         fixture.UserManager.Verify(m => m.UpdateSecurityStampAsync(It.IsAny<ApplicationUser>()), Times.Never);

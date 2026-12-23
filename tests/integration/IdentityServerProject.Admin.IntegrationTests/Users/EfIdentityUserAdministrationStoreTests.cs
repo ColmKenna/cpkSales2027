@@ -317,9 +317,9 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
                 sp.GetRequiredService<TimeProvider>());
 
-            PasswordResetOutcome outcome = await store.ResetPasswordAsync(UserId.Create(user.Id), "Weak1!");
+            UserActionOutcome outcome = await store.ResetPasswordAsync(UserId.Create(user.Id), "Weak1!");
 
-            Assert.Equal(PasswordResetStatus.ValidationFailed, outcome.Status);
+            Assert.Equal(UserActionStatus.ValidationFailed, outcome.Status);
             Assert.Equal(user.UserName, outcome.TargetName);
             Assert.Equal("Password too short. Needs symbol.", outcome.ErrorMessage);
             Assert.Null(dbContext.Database.CurrentTransaction);
@@ -351,12 +351,12 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
                 sp.GetRequiredService<TimeProvider>());
 
-            UserSuspendOutcome outcome = await store.SuspendUserAsync(
+            UserActionOutcome outcome = await store.SuspendUserAsync(
                 new UserActionContext(UserId.Create(user.Id), UserId.Create("other-admin")));
 
-            Assert.Equal(UserSuspendStatus.ValidationFailed, outcome.Status);
+            Assert.Equal(UserActionStatus.ValidationFailed, outcome.Status);
             Assert.Equal(user.UserName, outcome.TargetName);
-            Assert.Null(outcome.ErrorMessage);
+            Assert.Equal("Lockout update failed.", outcome.ErrorMessage);
             Assert.Null(dbContext.Database.CurrentTransaction);
             Assert.False(await dbContext.Roles.AsNoTracking().AnyAsync(r => r.Id == sentinelRoleId));
         });
@@ -378,10 +378,10 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
                 sp.GetRequiredService<TimeProvider>());
 
-            UserSuspendOutcome outcome = await store.SuspendUserAsync(
+            UserActionOutcome outcome = await store.SuspendUserAsync(
                 new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
 
-            Assert.Equal(UserSuspendStatus.SelfActionBlocked, outcome.Status);
+            Assert.Equal(UserActionStatus.SelfActionBlocked, outcome.Status);
             Assert.Equal(user.UserName, outcome.TargetName);
             Assert.Null(dbContext.Database.CurrentTransaction);
             userManager.Verify(
@@ -414,12 +414,12 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
                 sp.GetRequiredService<TimeProvider>());
 
-            UserDeleteOutcome outcome = await store.DeleteUserAsync(
+            UserActionOutcome outcome = await store.DeleteUserAsync(
                 new UserActionContext(UserId.Create(user.Id), UserId.Create("other-admin")));
 
-            Assert.Equal(UserDeleteStatus.ValidationFailed, outcome.Status);
+            Assert.Equal(UserActionStatus.ValidationFailed, outcome.Status);
             Assert.Equal(user.UserName, outcome.TargetName);
-            Assert.Null(outcome.ErrorMessage);
+            Assert.Equal("Delete failed.", outcome.ErrorMessage);
             Assert.Null(dbContext.Database.CurrentTransaction);
             Assert.False(await dbContext.Roles.AsNoTracking().AnyAsync(r => r.Id == sentinelRoleId));
         });
@@ -441,10 +441,10 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
                 sp.GetRequiredService<TimeProvider>());
 
-            UserDeleteOutcome outcome = await store.DeleteUserAsync(
+            UserActionOutcome outcome = await store.DeleteUserAsync(
                 new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
 
-            Assert.Equal(UserDeleteStatus.SelfActionBlocked, outcome.Status);
+            Assert.Equal(UserActionStatus.SelfActionBlocked, outcome.Status);
             Assert.Equal(user.UserName, outcome.TargetName);
             Assert.Null(dbContext.Database.CurrentTransaction);
             userManager.Verify(m => m.DeleteAsync(It.IsAny<ApplicationUser>()), Times.Never);
@@ -467,10 +467,10 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
                 sp.GetRequiredService<TimeProvider>());
 
-            SecurityStampRotationOutcome outcome = await store.RotateSecurityStampAsync(
+            UserActionOutcome outcome = await store.RotateSecurityStampAsync(
                 new UserActionContext(UserId.Create(user.Id), UserId.Create(user.Id)));
 
-            Assert.Equal(SecurityStampRotationStatus.SelfActionBlocked, outcome.Status);
+            Assert.Equal(UserActionStatus.SelfActionBlocked, outcome.Status);
             Assert.Equal(user.UserName, outcome.TargetName);
             Assert.Null(dbContext.Database.CurrentTransaction);
             userManager.Verify(m => m.UpdateSecurityStampAsync(It.IsAny<ApplicationUser>()), Times.Never);
