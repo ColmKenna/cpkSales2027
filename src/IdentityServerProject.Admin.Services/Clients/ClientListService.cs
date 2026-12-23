@@ -1,5 +1,4 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.Models;
 using Microsoft.EntityFrameworkCore;
 using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
@@ -67,22 +66,8 @@ public sealed class ClientListService(ConfigurationDbContext configurationDbCont
         {
             ClientId = row.ClientId,
             ClientName = string.IsNullOrWhiteSpace(row.ClientName) ? row.ClientId : row.ClientName,
-            ClientType = DeriveClientType(row.PrimaryGrantType),
+            ClientType = ClientGrantTypes.Describe(row.PrimaryGrantType),
             Enabled = row.Enabled
-        };
-    }
-
-    private static string DeriveClientType(string? grantType)
-    {
-        return grantType switch
-        {
-            null => "Unknown",
-            GrantType.AuthorizationCode => "Authorization Code",
-            GrantType.ClientCredentials => "Client Credentials",
-            GrantType.Hybrid => "Hybrid",
-            GrantType.Implicit => "Implicit",
-            GrantType.DeviceFlow => "Device Flow",
-            _ => ClientGrantTypes.Prettify(grantType)
         };
     }
 }

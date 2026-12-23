@@ -67,7 +67,7 @@ public sealed partial class ClientDetailsService
             ClientId = ClientId.Create(client.ClientId),
             ClientName = string.IsNullOrWhiteSpace(client.ClientName) ? client.ClientId : client.ClientName,
             Description = client.Description,
-            ClientType = DeriveClientType(client.AllowedGrantTypes.FirstOrDefault()),
+            ClientType = ClientGrantTypes.Describe(client.AllowedGrantTypes.FirstOrDefault()),
             Enabled = client.Enabled,
             RequirePkce = client.RequirePkce,
             RequireClientSecret = client.RequireClientSecret,

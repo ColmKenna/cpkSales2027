@@ -295,7 +295,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         Assert.NotNull(details);
         Assert.Equal(clientId, details!.ClientId);
         Assert.Equal("Projected Details Client", details.ClientName);
-        Assert.Equal("SPA with BFF", details.ClientType);
+        Assert.Equal("Authorization Code", details.ClientType);
         Assert.Equal("authorization_code", details.AllowedGrantTypes);
         Assert.Equal(2, details.RedirectUrisCount);
         Assert.Equal(1, details.CorsOriginsCount);

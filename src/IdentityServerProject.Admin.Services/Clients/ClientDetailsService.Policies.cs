@@ -80,18 +80,4 @@ public sealed partial class ClientDetailsService
         return (false,
             $"Client has been disabled for {(int)Math.Floor(daysDisabled)} day(s). It can be deleted in {daysRemaining} more day(s) (90-day retention rule).");
     }
-
-    private static string DeriveClientType(string? grantType)
-    {
-        return grantType switch
-        {
-            null => "SPA with BFF",
-            GrantType.AuthorizationCode => "SPA with BFF",
-            GrantType.ClientCredentials => "Machine to Machine",
-            GrantType.Hybrid => "Hybrid App",
-            GrantType.Implicit => "Implicit App",
-            GrantType.DeviceFlow => "Device App",
-            _ => ClientGrantTypes.Prettify(grantType)
-        };
-    }
 }
