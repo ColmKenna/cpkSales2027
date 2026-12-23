@@ -59,9 +59,6 @@ public readonly record struct AuditReasonCode(string Value)
     public static explicit operator AuditReasonCode(string? value) => From(value);
 
     public override string ToString() => Value ?? string.Empty;
-
-    public static bool TryParse([NotNullWhen(true)] string? s, out AuditReasonCode result) =>
-        TryParse(s, null, out result);
 }
 
 public sealed class AuditReasonCodeJsonConverter : JsonConverter<AuditReasonCode>

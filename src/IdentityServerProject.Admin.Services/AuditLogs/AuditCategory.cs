@@ -46,9 +46,6 @@ public readonly record struct AuditCategory(string Value)
     public static explicit operator AuditCategory(string? value) => Create(value);
 
     public override string ToString() => Value ?? string.Empty;
-
-    public static bool TryParse([NotNullWhen(true)] string? s, out AuditCategory result) =>
-        TryParse(s, null, out result);
 }
 
 public sealed class AuditCategoryJsonConverter : JsonConverter<AuditCategory>
