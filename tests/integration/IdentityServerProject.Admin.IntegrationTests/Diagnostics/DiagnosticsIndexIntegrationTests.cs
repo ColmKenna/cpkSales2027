@@ -110,6 +110,20 @@ public class DiagnosticsIndexIntegrationTests(AdminPageFactory<IDiagnosticsServi
     }
 
     [Fact]
+    public async Task Should_SayTheCheckFailed_When_ReservedClaimsCouldNotBeRead()
+    {
+        DiagnosticsModel model = AllHealthyModel();
+        model.ReservedClaimCheckFailed = true;
+        using HttpClient httpClient = CreateClient(MockService(model));
+
+        using HttpResponseMessage response = await httpClient.GetAsync("/Admin/Diagnostics");
+        IDocument document = await GetDocumentAsync(response);
+
+        Assert.Null(document.QuerySelector("#reserved-claims-empty"));
+        Assert.Contains("could not be checked", document.QuerySelector("#reserved-claims-unchecked")?.TextContent);
+    }
+
+    [Fact]
     public async Task Should_RenderEachWithALinkToTheirClaimsTab_When_GetWithReservedClaimHolders()
     {
         DiagnosticsModel model = AllHealthyModel();

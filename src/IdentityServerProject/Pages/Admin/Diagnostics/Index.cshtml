@@ -33,7 +33,11 @@
         Remove them from the user's Claims tab.
     </p>
 
-    @if (Model.Diagnostics.ReservedClaimHolders.Count == 0 && Model.Diagnostics.TotalReservedClaimHolders == 0)
+    @if (Model.Diagnostics.ReservedClaimCheckFailed)
+    {
+        <div class="alert alert-error" id="reserved-claims-unchecked">Reserved user claims could not be checked, so users may hold one. The server log has the details.</div>
+    }
+    else if (Model.Diagnostics.ReservedClaimHolders.Count == 0 && Model.Diagnostics.TotalReservedClaimHolders == 0)
     {
         <div class="empty-state" id="reserved-claims-empty">No users hold a reserved claim type.</div>
     }

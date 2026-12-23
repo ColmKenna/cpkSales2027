@@ -63,6 +63,26 @@ public class AdminDashboardIntegrationTests(AdminWebFactory fixture) : IClassFix
     }
 
     [Fact]
+    public async Task Should_ReportFailedChecksAsIssues_When_KeysOrReservedClaimsCouldNotBeRead()
+    {
+        var diagnostics = new DiagnosticsModel
+        {
+            SigningKeyId = "(error)",
+            SigningKeyCheckFailed = true,
+            ReservedClaimCheckFailed = true,
+            StoreHealth = [new StoreHealthStatus { Name = "Identity Store", IsHealthy = true }]
+        };
+
+        using HttpClient client = CreateClientWithDiagnostics(diagnostics);
+        using HttpResponseMessage response = await client.GetAsync("/Admin");
+
+        IDocument document = await GetDocumentAsync(response);
+        Assert.Contains("2 issues", document.QuerySelector("#dashboard-card-diagnostics .card-badge")?.TextContent);
+        Assert.Contains("The active signing key could not be loaded.", document.Body!.TextContent);
+        Assert.Contains("Reserved user claims could not be checked.", document.Body!.TextContent);
+    }
+
+    [Fact]
     public async Task Should_RenderPluralIssuesLabel_When_GetWithMultipleDiagnosticIssues()
     {
         var diagnostics = new DiagnosticsModel

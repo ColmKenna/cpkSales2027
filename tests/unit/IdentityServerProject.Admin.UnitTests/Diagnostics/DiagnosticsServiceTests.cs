@@ -242,6 +242,8 @@ public class DiagnosticsServiceTests(ITestOutputHelper output)
 
         Assert.Single(result.ReservedClaimHolders);
         Assert.Equal("alice", result.ReservedClaimHolders[0].UserName);
+        Assert.False(result.ReservedClaimCheckFailed);
+        Assert.False(result.SigningKeyCheckFailed);
         Assert.Equal("seq-kid", result.SigningKeyId);
         Assert.Single(result.ActiveValidationKeys);
     }
@@ -294,6 +296,8 @@ public class DiagnosticsServiceTests(ITestOutputHelper output)
         Assert.Single(result.ActiveValidationKeys);
         Assert.Equal("healthy-kid", result.ActiveValidationKeys[0].KeyId);
         Assert.Empty(result.ReservedClaimHolders);
+        Assert.True(result.ReservedClaimCheckFailed);
+        Assert.True(result.SigningKeyCheckFailed);
     }
 
     [Fact]

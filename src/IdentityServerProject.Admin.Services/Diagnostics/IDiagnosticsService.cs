@@ -34,6 +34,10 @@ public sealed class DiagnosticsModel
     public List<StoreHealthStatus> StoreHealth { get; set; } = [];
     public string? SigningKeyId { get; set; }
     public string? SigningAlgorithm { get; set; }
+
+    /// <summary>True when the signing key could not be read, so whether there is one is not known.</summary>
+    public bool SigningKeyCheckFailed { get; set; }
+
     public List<SigningKeySummary> ActiveValidationKeys { get; set; } = [];
 
     /// <summary>
@@ -46,6 +50,12 @@ public sealed class DiagnosticsModel
     ///     <see cref="ReservedClaimHolders" /> is truncated or omitted for summary views.
     /// </summary>
     public int TotalReservedClaimHolders { get; set; }
+
+    /// <summary>
+    ///     True when the claims could not be read. The holders are then empty because nothing is known, not
+    ///     because nobody holds such a claim.
+    /// </summary>
+    public bool ReservedClaimCheckFailed { get; set; }
 
     /// <summary>
     ///     True when <see cref="TotalReservedClaimHolders" /> exceeds the number of rows returned

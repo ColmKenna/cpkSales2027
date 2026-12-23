@@ -42,8 +42,13 @@ public sealed class IndexModel(IDiagnosticsService diagnosticsService) : PageMod
         foreach (StoreHealthStatus store in diagnostics.StoreHealth.Where(s => !s.IsHealthy))
             issues.Add($"{store.Name} store is degraded: {store.Detail ?? "connection unhealthy"}.");
 
-        if (string.IsNullOrEmpty(diagnostics.SigningKeyId))
+        if (diagnostics.SigningKeyCheckFailed)
+            issues.Add("The active signing key could not be loaded.");
+        else if (string.IsNullOrEmpty(diagnostics.SigningKeyId))
             issues.Add("No active signing key is configured.");
+
+        if (diagnostics.ReservedClaimCheckFailed)
+            issues.Add("Reserved user claims could not be checked.");
 
         int reservedClaimCount = Math.Max(
             diagnostics.TotalReservedClaimHolders,

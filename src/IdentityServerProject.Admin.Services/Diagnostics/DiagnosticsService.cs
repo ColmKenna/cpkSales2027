@@ -65,9 +65,11 @@ public sealed class DiagnosticsService(
             },
             SigningKeyId = keyMaterial.SigningKeyId,
             SigningAlgorithm = keyMaterial.SigningAlgorithm,
+            SigningKeyCheckFailed = keyMaterial.SigningKeyCheckFailed,
             ActiveValidationKeys = keyMaterial.ActiveValidationKeys,
             ReservedClaimHolders = identity.ReservedClaimHolders,
-            TotalReservedClaimHolders = identity.TotalReservedClaimHolders
+            TotalReservedClaimHolders = identity.TotalReservedClaimHolders,
+            ReservedClaimCheckFailed = identity.ReservedClaimCheckFailed
         };
     }
 
@@ -95,7 +97,7 @@ public sealed class DiagnosticsService(
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to query reserved claim holders.");
-            return new IdentityStoreDiagnostics(health, [], 0);
+            return new IdentityStoreDiagnostics(health, [], 0, ReservedClaimCheckFailed: true);
         }
     }
 
@@ -105,6 +107,7 @@ public sealed class DiagnosticsService(
     {
         string? signingKeyId;
         string? signingAlgorithm;
+        bool signingKeyCheckFailed = false;
         try
         {
             SigningCredentials? signingCredential =
@@ -117,10 +120,11 @@ public sealed class DiagnosticsService(
             _logger.LogError(ex, "Failed to load signing credentials from key material service.");
             signingKeyId = "(error)";
             signingAlgorithm = "(error)";
+            signingKeyCheckFailed = true;
         }
 
         if (!includeValidationKeys)
-            return new KeyMaterialDiagnostics(signingKeyId, signingAlgorithm, []);
+            return new KeyMaterialDiagnostics(signingKeyId, signingAlgorithm, signingKeyCheckFailed, []);
 
         List<SigningKeySummary> activeValidationKeys;
         try
@@ -142,17 +146,20 @@ public sealed class DiagnosticsService(
             activeValidationKeys = [];
         }
 
-        return new KeyMaterialDiagnostics(signingKeyId, signingAlgorithm, activeValidationKeys);
+        return new KeyMaterialDiagnostics(
+            signingKeyId, signingAlgorithm, signingKeyCheckFailed, activeValidationKeys);
     }
 
     private readonly record struct IdentityStoreDiagnostics(
         StoreHealthStatus Health,
         List<ReservedClaimHolder> ReservedClaimHolders,
-        int TotalReservedClaimHolders);
+        int TotalReservedClaimHolders,
+        bool ReservedClaimCheckFailed = false);
 
     private readonly record struct KeyMaterialDiagnostics(
         string? SigningKeyId,
         string? SigningAlgorithm,
+        bool SigningKeyCheckFailed,
         List<SigningKeySummary> ActiveValidationKeys);
 
     /// <summary>
