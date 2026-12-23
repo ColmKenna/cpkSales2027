@@ -1,7 +1,7 @@
 @page
 @model RegisterModel
 @{
-    ViewData["Title"] = "Create an account";
+    ViewData["Title"] = Model.EmailSent ? "Check your email" : "Create an account";
 }
 
 @if (Model.EmailSent)

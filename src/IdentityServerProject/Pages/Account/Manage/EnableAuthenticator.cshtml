@@ -1,7 +1,7 @@
 @page
 @model EnableAuthenticatorModel
 @{
-    ViewData["Title"] = "Turn on two-factor sign-in";
+    ViewData["Title"] = Model.RecoveryCodes.Count > 0 ? "Two-factor sign-in is on" : "Turn on two-factor sign-in";
 }
 
 @if (Model.RecoveryCodes.Count > 0)

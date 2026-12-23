@@ -17,6 +17,7 @@ public sealed class RegistrationAndPasswordTests : IDisposable
 
         await RegisterAsync(browser, email, returnUrl: "/Account/Manage?from=client");
         Assert.Contains("Check your email", browser.Text);
+        Assert.Equal("Check your email", browser.Title);
 
         await browser.SignInAsync(email);
         Assert.Contains("Invalid username or password", browser.Text);
@@ -25,8 +26,10 @@ public sealed class RegistrationAndPasswordTests : IDisposable
         await browser.OpenAsync(link);
         Assert.False((await _site.FindAsync(email))!.EmailConfirmed); // a mail scanner opening the link changes nothing
 
+        Assert.Equal("Confirm your email address", browser.Title);
         await browser.PressAsync("Confirm email address");
         Assert.Contains("Email address confirmed", browser.Text);
+        Assert.Equal("Email address confirmed", browser.Title);
         await browser.OpenAsync(browser.Page.QuerySelector("a.btn-primary")!.GetAttribute("href")!);
         await browser.PressAsync("Sign in", ("Input.Username", email), ("Input.Password", AccountSite.Password));
 
@@ -75,6 +78,7 @@ public sealed class RegistrationAndPasswordTests : IDisposable
         await browser.OpenAsync("/Account/ConfirmEmail?" + query);
         await browser.PressAsync("Confirm email address");
         Assert.Contains("This link does not work", browser.Text);
+        Assert.Equal("This link does not work", browser.Title);
     }
 
     [Theory]
@@ -110,8 +114,10 @@ public sealed class RegistrationAndPasswordTests : IDisposable
         await browser.OpenAsync(link);
         await browser.PressAsync("Change password", ("Input.Password", "short"), ("Input.ConfirmPassword", "short"));
         Assert.Contains("Passwords must be at least 8 characters", browser.Text);
+        Assert.Equal("Choose a new password", browser.Title);
         await browser.PressAsync("Change password", ("Input.Password", newPassword), ("Input.ConfirmPassword", newPassword));
         Assert.Contains("Password changed", browser.Text);
+        Assert.Equal("Password changed", browser.Title);
 
         await signedIn.OpenAsync("/Account/Manage");
         Assert.StartsWith("/Account/Login", signedIn.Location);
@@ -119,6 +125,7 @@ public sealed class RegistrationAndPasswordTests : IDisposable
         await browser.OpenAsync(link);
         await browser.PressAsync("Change password", ("Input.Password", "Another789!"), ("Input.ConfirmPassword", "Another789!"));
         Assert.Contains("This link does not work", browser.Text);
+        Assert.Equal("This link does not work", browser.Title);
 
         await browser.SignInAsync(email);
         Assert.Contains("Invalid username or password", browser.Text);
@@ -214,7 +221,9 @@ public sealed class RegistrationAndPasswordTests : IDisposable
     private static async Task RequestResetAsync(Browser browser, string email)
     {
         await browser.OpenAsync("/Account/ForgotPassword");
+        Assert.Equal("Reset your password", browser.Title);
         await browser.PressAsync("Send link", ("Email", email));
         Assert.Contains("Check your email", browser.Text);
+        Assert.Equal("Check your email", browser.Title);
     }
 }

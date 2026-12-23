@@ -160,6 +160,9 @@ public sealed class Browser(HttpClient client) : IDisposable
     public IDocument Page { get; private set; } = null!;
     public string Text => Page.Body!.TextContent;
 
+    /// <summary>What a screen reader announces first, without the application name.</summary>
+    public string Title => Page.Title![..Page.Title!.LastIndexOf(" - ", StringComparison.Ordinal)];
+
     /// <summary>The path and query of the current page, after redirects.</summary>
     public string Location => _path;
 

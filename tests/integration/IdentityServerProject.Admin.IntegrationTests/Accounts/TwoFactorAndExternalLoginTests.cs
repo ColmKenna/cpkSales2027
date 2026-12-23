@@ -280,6 +280,7 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
 
         await SignInExternallyAsync(browser);
         Assert.Contains("did not sign you in", browser.Text);
+        Assert.Equal("You are not signed in", browser.Title);
 
         await browser.SignInAsync(Email);
         await browser.PressAsync("Link Contoso");
@@ -323,7 +324,9 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
             await browser.SignInAsync(Email);
         await browser.OpenAsync("/Account/Manage/EnableAuthenticator");
         string key = browser.Page.QuerySelector("p.form-text code")!.TextContent;
+        Assert.Equal("Turn on two-factor sign-in", browser.Title);
         await browser.PressAsync("Turn on", ("Code", Totp.CodeFor(key)));
+        Assert.Equal("Two-factor sign-in is on", browser.Title);
         return (key, ReadRecoveryCodes(browser));
     }
 

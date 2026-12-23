@@ -1,7 +1,12 @@
 @page
 @model ConfirmEmailModel
 @{
-    ViewData["Title"] = "Confirm your email address";
+    ViewData["Title"] = Model.Confirmed switch
+    {
+        null => "Confirm your email address",
+        true => "Email address confirmed",
+        false => "This link does not work"
+    };
 }
 
 @switch (Model.Confirmed)

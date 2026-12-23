@@ -42,13 +42,13 @@ public sealed class DeviceSignInTests : IAsyncLifetime
         Assert.StartsWith("/Account/Login", browser.Location);
         await browser.PressAsync("Sign in", ("Input.Username", Email), ("Input.Password", AccountSite.Password));
 
-        Assert.Equal("Connect Living room TV?", Heading(browser));
+        AssertHeadingAndTitle("Connect Living room TV?", browser);
         Assert.Contains(code.UserCode, browser.Text);
         Assert.Contains(Email, browser.Text);
         browser.Clear("Your email address");
         await browser.PressAsync("Allow");
 
-        Assert.Equal("Device connected", Heading(browser));
+        AssertHeadingAndTitle("Device connected", browser);
         (HttpStatusCode status, JsonElement tokens) = await RequestTokensAsync(device, code);
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(_userId, new JwtSecurityToken(tokens.GetProperty("id_token").GetString()).Subject);
@@ -64,10 +64,10 @@ public sealed class DeviceSignInTests : IAsyncLifetime
         using Browser browser = await OpenSignedInBrowserAsync();
 
         await browser.OpenAsync(code.Link);
-        Assert.Equal("Connect a device", Heading(browser));
+        AssertHeadingAndTitle("Connect a device", browser);
         await browser.PressAsync("Continue", ("userCode", $" {code.UserCode[..3]}-{code.UserCode[3..6]} {code.UserCode[6..]}"));
 
-        Assert.Equal("Connect Living room TV?", Heading(browser));
+        AssertHeadingAndTitle("Connect Living room TV?", browser);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public sealed class DeviceSignInTests : IAsyncLifetime
 
         await browser.PressAsync("Deny");
 
-        Assert.Equal("Device not connected", Heading(browser));
+        AssertHeadingAndTitle("Device not connected", browser);
         await AssertTokensAreRefusedAsync(device, code, "access_denied");
     }
 
@@ -147,11 +147,15 @@ public sealed class DeviceSignInTests : IAsyncLifetime
         AllowedScopes = { "openid", "email" }
     };
 
-    private static string? Heading(Browser browser) => browser.Page.QuerySelector("h1")?.TextContent;
+    private static void AssertHeadingAndTitle(string expected, Browser browser)
+    {
+        Assert.Equal(expected, browser.Page.QuerySelector("h1")?.TextContent);
+        Assert.Equal(expected, browser.Title);
+    }
 
     private static void AssertCodeWasNotAccepted(Browser browser)
     {
-        Assert.Equal("Connect a device", Heading(browser));
+        AssertHeadingAndTitle("Connect a device", browser);
         Assert.Contains("That code did not work", browser.Page.QuerySelector("[role=alert]")?.TextContent);
     }
 

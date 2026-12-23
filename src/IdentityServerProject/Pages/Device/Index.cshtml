@@ -1,7 +1,12 @@
 @page
 @model IndexModel
 @{
-    ViewData["Title"] = "Connect a device";
+    ViewData["Title"] = Model.Approved switch
+    {
+        true => "Device connected",
+        false => "Device not connected",
+        null => Model.ClientName is null ? "Connect a device" : $"Connect {Model.ClientName}?"
+    };
 }
 
 @if (Model.Approved == true)
