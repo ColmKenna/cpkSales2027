@@ -8,7 +8,7 @@ namespace IdentityServerProject.Email;
 ///     lost if the application stops, and the user can ask for another.
 /// </summary>
 public sealed class EmailDeliveryService(
-    IEmailTransport transport,
+    IServiceScopeFactory scopeFactory,
     TimeProvider timeProvider,
     ILogger<EmailDeliveryService> logger) : BackgroundService
 {
@@ -37,11 +37,17 @@ public sealed class EmailDeliveryService(
 
     private async Task SendQueuedAsync(CancellationToken stoppingToken)
     {
-        await foreach (QueuedEmail email in _queue.Reader.ReadAllAsync(stoppingToken))
-            await TrySendAsync(email, stoppingToken);
+        while (await _queue.Reader.WaitToReadAsync(stoppingToken))
+        {
+            // Kept until the queue is empty, so that one connection can carry many emails.
+            await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
+            IEmailTransport transport = scope.ServiceProvider.GetRequiredService<IEmailTransport>();
+            while (_queue.Reader.TryRead(out QueuedEmail? email))
+                await TrySendAsync(transport, email, stoppingToken);
+        }
     }
 
-    private async Task TrySendAsync(QueuedEmail email, CancellationToken stoppingToken)
+    private async Task TrySendAsync(IEmailTransport transport, QueuedEmail email, CancellationToken stoppingToken)
     {
         try
         {

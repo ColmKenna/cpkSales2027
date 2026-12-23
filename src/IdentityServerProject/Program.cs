@@ -102,7 +102,7 @@ builder.Services.AddOptions<AccountOptions>()
         "Accounts:AllowRegistration needs an email server. Set Email:Host and Email:FromAddress.")
     .ValidateOnStart();
 
-builder.Services.AddSingleton<IEmailTransport, SmtpEmailTransport>();
+builder.Services.AddScoped<IEmailTransport, SmtpEmailTransport>();
 builder.Services.AddSingleton<EmailDeliveryService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<EmailDeliveryService>());
 builder.Services.AddSingleton<AccountEmailSender>();

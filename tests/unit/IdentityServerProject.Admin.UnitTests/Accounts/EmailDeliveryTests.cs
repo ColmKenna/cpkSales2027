@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using IdentityServerProject.Configuration;
 using IdentityServerProject.Email;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -87,6 +88,30 @@ public sealed class EmailDeliveryTests
     }
 
     [Fact]
+    public async Task Should_KeepEachTransportUntilTheQueueIsEmpty()
+    {
+        var transport = new StubTransport();
+        int created = 0;
+        using ServiceProvider services = new ServiceCollection()
+            .AddScoped<IEmailTransport>(_ =>
+            {
+                Interlocked.Increment(ref created);
+                return transport;
+            })
+            .BuildServiceProvider();
+        using var delivery = new EmailDeliveryService(
+            services.GetRequiredService<IServiceScopeFactory>(), new InstantTimeProvider(), NullLogger<EmailDeliveryService>.Instance);
+        for (int i = 0; i < 50; i++)
+            delivery.Enqueue(new EmailMessage($"{i}@example.com", "Hello", ""));
+
+        await delivery.StartAsync(CancellationToken.None);
+        await transport.WaitForAttemptsAsync(50);
+
+        Assert.InRange(created, 1, 3);
+        await delivery.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Should_SendOncePerKindAndAddress_When_RequestedRepeatedly()
     {
         var transport = new StubTransport();
@@ -109,7 +134,10 @@ public sealed class EmailDeliveryTests
     }
 
     private static EmailDeliveryService CreateDelivery(IEmailTransport transport, TimeProvider? timeProvider = null) =>
-        new(transport, timeProvider ?? new InstantTimeProvider(), NullLogger<EmailDeliveryService>.Instance);
+        new(
+            new ServiceCollection().AddSingleton(transport).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            timeProvider ?? new InstantTimeProvider(),
+            NullLogger<EmailDeliveryService>.Instance);
 
     private sealed class StubTransport : IEmailTransport
     {
