@@ -3,7 +3,6 @@ using Duende.IdentityServer.EntityFramework.Entities;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Secrets;
-using IdentityServerProject.Services.Validation;
 using Microsoft.EntityFrameworkCore;
 
 namespace IdentityServerProject.Services.Apis;

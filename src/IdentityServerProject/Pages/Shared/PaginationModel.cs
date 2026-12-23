@@ -1,6 +1,5 @@
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Primitives;
 using IdentityServerProject.Services;
+using Microsoft.Extensions.Primitives;
 
 namespace IdentityServerProject.Pages.Shared;
 
