@@ -11,9 +11,9 @@ public sealed class SmtpEmailTransportTests : IAsyncLifetime
 {
     private readonly SmtpServer _server = new();
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public Task DisposeAsync() => _server.DisposeAsync().AsTask();
+    public ValueTask DisposeAsync() => _server.DisposeAsync();
 
     [Fact]
     public async Task Should_SendEveryEmailOverOneConnectionAndThenCloseIt()

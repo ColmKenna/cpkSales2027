@@ -71,10 +71,10 @@ public sealed class StaffSite : IAsyncLifetime
         });
     }
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     internal IServiceProvider ApiServices => _api.Services;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _web.DisposeAsync();
         await _api.DisposeAsync();

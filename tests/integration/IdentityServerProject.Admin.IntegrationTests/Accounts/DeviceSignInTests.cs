@@ -18,16 +18,16 @@ public sealed class DeviceSignInTests : IAsyncLifetime
 
     public DeviceSignInTests() => _site = new AccountSite { Clock = _clock };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _userId = await _site.CreateUserAsync(Email);
         await _site.AddClientAsync(DeviceClient(), new StandardScopes.OpenId(), new StandardScopes.Email());
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _site.Dispose();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

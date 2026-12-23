@@ -16,7 +16,7 @@ public sealed class StaticAssetCompressionTests : IAsyncLifetime
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await File.WriteAllTextAsync(Path.Combine(_root, "site.css"), Css);
         await File.WriteAllBytesAsync(Path.Combine(_root, "logo.png"), [1, 2, 3]);
@@ -31,7 +31,7 @@ public sealed class StaticAssetCompressionTests : IAsyncLifetime
         _client = _app.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         await _app.DisposeAsync();

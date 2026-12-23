@@ -15,14 +15,14 @@ public sealed class ConfigurationStoreTransactionRunnerTests : IAsyncLifetime
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly RecordingTransactionInterceptor _transactionInterceptor = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await _connection.OpenAsync();
         await using ConfigurationDbContext context = CreateContext(attachInterceptor: false);
         await context.Database.EnsureCreatedAsync();
     }
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
 
     [Fact]
     public async Task ExecuteSerializableAsync_WhenCommitRequested_PersistsChangesAndCommitsSerializableTransaction()

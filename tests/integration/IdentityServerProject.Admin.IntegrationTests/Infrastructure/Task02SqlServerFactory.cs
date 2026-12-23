@@ -45,7 +45,7 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
     public RecordingBackChannelLogoutService BackChannelLogout { get; } = new();
     public DbCommandCounter IdentityCommands { get; } = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await StartContainerWhenNoServerIsConfiguredAsync();
         IdentityConnectionString = BuildConnectionString(_identityDatabase);
@@ -57,8 +57,6 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
         await SeedData.SeedSysAdminAsync(userManager, roleManager, "admin@example.com", "Password123!");
     }
-
-    async Task IAsyncLifetime.DisposeAsync() => await DisposeAsync();
 
     public override async ValueTask DisposeAsync()
     {

@@ -11,14 +11,14 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     private OrderingDbContext _db = null!;
     private CatalogStore _store = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _store = new CatalogStore(_db);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _db.DisposeAsync();
         await _database.DisposeAsync();

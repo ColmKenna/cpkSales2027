@@ -11,14 +11,14 @@ public sealed class GeographyStoreTests : IAsyncLifetime
     private OrderingDbContext _db = null!;
     private GeographyStore _store = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _store = new GeographyStore(_db);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _db.DisposeAsync();
         await _database.DisposeAsync();

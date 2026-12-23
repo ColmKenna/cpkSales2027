@@ -18,9 +18,9 @@ public sealed class SecurityStampValidatorSqlServerTests
 {
     private readonly Task02SqlServerFactory _factory;
 
-    private readonly Xunit.Abstractions.ITestOutputHelper _output;
+    private readonly ITestOutputHelper _output;
 
-    public SecurityStampValidatorSqlServerTests(Task02SqlServerFactory factory, Xunit.Abstractions.ITestOutputHelper output)
+    public SecurityStampValidatorSqlServerTests(Task02SqlServerFactory factory, ITestOutputHelper output)
     {
         _output = output;
         _factory = factory;

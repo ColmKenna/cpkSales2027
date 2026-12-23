@@ -11,12 +11,12 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
     private const string Email = "alice@example.com";
     private readonly AccountSite _site = new();
 
-    public Task InitializeAsync() => _site.CreateUserAsync(Email);
+    public async ValueTask InitializeAsync() => await _site.CreateUserAsync(Email);
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _site.Dispose();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

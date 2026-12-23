@@ -21,7 +21,7 @@ public sealed class ConsentTests : IAsyncLifetime
 
     private readonly AccountSite _site = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await _site.CreateUserAsync(Email);
         await _site.AddClientAsync(
@@ -42,10 +42,10 @@ public sealed class ConsentTests : IAsyncLifetime
             new StandardScopes.Phone { Emphasize = true });
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _site.Dispose();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

@@ -24,9 +24,9 @@ public sealed class Task02SqlServerIntegrationTests
 {
     private readonly Task02SqlServerFactory _factory;
 
-    private readonly Xunit.Abstractions.ITestOutputHelper _output;
+    private readonly ITestOutputHelper _output;
 
-    public Task02SqlServerIntegrationTests(Task02SqlServerFactory factory, Xunit.Abstractions.ITestOutputHelper output)
+    public Task02SqlServerIntegrationTests(Task02SqlServerFactory factory, ITestOutputHelper output)
     {
         _output = output;
         _factory = factory;

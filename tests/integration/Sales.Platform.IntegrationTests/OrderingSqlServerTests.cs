@@ -26,7 +26,7 @@ public sealed class OrderingSqlServerFixture : IAsyncLifetime
     private MsSqlContainer? _container;
     private string? _template = Environment.GetEnvironmentVariable("TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE");
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!string.IsNullOrWhiteSpace(_template))
             return;
@@ -40,7 +40,7 @@ public sealed class OrderingSqlServerFixture : IAsyncLifetime
         }.ConnectionString;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_container is not null)
             await _container.DisposeAsync();
@@ -58,9 +58,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 {
     private readonly string _connectionString = sqlServer.ConnectionStringFor($"Ordering_{Guid.NewGuid():N}");
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await using OrderingDbContext db = CreateContext();
         await db.Database.EnsureDeletedAsync();

@@ -17,7 +17,7 @@ public sealed class ScopeUsageServiceTests : IAsyncLifetime
     private readonly List<string> _executedSql = [];
     private SqlCaptureInterceptor _interceptor = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
@@ -32,7 +32,7 @@ public sealed class ScopeUsageServiceTests : IAsyncLifetime
         await db.Database.EnsureCreatedAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _connection.DisposeAsync();
         await _storeOptionsProvider.DisposeAsync();

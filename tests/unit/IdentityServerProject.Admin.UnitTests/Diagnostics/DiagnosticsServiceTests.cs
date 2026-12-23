@@ -12,7 +12,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using Xunit.Abstractions;
 
 namespace IdentityServerProject.Admin.UnitTests.Diagnostics;
 

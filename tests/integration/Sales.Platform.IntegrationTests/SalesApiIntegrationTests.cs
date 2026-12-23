@@ -12,7 +12,6 @@ using Sales.Api;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Orders;
 using Sales.Web.Services;
-using Xunit.Abstractions;
 
 namespace Sales.Platform.IntegrationTests;
 

@@ -111,3 +111,12 @@ dotnet_naming_style.underscore_camel_case_style.capitalization = camel_case
 # Target any file inside a 'Migrations' or 'Generated' folder, anywhere in the project
 [**/{Migrations,Generated}/**/*.cs]
 generated_code = true
+
+# ==========================================
+# Tests
+# ==========================================
+
+[tests/**/*.cs]
+# Asks every test to pass the test run's cancellation token. That would only end an interrupted run a
+# little sooner, and would hide the calls that rely on the default token.
+dotnet_diagnostic.xUnit1051.severity = none
