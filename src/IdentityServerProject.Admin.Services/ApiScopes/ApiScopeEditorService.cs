@@ -132,24 +132,9 @@ public sealed class ApiScopeEditorService(
             return await _audit.AuditDeniedAsync(AuditAction.AddClaim, AuditReasonCode.ValidationFailed, name, name,
                 "Claim type is required and must not exceed the maximum length.", false, cancellationToken);
 
-        ApiScope? entity = await LoadScopeAsync(name, asNoTracking: false, cancellationToken);
-        if (entity is null)
-            return await HandleScopeNotFoundAsync(AuditAction.AddClaim, name, cancellationToken);
-
-        // Adding a claim the scope already has is a successful no-op, with no audit entry.
-        if (entity.UserClaims.Any(c => c.Type == claimType.Value))
-            return true;
-
-        entity.UserClaims.Add(new ApiScopeClaim { Type = claimType.Value });
-        await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-        await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.AddClaim, name, name,
-            $"Added claim '{claimType}' to API Scope '{name}'", cancellationToken);
-
-        return true;
+        return await ResourceClaimWorkflowHelper.AddClaimAsync(
+            _configurationDbContext, _cacheInvalidator, _audit, name, claimType,
+            CreateClaimBehavior(name, claimType), cancellationToken);
     }
 
     public Task<bool> RemoveClaimAsync(ScopeName name, ClaimType claimType,
@@ -158,29 +143,21 @@ public sealed class ApiScopeEditorService(
             AuditAction.RemoveClaim,
             name.Value,
             name.Value,
-            () => RemoveClaimCoreAsync(name.Value, claimType, cancellationToken),
+            () => ResourceClaimWorkflowHelper.RemoveClaimAsync(
+                _configurationDbContext, _cacheInvalidator, _audit, name.Value, claimType,
+                CreateClaimBehavior(name.Value, claimType), cancellationToken),
             cancellationToken);
 
-    private async Task<bool> RemoveClaimCoreAsync(string name, ClaimType claimType,
-        CancellationToken cancellationToken = default)
-    {
-        ApiScope? entity = await LoadScopeAsync(name, asNoTracking: false, cancellationToken);
-        ApiScopeClaim? claim = entity?.UserClaims.FirstOrDefault(c => c.Type == claimType.Value);
-        if (entity is null || claim is null)
-            return await _audit.AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.NotFound, name, name,
-                $"API Scope '{name}' or claim '{claimType}' was not found.", false, cancellationToken);
-
-        entity.UserClaims.Remove(claim);
-        await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-        await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.RemoveClaim, name, name,
-            $"Removed claim '{claimType}' from API Scope '{name}'", cancellationToken);
-
-        return true;
-    }
+    private ResourceClaimBehavior<ApiScope, ApiScopeClaim, bool> CreateClaimBehavior(
+        string name, ClaimType claimType) =>
+        new(
+            "API Scope",
+            $"API Scope '{name}'",
+            SucceededResult: true,
+            NotFoundResult: false,
+            ct => LoadScopeAsync(name, asNoTracking: false, ct),
+            scope => scope.UserClaims,
+            _ => $"API Scope '{name}' or claim '{claimType}' was not found.");
 
     private async Task<ApiScope?> LoadScopeAsync(string name, bool asNoTracking, CancellationToken cancellationToken)
     {
