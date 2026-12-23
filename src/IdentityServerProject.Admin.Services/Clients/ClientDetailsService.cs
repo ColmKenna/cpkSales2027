@@ -21,12 +21,6 @@ public sealed partial class ClientDetailsService(
         IClientSecretsService,
         IClientTokenSettingsService
 {
-    private const string GrantTypeAuthorizationCode = "authorization_code";
-    private const string GrantTypeClientCredentials = "client_credentials";
-    private const string GrantTypeHybrid = "hybrid";
-    private const string GrantTypeImplicit = "implicit";
-    private const string GrantTypeDeviceCode = "urn:ietf:params:oauth:grant-type:device_code";
-
     private const string ClientNotFoundMessage = "Client not found.";
 
     public const string DisabledAtPropertyKey = "admin:disabledAt";
@@ -106,6 +100,19 @@ public sealed partial class ClientDetailsService(
             string auditDetails) =>
             new(result, targetName, false, auditDetails, reasonCode);
     }
+
+    private static TransactionOutcome<SerializableClientMutation<AdminMutationResult>> DenyMissingClient(
+        string clientId)
+    {
+        var result = AdminMutationResult.NotFoundResult();
+        return TransactionOutcome.Rollback(SerializableClientMutation<AdminMutationResult>.Deny(
+            result, clientId, AuditReasonCode.NotFound, result.ErrorMessage!));
+    }
+
+    private static TransactionOutcome<SerializableClientMutation<AdminMutationResult>> DenyInvalidClient(
+        string field, string error, string targetName) =>
+        TransactionOutcome.Rollback(SerializableClientMutation<AdminMutationResult>.Deny(
+            AdminMutationResult.ValidationFailure(field, error), targetName, AuditReasonCode.ValidationFailed, error));
 
     private async Task<TResult> ExecuteSerializableClientMutationAsync<TResult>(
         AuditAction action,

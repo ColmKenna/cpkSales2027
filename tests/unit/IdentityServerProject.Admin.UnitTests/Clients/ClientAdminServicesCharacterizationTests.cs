@@ -6,6 +6,7 @@ using Duende.IdentityServer.Validation;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Clients;
+using IdentityServerProject.Services.Scopes;
 using IdentityServerProject.Services.Validation;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -450,6 +451,136 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
         Assert.Equal(AuditOutcome.Denied, audit.Outcome);
         Assert.Equal(AuditReasonCode.ValidationFailed, audit.ReasonCode);
     }
+
+    [Fact]
+    public async Task UpdateClientAuthenticationAsync_ExistingClient_InvalidatesOldAndNewOriginsAndAudits()
+    {
+        await SeedMachineClientAsync();
+        await using ConfigurationDbContext context = CreateContext();
+
+        AdminMutationResult result = await CreateClientDetailsService(context)
+            .UpdateClientAuthenticationAsync(ClientId.Create("machine-client"), MachineAuthentication());
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        _cacheInvalidatorMock.Verify(
+            c => c.InvalidateClientAsync("machine-client", It.IsAny<CancellationToken>()), Times.Once);
+        _cacheInvalidatorMock.Verify(
+            c => c.InvalidateCorsOriginsAsync(
+                It.Is<IEnumerable<string>>(o =>
+                    o.SequenceEqual(new[] { "https://old.example.com", "https://new.example.com" })),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        AssertAudit(AuditAction.UpdateAuthentication, AuditOutcome.Succeeded, AuditReasonCode.Succeeded,
+            "Machine Client", "Updated authentication settings");
+    }
+
+    [Fact]
+    public async Task UpdateClientPermissionsAsync_ExistingClient_InvalidatesOnlyTheClientAndAudits()
+    {
+        await SeedMachineClientAsync();
+        await using ConfigurationDbContext context = CreateContext();
+
+        AdminMutationResult result = await CreateClientDetailsService(context)
+            .UpdateClientPermissionsAsync(ClientId.Create("machine-client"), ScopeSet.Empty);
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        _cacheInvalidatorMock.Verify(
+            c => c.InvalidateClientAsync("machine-client", It.IsAny<CancellationToken>()), Times.Once);
+        _cacheInvalidatorMock.Verify(
+            c => c.InvalidateCorsOriginsAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        AssertAudit(AuditAction.UpdatePermissions, AuditOutcome.Succeeded, AuditReasonCode.Succeeded,
+            "Machine Client", "Updated allowed scopes");
+    }
+
+    [Theory]
+    [InlineData(true, false, "missing-client", "The requested resource was not found.")]
+    [InlineData(false, false, "missing-client", "The requested resource was not found.")]
+    [InlineData(true, true, "Machine Client", "Rejected by Duende")]
+    [InlineData(false, true, "Machine Client", "Rejected by Duende")]
+    public async Task UpdateClient_MissingOrInvalidClient_DeniesWithoutSavingAndAudits(
+        bool authentication, bool clientExists, string expectedTargetName, string expectedDetails)
+    {
+        await SeedMachineClientAsync();
+        _validatorMock
+            .Setup(v => v.ValidateAsync(It.IsAny<ClientConfigurationValidationContext>(), It.IsAny<CancellationToken>()))
+            .Callback<ClientConfigurationValidationContext, CancellationToken>((ctx, _) =>
+                ctx.SetError("Rejected by Duende"))
+            .Returns(Task.CompletedTask);
+        ClientId clientId = ClientId.Create(clientExists ? "machine-client" : "missing-client");
+        await using ConfigurationDbContext context = CreateContext();
+        ClientDetailsService service = CreateClientDetailsService(context);
+
+        AdminMutationResult result = authentication
+            ? await service.UpdateClientAuthenticationAsync(clientId, MachineAuthentication())
+            : await service.UpdateClientPermissionsAsync(clientId, ScopeSet.Empty);
+
+        Assert.Equal(clientExists ? AdminMutationStatus.ValidationFailed : AdminMutationStatus.NotFound, result.Status);
+        Assert.Equal(expectedDetails, result.ErrorMessage);
+        if (clientExists)
+            Assert.Equal(authentication ? "Input.GrantTypes" : "Input.AllowedScopes", Assert.Single(result.Errors).Key);
+
+        _cacheInvalidatorMock.VerifyNoOtherCalls();
+        AssertAudit(
+            authentication ? AuditAction.UpdateAuthentication : AuditAction.UpdatePermissions,
+            AuditOutcome.Denied,
+            clientExists ? AuditReasonCode.ValidationFailed : AuditReasonCode.NotFound,
+            expectedTargetName,
+            expectedDetails);
+        await using ConfigurationDbContext verifyContext = CreateContext();
+        Assert.Equal(["https://old.example.com"],
+            await verifyContext.Clients.SelectMany(c => c.AllowedCorsOrigins).Select(o => o.Origin).ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UpdateClient_FailureAfterClientIsLoaded_AuditsTheClientName(bool authentication)
+    {
+        await SeedMachineClientAsync();
+        _cacheInvalidatorMock
+            .Setup(c => c.InvalidateClientAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException());
+        await using ConfigurationDbContext context = CreateContext();
+        ClientDetailsService service = CreateClientDetailsService(context);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => authentication
+            ? service.UpdateClientAuthenticationAsync(ClientId.Create("machine-client"), MachineAuthentication())
+            : service.UpdateClientPermissionsAsync(ClientId.Create("machine-client"), ScopeSet.Empty));
+
+        AssertAudit(
+            authentication ? AuditAction.UpdateAuthentication : AuditAction.UpdatePermissions,
+            AuditOutcome.Failed,
+            AuditReasonCode.PersistenceFailure,
+            "Machine Client",
+            "Unexpected error (InvalidOperationException)");
+    }
+
+    private void AssertAudit(
+        AuditAction action, AuditOutcome outcome, AuditReasonCode reason, string targetName, string details)
+    {
+        AdminAuditEvent audit = Assert.Single(_auditEvents);
+        Assert.Equal(
+            (action, outcome, reason, targetName, details),
+            (audit.Action, audit.Outcome, audit.ReasonCode, audit.TargetName, audit.Details));
+    }
+
+    private static ClientAuthenticationInputModel MachineAuthentication() => new()
+    {
+        GrantTypes = ["client_credentials"],
+        RequireClientSecret = true,
+        CorsOrigins = ["https://new.example.com"]
+    };
+
+    private Task SeedMachineClientAsync() => SeedClientAsync(new Client
+    {
+        ClientId = "machine-client",
+        ClientName = "Machine Client",
+        RequireClientSecret = true,
+        AllowedGrantTypes = [new ClientGrantType { GrantType = "client_credentials" }],
+        AllowedCorsOrigins = [new ClientCorsOrigin { Origin = "https://old.example.com" }],
+        ClientSecrets = [new ClientSecret { Value = "hash", Type = "SharedSecret", Created = FixedNow.UtcDateTime }]
+    });
 
     private ConfigurationDbContext CreateContext()
     {

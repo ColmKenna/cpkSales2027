@@ -64,11 +64,6 @@ public sealed partial class ClientDetailsService
             cancellationToken);
     }
 
-    private readonly record struct AuthenticationUpdateAttempt(
-        AdminMutationResult Outcome,
-        string TargetName,
-        List<string> PreviousCorsOrigins);
-
     private async Task<AdminMutationResult> UpdateClientAuthenticationCoreAsync(string clientId,
         ClientAuthenticationInputModel input, CancellationToken cancellationToken = default)
     {
@@ -82,30 +77,12 @@ public sealed partial class ClientDetailsService
                 AdminMutationResult.ValidationFailure(errors),
                 cancellationToken);
 
-        AuthenticationUpdateAttempt attempt = await _configurationDbContext.ExecuteSerializableAsync(
-            ct => TryUpdateClientAuthenticationAsync(clientId, validatedInput, normalizedAuth, ct),
+        return await ExecuteSerializableClientMutationAsync(
+            AuditAction.UpdateAuthentication,
+            clientId,
+            (setTargetName, ct) =>
+                TryUpdateClientAuthenticationAsync(clientId, validatedInput, normalizedAuth, setTargetName, ct),
             cancellationToken);
-
-        if (!attempt.Outcome.Succeeded)
-        {
-            AuditReasonCode reason = attempt.Outcome.Status == AdminMutationStatus.NotFound
-                ? AuditReasonCode.NotFound
-                : AuditReasonCode.ValidationFailed;
-            return await _audit.AuditDeniedAsync(
-                AuditAction.UpdateAuthentication, reason, clientId, attempt.TargetName,
-                attempt.Outcome.ErrorMessage ?? "Client authentication validation failed.",
-                attempt.Outcome, cancellationToken);
-        }
-
-        await _cacheInvalidator.InvalidateClientAsync(clientId, cancellationToken);
-        List<string> affectedCorsOrigins = attempt.PreviousCorsOrigins.Concat(normalizedAuth.CorsOrigins).ToList();
-        if (affectedCorsOrigins.Count > 0)
-            await _cacheInvalidator.InvalidateCorsOriginsAsync(affectedCorsOrigins, cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.UpdateAuthentication, clientId, attempt.TargetName,
-            "Updated authentication settings", cancellationToken);
-        return attempt.Outcome;
     }
 
     private (ClientAuthenticationInputModel Input, NormalizedClientAuthentication NormalizedAuth,
@@ -136,30 +113,32 @@ public sealed partial class ClientDetailsService
         return (input, normalizedAuth, errors);
     }
 
-    private async Task<TransactionOutcome<AuthenticationUpdateAttempt>> TryUpdateClientAuthenticationAsync(
-        string clientId,
-        ClientAuthenticationInputModel input,
-        NormalizedClientAuthentication normalizedAuth,
-        CancellationToken cancellationToken)
+    private async Task<TransactionOutcome<SerializableClientMutation<AdminMutationResult>>>
+        TryUpdateClientAuthenticationAsync(
+            string clientId,
+            ClientAuthenticationInputModel input,
+            NormalizedClientAuthentication normalizedAuth,
+            Action<string> setTargetName,
+            CancellationToken cancellationToken)
     {
         Client? client = await LoadTrackedClientForAuthenticationUpdateAsync(clientId, cancellationToken);
         if (client is null)
-            return TransactionOutcome.Rollback(
-                new AuthenticationUpdateAttempt(AdminMutationResult.NotFoundResult(), clientId, []));
+            return DenyMissingClient(clientId);
 
         string targetName = client.ClientName ?? clientId;
+        setTargetName(targetName);
         Duende.IdentityServer.Models.Client proposed = client.ToModel();
         ApplyAuthenticationSettings(proposed, input, normalizedAuth);
 
         string? validationError = await ValidateClientAsync(proposed, cancellationToken);
         if (validationError is not null)
-            return TransactionOutcome.Rollback(new AuthenticationUpdateAttempt(
-                AdminMutationResult.ValidationFailure("Input.GrantTypes", validationError), targetName, []));
+            return DenyInvalidClient("Input.GrantTypes", validationError, targetName);
 
-        List<string> previousCorsOrigins = client.AllowedCorsOrigins.Select(o => o.Origin).ToList();
+        List<string> affectedCorsOrigins =
+            client.AllowedCorsOrigins.Select(o => o.Origin).Concat(normalizedAuth.CorsOrigins).ToList();
         ApplyAuthenticationSettings(client, input, normalizedAuth);
-        return TransactionOutcome.Commit(
-            new AuthenticationUpdateAttempt(AdminMutationResult.Success(), targetName, previousCorsOrigins));
+        return TransactionOutcome.Commit(SerializableClientMutation<AdminMutationResult>.Commit(
+            AdminMutationResult.Success(), targetName, "Updated authentication settings", affectedCorsOrigins));
     }
 
     private static void ApplyAuthenticationSettings(

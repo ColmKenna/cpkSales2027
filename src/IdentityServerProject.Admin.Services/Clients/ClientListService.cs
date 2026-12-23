@@ -1,18 +1,12 @@
-using System.Globalization;
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Entities;
+using Duende.IdentityServer.Models;
 using Microsoft.EntityFrameworkCore;
+using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
 namespace IdentityServerProject.Services.Clients;
 
 public sealed class ClientListService(ConfigurationDbContext configurationDbContext) : IClientListService
 {
-    private const string GrantTypeAuthorizationCode = "authorization_code";
-    private const string GrantTypeClientCredentials = "client_credentials";
-    private const string GrantTypeHybrid = "hybrid";
-    private const string GrantTypeImplicit = "implicit";
-    private const string GrantTypeDeviceCode = "urn:ietf:params:oauth:grant-type:device_code";
-
     private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
 
     public async Task<ListResult<ClientListItem>> GetClientsAsync(
@@ -83,18 +77,12 @@ public sealed class ClientListService(ConfigurationDbContext configurationDbCont
         return grantType switch
         {
             null => "Unknown",
-            GrantTypeAuthorizationCode => "Authorization Code",
-            GrantTypeClientCredentials => "Client Credentials",
-            GrantTypeHybrid => "Hybrid",
-            GrantTypeImplicit => "Implicit",
-            GrantTypeDeviceCode => "Device Flow",
-            _ => Prettify(grantType)
+            GrantType.AuthorizationCode => "Authorization Code",
+            GrantType.ClientCredentials => "Client Credentials",
+            GrantType.Hybrid => "Hybrid",
+            GrantType.Implicit => "Implicit",
+            GrantType.DeviceFlow => "Device Flow",
+            _ => ClientGrantTypes.Prettify(grantType)
         };
-    }
-
-    private static string Prettify(string grantType)
-    {
-        string[] words = grantType.Replace('_', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join(" ", words.Select(w => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(w)));
     }
 }

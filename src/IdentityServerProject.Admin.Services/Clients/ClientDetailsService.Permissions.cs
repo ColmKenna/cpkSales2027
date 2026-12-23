@@ -65,8 +65,6 @@ public sealed partial class ClientDetailsService
             cancellationToken);
     }
 
-    private readonly record struct PermissionsUpdateAttempt(AdminMutationResult Outcome, string TargetName);
-
     private async Task<AdminMutationResult> UpdateClientPermissionsCoreAsync(string clientId, ScopeSet allowedScopes,
         CancellationToken cancellationToken = default)
     {
@@ -79,40 +77,26 @@ public sealed partial class ClientDetailsService
                 inputFailure,
                 cancellationToken);
 
-        PermissionsUpdateAttempt attempt = await _configurationDbContext.ExecuteSerializableAsync(
-            ct => TryUpdateClientPermissionsAsync(clientId, requestedScopes, ct),
+        return await ExecuteSerializableClientMutationAsync(
+            AuditAction.UpdatePermissions,
+            clientId,
+            (setTargetName, ct) => TryUpdateClientPermissionsAsync(clientId, requestedScopes, setTargetName, ct),
             cancellationToken);
-
-        if (!attempt.Outcome.Succeeded)
-        {
-            AuditReasonCode reason = attempt.Outcome.Status == AdminMutationStatus.NotFound
-                ? AuditReasonCode.NotFound
-                : AuditReasonCode.ValidationFailed;
-            return await _audit.AuditDeniedAsync(
-                AuditAction.UpdatePermissions, reason, clientId, attempt.TargetName,
-                attempt.Outcome.ErrorMessage ?? "Client permissions validation failed.",
-                attempt.Outcome, cancellationToken);
-        }
-
-        await _cacheInvalidator.InvalidateClientAsync(clientId, cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.UpdatePermissions, clientId, attempt.TargetName,
-            "Updated allowed scopes", cancellationToken);
-        return attempt.Outcome;
     }
 
-    private async Task<TransactionOutcome<PermissionsUpdateAttempt>> TryUpdateClientPermissionsAsync(
-        string clientId,
-        IReadOnlyList<string> requestedScopes,
-        CancellationToken cancellationToken)
+    private async Task<TransactionOutcome<SerializableClientMutation<AdminMutationResult>>>
+        TryUpdateClientPermissionsAsync(
+            string clientId,
+            IReadOnlyList<string> requestedScopes,
+            Action<string> setTargetName,
+            CancellationToken cancellationToken)
     {
         Client? client = await LoadTrackedClientForPermissionsUpdateAsync(clientId, cancellationToken);
         if (client is null)
-            return TransactionOutcome.Rollback(
-                new PermissionsUpdateAttempt(AdminMutationResult.NotFoundResult(), clientId));
+            return DenyMissingClient(clientId);
 
         string targetName = client.ClientName ?? clientId;
+        setTargetName(targetName);
         bool isInteractive = IsInteractiveClient(client);
         List<string> identityLookupNames = BuildIdentityLookupNames(requestedScopes, isInteractive);
         HashSet<string> identityScopeSet =
@@ -124,20 +108,20 @@ public sealed partial class ClientDetailsService
             .ToList();
         HashSet<string> apiScopeSet = await LoadExistingApiScopeNamesAsync(apiLookupNames, cancellationToken);
 
-        (List<string>? finalScopes, AdminMutationResult? scopeFailure) = ResolveFinalScopes(
+        (List<string>? finalScopes, string? scopeError) = ResolveFinalScopes(
             requestedScopes, isInteractive, identityLookupNames, identityScopeSet, apiScopeSet);
-        if (scopeFailure is not null)
-            return TransactionOutcome.Rollback(new PermissionsUpdateAttempt(scopeFailure, targetName));
+        if (scopeError is not null)
+            return DenyInvalidClient("Input.AllowedScopes", scopeError, targetName);
 
         Duende.IdentityServer.Models.Client proposed = client.ToModel();
         proposed.AllowedScopes = finalScopes!;
         string? validationError = await ValidateClientAsync(proposed, cancellationToken);
         if (validationError is not null)
-            return TransactionOutcome.Rollback(new PermissionsUpdateAttempt(
-                AdminMutationResult.ValidationFailure("Input.AllowedScopes", validationError), targetName));
+            return DenyInvalidClient("Input.AllowedScopes", validationError, targetName);
 
         ReplaceCollection(client.AllowedScopes, finalScopes!, scope => new ClientScope { Scope = scope });
-        return TransactionOutcome.Commit(new PermissionsUpdateAttempt(AdminMutationResult.Success(), targetName));
+        return TransactionOutcome.Commit(SerializableClientMutation<AdminMutationResult>.Commit(
+            AdminMutationResult.Success(), targetName, "Updated allowed scopes"));
     }
 
     private static AdminMutationResult? ValidatePermissionsInput(
@@ -190,7 +174,7 @@ public sealed partial class ClientDetailsService
         return new HashSet<string>(found, StringComparer.Ordinal);
     }
 
-    private static (List<string>? FinalScopes, AdminMutationResult? Failure) ResolveFinalScopes(
+    private static (List<string>? FinalScopes, string? Error) ResolveFinalScopes(
         IReadOnlyList<string> requestedScopes,
         bool isInteractive,
         List<string> identityLookupNames,
@@ -201,14 +185,10 @@ public sealed partial class ClientDetailsService
             .Where(scope => !identityScopeSet.Contains(scope) && !apiScopeSet.Contains(scope))
             .ToList();
         if (unknownScopes.Count > 0)
-            return (null, AdminMutationResult.ValidationFailure(
-                "Input.AllowedScopes",
-                $"Unknown scope(s): {string.Join(", ", unknownScopes)}."));
+            return (null, $"Unknown scope(s): {string.Join(", ", unknownScopes)}.");
 
         if (isInteractive && !identityScopeSet.Contains("openid"))
-            return (null, AdminMutationResult.ValidationFailure(
-                "Input.AllowedScopes",
-                "The required 'openid' identity resource is not configured."));
+            return (null, "The required 'openid' identity resource is not configured.");
 
         List<string> finalScopes = isInteractive
             ? identityLookupNames
