@@ -96,6 +96,35 @@ public sealed class NameCaseSqlServerTests(Task02SqlServerFactory factory)
         });
     }
 
+    [Fact]
+    public async Task UpdateClientAuthenticationAsync_AddressesDifferOnlyByCase_KeepsTheFirst()
+    {
+        string clientId = $"client-{_id}";
+        await SeedAsync(MachineClient(clientId));
+
+        await factory.RunInScopeAsync(async sp =>
+        {
+            AdminMutationResult result = await sp.GetRequiredService<IClientAuthenticationService>()
+                .UpdateClientAuthenticationAsync(ClientId.Create(clientId), new ClientAuthenticationInputModel
+                {
+                    RequirePkce = true,
+                    RequireClientSecret = false,
+                    GrantTypes = ["authorization_code"],
+                    RedirectUris = ["https://app.example.com/signin", "https://app.example.com/SignIn"],
+                    PostLogoutRedirectUris = ["https://app.example.com/bye", "https://app.example.com/Bye"]
+                });
+            Assert.True(result.Succeeded, result.ErrorMessage);
+        });
+
+        await factory.RunInScopeAsync(async sp =>
+        {
+            ClientAuthenticationModel? saved = await sp.GetRequiredService<IClientAuthenticationService>()
+                .GetClientAuthenticationAsync(ClientId.Create(clientId));
+            Assert.Equal(["https://app.example.com/signin"], saved!.RedirectUris);
+            Assert.Equal(["https://app.example.com/bye"], saved.PostLogoutRedirectUris);
+        });
+    }
+
     private static Client MachineClient(string clientId) => new()
     {
         ClientId = clientId,

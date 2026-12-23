@@ -74,11 +74,11 @@ public sealed record ClientAuthenticationValidationRequest
 /// </summary>
 public static class ClientAuthenticationValidator
 {
-    public static List<string> NormalizeDistinctValues(IEnumerable<string>? values) =>
+    private static List<string> NormalizeDistinctValues(IEnumerable<string>? values, StringComparer comparer) =>
         (values ?? [])
         .Where(value => !string.IsNullOrWhiteSpace(value))
         .Select(value => value.Trim())
-        .Distinct(StringComparer.Ordinal)
+        .Distinct(comparer)
         .ToList();
 
     public static string? NormalizeOptionalUri(string? uri) =>
@@ -144,7 +144,7 @@ public static class ClientAuthenticationValidator
         string prefix,
         ValidationErrorDictionary errors)
     {
-        List<string> normalizedGrantTypes = NormalizeDistinctValues(grantTypes);
+        List<string> normalizedGrantTypes = NormalizeDistinctValues(grantTypes, StringComparer.Ordinal);
         if (requireGrantType && normalizedGrantTypes.Count == 0)
             errors.AddError($"{prefix}GrantTypes", "At least one grant type must be selected.");
         else if (normalizedGrantTypes.Any(grantType => grantType.Length > ValidationConstants.MaxGrantTypeLength))
@@ -161,7 +161,8 @@ public static class ClientAuthenticationValidator
         string errorMessage,
         ValidationErrorDictionary errors)
     {
-        List<string> normalizedUris = NormalizeDistinctValues(uris);
+        // IdentityServer ignores letter case when it matches these, and so may the unique index.
+        List<string> normalizedUris = NormalizeDistinctValues(uris, StringComparer.OrdinalIgnoreCase);
         if (normalizedUris.Any(uri => !UriValidationHelper.IsValidHttpOrHttpsUri(uri, maxLength)))
             errors.AddError(fieldName, errorMessage);
 
