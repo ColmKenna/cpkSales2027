@@ -19,6 +19,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sales.Spa.Bff;
+using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Sales.Platform.IntegrationTests;
@@ -110,6 +111,44 @@ public sealed class SalesSpaBffIntegrationTests
 
         using HttpResponseMessage response = await client.GetAsync("/api/v1/catalog/items");
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Missing anti-CSRF header.", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Development", true, true)]
+    [InlineData("Development", false, false)]
+    [InlineData("Production", true, false)]
+    public async Task Should_ProxyToTheSpaDevServer_When_EnabledInDevelopmentOnly(
+        string environment,
+        bool enabled,
+        bool expected)
+    {
+        await using WebApplicationFactory<SalesSpaBffEntryPoint> factory = CreateBffFactory()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment(environment);
+                builder.UseSetting("AllowedHosts", "localhost");
+                builder.UseSetting("SpaDevServer:Enabled", enabled.ToString());
+            });
+
+        IProxyConfig config = factory.Services.GetRequiredService<IProxyConfigProvider>().GetConfig();
+
+        string[] apiRoutes =
+        [
+            "1 GET /api/v1/info -> sales-api",
+            "1 GET /api/v1/catalog/items -> sales-api",
+            "1 GET /api/v1/catalog/items/{id} -> sales-api",
+            "10 * /api/{**catch-all} -> sales-api"
+        ];
+        string[] apiClusters = ["sales-api https+http://sales-api"];
+
+        Assert.Equal(
+            expected ? [.. apiRoutes, $"{int.MaxValue} * /{{**catch-all}} -> spa-client"] : apiRoutes,
+            config.Routes.Select(route =>
+                $"{route.Order} {string.Join(',', route.Match.Methods ?? ["*"])} {route.Match.Path} -> {route.ClusterId}"));
+        Assert.Equal(
+            expected ? [.. apiClusters, "spa-client http://sales-spa-client"] : apiClusters,
+            config.Clusters.Select(cluster => $"{cluster.ClusterId} {cluster.Destinations!["default"].Address}"));
     }
 
     [Fact]
