@@ -813,7 +813,7 @@ public class FormAccessibilityIntegrationTests(AdminWebFactory fixture) : IClass
                 It.IsAny<IdentityServerProject.Services.Apis.AddApiResourceSecretCommand>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(IdentityServerProject.Services.Apis.ApiResourceAddSecretResult.ValidationFailure(
-                string.Empty, "Secret generation blocked by policy."));
+                new Dictionary<string, string[]> { [string.Empty] = ["Secret generation blocked by policy."] }));
 
         WebApplicationFactory<Program> factory = CreateFactory().WithWebHostBuilder(b =>
             b.ConfigureTestServices(s => s.AddSingleton(mockApiService.Object)));

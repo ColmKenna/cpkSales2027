@@ -13,7 +13,6 @@ public sealed class ApiResourceBasicsValidationErrors
     public List<string> Description { get; } = [];
 
     public bool HasErrors => Name.Count > 0 || DisplayName.Count > 0 || Description.Count > 0;
-    public bool IsValid => !HasErrors;
 
     public void AddNameError(string error) => Name.Add(error);
     public void AddDisplayNameError(string error) => DisplayName.Add(error);

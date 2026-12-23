@@ -12,7 +12,6 @@ public sealed class SaveApiResourceBasicsResult
     public IReadOnlyDictionary<string, string[]> Errors { get; init; } = ValidationErrorDictionary.Empty;
 
     public bool Succeeded => Status == AdminMutationStatus.Succeeded;
-    public bool Success => Succeeded;
 
     public static SaveApiResourceBasicsResult SucceededResult() => new()
     {
@@ -36,11 +35,5 @@ public sealed class SaveApiResourceBasicsResult
         Status = AdminMutationStatus.ValidationFailed,
         ValidationErrors = errors,
         Errors = errors.ToDictionary()
-    };
-
-    public static SaveApiResourceBasicsResult ValidationFailure(string field, string message) => new()
-    {
-        Status = AdminMutationStatus.ValidationFailed,
-        Errors = new ValidationErrorDictionary().AddError(field, message)
     };
 }

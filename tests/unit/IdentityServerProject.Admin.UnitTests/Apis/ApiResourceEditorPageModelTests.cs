@@ -415,11 +415,13 @@ public class ApiResourceEditorPageModelTests
     public async Task Should_ReloadBasicsWithError_When_OnPostSaveBasicsWithServiceValidationFailure()
     {
         ApiResourceEditorModel editor = MakeEditor();
+        var validationErrors = new ApiResourceBasicsValidationErrors();
+        validationErrors.AddNameError("The Name field is required.");
         var mock = new Mock<IApiResourceEditorService>();
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
         mock.Setup(s => s.SaveBasicsAsync(It.IsAny<SaveApiResourceBasicsCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(SaveApiResourceBasicsResult.ValidationFailure("Basics.Name", "The Name field is required."));
+            .ReturnsAsync(SaveApiResourceBasicsResult.ValidationFailure(validationErrors));
 
         EditorModel model = CreateModel(mock.Object);
         model.Name = "sales.api";

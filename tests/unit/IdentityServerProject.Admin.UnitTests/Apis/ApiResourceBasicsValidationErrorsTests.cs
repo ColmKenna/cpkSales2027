@@ -6,11 +6,10 @@ namespace IdentityServerProject.Admin.UnitTests.Apis;
 public class ApiResourceBasicsValidationErrorsTests
 {
     [Fact]
-    public void Validate_ValidInputs_HasNoErrorsAndIsValid()
+    public void Validate_ValidInputs_HasNoErrors()
     {
         var errors = ApiResourceBasicsValidationErrors.Validate("api-resource-1", "Display Name", "Description");
 
-        Assert.True(errors.IsValid);
         Assert.False(errors.HasErrors);
         Assert.Empty(errors.Name);
         Assert.Empty(errors.DisplayName);
@@ -23,7 +22,6 @@ public class ApiResourceBasicsValidationErrorsTests
     {
         var errors = ApiResourceBasicsValidationErrors.Validate("   ", null, null);
 
-        Assert.False(errors.IsValid);
         Assert.True(errors.HasErrors);
         Assert.Single(errors.Name);
         Assert.Equal("Name is required.", errors.Name[0]);
@@ -37,7 +35,6 @@ public class ApiResourceBasicsValidationErrorsTests
     {
         var errors = ApiResourceBasicsValidationErrors.Validate("invalid name with spaces", null, null);
 
-        Assert.False(errors.IsValid);
         Assert.True(errors.HasErrors);
         Assert.Single(errors.Name);
         Assert.Contains("invalid characters", errors.Name[0]);
@@ -49,7 +46,6 @@ public class ApiResourceBasicsValidationErrorsTests
         string overlongName = new('a', ValidationConstants.MaxNameLength + 1);
         var errors = ApiResourceBasicsValidationErrors.Validate(overlongName, null, null);
 
-        Assert.False(errors.IsValid);
         Assert.True(errors.HasErrors);
         Assert.Single(errors.Name);
         Assert.Contains($"cannot exceed {ValidationConstants.MaxNameLength} characters", errors.Name[0]);
@@ -61,7 +57,6 @@ public class ApiResourceBasicsValidationErrorsTests
         string overlongDisplayName = new('b', ValidationConstants.MaxDisplayNameLength + 1);
         var errors = ApiResourceBasicsValidationErrors.Validate("valid-name", overlongDisplayName, null);
 
-        Assert.False(errors.IsValid);
         Assert.True(errors.HasErrors);
         Assert.Empty(errors.Name);
         Assert.Single(errors.DisplayName);
@@ -76,7 +71,6 @@ public class ApiResourceBasicsValidationErrorsTests
         string overlongDescription = new('c', ValidationConstants.MaxDescriptionLength + 1);
         var errors = ApiResourceBasicsValidationErrors.Validate("valid-name", "valid-display", overlongDescription);
 
-        Assert.False(errors.IsValid);
         Assert.True(errors.HasErrors);
         Assert.Empty(errors.Name);
         Assert.Empty(errors.DisplayName);
@@ -95,7 +89,6 @@ public class ApiResourceBasicsValidationErrorsTests
 
         var errors = ApiResourceBasicsValidationErrors.Validate(overlongName, overlongDisplayName, overlongDescription);
 
-        Assert.False(errors.IsValid);
         Assert.True(errors.HasErrors);
         Assert.NotEmpty(errors.Name);
         Assert.NotEmpty(errors.DisplayName);
@@ -111,13 +104,12 @@ public class ApiResourceBasicsValidationErrorsTests
     public void AddMethods_DirectlyPopulateErrorLists()
     {
         var container = new ApiResourceBasicsValidationErrors();
-        Assert.True(container.IsValid);
+        Assert.False(container.HasErrors);
 
         container.AddNameError("Custom name error");
         container.AddDisplayNameError("Custom display name error");
         container.AddDescriptionError("Custom description error");
 
-        Assert.False(container.IsValid);
         Assert.True(container.HasErrors);
         Assert.Contains("Custom name error", container.Name);
         Assert.Contains("Custom display name error", container.DisplayName);

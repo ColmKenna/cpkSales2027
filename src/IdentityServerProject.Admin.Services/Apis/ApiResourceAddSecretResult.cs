@@ -32,11 +32,4 @@ public sealed class ApiResourceAddSecretResult
         PlaintextSecret = null,
         Errors = errors
     };
-
-    public static ApiResourceAddSecretResult ValidationFailure(string field, string message) => new()
-    {
-        Status = AdminMutationStatus.ValidationFailed,
-        PlaintextSecret = null,
-        Errors = new ValidationErrorDictionary().AddError(field, message)
-    };
 }
