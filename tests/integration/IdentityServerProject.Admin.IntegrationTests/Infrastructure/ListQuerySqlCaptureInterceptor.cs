@@ -50,28 +50,46 @@ internal sealed class ListQuerySqlCaptureInterceptor : DbCommandInterceptor
         Assert.True(observedLikePatterns > 0, "Expected at least one LIKE pattern parameter to be captured.");
     }
 
+    /// <summary>
+    ///     Replaces each parameter used as a LIKE pattern with its literal value, and returns the parameters
+    ///     that are left. A plan only shows an index range seek when the pattern is a literal.
+    /// </summary>
+    /// <param name="literalPrefix">Put before the opening quote, such as <c>N</c> for SQL Server.</param>
+    public static (string Sql, List<(string Name, object? Value)> Remaining) InlineLikePatterns(
+        string sql,
+        IReadOnlyList<(string Name, object? Value)> parameters,
+        string literalPrefix = "")
+    {
+        var remaining = new List<(string Name, object? Value)>();
+
+        foreach ((string name, object? value) in parameters)
+        {
+            string likeParameter = $@"\bLIKE\s+{Regex.Escape(name)}\b";
+            if (value is string pattern && Regex.IsMatch(sql, likeParameter, RegexOptions.IgnoreCase))
+            {
+                string literal = $"LIKE {literalPrefix}'{pattern.Replace("'", "''", StringComparison.Ordinal)}'";
+                sql = Regex.Replace(sql, likeParameter, _ => literal, RegexOptions.IgnoreCase);
+            }
+            else
+            {
+                remaining.Add((name, value));
+            }
+        }
+
+        return (sql, remaining);
+    }
+
+    /// <summary>
+    ///     Returns SQLite's plan. SQLite uses an index for LIKE only when the pattern is a literal and
+    ///     case_sensitive_like matches the index's BINARY collation, so both are arranged here.
+    /// </summary>
     public static async Task<List<string>> ExplainQueryPlanWithLiteralLikeAsync(
         DbConnection connection,
         string sql,
         IReadOnlyList<(string Name, object? Value)> parameters)
     {
-        string explainSql = sql;
-        var remainingParameters = new List<(string Name, object? Value)>();
-
-        foreach ((string name, object? value) in parameters)
-        {
-            if (value is string s && Regex.IsMatch(explainSql, $@"\bLIKE\s+{Regex.Escape(name)}\b",
-                    RegexOptions.IgnoreCase))
-            {
-                string escapedLiteral = $"'{s.Replace("'", "''", StringComparison.Ordinal)}'";
-                explainSql = Regex.Replace(explainSql, $@"\bLIKE\s+{Regex.Escape(name)}\b",
-                    $"LIKE {escapedLiteral}", RegexOptions.IgnoreCase);
-            }
-            else
-            {
-                remainingParameters.Add((name, value));
-            }
-        }
+        (string explainSql, List<(string Name, object? Value)> remainingParameters) =
+            InlineLikePatterns(sql, parameters);
 
         await using (DbCommand pragmaOn = connection.CreateCommand())
         {

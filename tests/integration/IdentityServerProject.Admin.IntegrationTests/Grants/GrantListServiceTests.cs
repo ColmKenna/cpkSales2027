@@ -1,5 +1,3 @@
-using System.Data.Common;
-using System.Text.RegularExpressions;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Options;
@@ -9,7 +7,6 @@ using IdentityServerProject.Services.Clients;
 using IdentityServerProject.Services.Grants;
 using IdentityServerProject.Services.Users;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
@@ -374,7 +371,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
             PersistedGrantDbContext grantDb = sp.GetRequiredService<PersistedGrantDbContext>();
             await using var connection = SqlitePlanDatabase.Snapshot(grantDb.Database.GetDbConnection());
 
-            var capture = new SqlCaptureInterceptor();
+            var capture = new ListQuerySqlCaptureInterceptor();
             var optionsServices = new ServiceCollection()
                 .AddSingleton(new OperationalStoreOptions())
                 .BuildServiceProvider();
@@ -398,23 +395,14 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
                 await service.GetGrantsAsync(filter, Pagination.From(1, 20));
 
                 Assert.Equal(2, capture.Commands.Count);
+                ListQuerySqlCaptureInterceptor.AssertAllLikePatternsArePrefixOnly(capture.Commands);
 
                 foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
                 {
-                    Assert.Contains("LIKE", sql, StringComparison.OrdinalIgnoreCase);
-                    foreach ((string _, object? value) in parameters)
-                    {
-                        if (value is string s && s.Contains('%'))
-                        {
-                            Assert.False(s.StartsWith('%'),
-                                $"Leading-wildcard LIKE pattern '{s}' defeats B-tree index seeks. SQL: {sql}");
-                            Assert.EndsWith("%", s, StringComparison.Ordinal);
-                        }
-                    }
-
                     if (assertSqliteIndexSeek)
                     {
-                        List<string> planLines = await ExplainQueryPlanAsync(connection, sql, parameters);
+                        List<string> planLines = await ListQuerySqlCaptureInterceptor
+                            .ExplainQueryPlanWithLiteralLikeAsync(connection, sql, parameters);
                         Assert.Contains(planLines, line =>
                             line.Contains("IX_PersistedGrants_SubjectId_", StringComparison.Ordinal));
                         Assert.DoesNotContain(planLines, line =>
@@ -427,78 +415,5 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
                 await optionsServices.DisposeAsync();
             }
         });
-    }
-
-    private static async Task<List<string>> ExplainQueryPlanAsync(
-        DbConnection connection,
-        string sql,
-        IReadOnlyList<(string Name, object? Value)> parameters)
-    {
-        string explainSql = sql;
-        var remainingParameters = new List<(string Name, object? Value)>();
-
-        foreach ((string name, object? value) in parameters)
-        {
-            if (value is string s && Regex.IsMatch(explainSql, $@"\bLIKE\s+{Regex.Escape(name)}\b",
-                    RegexOptions.IgnoreCase))
-            {
-                string escapedLiteral = $"'{s.Replace("'", "''", StringComparison.Ordinal)}'";
-                explainSql = Regex.Replace(explainSql, $@"\bLIKE\s+{Regex.Escape(name)}\b",
-                    $"LIKE {escapedLiteral}", RegexOptions.IgnoreCase);
-            }
-            else
-            {
-                remainingParameters.Add((name, value));
-            }
-        }
-
-        await using (DbCommand pragmaOn = connection.CreateCommand())
-        {
-            pragmaOn.CommandText = "PRAGMA case_sensitive_like = ON;";
-            await pragmaOn.ExecuteNonQueryAsync();
-        }
-
-        try
-        {
-            await using DbCommand explainCommand = connection.CreateCommand();
-            explainCommand.CommandText = $"EXPLAIN QUERY PLAN {explainSql}";
-            foreach ((string name, object? value) in remainingParameters)
-            {
-                DbParameter parameter = explainCommand.CreateParameter();
-                parameter.ParameterName = name;
-                parameter.Value = value ?? DBNull.Value;
-                explainCommand.Parameters.Add(parameter);
-            }
-
-            List<string> planLines = [];
-            await using DbDataReader reader = await explainCommand.ExecuteReaderAsync();
-            while (await reader.ReadAsync()) planLines.Add(reader.GetString(3));
-            return planLines;
-        }
-        finally
-        {
-            await using DbCommand pragmaOff = connection.CreateCommand();
-            pragmaOff.CommandText = "PRAGMA case_sensitive_like = OFF;";
-            await pragmaOff.ExecuteNonQueryAsync();
-        }
-    }
-
-    private sealed class SqlCaptureInterceptor : DbCommandInterceptor
-    {
-        public List<(string Sql, IReadOnlyList<(string Name, object? Value)> Parameters)> Commands { get; } = [];
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            var parameters = command.Parameters
-                .Cast<DbParameter>()
-                .Select(p => (p.ParameterName, p.Value))
-                .ToArray();
-            Commands.Add((command.CommandText, parameters));
-            return ValueTask.FromResult(result);
-        }
     }
 }

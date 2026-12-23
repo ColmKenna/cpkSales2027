@@ -1,11 +1,8 @@
-using System.Data.Common;
-using System.Text.RegularExpressions;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using IdentityServerProject.Data.Adapters;
 using IdentityServerProject.Services.AuditLogs;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityServerProject.Admin.IntegrationTests.AuditLogs;
@@ -204,7 +201,7 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
             ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
             await using var connection = SqlitePlanDatabase.Snapshot(db.Database.GetDbConnection());
 
-            var capture = new SqlCaptureInterceptor();
+            var capture = new ListQuerySqlCaptureInterceptor();
             DbContextOptions<ApplicationDbContext> options = new DbContextOptionsBuilder<ApplicationDbContext>()
                 .UseSqlite(connection)
                 .AddInterceptors(capture)
@@ -216,23 +213,13 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
             await store.GetEntriesAsync(filter, Pagination.From(1, 20));
 
             Assert.Equal(2, capture.Commands.Count);
+            if (filterKind is "ActorSubjectId" or "TargetId")
+                ListQuerySqlCaptureInterceptor.AssertAllLikePatternsArePrefixOnly(capture.Commands);
 
             foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
             {
-                if (sql.Contains("LIKE", StringComparison.OrdinalIgnoreCase))
-                {
-                    foreach ((string _, object? value) in parameters)
-                    {
-                        if (value is string s && s.Contains('%'))
-                        {
-                            Assert.False(s.StartsWith('%'),
-                                $"Leading-wildcard LIKE pattern '{s}' defeats B-tree index seeks. SQL: {sql}");
-                            Assert.EndsWith("%", s, StringComparison.Ordinal);
-                        }
-                    }
-                }
-
-                List<string> planLines = await ExplainQueryPlanAsync(connection, sql, parameters);
+                List<string> planLines = await ListQuerySqlCaptureInterceptor
+                    .ExplainQueryPlanWithLiteralLikeAsync(connection, sql, parameters);
                 Assert.Contains(planLines, line =>
                     line.Contains($"USING INDEX {expectedIndexName}", StringComparison.Ordinal) ||
                     line.Contains($"USING COVERING INDEX {expectedIndexName}", StringComparison.Ordinal));
@@ -246,81 +233,5 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
                 }
             }
         });
-    }
-
-    private static async Task<List<string>> ExplainQueryPlanAsync(
-        DbConnection connection,
-        string sql,
-        IReadOnlyList<(string Name, object? Value)> parameters)
-    {
-        // SQLite only applies its LIKE range-index optimization when the pattern is a literal
-        // and case_sensitive_like matches the BINARY index collation. Inlining bound LIKE patterns
-        // here lets EXPLAIN QUERY PLAN prove B-tree index eligibility and fail if leading '%' returns.
-        string explainSql = sql;
-        var remainingParameters = new List<(string Name, object? Value)>();
-
-        foreach ((string name, object? value) in parameters)
-        {
-            if (value is string s && Regex.IsMatch(explainSql, $@"\bLIKE\s+{Regex.Escape(name)}\b",
-                    RegexOptions.IgnoreCase))
-            {
-                string escapedLiteral = $"'{s.Replace("'", "''", StringComparison.Ordinal)}'";
-                explainSql = Regex.Replace(explainSql, $@"\bLIKE\s+{Regex.Escape(name)}\b",
-                    $"LIKE {escapedLiteral}", RegexOptions.IgnoreCase);
-            }
-            else
-            {
-                remainingParameters.Add((name, value));
-            }
-        }
-
-        await using (DbCommand pragmaOn = connection.CreateCommand())
-        {
-            pragmaOn.CommandText = "PRAGMA case_sensitive_like = ON;";
-            await pragmaOn.ExecuteNonQueryAsync();
-        }
-
-        try
-        {
-            await using DbCommand explainCommand = connection.CreateCommand();
-            explainCommand.CommandText = $"EXPLAIN QUERY PLAN {explainSql}";
-            foreach ((string name, object? value) in remainingParameters)
-            {
-                DbParameter parameter = explainCommand.CreateParameter();
-                parameter.ParameterName = name;
-                parameter.Value = value ?? DBNull.Value;
-                explainCommand.Parameters.Add(parameter);
-            }
-
-            List<string> planLines = [];
-            await using DbDataReader reader = await explainCommand.ExecuteReaderAsync();
-            while (await reader.ReadAsync()) planLines.Add(reader.GetString(3));
-            return planLines;
-        }
-        finally
-        {
-            await using DbCommand pragmaOff = connection.CreateCommand();
-            pragmaOff.CommandText = "PRAGMA case_sensitive_like = OFF;";
-            await pragmaOff.ExecuteNonQueryAsync();
-        }
-    }
-
-    private sealed class SqlCaptureInterceptor : DbCommandInterceptor
-    {
-        public List<(string Sql, IReadOnlyList<(string Name, object? Value)> Parameters)> Commands { get; } = [];
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            var parameters = command.Parameters
-                .Cast<DbParameter>()
-                .Select(p => (p.ParameterName, p.Value))
-                .ToArray();
-            Commands.Add((command.CommandText, parameters));
-            return ValueTask.FromResult(result);
-        }
     }
 }

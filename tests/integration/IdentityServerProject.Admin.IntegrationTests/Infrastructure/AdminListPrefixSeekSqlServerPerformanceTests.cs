@@ -1,5 +1,4 @@
 using System.Data;
-using System.Data.Common;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -399,7 +398,8 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
 
         foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in commands)
         {
-            string literalSql = InlineLikeParametersForPlan(sql, parameters, out List<(string Name, object? Value)> remaining);
+            (string literalSql, List<(string Name, object? Value)> remaining) =
+                ListQuerySqlCaptureInterceptor.InlineLikePatterns(sql, parameters, literalPrefix: "N");
             totalReads += await MeasureLogicalReadsAsync(connectionString, literalSql, remaining);
 
             XDocument planXml = await GetShowPlanXmlAsync(connectionString, literalSql, remaining);
@@ -418,30 +418,6 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
 
         sw.Stop();
         return new BenchmarkMeasurement(totalReads, sw.Elapsed.TotalMilliseconds, allSeek, string.Join("\n", planNotes));
-    }
-
-    private static string InlineLikeParametersForPlan(
-        string sql,
-        IReadOnlyList<(string Name, object? Value)> parameters,
-        out List<(string Name, object? Value)> remaining)
-    {
-        string rewritten = sql;
-        remaining = [];
-
-        foreach ((string name, object? value) in parameters)
-        {
-            if (value is string s && Regex.IsMatch(rewritten, $@"\bLIKE\s+{Regex.Escape(name)}\b", RegexOptions.IgnoreCase))
-            {
-                string literal = $"N'{s.Replace("'", "''", StringComparison.Ordinal)}'";
-                rewritten = Regex.Replace(rewritten, $@"\bLIKE\s+{Regex.Escape(name)}\b", $"LIKE {literal}", RegexOptions.IgnoreCase);
-            }
-            else
-            {
-                remaining.Add((name, value));
-            }
-        }
-
-        return rewritten;
     }
 
     private static async Task<long> MeasureLogicalReadsAsync(
