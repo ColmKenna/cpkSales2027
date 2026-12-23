@@ -241,8 +241,7 @@ public sealed class EditorModel(
         IEnumerable<string> attachedScopeNames,
         CancellationToken cancellationToken)
     {
-        // Mocked services can return null here, so the fallback is load-bearing in tests.
-        List<string> allScopeNames = await _apiResourceEditorService.GetAllApiScopeNamesAsync(cancellationToken) ?? [];
+        List<string> allScopeNames = await _apiResourceEditorService.GetAllApiScopeNamesAsync(cancellationToken);
         HashSet<string> attached = attachedScopeNames.ToHashSet(StringComparer.Ordinal);
         AttachableScopeNames = allScopeNames.Where(scopeName => !attached.Contains(scopeName)).ToList();
     }

@@ -134,6 +134,7 @@ public class ApiResourceEditorPageModelTests
         var mock = new Mock<IApiResourceEditorService>();
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("original.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
+        mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         mock.Setup(s => s.SaveBasicsAsync(It.IsAny<SaveApiResourceBasicsCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SaveApiResourceBasicsResult.ConflictResult("Name",
                 "An API resource named 'taken.api' already exists."));
@@ -398,6 +399,7 @@ public class ApiResourceEditorPageModelTests
         var service = new Mock<IApiResourceEditorService>();
         service.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
+        service.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         EditorModel model = CreateModel(service.Object);
         model.Name = "sales.api";
         model.Tab = "secrets";
@@ -420,6 +422,7 @@ public class ApiResourceEditorPageModelTests
         var mock = new Mock<IApiResourceEditorService>();
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
+        mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         mock.Setup(s => s.SaveBasicsAsync(It.IsAny<SaveApiResourceBasicsCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SaveApiResourceBasicsResult.ValidationFailure(validationErrors));
 
@@ -448,6 +451,7 @@ public class ApiResourceEditorPageModelTests
         var mock = new Mock<IApiResourceEditorService>();
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
+        mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
         mock.Setup(s => s.SaveBasicsAsync(It.IsAny<SaveApiResourceBasicsCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SaveApiResourceBasicsResult.ValidationFailure(validationErrors));
 
