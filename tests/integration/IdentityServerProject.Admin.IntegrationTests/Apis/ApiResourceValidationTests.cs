@@ -170,7 +170,8 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
         {
             ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
             IAuditWriter auditWriter = sp.GetRequiredService<IAuditWriter>();
-            var service = new ApiResourceEditorService(db, auditWriter, fakeTime);
+            var service = new ApiResourceEditorService(
+                db, auditWriter, fakeTime, new NoOpConfigurationStoreCacheInvalidator());
 
             // Past expiration
             ApiResourceAddSecretResult pastResult = await service.AddSecretAsync(

@@ -18,13 +18,13 @@ public sealed partial class ApiResourceEditorService : IApiResourceEditorService
     public ApiResourceEditorService(
         ConfigurationDbContext configurationDbContext,
         IAuditWriter auditWriter,
-        TimeProvider? timeProvider = null,
-        IConfigurationStoreCacheInvalidator? cacheInvalidator = null)
+        TimeProvider timeProvider,
+        IConfigurationStoreCacheInvalidator cacheInvalidator)
     {
         _configurationDbContext = configurationDbContext;
         _audit = new CategoryAuditHelper(auditWriter, AuditCategory.ApiResource);
-        _timeProvider = timeProvider ?? TimeProvider.System;
-        _cacheInvalidator = cacheInvalidator ?? NoOpConfigurationStoreCacheInvalidator.Instance;
+        _timeProvider = timeProvider;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public Task<List<string>> GetAllApiScopeNamesAsync(CancellationToken cancellationToken = default) =>

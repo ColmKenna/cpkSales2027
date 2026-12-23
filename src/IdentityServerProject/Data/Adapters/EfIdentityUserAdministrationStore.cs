@@ -19,12 +19,11 @@ public sealed partial class EfIdentityUserAdministrationStore(
     UserManager<ApplicationUser> userManager,
     RoleManager<IdentityRole> roleManager,
     TimeProvider timeProvider,
-    ISecurityStampCacheInvalidator? securityStampCacheInvalidator = null) : IIdentityUserAdministrationStore
+    ISecurityStampCacheInvalidator securityStampCacheInvalidator) : IIdentityUserAdministrationStore
 {
     private readonly ApplicationDbContext _dbContext = dbContext;
     private readonly RoleManager<IdentityRole> _roleManager = roleManager;
-    private readonly ISecurityStampCacheInvalidator _securityStampCacheInvalidator =
-        securityStampCacheInvalidator ?? NoOpSecurityStampCacheInvalidator.Instance;
+    private readonly ISecurityStampCacheInvalidator _securityStampCacheInvalidator = securityStampCacheInvalidator;
     private readonly TimeProvider _timeProvider = timeProvider;
     private readonly UserManager<ApplicationUser> _userManager = userManager;
 

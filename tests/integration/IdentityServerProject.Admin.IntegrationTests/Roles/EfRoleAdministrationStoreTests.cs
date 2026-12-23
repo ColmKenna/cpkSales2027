@@ -110,7 +110,8 @@ public class EfRoleAdministrationStoreTests(AdminWebFactory factory) : IClassFix
         await using var interceptedDb = new ApplicationDbContext(options);
         var store = new EfRoleAdministrationStore(
             interceptedDb,
-            sp.GetRequiredService<RoleManager<IdentityRole>>());
+            sp.GetRequiredService<RoleManager<IdentityRole>>(),
+            new NoOpSecurityStampCacheInvalidator());
 
         await store.GetRolesAsync(new ListQuery("  role%_[]  ", Pagination.From(1, 20)));
 

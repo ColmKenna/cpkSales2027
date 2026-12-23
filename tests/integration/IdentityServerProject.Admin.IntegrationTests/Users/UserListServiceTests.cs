@@ -268,7 +268,8 @@ public class UserListServiceTests : IClassFixture<AdminWebFactory>
                 interceptedDb,
                 sp.GetRequiredService<UserManager<ApplicationUser>>(),
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
-                sp.GetRequiredService<TimeProvider>());
+                sp.GetRequiredService<TimeProvider>(),
+                new NoOpSecurityStampCacheInvalidator());
 
             await store.GetUsersAsync(new ListQuery(null, Pagination.From(1, 20)));
 
@@ -338,7 +339,8 @@ public class UserListServiceTests : IClassFixture<AdminWebFactory>
                 interceptedDb,
                 sp.GetRequiredService<UserManager<ApplicationUser>>(),
                 sp.GetRequiredService<RoleManager<IdentityRole>>(),
-                sp.GetRequiredService<TimeProvider>());
+                sp.GetRequiredService<TimeProvider>(),
+                new NoOpSecurityStampCacheInvalidator());
 
             await store.GetUsersAsync(new ListQuery("alice", Pagination.From(1, 20)));
 

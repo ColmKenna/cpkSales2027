@@ -9,7 +9,6 @@ using IdentityServerProject.Data.Adapters;
 using IdentityServerProject.Services.ApiScopes;
 using IdentityServerProject.Services.Apis;
 using IdentityServerProject.Services.AuditLogs;
-using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Clients;
 using IdentityServerProject.Services.IdentityResources;
 using IdentityServerProject.Services.Roles;
@@ -185,7 +184,7 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
                         db,
                         new ScopeUsageService(db),
                         new NoOpAuditWriter(),
-                        new NoOpCacheInvalidator());
+                        new NoOpConfigurationStoreCacheInvalidator());
                     ListResult<ApiScopeListItem> result = await service.GetApiScopesAsync(new ListQuery("target-prefix", Pagination.From(1, 20)));
                     Assert.Equal(2, result.TotalCount);
                     return capture.Commands.Take(2).ToList();
@@ -207,7 +206,7 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
                         db,
                         new ScopeUsageService(db),
                         new NoOpAuditWriter(),
-                        new NoOpCacheInvalidator());
+                        new NoOpConfigurationStoreCacheInvalidator());
                     ListResult<IdentityResourceListItem> result = await service.GetIdentityResourcesAsync(new ListQuery("target-prefix", Pagination.From(1, 20)));
                     Assert.Equal(2, result.TotalCount);
                     return capture.Commands.Take(2).ToList();
@@ -224,7 +223,8 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
                         .AddInterceptors(capture)
                         .Options;
                     await using var db = new ApplicationDbContext(intercepted);
-                    var store = new EfRoleAdministrationStore(db, roleManager: null!);
+                    var store = new EfRoleAdministrationStore(
+                        db, roleManager: null!, new NoOpSecurityStampCacheInvalidator());
                     ListResult<RoleListItem> result = await store.GetRolesAsync(new ListQuery("target-prefix", Pagination.From(1, 20)));
                     Assert.Equal(2, result.TotalCount);
                     return capture.Commands.Take(2).ToList();
@@ -422,18 +422,6 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
     private sealed class NoOpAuditWriter : IAuditWriter
     {
         public Task WriteAsync(AdminAuditEvent auditEvent, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-    }
-
-    private sealed class NoOpCacheInvalidator : IConfigurationStoreCacheInvalidator
-    {
-        public Task InvalidateClientAsync(string clientId, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task InvalidateResourcesAsync(CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task InvalidateCorsOriginsAsync(IEnumerable<string> origins, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }
 }

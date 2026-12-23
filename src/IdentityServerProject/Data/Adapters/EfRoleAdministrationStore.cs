@@ -12,13 +12,12 @@ namespace IdentityServerProject.Data.Adapters;
 public sealed class EfRoleAdministrationStore(
     ApplicationDbContext dbContext,
     RoleManager<IdentityRole> roleManager,
-    ISecurityStampCacheInvalidator? securityStampCacheInvalidator = null) : IRoleAdministrationStore
+    ISecurityStampCacheInvalidator securityStampCacheInvalidator) : IRoleAdministrationStore
 {
     private const int UserQueryBatchSize = 500;
     private readonly ApplicationDbContext _dbContext = dbContext;
     private readonly RoleManager<IdentityRole> _roleManager = roleManager;
-    private readonly ISecurityStampCacheInvalidator _securityStampCacheInvalidator =
-        securityStampCacheInvalidator ?? NoOpSecurityStampCacheInvalidator.Instance;
+    private readonly ISecurityStampCacheInvalidator _securityStampCacheInvalidator = securityStampCacheInvalidator;
 
     public async Task<ListResult<RoleListItem>> GetRolesAsync(
         ListQuery query,

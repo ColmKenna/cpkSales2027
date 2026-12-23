@@ -380,7 +380,7 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
     };
 
     private ApiResourceEditorService CreateApiResourceService(ConfigurationDbContext context) =>
-        new(context, _auditWriterMock.Object, cacheInvalidator: _cacheInvalidatorMock.Object);
+        new(context, _auditWriterMock.Object, TimeProvider.System, _cacheInvalidatorMock.Object);
 
     private ApiScopeEditorService CreateApiScopeService(ConfigurationDbContext context) =>
         new(context, _auditWriterMock.Object, _cacheInvalidatorMock.Object);
