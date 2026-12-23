@@ -46,7 +46,7 @@ public sealed class SalesPublicApiClient(HttpClient httpClient, IMemoryCache? me
     public static readonly TimeSpan ApiInfoCacheDuration = TimeSpan.FromMinutes(5);
 
     private static readonly object ApiInfoCacheKey = new();
-    private static readonly ConditionalWeakTable<IMemoryCache, SemaphoreSlim> ApiInfoSingleFlightLocks = new();
+    private static readonly ConditionalWeakTable<IMemoryCache, SharedApiInfoRequest> ApiInfoRequests = new();
 
     public Task<ApiCallResult<CatalogPageDto>> GetCatalogPageAsync(
         int limit = DefaultCatalogPageLimit,
@@ -69,31 +69,30 @@ public sealed class SalesPublicApiClient(HttpClient httpClient, IMemoryCache? me
         if (memoryCache.TryGetValue(ApiInfoCacheKey, out ApiInfoDto? cached) && cached is not null)
             return cached;
 
-        SemaphoreSlim gate = ApiInfoSingleFlightLocks.GetValue(memoryCache, static _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
-        try
+        // Callers that arrive while a request is running wait for that one, whether it succeeds or fails.
+        SharedApiInfoRequest shared = ApiInfoRequests.GetOrCreateValue(memoryCache);
+        Task<ApiInfoDto?> request;
+        lock (shared)
         {
             if (memoryCache.TryGetValue(ApiInfoCacheKey, out cached) && cached is not null)
                 return cached;
 
-            ApiInfoDto? info = await FetchApiInfoAsync(cancellationToken);
-            if (info is not null)
-            {
-                memoryCache.Set(
-                    ApiInfoCacheKey,
-                    info,
-                    new MemoryCacheEntryOptions
-                    {
-                        AbsoluteExpirationRelativeToNow = ApiInfoCacheDuration
-                    });
-            }
+            if (shared.Running is not { IsCompleted: false })
+                shared.Running = FetchAndCacheApiInfoAsync(memoryCache);
+            request = shared.Running;
+        }
 
-            return info;
-        }
-        finally
-        {
-            gate.Release();
-        }
+        return await request.WaitAsync(cancellationToken);
+    }
+
+    // Takes no cancellation token, because one visitor leaving must not end the request for the others.
+    private async Task<ApiInfoDto?> FetchAndCacheApiInfoAsync(IMemoryCache cache)
+    {
+        ApiInfoDto? info = await FetchApiInfoAsync(CancellationToken.None);
+        if (info is not null)
+            cache.Set(ApiInfoCacheKey, info, ApiInfoCacheDuration);
+
+        return info;
     }
 
     private async Task<ApiInfoDto?> FetchApiInfoAsync(CancellationToken cancellationToken)
@@ -101,6 +100,11 @@ public sealed class SalesPublicApiClient(HttpClient httpClient, IMemoryCache? me
         ApiCallResult<ApiInfoDto> result = await SalesApiClientHelper.SendForValueAsync<ApiInfoDto>(
             httpClient, new HttpRequestMessage(HttpMethod.Get, "/api/v1/info"), cancellationToken);
         return result.Value;
+    }
+
+    private sealed class SharedApiInfoRequest
+    {
+        public Task<ApiInfoDto?>? Running { get; set; }
     }
 }
 

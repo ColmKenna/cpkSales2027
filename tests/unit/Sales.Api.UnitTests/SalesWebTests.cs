@@ -321,6 +321,55 @@ public class SalesWebTests
         });
     }
 
+    [Fact]
+    public async Task Should_ShareOneFailedApiInfoRequest_When_CallersWaitTogether()
+    {
+        int requestCount = 0;
+        var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var http = new HttpClient(new AsyncDelegateHandler(async (_, cancellationToken) =>
+        {
+            Interlocked.Increment(ref requestCount);
+            await releaseResponse.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        Task<ApiInfoDto?>[] calls = Enumerable.Range(0, 8)
+            .Select(_ => new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None))
+            .ToArray();
+        releaseResponse.SetResult();
+
+        Assert.All(await Task.WhenAll(calls), Assert.Null);
+        Assert.Equal(1, Volatile.Read(ref requestCount));
+    }
+
+    [Fact]
+    public async Task Should_KeepSharedApiInfoRequestForOthers_When_FirstCallerLeaves()
+    {
+        var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var http = new HttpClient(new AsyncDelegateHandler(async (_, cancellationToken) =>
+        {
+            await releaseResponse.Task.WaitAsync(cancellationToken);
+            return ApiInfoResponse(["Catalog"]);
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+        using var leaving = new CancellationTokenSource();
+        Task<ApiInfoDto?> first = new SalesPublicApiClient(http, cache).GetApiInfoAsync(leaving.Token);
+        Task<ApiInfoDto?> second = new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None);
+
+        await leaving.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        releaseResponse.SetResult();
+
+        Assert.Equal(["Catalog"], (await second)!.Modules);
+    }
+
     [Theory]
     [InlineData("unreachable")]
     [InlineData("timeout")]
