@@ -54,13 +54,39 @@ public sealed partial class ClientDetailsService
                 AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
                 "Client basics validation failed.", AdminMutationResult.ValidationFailure(errors), cancellationToken);
 
+        return await ExecuteSerializableClientMutationAsync(
+            AuditAction.UpdateBasics,
+            clientId,
+            (setTargetName, ct) =>
+            {
+                setTargetName(trimmedName);
+                return TryUpdateClientBasicsAsync(clientId, trimmedName, trimmedDescription, ct);
+            },
+            cancellationToken);
+    }
+
+    private async Task<TransactionOutcome<SerializableClientMutation<AdminMutationResult>>> TryUpdateClientBasicsAsync(
+        string clientId, string trimmedName, string? trimmedDescription, CancellationToken cancellationToken)
+    {
         Client? client = await LoadTrackedClientForScalarUpdateAsync(clientId, cancellationToken);
         if (client is null)
-            return await _audit.AuditDeniedAsync(
-                AuditAction.UpdateBasics, AuditReasonCode.NotFound, clientId, trimmedName,
-                $"Client '{clientId}' was not found.", AdminMutationResult.NotFoundResult(), cancellationToken);
+            return DenyMutation(
+                AdminMutationResult.NotFoundResult(), trimmedName, AuditReasonCode.NotFound,
+                $"Client '{clientId}' was not found.");
 
-        return await SaveClientBasicsAsync(client, clientId, trimmedName, trimmedDescription, cancellationToken);
+        Duende.IdentityServer.Models.Client proposed = client.ToModel();
+        proposed.ClientName = trimmedName;
+        proposed.Description = trimmedDescription;
+        string? validationError = await ValidateClientAsync(proposed, cancellationToken);
+        if (validationError is not null)
+            return DenyMutation(
+                AdminMutationResult.ValidationFailure(nameof(ClientBasicsModel.ClientName), validationError),
+                trimmedName, AuditReasonCode.ValidationFailed, "Client basics validation failed.");
+
+        client.ClientName = trimmedName;
+        client.Description = trimmedDescription;
+        return TransactionOutcome.Commit(SerializableClientMutation<AdminMutationResult>.Commit(
+            AdminMutationResult.Success(), trimmedName, $"Updated basic settings for client '{trimmedName}'"));
     }
 
     private static ValidationErrorDictionary ValidateClientBasicsInput(
@@ -77,38 +103,6 @@ public sealed partial class ClientDetailsService
             errors.AddError(nameof(ClientBasicsModel.Description),
                 $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
         return errors;
-    }
-
-    private async Task<AdminMutationResult> SaveClientBasicsAsync(
-        Client client, string clientId, string trimmedName, string? trimmedDescription,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            Duende.IdentityServer.Models.Client proposed = client.ToModel();
-            proposed.ClientName = trimmedName;
-            proposed.Description = trimmedDescription;
-            string? validationError = await ValidateClientAsync(proposed, cancellationToken);
-            if (validationError is not null)
-                return await _audit.AuditDeniedAsync(
-                    AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
-                    "Client basics validation failed.",
-                    AdminMutationResult.ValidationFailure(nameof(ClientBasicsModel.ClientName), validationError), cancellationToken);
-
-            client.ClientName = trimmedName;
-            client.Description = trimmedDescription;
-            await _configurationDbContext.SaveChangesAsync(cancellationToken);
-            await _cacheInvalidator.InvalidateClientAsync(clientId, cancellationToken);
-            await _audit.AuditSucceededAsync(
-                AuditAction.UpdateBasics, clientId, trimmedName,
-                $"Updated basic settings for client '{trimmedName}'", cancellationToken);
-            return AdminMutationResult.Success();
-        }
-        catch (Exception ex)
-        {
-            await _audit.AuditFailedAsync(AuditAction.UpdateBasics, clientId, trimmedName, ex, cancellationToken);
-            throw;
-        }
     }
 
     private sealed record ClientBasicsRow(string ClientId, string? ClientName, string? Description);

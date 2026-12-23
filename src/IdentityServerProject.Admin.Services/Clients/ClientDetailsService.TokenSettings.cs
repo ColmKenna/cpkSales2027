@@ -55,52 +55,45 @@ public sealed partial class ClientDetailsService
                 AdminMutationResult.ValidationFailure(errors),
                 cancellationToken);
 
+        return await ExecuteSerializableClientMutationAsync(
+            AuditAction.UpdateTokenSettings,
+            clientId,
+            (setTargetName, ct) => TryUpdateClientTokenSettingsAsync(clientId, input, setTargetName, ct),
+            cancellationToken);
+    }
+
+    private async Task<TransactionOutcome<SerializableClientMutation<AdminMutationResult>>>
+        TryUpdateClientTokenSettingsAsync(
+            string clientId,
+            ClientTokenSettingsInputModel input,
+            Action<string> setTargetName,
+            CancellationToken cancellationToken)
+    {
         Client? client = await LoadTrackedClientForScalarUpdateAsync(clientId, cancellationToken);
         if (client is null)
-            return await _audit.AuditDeniedAsync(
-                AuditAction.UpdateTokenSettings, AuditReasonCode.NotFound, clientId, clientId,
-                $"Client '{clientId}' was not found.",
-                AdminMutationResult.NotFoundResult(),
-                cancellationToken);
+            return DenyMutation(
+                AdminMutationResult.NotFoundResult(), clientId, AuditReasonCode.NotFound,
+                $"Client '{clientId}' was not found.");
 
-        try
+        string targetName = client.ClientName ?? clientId;
+        setTargetName(targetName);
+        RefreshTokenSettings refresh = input.RefreshToken ?? new RefreshTokenSettings();
+        Duende.IdentityServer.Models.Client proposed = client.ToModel();
+        ApplyTokenSettings(proposed, input, refresh);
+        string? validationError = await ValidateClientAsync(proposed, cancellationToken);
+        if (validationError is not null)
+            return DenyMutation(
+                AdminMutationResult.ValidationFailure(
+                    nameof(ClientTokenSettingsInputModel.AccessTokenLifetime), validationError),
+                targetName, AuditReasonCode.ValidationFailed, "Client token settings validation failed.");
+
+        ClientTokenSettingsAuditValue oldValues = ToAuditValue(client);
+        ApplyTokenSettings(client, input, refresh);
+        return TransactionOutcome.Commit(SerializableClientMutation<AdminMutationResult>.Commit(
+            AdminMutationResult.Success(), targetName, "Updated token and consent settings") with
         {
-            RefreshTokenSettings refresh = input!.RefreshToken ?? new RefreshTokenSettings();
-            Duende.IdentityServer.Models.Client proposed = client.ToModel();
-            ApplyTokenSettings(proposed, input, refresh);
-
-            string? validationError = await ValidateClientAsync(proposed, cancellationToken);
-            if (validationError is not null)
-                return await _audit.AuditDeniedAsync(
-                    AuditAction.UpdateTokenSettings, AuditReasonCode.ValidationFailed, clientId,
-                    client.ClientName ?? clientId, "Client token settings validation failed.",
-                    AdminMutationResult.ValidationFailure(nameof(ClientTokenSettingsInputModel.AccessTokenLifetime), validationError),
-                    cancellationToken);
-
-            ClientTokenSettingsAuditValue oldValues = ToAuditValue(client);
-            ApplyTokenSettings(client, input, refresh);
-
-            await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-            await _cacheInvalidator.InvalidateClientAsync(clientId, cancellationToken);
-
-            await _audit.AuditSucceededAsync(
-                AuditAction.UpdateTokenSettings,
-                clientId,
-                client.ClientName ?? clientId,
-                "Updated token and consent settings",
-                oldValues,
-                ToAuditValue(client),
-                cancellationToken);
-
-            return AdminMutationResult.Success();
-        }
-        catch (Exception ex)
-        {
-            await _audit.AuditFailedAsync(AuditAction.UpdateTokenSettings, clientId, client.ClientName ?? clientId, ex,
-                cancellationToken);
-            throw;
-        }
+            ChangedValues = (oldValues, ToAuditValue(client))
+        });
     }
 
     private static ValidationErrorDictionary ValidateTokenSettingsInput(

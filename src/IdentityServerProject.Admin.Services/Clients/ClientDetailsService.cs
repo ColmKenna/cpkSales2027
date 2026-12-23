@@ -86,6 +86,9 @@ public sealed partial class ClientDetailsService(
         AuditReasonCode DeniedReasonCode = default,
         IReadOnlyList<string>? CorsOriginsToInvalidate = null)
     {
+        /// <summary>What the audit log shows as changed. Null when the details say enough.</summary>
+        public (IAuditValue Old, IAuditValue New)? ChangedValues { get; init; }
+
         public static SerializableClientMutation<TResult> Commit(
             TResult result,
             string targetName,
@@ -105,14 +108,18 @@ public sealed partial class ClientDetailsService(
         string clientId)
     {
         var result = AdminMutationResult.NotFoundResult();
-        return TransactionOutcome.Rollback(SerializableClientMutation<AdminMutationResult>.Deny(
-            result, clientId, AuditReasonCode.NotFound, result.ErrorMessage!));
+        return DenyMutation(result, clientId, AuditReasonCode.NotFound, result.ErrorMessage!);
     }
 
     private static TransactionOutcome<SerializableClientMutation<AdminMutationResult>> DenyInvalidClient(
         string field, string error, string targetName) =>
+        DenyMutation(
+            AdminMutationResult.ValidationFailure(field, error), targetName, AuditReasonCode.ValidationFailed, error);
+
+    private static TransactionOutcome<SerializableClientMutation<AdminMutationResult>> DenyMutation(
+        AdminMutationResult result, string targetName, AuditReasonCode reasonCode, string auditDetails) =>
         TransactionOutcome.Rollback(SerializableClientMutation<AdminMutationResult>.Deny(
-            AdminMutationResult.ValidationFailure(field, error), targetName, AuditReasonCode.ValidationFailed, error));
+            result, targetName, reasonCode, auditDetails));
 
     private async Task<TResult> ExecuteSerializableClientMutationAsync<TResult>(
         AuditAction action,
@@ -137,7 +144,9 @@ public sealed partial class ClientDetailsService(
             if (attempt.CorsOriginsToInvalidate is { Count: > 0 } corsOrigins)
                 await _cacheInvalidator.InvalidateCorsOriginsAsync(corsOrigins, cancellationToken);
 
-            await _audit.AuditSucceededAsync(action, clientId, targetName, attempt.AuditDetails, cancellationToken);
+            await _audit.AuditSucceededAsync(
+                action, clientId, targetName, attempt.AuditDetails,
+                attempt.ChangedValues?.Old, attempt.ChangedValues?.New, cancellationToken);
             return attempt.Result;
         }
         catch (Exception ex)

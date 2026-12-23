@@ -556,6 +556,77 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
             "Unexpected error (InvalidOperationException)");
     }
 
+    [Theory]
+    [InlineData(false, "saved", "New Name", "Updated basic settings for client 'New Name'")]
+    [InlineData(false, "missing", "New Name", "Client 'missing-client' was not found.")]
+    [InlineData(false, "refused", "New Name", "Client basics validation failed.")]
+    [InlineData(false, "failed", "New Name", "Unexpected error (InvalidOperationException)")]
+    [InlineData(true, "saved", "Machine Client", "Updated token and consent settings")]
+    [InlineData(true, "missing", "missing-client", "Client 'missing-client' was not found.")]
+    [InlineData(true, "refused", "Machine Client", "Client token settings validation failed.")]
+    [InlineData(true, "failed", "Machine Client", "Unexpected error (InvalidOperationException)")]
+    public async Task UpdateBasicsOrTokenSettings_EveryOutcome_IsAuditedOnceAndSavedOnlyOnSuccess(
+        bool tokenSettings, string outcome, string expectedTargetName, string expectedDetails)
+    {
+        await SeedMachineClientAsync();
+        if (outcome == "refused")
+            _validatorMock
+                .Setup(v => v.ValidateAsync(It.IsAny<ClientConfigurationValidationContext>(), It.IsAny<CancellationToken>()))
+                .Callback<ClientConfigurationValidationContext, CancellationToken>((ctx, _) => ctx.SetError("Rejected by Duende"))
+                .Returns(Task.CompletedTask);
+        if (outcome == "failed")
+            _cacheInvalidatorMock
+                .Setup(c => c.InvalidateClientAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException());
+        ClientId clientId = ClientId.Create(outcome == "missing" ? "missing-client" : "machine-client");
+        await using ConfigurationDbContext context = CreateContext();
+        ClientDetailsService service = CreateClientDetailsService(context);
+        Task<AdminMutationResult> UpdateAsync() => tokenSettings
+            ? service.UpdateClientTokenSettingsAsync(clientId, new ClientTokenSettingsInputModel
+            {
+                AccessTokenLifetime = TokenLifetime.FromSeconds(1200),
+                IdentityTokenLifetime = TokenLifetime.FromSeconds(300)
+            })
+            : service.UpdateClientBasicsAsync(clientId, " New Name ", null);
+
+        if (outcome == "failed")
+            await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync);
+        else
+        {
+            AdminMutationResult result = await UpdateAsync();
+            Assert.Equal(outcome switch
+            {
+                "saved" => AdminMutationStatus.Succeeded,
+                "missing" => AdminMutationStatus.NotFound,
+                _ => AdminMutationStatus.ValidationFailed
+            }, result.Status);
+            if (outcome == "refused")
+                Assert.Equal("Rejected by Duende",
+                    Assert.Single(result.Errors[tokenSettings ? "AccessTokenLifetime" : "ClientName"]));
+        }
+
+        (AuditOutcome auditOutcome, AuditReasonCode reason) = outcome switch
+        {
+            "saved" => (AuditOutcome.Succeeded, AuditReasonCode.Succeeded),
+            "missing" => (AuditOutcome.Denied, AuditReasonCode.NotFound),
+            "refused" => (AuditOutcome.Denied, AuditReasonCode.ValidationFailed),
+            _ => (AuditOutcome.Failed, AuditReasonCode.PersistenceFailure)
+        };
+        AssertAudit(tokenSettings ? AuditAction.UpdateTokenSettings : AuditAction.UpdateBasics,
+            auditOutcome, reason, expectedTargetName, expectedDetails);
+        AdminAuditEvent audit = _auditEvents[0];
+        Assert.Equal(clientId.Value, audit.TargetId);
+        bool hasValues = tokenSettings && outcome == "saved";
+        Assert.Equal(hasValues ? 3600 : (int?)null, (audit.OldValues as ClientTokenSettingsAuditValue)?.AccessTokenLifetime.Seconds);
+        Assert.Equal(hasValues ? 1200 : (int?)null, (audit.NewValues as ClientTokenSettingsAuditValue)?.AccessTokenLifetime.Seconds);
+
+        await using ConfigurationDbContext verifyContext = CreateContext();
+        Client stored = await verifyContext.Clients.SingleAsync();
+        bool saved = outcome is "saved" or "failed";
+        Assert.Equal(saved && !tokenSettings ? "New Name" : "Machine Client", stored.ClientName);
+        Assert.Equal(saved && tokenSettings ? 1200 : 3600, stored.AccessTokenLifetime);
+    }
+
     private void AssertAudit(
         AuditAction action, AuditOutcome outcome, AuditReasonCode reason, string targetName, string details)
     {
