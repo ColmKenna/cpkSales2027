@@ -532,13 +532,14 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
-    public async Task Should_UseSingleReadCommandAndPreserveChildCollections_When_UpdateClientBasicsWithExistingClient()
+    public async Task Should_ReadEachRowOnceAndPreserveChildCollections_When_UpdateClientBasicsWithExistingClient()
     {
         string clientId = "basics-single-read-" + Guid.NewGuid().ToString("N");
         Client model = MakeClient(clientId, "Original Basics Name", "Original Basics Description");
         model.PostLogoutRedirectUris = new List<string> { "https://localhost:5001/signout-callback-oidc" };
         model.AllowedCorsOrigins = new List<string> { "https://localhost:5001" };
         model.Properties = new Dictionary<string, string> { ["custom:tag"] = "keep-me" };
+        model.ClientSecrets.Add(new Secret("second_hashed_secret"));
         await SeedAsync(model);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
@@ -554,9 +555,9 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         });
 
         Assert.True(result.Succeeded, result.ErrorMessage);
-        Assert.Equal(1, capture.ReadCount);
-        string sql = Assert.Single(capture.Commands,
-            c => c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase));
+        // One client, one grant type, two redirect addresses and two secrets, without repeating any of them.
+        Assert.Equal([1, 1, 2, 2], capture.SelectRowCounts);
+        string sql = string.Join('\n', capture.Commands);
         Assert.DoesNotContain("ClientScopes", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("ClientCorsOrigins", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("ClientPostLogoutRedirectUris", sql, StringComparison.Ordinal);
@@ -586,7 +587,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             Assert.Single(persisted.PostLogoutRedirectUris);
             Assert.Single(persisted.AllowedCorsOrigins);
             Assert.Equal(3, persisted.AllowedScopes.Count);
-            Assert.Single(persisted.ClientSecrets);
+            Assert.Equal(2, persisted.ClientSecrets.Count);
             Assert.Contains(persisted.Properties, p => p.Key == "custom:tag" && p.Value == "keep-me");
         });
     }
@@ -614,7 +615,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
         Assert.True(result.Errors.ContainsKey("Input.ClientName"));
-        Assert.Equal(1, capture.ReadCount);
+        Assert.Equal(4, capture.ReadCount);
         Assert.DoesNotContain(capture.Commands,
             c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
 

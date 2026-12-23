@@ -1118,8 +1118,9 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
             Assert.Contains(details.Claims, c => c.Type == "dept" && c.Value == "Engineering");
             Assert.Contains(details.Claims, c => c.Type == "region" && c.Value == "EMEA");
             Assert.Empty(dbContext.ChangeTracker.Entries<ApplicationUser>());
-            Assert.True(capture.ReadCount <= 2,
-                $"Expected at most 2 IdentityDb reads (profile+roles+claims and AllRoles), got {capture.ReadCount}.");
+
+            // The profile once per claim, then each role once.
+            Assert.Equal([2, details.AllRoles.Count], capture.SelectRowCounts);
         });
     }
 

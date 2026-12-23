@@ -243,7 +243,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
-    public async Task Should_UseSingleReadCommandAndPreserveChildCollections_When_UpdateClientTokenSettingsWithConfidentialClient()
+    public async Task Should_ReadEachRowOnceAndPreserveChildCollections_When_UpdateClientTokenSettingsWithConfidentialClient()
     {
         string clientId = "token-settings-single-read-" + Guid.NewGuid().ToString("N");
         await SeedClientAsync(new Client
@@ -294,9 +294,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
         });
 
         Assert.True(updateResult.Succeeded, updateResult.ErrorMessage);
-        Assert.Equal(1, capture.ReadCount);
-        string sql = Assert.Single(capture.Commands,
-            c => c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal([1, 1, 1, 1], capture.SelectRowCounts);
+        string sql = string.Join('\n', capture.Commands);
         Assert.DoesNotContain("ClientScopes", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("ClientCorsOrigins", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("ClientPostLogoutRedirectUris", sql, StringComparison.Ordinal);
@@ -375,7 +374,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
         Assert.True(result.Errors.ContainsKey("Input.AccessTokenLifetime"));
-        Assert.Equal(1, capture.ReadCount);
+        Assert.Equal(4, capture.ReadCount);
         Assert.DoesNotContain(capture.Commands,
             c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
 

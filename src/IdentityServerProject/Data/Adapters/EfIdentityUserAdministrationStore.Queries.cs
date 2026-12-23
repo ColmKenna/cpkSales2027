@@ -51,8 +51,9 @@ public sealed partial class EfIdentityUserAdministrationStore
         UserDetailsProjection? user = await FindUserDetailsProjectionAsync(userIdValue, cancellationToken);
         if (user is null) return null;
 
-        List<string> allRoles = await GetAllRoleNamesAsync(cancellationToken);
-        List<string> assignedRoles = user.AssignedRoles.Order().ToList();
+        List<RoleAssignment> roles = await GetRoleAssignmentsAsync(userIdValue, cancellationToken);
+        List<string> allRoles = roles.Select(role => role.Name).ToList();
+        List<string> assignedRoles = roles.Where(role => role.IsAssigned).Select(role => role.Name).Order().ToList();
 
         return new UserAccountDetails(
             UserId.Create(user.Id),
@@ -96,12 +97,6 @@ public sealed partial class EfIdentityUserAdministrationStore
                 FullName = u.FullName,
                 LockoutEnd = u.LockoutEnd,
                 TwoFactorEnabled = u.TwoFactorEnabled,
-                AssignedRoles = _dbContext.UserRoles
-                    .Where(ur => ur.UserId == u.Id)
-                    .Join(_dbContext.Roles, ur => ur.RoleId, r => r.Id, (_, r) => r.Name)
-                    .Where(name => name != null)
-                    .Select(name => name!)
-                    .ToList(),
                 Claims = _dbContext.UserClaims
                     .Where(c => c.UserId == u.Id && c.ClaimType != null && c.ClaimValue != null)
                     .Select(c => new UserClaim(c.ClaimType!, c.ClaimValue!))
@@ -109,12 +104,17 @@ public sealed partial class EfIdentityUserAdministrationStore
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-    private Task<List<string>> GetAllRoleNamesAsync(CancellationToken cancellationToken) =>
+    // Reads the user's roles here rather than with the claims, where each role would repeat every claim.
+    private Task<List<RoleAssignment>> GetRoleAssignmentsAsync(
+        string userIdValue,
+        CancellationToken cancellationToken) =>
         _dbContext.Roles
             .AsNoTracking()
             .Where(r => r.Name != null)
-            .Select(r => r.Name!)
-            .Order()
+            .OrderBy(r => r.Name)
+            .Select(r => new RoleAssignment(
+                r.Name!,
+                _dbContext.UserRoles.Any(ur => ur.UserId == userIdValue && ur.RoleId == r.Id)))
             .ToListAsync(cancellationToken);
 
     private static IQueryable<ApplicationUser> ApplyFilter(IQueryable<ApplicationUser> query, string? filter)
@@ -139,7 +139,8 @@ public sealed partial class EfIdentityUserAdministrationStore
         public string? FullName { get; init; }
         public DateTimeOffset? LockoutEnd { get; init; }
         public bool TwoFactorEnabled { get; init; }
-        public required List<string> AssignedRoles { get; init; }
         public required List<UserClaim> Claims { get; init; }
     }
+
+    private sealed record RoleAssignment(string Name, bool IsAssigned);
 }
