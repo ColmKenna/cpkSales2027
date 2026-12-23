@@ -21,7 +21,7 @@ public sealed class ApiScopeEditorService(
     public async Task<ApiScopeEditorModel?> GetForEditAsync(ScopeName name,
         CancellationToken cancellationToken = default)
     {
-        ApiScope? entity = await LoadScopeAsync(name.Value, asNoTracking: true, cancellationToken);
+        ApiScope? entity = await LoadScopeAsync(name.Value, cancellationToken);
         return entity is null ? null : MapToEditorModel(entity);
     }
 
@@ -164,21 +164,20 @@ public sealed class ApiScopeEditorService(
             AdminMutationResult.Success(),
             AdminMutationResult.NotFoundResult(),
             message => AdminMutationResult.ConflictResult(ClaimTypeField, message),
-            ct => LoadScopeAsync(name, asNoTracking: false, ct),
+            ct => LoadTrackedScopeAsync(name, ct),
             scope => scope.UserClaims,
             _ => $"API Scope '{name}' or claim '{claimType}' was not found.");
 
-    private async Task<ApiScope?> LoadScopeAsync(string name, bool asNoTracking, CancellationToken cancellationToken)
-    {
-        IQueryable<ApiScope> query = _configurationDbContext.ApiScopes
+    private Task<ApiScope?> LoadScopeAsync(string name, CancellationToken cancellationToken) =>
+        _configurationDbContext.ApiScopes
+            .AsNoTracking()
             .Include(s => s.UserClaims)
-            .AsQueryable();
+            .FirstOrDefaultAsync(s => s.Name == name, cancellationToken);
 
-        if (asNoTracking)
-            query = query.AsNoTracking();
-
-        return await query.FirstOrDefaultAsync(s => s.Name == name, cancellationToken);
-    }
+    private Task<ApiScope?> LoadTrackedScopeAsync(string name, CancellationToken cancellationToken) =>
+        _configurationDbContext.ApiScopes
+            .Include(s => s.UserClaims)
+            .FirstOrDefaultAsync(s => s.Name == name, cancellationToken);
 
     private static ApiScopeEditorModel MapToEditorModel(ApiScope entity)
     {

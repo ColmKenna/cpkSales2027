@@ -25,7 +25,7 @@ public sealed class IdentityResourceEditorService(
     public async Task<IdentityResourceEditorModel?> GetForEditAsync(ScopeName name,
         CancellationToken cancellationToken = default)
     {
-        IdentityResource? entity = await LoadIdentityResourceAsync(name.Value, true, cancellationToken);
+        IdentityResource? entity = await LoadIdentityResourceAsync(name.Value, cancellationToken);
         return entity is null ? null : MapToEditorModel(entity);
     }
 
@@ -236,7 +236,7 @@ public sealed class IdentityResourceEditorService(
             IdentityResourceEditResult.Succeeded,
             IdentityResourceEditResult.NotFound,
             IdentityResourceEditResult.InvalidClaimType,
-            ct => LoadIdentityResourceAsync(name, false, ct),
+            ct => LoadTrackedIdentityResourceAsync(name, ct),
             resource => resource.UserClaims,
             resource => resource is null
                 ? $"Identity Resource '{name}' was not found."
@@ -259,18 +259,18 @@ public sealed class IdentityResourceEditorService(
             : null;
     }
 
-    private async Task<IdentityResource?> LoadIdentityResourceAsync(string name, bool asNoTracking,
-        CancellationToken cancellationToken)
-    {
-        IQueryable<IdentityResource> query = _configurationDbContext.IdentityResources
+    private Task<IdentityResource?> LoadIdentityResourceAsync(string name, CancellationToken cancellationToken) =>
+        _configurationDbContext.IdentityResources
+            .AsNoTracking()
             .Include(r => r.UserClaims)
-            .AsQueryable();
+            .FirstOrDefaultAsync(r => r.Name == name, cancellationToken);
 
-        if (asNoTracking)
-            query = query.AsNoTracking();
-
-        return await query.FirstOrDefaultAsync(r => r.Name == name, cancellationToken);
-    }
+    private Task<IdentityResource?> LoadTrackedIdentityResourceAsync(
+        string name,
+        CancellationToken cancellationToken) =>
+        _configurationDbContext.IdentityResources
+            .Include(r => r.UserClaims)
+            .FirstOrDefaultAsync(r => r.Name == name, cancellationToken);
 
     private static IdentityResourceEditorModel MapToEditorModel(IdentityResource entity)
     {
