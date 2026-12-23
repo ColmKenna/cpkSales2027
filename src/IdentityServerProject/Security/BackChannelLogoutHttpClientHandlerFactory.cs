@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.ExceptionServices;
 using IdentityServerProject.Services.Validation;
 
 namespace IdentityServerProject.Security;
@@ -52,7 +51,7 @@ public static class BackChannelLogoutHttpClientHandlerFactory
         ValidateResolvedAddresses(resolvedAddresses, policy, host);
 
         return await ConnectFirstAvailableAddressAsync(
-            resolvedAddresses, host, port, policy.ConnectTimeout, startedAt, connect, cancellationToken);
+            resolvedAddresses, port, policy.ConnectTimeout, startedAt, connect, cancellationToken);
     }
 
     private static async ValueTask<IPAddress[]> ResolveHostAddressesValidatedAsync(
@@ -91,44 +90,34 @@ public static class BackChannelLogoutHttpClientHandlerFactory
 
     private static async ValueTask<Stream> ConnectFirstAvailableAddressAsync(
         IPAddress[] resolvedAddresses,
-        string host,
         int port,
         TimeSpan connectTimeout,
         long startedAt,
         Func<IPAddress, int, CancellationToken, ValueTask<Stream>> connect,
         CancellationToken cancellationToken)
     {
-        Exception? lastException = null;
-        for (int i = 0; i < resolvedAddresses.Length; i++)
+        for (int i = 0; i < resolvedAddresses.Length - 1; i++)
         {
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
             // An address that never answers would otherwise use the whole ConnectTimeout, which also
             // covers name resolution, and the rest would never be tried. Share out the time left.
-            // The last address needs no limit of its own.
-            int addressesLeft = resolvedAddresses.Length - i;
-            if (addressesLeft > 1)
-            {
-                TimeSpan share = (connectTimeout - Stopwatch.GetElapsedTime(startedAt)) / addressesLeft;
-                attempt.CancelAfter(share > TimeSpan.Zero ? share : TimeSpan.Zero);
-            }
+            TimeSpan share = (connectTimeout - Stopwatch.GetElapsedTime(startedAt)) / (resolvedAddresses.Length - i);
+            attempt.CancelAfter(share > TimeSpan.Zero ? share : TimeSpan.Zero);
 
             try
             {
                 return await connect(resolvedAddresses[i], port, attempt.Token);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // SocketsHttpHandler only reports a timeout when the exception carries its own token.
                 cancellationToken.ThrowIfCancellationRequested();
-                lastException = ex;
             }
         }
 
-        if (lastException is not null)
-            ExceptionDispatchInfo.Capture(lastException).Throw();
-
-        throw new HttpRequestException($"Unable to connect to back-channel logout host '{host}'.");
+        // The last address needs no limit of its own, and its error is the one to report.
+        return await connect(resolvedAddresses[^1], port, cancellationToken);
     }
 
     private static async ValueTask<Stream> ConnectSocketAsync(
