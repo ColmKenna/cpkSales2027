@@ -8,7 +8,7 @@ using IdentityServerProject.Services.SecretReveals;
 using IdentityServerProject.Services.Users;
 using IdentityServerProject.Services.Validation;
 
-namespace IdentityServerProject.Tests.Validation;
+namespace IdentityServerProject.Admin.UnitTests.Validation;
 
 public sealed class TypedValueTests
 {

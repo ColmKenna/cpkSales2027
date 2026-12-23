@@ -146,7 +146,9 @@ public sealed class NameCaseSqlServerTests(Task02SqlServerFactory factory)
             _ => (await services.GetRequiredService<IClientCreateService>()
                 .CreateClientAsync(new ClientCreateInputModel
                 {
-                    ClientId = name, ClientName = name, SelectedPreset = ClientPresetIds.MachineToMachine
+                    ClientId = name,
+                    ClientName = name,
+                    SelectedPreset = ClientPresetIds.MachineToMachine
                 })).Status
         };
 

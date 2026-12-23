@@ -32,15 +32,15 @@ public class StaffRoleClientTests
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken) => failure switch
-        {
-            "outage" => throw new HttpRequestException(),
-            "timeout" => throw new TaskCanceledException(),
-            "status" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)),
-            "unreadable" => Task.FromResult(new HttpResponseMessage { Content = new StringContent("{") }),
-            _ => Task.FromResult(new HttpResponseMessage
             {
-                Content = new StringContent("""{"sub":"bob","roles":["SysAdmin"]}""")
-            })
-        };
+                "outage" => throw new HttpRequestException(),
+                "timeout" => throw new TaskCanceledException(),
+                "status" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)),
+                "unreadable" => Task.FromResult(new HttpResponseMessage { Content = new StringContent("{") }),
+                _ => Task.FromResult(new HttpResponseMessage
+                {
+                    Content = new StringContent("""{"sub":"bob","roles":["SysAdmin"]}""")
+                })
+            };
     }
 }
