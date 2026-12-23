@@ -159,6 +159,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         }
 
         StatusMessage = "User account was successfully deleted.";
+        WarningMessage = result.WarningMessage;
         return RedirectToPage("./Index");
     }
 

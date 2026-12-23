@@ -43,6 +43,8 @@ public sealed class UserAccessRevocationTests : IDisposable
         var store = new Mock<IIdentityUserAdministrationStore>();
         store.Setup(s => s.RotateSecurityStampAsync(Context, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UserActionOutcome(UserActionStatus.Succeeded, "Alice"));
+        store.Setup(s => s.DeleteUserAsync(Context, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserActionOutcome(UserActionStatus.Succeeded, "Alice"));
         store.Setup(s => s.ResetPasswordAsync(Context.Target, "new password", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UserActionOutcome(UserActionStatus.Succeeded, "Alice"));
         _services = new ServiceCollection().AddSingleton(_logout.Object).BuildServiceProvider();
@@ -80,10 +82,29 @@ public sealed class UserAccessRevocationTests : IDisposable
         Assert.Equal(("target", "Alice"), (failure.TargetId, failure.TargetName));
     }
 
+    [Fact]
+    public async Task Should_DeleteTheUserAndWarn_When_ClientCannotBeToldAboutTheDeletion()
+    {
+        await SeedGrantsAsync();
+        _logout.Setup(l => l.SendLogoutNotificationsAsync(
+                It.IsAny<LogoutNotificationContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Connection refused"));
+
+        UserActionResult result = await _service.DeleteUserAsync(Context);
+
+        Assert.True(result.Success);
+        Assert.Contains("could not be notified", result.WarningMessage);
+        Assert.Contains(_auditEvents, e => (e.Action, e.Outcome) == (AuditAction.DeleteUser, AuditOutcome.Succeeded));
+        AdminAuditEvent failure = Assert.Single(_auditEvents, e => e.Action == AuditAction.SendBackChannelLogout);
+        Assert.Equal(("target", "Alice"), (failure.TargetId, failure.TargetName));
+        Assert.Equal(1, await _grants.PersistedGrants.CountAsync());
+    }
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Should_StopWithoutBlamingClients_When_RequestIsCancelledDuringNotification(bool resetsPassword)
+    [InlineData("ResetPassword")]
+    [InlineData("RevokeUserAccess")]
+    [InlineData("DeleteUser")]
+    public async Task Should_StopWithoutBlamingClients_When_RequestIsCancelledDuringNotification(string action)
     {
         await SeedGrantsAsync();
         using var cancellation = new CancellationTokenSource();
@@ -95,14 +116,15 @@ public sealed class UserAccessRevocationTests : IDisposable
                 ct.ThrowIfCancellationRequested();
             });
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resetsPassword
-            ? _service.ResetPasswordAsync(Context.Target, "new password", cancellation.Token)
-            : _service.RevokeUserAccessAsync(Context, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => action switch
+        {
+            "ResetPassword" => _service.ResetPasswordAsync(Context.Target, "new password", cancellation.Token),
+            "DeleteUser" => _service.DeleteUserAsync(Context, cancellation.Token),
+            _ => (Task)_service.RevokeUserAccessAsync(Context, cancellation.Token)
+        });
 
         AdminAuditEvent entry = Assert.Single(_auditEvents);
-        Assert.Equal(
-            (resetsPassword ? AuditAction.ResetPassword : AuditAction.RevokeUserAccess, AuditOutcome.Succeeded),
-            (entry.Action, entry.Outcome));
+        Assert.Equal((new AuditAction(action), AuditOutcome.Succeeded), (entry.Action, entry.Outcome));
         Assert.Equal(1, await _grants.PersistedGrants.CountAsync());
     }
 

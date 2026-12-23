@@ -953,7 +953,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
-    public async Task Should_DeleteWithSingleSetBasedCommandWithoutReadingRows_When_DeleteUserWithMultiplePersistedGrants()
+    public async Task Should_NotifyClientsAndDeleteWithoutReadingGrantData_When_DeleteUserWithMultiplePersistedGrants()
     {
         string tag = Guid.NewGuid().ToString("N");
         string targetUserId = string.Empty;
@@ -1025,7 +1025,14 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
             Assert.True(result.Success, result.ErrorMessage);
         });
 
-        Assert.Equal(0, _factory.PersistedGrantCommands.ReadCount);
+        LogoutNotificationContext notification = Assert.Single(
+            _factory.BackChannelLogout.Calls, call => call.SubjectId == targetUserId);
+        Assert.Equal(
+            [$"{tag}-client-1", $"{tag}-client-2", $"{tag}-client-3"], notification.ClientIds.Order());
+
+        Assert.Equal(1, _factory.PersistedGrantCommands.ReadCount);
+        Assert.DoesNotContain(_factory.PersistedGrantCommands.Commands,
+            command => command.Contains("\"Data\"", StringComparison.Ordinal));
         var persistedGrantDeletes = _factory.PersistedGrantCommands.Commands
             .Where(command => command.Contains("DELETE FROM \"PersistedGrants\"", StringComparison.OrdinalIgnoreCase))
             .ToList();

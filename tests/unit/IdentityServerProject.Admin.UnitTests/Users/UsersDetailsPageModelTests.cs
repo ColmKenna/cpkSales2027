@@ -207,7 +207,8 @@ public class UsersDetailsPageModelTests
     public async Task Should_ReturnWithStatus_When_OnPostDeleteWithSuccess()
     {
         var service = new Mock<IUserDetailsService>(MockBehavior.Strict);
-        service.Setup(s => s.DeleteUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default)).ReturnsAsync(UserActionResult.Succeeded());
+        service.Setup(s => s.DeleteUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default))
+            .ReturnsAsync(UserActionResult.Succeeded("A client could not be notified."));
         var model = CreateModel(service);
         model.Id = "user-1";
         model.DeleteConfirmation = "DELETE";
@@ -216,6 +217,7 @@ public class UsersDetailsPageModelTests
 
         Assert.Equal("./Index", redirect.PageName);
         Assert.Equal("User account was successfully deleted.", model.StatusMessage);
+        Assert.Equal("A client could not be notified.", model.WarningMessage);
         service.Verify(s => s.DeleteUserAsync(new UserActionContext(UserId.Create("user-1"), UserId.Create("admin")), default), Times.Once);
     }
 

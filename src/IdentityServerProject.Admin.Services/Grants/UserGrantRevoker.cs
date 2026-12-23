@@ -34,17 +34,6 @@ public sealed class UserGrantRevoker(
             .AsNoTracking()
             .CountAsync(g => g.SubjectId == userId, cancellationToken);
 
-    /// <summary>Deletes a user's grants without finding out which clients held them.</summary>
-    public Task DeleteAsync(UserId userId, CancellationToken cancellationToken) =>
-        _persistedGrantDbContext.ExecuteInTransactionAsync(async (transaction, ct) =>
-        {
-            await _persistedGrantDbContext.PersistedGrants
-                .Where(g => g.SubjectId == userId)
-                .ExecuteDeleteAsync(ct);
-
-            await transaction.CommitAsync(ct);
-        }, cancellationToken: cancellationToken);
-
     public async Task<RevokedUserGrants> RevokeAsync(
         IReadOnlyCollection<string> userIds, CancellationToken cancellationToken)
     {

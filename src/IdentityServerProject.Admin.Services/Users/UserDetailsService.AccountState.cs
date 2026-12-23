@@ -82,27 +82,38 @@ public sealed partial class UserDetailsService
     public Task<UserUnlockResult> UnlockUserAsync(UserId userId, CancellationToken cancellationToken = default) =>
         UserUnlockWorkflow.UnlockAsync(_store, _audit, userId, cancellationToken);
 
-    public Task<UserActionResult> DeleteUserAsync(UserActionContext context,
-        CancellationToken cancellationToken = default) =>
-        ExecuteUserActionAsync(
+    public async Task<UserActionResult> DeleteUserAsync(UserActionContext context,
+        CancellationToken cancellationToken = default)
+    {
+        string targetName = context.Target.Value;
+        UserActionResult result = await ExecuteUserActionAsync(
             AuditAction.DeleteUser,
             context,
-            _store.DeleteUserAsync,
+            async (target, ct) =>
+            {
+                UserActionOutcome outcome = await _store.DeleteUserAsync(target, ct);
+                targetName = outcome.TargetName;
+                return outcome;
+            },
             new UserActionText(
                 SucceededDetails: "User deleted manually by administrator",
                 SelfActionDetails: "Cannot delete your own account.",
                 SelfActionMessage: "You cannot delete your own account.",
                 FailureMessage: "Failed to delete user."),
-            cancellationToken,
-            onSucceeded: targetName => DeleteGrantsOfDeletedUserAsync(context.Target, targetName, cancellationToken));
+            cancellationToken);
+
+        return result.Success
+            ? UserActionResult.Succeeded(
+                await EndAccessOfDeletedUserAsync(context.Target, targetName, cancellationToken))
+            : result;
+    }
 
     private Task<UserActionResult> ExecuteUserActionAsync(
         AuditAction action,
         UserActionContext context,
         Func<UserActionContext, CancellationToken, Task<UserActionOutcome>> execute,
         UserActionText text,
-        CancellationToken cancellationToken,
-        Func<string, Task>? onSucceeded = null) =>
+        CancellationToken cancellationToken) =>
         _audit.ExecuteAuditedAsync(
             action,
             context.Target.Value,
@@ -112,9 +123,6 @@ public sealed partial class UserDetailsService
                 UserActionOutcome outcome = await execute(context, cancellationToken);
                 if (outcome.Status != UserActionStatus.Succeeded)
                     return await DenyUserActionAsync(action, context.Target, outcome, text, cancellationToken);
-
-                if (onSucceeded is not null)
-                    await onSucceeded(outcome.TargetName);
 
                 await _audit.AuditSucceededAsync(
                     action, context.Target, outcome.TargetName, text.SucceededDetails, cancellationToken);
@@ -143,19 +151,29 @@ public sealed partial class UserDetailsService
             details, UserActionResult.Failed(message), cancellationToken);
     }
 
-    // The user is already gone, so a failure here is recorded without failing the deletion.
-    private async Task DeleteGrantsOfDeletedUserAsync(
+    /// <summary>
+    ///     Deletes the grants of a deleted user and tells the clients that held them. The user is already
+    ///     gone, so a failure here is recorded without failing the deletion.
+    /// </summary>
+    /// <returns>What the administrator should know, or null when everything worked.</returns>
+    private async Task<string?> EndAccessOfDeletedUserAsync(
         UserId userId, string targetName, CancellationToken cancellationToken)
     {
+        RevokedUserGrants revoked;
         try
         {
-            await _grants.DeleteAsync(userId, cancellationToken);
+            revoked = await _grants.RevokeAsync([userId.Value], cancellationToken);
         }
         catch (Exception ex)
         {
             await _audit.AuditFailedAsync(
                 AuditAction.RemoveGrantsOnUserDelete, userId, targetName, ex, cancellationToken);
+            return "The user was deleted, but their access to clients could not be removed.";
         }
+
+        return await _grants.NotifyClientsAsync(revoked, targetName, cancellationToken)
+            ? null
+            : "The user was deleted, but one or more clients could not be notified.";
     }
 
     /// <summary>What an action writes to the audit log ("Details") and tells the administrator ("Message").</summary>

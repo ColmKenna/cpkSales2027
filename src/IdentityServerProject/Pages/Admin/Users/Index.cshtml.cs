@@ -26,6 +26,9 @@ public sealed class IndexModel : PageModel
 
     [TempData] public string? StatusMessage { get; set; }
 
+    /// <summary>Set by the details page when a deletion did not end all of the user's access.</summary>
+    [TempData] public string? WarningMessage { get; set; }
+
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
         var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);

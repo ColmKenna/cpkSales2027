@@ -19,6 +19,10 @@
             @Model.StatusMessage
         </div>
     }
+    @if (!string.IsNullOrEmpty(Model.WarningMessage))
+    {
+        <div class="alert alert-warning" role="alert">@Model.WarningMessage</div>
+    }
 
     <partial name="_ListFilter" model='new ListFilterModel("user-filter", "Filter users", "Filter by name, username, or email", Model.Filter)' />
 

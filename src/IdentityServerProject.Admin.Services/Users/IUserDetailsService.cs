@@ -168,7 +168,8 @@ public interface IUserDetailsService
     Task<UserUnlockResult> UnlockUserAsync(UserId userId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    ///     Deletes a user account entirely. Blocked when the target is the current administrator.
+    ///     Deletes a user account and its persisted grants, and tells the clients that held them to sign the
+    ///     user out. Blocked when the target is the current administrator.
     /// </summary>
     Task<UserActionResult> DeleteUserAsync(UserActionContext context, CancellationToken cancellationToken = default);
 }
@@ -192,7 +193,11 @@ public sealed class UserActionResult
     public bool Success { get; init; }
     public string? ErrorMessage { get; init; }
 
-    public static UserActionResult Succeeded() => new() { Success = true };
+    /// <summary>What did not work, although the action itself did.</summary>
+    public string? WarningMessage { get; init; }
+
+    public static UserActionResult Succeeded(string? warningMessage = null) =>
+        new() { Success = true, WarningMessage = warningMessage };
 
     public static UserActionResult Failed(string errorMessage) =>
         new() { Success = false, ErrorMessage = errorMessage };
