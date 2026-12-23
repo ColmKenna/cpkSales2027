@@ -14,6 +14,10 @@ public sealed class IdentityResourceEditorService(
     IConfigurationStoreCacheInvalidator cacheInvalidator) : IIdentityResourceEditorService
 {
     private const string OpenIdClaimType = "openid";
+
+    private const string OpenIdClaimAddMessage =
+        $"The '{OpenIdClaimType}' claim is protected and cannot be added. It is a scope, not a user claim.";
+
     private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.IdentityResource);
     private readonly IConfigurationStoreCacheInvalidator _cacheInvalidator = cacheInvalidator;
     private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
@@ -66,6 +70,12 @@ public sealed class IdentityResourceEditorService(
                 cancellationToken) is { } collisionFailure)
             return collisionFailure;
 
+        List<string> claimTypes = NormalizeClaimTypes(command.UserClaims);
+        if (FindClaimTypeError(claimTypes) is { } claimError)
+            return await _audit.AuditDeniedAsync(
+                AuditAction.Create, AuditReasonCode.ValidationFailed, name, targetName, claimError,
+                AdminMutationResult.ValidationFailure(nameof(command.UserClaims), claimError), cancellationToken);
+
         var newResource = new IdentityResource
         {
             Name = name,
@@ -75,7 +85,7 @@ public sealed class IdentityResourceEditorService(
             Required = command.Required,
             Emphasize = command.Emphasize,
             ShowInDiscoveryDocument = command.ShowInDiscoveryDocument,
-            UserClaims = command.UserClaims?.Select(c => new IdentityResourceClaim { Type = c }).ToList() ?? []
+            UserClaims = claimTypes.Select(type => new IdentityResourceClaim { Type = type }).ToList()
         };
 
         _configurationDbContext.IdentityResources.Add(newResource);
@@ -88,6 +98,25 @@ public sealed class IdentityResourceEditorService(
             $"Created Identity Resource '{name}'", cancellationToken);
 
         return AdminMutationResult.Success();
+    }
+
+    private static List<string> NormalizeClaimTypes(IEnumerable<string>? claimTypes) =>
+        (claimTypes ?? [])
+        .Select(type => ClaimType.Create(type).Value)
+        .Distinct(StringComparer.Ordinal)
+        .ToList();
+
+    private static string? FindClaimTypeError(List<string> claimTypes)
+    {
+        if (claimTypes.Any(type => !ClaimType.Create(type).IsValid))
+            return ResourceClaimWorkflowHelper.InvalidClaimTypeMessage;
+        if (claimTypes.Any(type => IsOpenIdClaim(ClaimType.Create(type))))
+            return OpenIdClaimAddMessage;
+
+        // The unique index may ignore letter case and would then refuse the whole resource.
+        return claimTypes.Distinct(StringComparer.OrdinalIgnoreCase).Count() < claimTypes.Count
+            ? "Claim types must not differ only in letter case."
+            : null;
     }
 
     public Task<IdentityResourceEditResult> UpdateBasicsAsync(UpdateIdentityResourceBasicsCommand command,
@@ -163,9 +192,7 @@ public sealed class IdentityResourceEditorService(
         // resource-identity guard below and is kept because it is still correct — the two rules
         // are independent, and this one catches a nonsense edit the other has no opinion on.
         if (IsOpenIdClaim(claimType))
-            return await DenyOpenIdClaimAsync(AuditAction.AddClaim, name,
-                $"The '{OpenIdClaimType}' claim is protected and cannot be added. It is a scope, not a user claim.",
-                cancellationToken);
+            return await DenyOpenIdClaimAsync(AuditAction.AddClaim, name, OpenIdClaimAddMessage, cancellationToken);
 
         return await ResourceClaimWorkflowHelper.AddClaimAsync(
             _configurationDbContext, _cacheInvalidator, _audit, name, claimType,

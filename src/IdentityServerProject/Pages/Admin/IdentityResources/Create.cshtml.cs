@@ -61,7 +61,10 @@ public sealed class CreateModel(IIdentityResourceEditorService identityResourceE
 
         if (!result.Succeeded)
         {
-            ModelState.AddFieldError(nameof(Input), nameof(Input.Name), result.ErrorMessage ?? "Failed to create identity resource.");
+            string field = result.Errors.ContainsKey(nameof(Input.UserClaims))
+                ? nameof(Input.UserClaims)
+                : nameof(Input.Name);
+            ModelState.AddFieldError(nameof(Input), field, result.ErrorMessage ?? "Failed to create identity resource.");
             return Page();
         }
 

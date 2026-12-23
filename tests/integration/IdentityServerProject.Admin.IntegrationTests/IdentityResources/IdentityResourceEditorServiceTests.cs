@@ -2,6 +2,8 @@ using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
+using IdentityServerProject.Data;
+using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.IdentityResources;
 using IdentityServerProject.Services.Scopes;
 using IdentityServerProject.Services.Validation;
@@ -143,25 +145,53 @@ public class IdentityResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
-    public async Task Should_PropagateTheDatabaseConstraintFailure_When_CreateWithDuplicateClaims()
+    public async Task Should_StoreEachClaimOnceAndTrimmed_When_CreateWithRepeatedClaims()
     {
-        string name = $"{Guid.NewGuid():N}-duplicate-claims";
+        string name = $"{Guid.NewGuid():N}-repeated-claims";
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IIdentityResourceEditorService service = sp.GetRequiredService<IIdentityResourceEditorService>();
+            AdminMutationResult result = await CreateWithClaimsAsync(sp, name, "email", " email ", "name");
 
-            await Assert.ThrowsAsync<DbUpdateException>(() => service.CreateAsync(new CreateIdentityResourceCommand(
-                ScopeName.Create(name),
-                "Resource display",
-                null,
-                true,
-                false,
-                false,
-                true,
-                new List<string> { "email", "email" })));
+            Assert.True(result.Succeeded, result.ErrorMessage);
         });
+
+        Assert.Equal(["email", "name"], (await LoadAsync(name)).UserClaims.Select(c => c.Type).Order());
     }
+
+    public static TheoryData<string, string> RefusedClaims => new()
+    {
+        { "   ", "required" },
+        { new string('c', ValidationConstants.MaxClaimTypeLength + 1), "maximum length" },
+        { "OpenId", "It is a scope, not a user claim" },
+        { "Email", "differ only in letter case" }
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedClaims))]
+    public async Task Should_RefuseAndAuditWithoutCreating_When_CreateWithUnusableClaim(string claim, string expected)
+    {
+        string name = $"{Guid.NewGuid():N}-refused-claim";
+
+        await _factory.RunInScopeAsync(async sp =>
+        {
+            AdminMutationResult result = await CreateWithClaimsAsync(sp, name, "email", claim);
+
+            Assert.False(result.Succeeded);
+            Assert.Contains(expected, Assert.Single(result.Errors["UserClaims"]));
+            Assert.False(await sp.GetRequiredService<ConfigurationDbContext>().IdentityResources
+                .AnyAsync(resource => resource.Name == name));
+        });
+
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(
+            AuditCategory.IdentityResource, AuditAction.Create, name);
+        Assert.Equal(AuditOutcome.Denied, entry.Outcome);
+    }
+
+    private static Task<AdminMutationResult> CreateWithClaimsAsync(
+        IServiceProvider services, string name, params string[] claims) =>
+        services.GetRequiredService<IIdentityResourceEditorService>().CreateAsync(new CreateIdentityResourceCommand(
+            ScopeName.Create(name), "Resource display", null, true, false, false, true, [.. claims]));
 
     [Fact]
     public async Task Should_ReturnFailureWithoutCreatingAResource_When_CreateWithNameUsedByAnApiScope()

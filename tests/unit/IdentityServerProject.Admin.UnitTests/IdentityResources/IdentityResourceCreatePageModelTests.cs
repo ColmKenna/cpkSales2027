@@ -10,6 +10,20 @@ namespace IdentityServerProject.Admin.UnitTests.IdentityResources;
 public class IdentityResourceCreatePageModelTests
 {
     [Fact]
+    public async Task OnPostAsync_RefusedClaim_RecordsErrorUnderInputUserClaimsKey()
+    {
+        var service = new Mock<IIdentityResourceEditorService>();
+        service.Setup(s => s.CreateAsync(It.IsAny<CreateIdentityResourceCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("UserClaims", "Claim refused."));
+        var model = new CreateModel(service.Object) { Input = new CreateInputModel { Name = "custom" } };
+
+        await model.OnPostAsync(CancellationToken.None);
+
+        Assert.False(model.ModelState.ContainsKey("Input.Name"));
+        Assert.Equal("Claim refused.", model.ModelState["Input.UserClaims"]!.Errors.Single().ErrorMessage);
+    }
+
+    [Fact]
     public async Task OnPostAsync_DuplicateResourceName_RecordsErrorUnderInputNameKey()
     {
         var service = new Mock<IIdentityResourceEditorService>();
