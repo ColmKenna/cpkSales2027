@@ -11,7 +11,7 @@ namespace IdentityServerProject.Admin.IntegrationTests.Shared;
 ///     a page that uses a component without declaring it would silently fail to hydrate.
 ///     These guard that pairing.
 /// </summary>
-public class WebComponentLoadingTests(AdminWebFactory fixture) : IClassFixture<AdminWebFactory>
+public partial class WebComponentLoadingTests(AdminWebFactory fixture) : IClassFixture<AdminWebFactory>
 {
     private const string TableModule = "ck-responsive-table-webcomponent/index.esm.js";
     private const string TabsModule = "ck-tabs-webcomponent/index.esm.js";
@@ -48,8 +48,8 @@ public class WebComponentLoadingTests(AdminWebFactory fixture) : IClassFixture<A
         // The layout's own conditional script tags name the modules; skip it.
         if (Path.GetFileName(path) == "_AdminLayout.cshtml") return;
 
-        bool usesTable = Regex.IsMatch(markup, @"<ck-responsive-table\b");
-        bool usesTabs = Regex.IsMatch(markup, @"<ck-tabs\b");
+        bool usesTable = ResponsiveTableElement().IsMatch(markup);
+        bool usesTabs = TabsElement().IsMatch(markup);
         bool declaresTable = markup.Contains("AdminComponent.ResponsiveTable", StringComparison.Ordinal);
         bool declaresTabs = markup.Contains("AdminComponent.Tabs", StringComparison.Ordinal);
 
@@ -58,6 +58,12 @@ public class WebComponentLoadingTests(AdminWebFactory fixture) : IClassFixture<A
         Assert.True(usesTabs == declaresTabs,
             $"{Path.GetFileName(path)}: uses <ck-tabs>={usesTabs} but declares Tabs={declaresTabs}");
     }
+
+    [GeneratedRegex(@"<ck-responsive-table\b")]
+    private static partial Regex ResponsiveTableElement();
+
+    [GeneratedRegex(@"<ck-tabs\b")]
+    private static partial Regex TabsElement();
 
     private async Task<(bool Table, bool Tabs, IDocument Document)> LoadAsync(string url)
     {

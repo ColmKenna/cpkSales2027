@@ -70,6 +70,15 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
     [GeneratedRegex(@"(?<![-\w])order\s*:|(row|column)-reverse")]
     private static partial Regex VisualReordering();
 
+    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
+    private static partial Regex NextPageLink();
+
+    [GeneratedRegex(@"action=""(/head-office/geography[^""]*)""")]
+    private static partial Regex GeographyFormAction();
+
+    [GeneratedRegex(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""")]
+    private static partial Regex AntiforgeryToken();
+
     [Fact]
     public async Task Should_OpenAStaffArea_When_HoldingAnyOneStaffRole()
     {
@@ -270,7 +279,7 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
         Assert.Contains("County 01", first);
         Assert.Contains("County 50", first);
         Assert.DoesNotContain("County 51", first);
-        string next = Regex.Match(first, @"href=""([^""]+)"">Next page</a>").Groups[1].Value;
+        string next = NextPageLink().Match(first).Groups[1].Value;
         Assert.NotEmpty(next);
         string last = await browser.GetStringAsync(WebUtility.HtmlDecode(next));
         Assert.Contains("Counties in Paging region", last);
@@ -356,7 +365,7 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
 
     private static async Task<HttpResponseMessage> PostPlaceAsync(HttpClient browser, string html, string name)
     {
-        string action = Regex.Match(html, @"action=""(/head-office/geography[^""]*)""").Groups[1].Value;
+        string action = GeographyFormAction().Match(html).Groups[1].Value;
         Assert.NotEmpty(action);
         using var form = Form(html, name);
         return await browser.PostAsync(WebUtility.HtmlDecode(action), form);
@@ -364,7 +373,7 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
 
     private static FormUrlEncodedContent Form(string html, string name = "")
     {
-        string token = Regex.Match(html, @"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""").Groups[1].Value;
+        string token = AntiforgeryToken().Match(html).Groups[1].Value;
         Assert.NotEmpty(token);
         return new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token, ["Name"] = name });
     }

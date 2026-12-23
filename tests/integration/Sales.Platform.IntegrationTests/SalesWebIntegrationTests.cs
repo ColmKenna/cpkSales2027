@@ -17,7 +17,7 @@ using Sales.Web.Services;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class SalesWebIntegrationTests
+public sealed partial class SalesWebIntegrationTests
 {
     private const string TestAuthScheme = "Test";
     private static readonly Guid SampleCatalogItemId = Guid.Parse("11111111-1111-1111-1111-111111111101");
@@ -61,12 +61,18 @@ public sealed class SalesWebIntegrationTests
             });
         });
 
+    [GeneratedRegex(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""", RegexOptions.IgnoreCase)]
+    private static partial Regex AntiforgeryToken();
+
+    [GeneratedRegex(@"<a[^>]*aria-current=""page""[^>]*>Catalog</a>")]
+    private static partial Regex CurrentCatalogLink();
+
+    [GeneratedRegex(@"<a[^>]*aria-current=""page""[^>]*>Orders</a>")]
+    private static partial Regex CurrentOrdersLink();
+
     private static string ExtractAntiforgeryToken(string html)
     {
-        Match match = Regex.Match(
-            html,
-            @"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""",
-            RegexOptions.IgnoreCase);
+        Match match = AntiforgeryToken().Match(html);
         Assert.True(match.Success, "Expected __RequestVerificationToken input in Orders page HTML.");
         return match.Groups[1].Value;
     }
@@ -107,8 +113,8 @@ public sealed class SalesWebIntegrationTests
         Assert.Contains("<a class=\"skip-link\" href=\"#main-content\">Skip to main content</a>", html);
         Assert.Contains("<main id=\"main-content\" class=\"container main-content\" tabindex=\"-1\">", html);
         Assert.Contains("<nav class=\"nav-links\" aria-label=\"Primary\">", html);
-        Assert.Matches(new Regex("<a[^>]*aria-current=\"page\"[^>]*>Catalog</a>"), html);
-        Assert.DoesNotMatch(new Regex("<a[^>]*aria-current=\"page\"[^>]*>Orders</a>"), html);
+        Assert.Matches(CurrentCatalogLink(), html);
+        Assert.DoesNotMatch(CurrentOrdersLink(), html);
         Assert.Contains("<caption class=\"sr-only\">Public catalog items</caption>", html);
         Assert.Contains("<th scope=\"col\">SKU</th>", html);
         Assert.Contains("<th scope=\"col\">Name</th>", html);
@@ -132,8 +138,8 @@ public sealed class SalesWebIntegrationTests
         Assert.Contains("<a class=\"skip-link\" href=\"#main-content\">Skip to main content</a>", html);
         Assert.Contains("<main id=\"main-content\" class=\"container main-content\" tabindex=\"-1\">", html);
         Assert.Contains("<nav class=\"nav-links\" aria-label=\"Primary\">", html);
-        Assert.Matches(new Regex("<a[^>]*aria-current=\"page\"[^>]*>Orders</a>"), html);
-        Assert.DoesNotMatch(new Regex("<a[^>]*aria-current=\"page\"[^>]*>Catalog</a>"), html);
+        Assert.Matches(CurrentOrdersLink(), html);
+        Assert.DoesNotMatch(CurrentCatalogLink(), html);
         Assert.Contains("<caption class=\"sr-only\">Your orders</caption>", html);
         Assert.Contains("<th scope=\"col\">Item</th>", html);
         Assert.Contains("<th scope=\"col\">Quantity</th>", html);

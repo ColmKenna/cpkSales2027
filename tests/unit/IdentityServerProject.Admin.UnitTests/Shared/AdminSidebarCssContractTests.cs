@@ -7,10 +7,13 @@ namespace IdentityServerProject.Admin.UnitTests.Shared;
 ///     cleanly under WCAG 2.2 SC 1.4.12 (Text Spacing) and SC 1.4.4 (Resize Text) while
 ///     keeping single-line clipping scoped strictly to the desktop collapsed rail.
 /// </summary>
-public class AdminSidebarCssContractTests
+public partial class AdminSidebarCssContractTests
 {
-    private static readonly Regex CommentRegex = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
+    [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
+    private static partial Regex Comment();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
 
     private static string ReadAdminCss()
     {
@@ -33,11 +36,11 @@ public class AdminSidebarCssContractTests
             "admin.css");
 
         Assert.True(File.Exists(cssPath), $"admin.css not found at {cssPath}");
-        return CommentRegex.Replace(File.ReadAllText(cssPath), string.Empty);
+        return Comment().Replace(File.ReadAllText(cssPath), string.Empty);
     }
 
     private static string Normalize(string value) =>
-        WhitespaceRegex.Replace(value.Trim(), " ");
+        Whitespace().Replace(value.Trim(), " ");
 
     private static Dictionary<string, string> ParseDeclarations(string body)
     {
