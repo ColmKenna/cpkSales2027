@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
+using System.Text.Json;
 using Duende.AccessTokenManagement;
 using Duende.AccessTokenManagement.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication;
@@ -648,6 +649,22 @@ public sealed class SalesSpaBffIntegrationTests
                 Content = JsonContent.Create(new { ok = true })
             });
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_MatchTheTypesOfTheBrowserApp_When_SessionIsReturned(bool signedIn)
+    {
+        await using var factory = CreateAuthenticatedProxyBffFactory(new(), new());
+        using var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        if (!signedIn)
+            client.DefaultRequestHeaders.Add("X-Test-Anonymous", "1");
+
+        JsonElement session = await client.GetFromJsonAsync<JsonElement>("/bff/user");
+
+        Assert.Equal(signedIn, session.GetProperty("isAuthenticated").GetBoolean());
+        BrowserContract.AssertMatches("BffUser", session);
     }
 
     [Fact]

@@ -435,6 +435,25 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Should_MatchTheTypesOfTheBrowserApp_When_CatalogAndOrdersAreReturned()
+    {
+        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
+        using HttpClient client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
+
+        JsonElement catalogItem = (await client.GetFromJsonAsync<JsonElement>("/api/v1/catalog/items"))[0];
+        BrowserContract.AssertMatches("CatalogItem", catalogItem);
+
+        using HttpResponseMessage created = await client.PostAsJsonAsync("/api/v1/orders",
+            new { catalogItemId = catalogItem.GetProperty("id").GetString(), quantity = 2 });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        BrowserContract.AssertMatches("OrderSummary", await created.Content.ReadFromJsonAsync<JsonElement>());
+
+        JsonElement orders = await client.GetFromJsonAsync<JsonElement>("/api/v1/orders");
+        BrowserContract.AssertMatches("OrderSummary", Assert.Single(orders.EnumerateArray()));
+    }
+
+    [Fact]
     public async Task Should_RequestBoundedPagesAndFollowNextCursor_When_SalesPublicApiClient()
     {
         await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();

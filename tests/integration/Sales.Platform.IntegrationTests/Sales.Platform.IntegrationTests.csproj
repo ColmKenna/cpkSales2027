@@ -26,6 +26,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <None Include="..\..\..\src\Sales.Spa.Client\src\api\bffClient.ts" Link="BrowserContract\bffClient.ts" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\..\..\src\Sales.Api\Sales.Api.csproj" />
         <ProjectReference Include="..\..\..\src\Sales.Web\Sales.Web.csproj" />
         <ProjectReference Include="..\..\..\src\Sales.Spa.Bff\Sales.Spa.Bff.csproj" />

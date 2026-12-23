@@ -8,6 +8,7 @@ export class ApiHttpError extends Error {
   }
 }
 
+// The integration tests compare the exported interfaces below with real replies (BrowserContract.cs).
 export interface BffUser {
   isAuthenticated: boolean;
   sub: string | null;
