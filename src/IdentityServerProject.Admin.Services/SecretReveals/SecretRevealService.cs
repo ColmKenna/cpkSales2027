@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Users;
@@ -71,7 +72,7 @@ public sealed class SecretRevealService : ISecretRevealService
         string normalizedTarget = NormalizeTarget(targetId);
         ValidatePurpose(purpose);
         if (normalizedTarget.Length == 0)
-            await ThrowMissingTargetIdAsync(targetId, cancellationToken);
+            await ThrowMissingTargetIdAsync(nameof(targetId), cancellationToken);
 
         if (string.IsNullOrEmpty(plaintext))
             await ThrowMissingPlaintextAsync(normalizedTarget, nameof(plaintext), cancellationToken);
@@ -119,11 +120,11 @@ public sealed class SecretRevealService : ISecretRevealService
         throw collisionFailure;
     }
 
-    private async Task ThrowMissingTargetIdAsync(string targetId, CancellationToken cancellationToken)
+    private async Task ThrowMissingTargetIdAsync(string paramName, CancellationToken cancellationToken)
     {
         await _audit.AuditDeniedAsync(AuditAction.Issue, AuditReasonCode.ValidationFailed,
             null, null, "Secret reveal target is invalid.", cancellationToken);
-        throw new ArgumentException("A non-empty target ID is required.", nameof(targetId));
+        throw new ArgumentException("A non-empty target ID is required.", paramName);
     }
 
     private async Task ThrowMissingPlaintextAsync(
@@ -155,20 +156,20 @@ public sealed class SecretRevealService : ISecretRevealService
                 AuditAction.Consume, AuditReasonCode.WrongContext, auditTarget, auditTarget,
                 "Secret reveal is unavailable.", SecretRevealConsumeResult.Unavailable(), cancellationToken);
 
-        SecretRevealLookup lookup = await ConsumeFromStoreAsync(digest, securityContext!, cancellationToken);
+        SecretRevealLookup lookup = await ConsumeFromStoreAsync(digest, securityContext, cancellationToken);
         if (lookup.Status != SecretRevealLookupStatus.Revealed)
             return await _audit.AuditDeniedAsync(
                 AuditAction.Consume, MapUnavailableReason(lookup.Status), auditTarget, auditTarget,
                 "Secret reveal is unavailable.", SecretRevealConsumeResult.Unavailable(), cancellationToken);
 
-        return await UnprotectConsumedPayloadAsync(securityContext!, lookup.ProtectedPayload!, cancellationToken);
+        return await UnprotectConsumedPayloadAsync(securityContext, lookup.ProtectedPayload!, cancellationToken);
     }
 
     private bool TryBuildConsumeContext(
         SecretRevealTarget target,
         SecretRevealHandle handle,
         out string? auditTarget,
-        out SecretSecurityContext? securityContext,
+        [NotNullWhen(true)] out SecretSecurityContext? securityContext,
         out byte[] digest)
     {
         string normalizedTarget = NormalizeTarget(target.TargetId);
