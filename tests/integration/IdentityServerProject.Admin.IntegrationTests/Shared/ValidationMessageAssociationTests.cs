@@ -192,4 +192,65 @@ public class ValidationMessageAssociationTests(AdminWebFactory fixture) : IClass
         Assert.Equal("role-name-error",
             postDocument.QuerySelector("input[name='Input.Name']")!.GetAttribute("aria-describedby"));
     }
+
+    // The services name a field and the page adds the form it belongs to, so only the real two together
+    // show that a message reaches the field.
+    [Theory]
+    [InlineData("/Admin/Apis/Editor?name=field.api&handler=SaveBasics", "Basics.Name", "field.other")]
+    [InlineData("/Admin/Apis/Editor?name=field.api&handler=AddSecret", "Secret.Expiration", "2001-01-01")]
+    [InlineData("/Admin/Apis/Editor?name=field.api&handler=AttachScope", "AttachScope.ScopeName", "")]
+    [InlineData("/Admin/Apis/Editor?name=field.api&handler=CreateScope", "CreateScope.ScopeName", "not valid!")]
+    [InlineData("/Admin/Apis/Editor?name=field.api&handler=AddClaim", "Claim.ClaimType", "")]
+    [InlineData("/Admin/Clients/Authentication/field.client", "Input.RedirectUris", "not-a-url")]
+    [InlineData("/Admin/Clients/TokenSettings/field.client", "Input.SlidingRefreshTokenLifetime", "2592001")]
+    public async Task Should_ShowTheMessageAtItsField_When_ServiceRefusesTheForm(string url, string field, string value)
+    {
+        AdminWebFactory factory = CreateFactory();
+        await factory.RunInScopeAsync(SeedRefusedFormTargetsAsync);
+        using HttpClient client = factory.CreateClient();
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(client, url.Split("&handler")[0]);
+        var form = new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["Tab"] = "basics",
+            ["Input.GrantTypes"] = "authorization_code",
+            ["Input.AccessTokenLifetime"] = "3600",
+            ["Input.IdentityTokenLifetime"] = "300",
+            ["Input.AllowOfflineAccess"] = "true",
+            ["Input.AbsoluteRefreshTokenLifetime"] = "2592000",
+            ["Input.RefreshTokenUsage"] = "1",
+            ["Input.RefreshTokenExpiration"] = "1",
+            [field] = value
+        };
+
+        using HttpRequestMessage request = CreatePostWithAntiforgery(url, cookie, new FormUrlEncodedContent(form));
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IDocument document = await GetDocumentAsync(response);
+        IElement message = Assert.Single(document.QuerySelectorAll($"[data-valmsg-for='{field}']"));
+        Assert.False(string.IsNullOrWhiteSpace(message.TextContent), $"No message was shown at {field}.");
+    }
+
+    private static async Task SeedRefusedFormTargetsAsync(IServiceProvider services)
+    {
+        ConfigurationDbContext db = services.GetRequiredService<ConfigurationDbContext>();
+        if (db.Clients.Any(client => client.ClientId == "field.client"))
+            return;
+
+        db.ApiResources.AddRange(
+            new ApiResource { Name = "field.api", Enabled = true },
+            new ApiResource { Name = "field.other", Enabled = true });
+        // The form for attaching a scope is only shown while there is one to attach.
+        db.ApiScopes.Add(new ApiScope { Name = "field.scope", Enabled = true });
+        db.Clients.Add(new Client
+        {
+            ClientId = "field.client",
+            ClientName = "Field",
+            Enabled = true,
+            AllowedGrantTypes = [new ClientGrantType { GrantType = "authorization_code" }],
+            RedirectUris = [new ClientRedirectUri { RedirectUri = "https://localhost/signin" }]
+        });
+        await db.SaveChangesAsync();
+    }
 }

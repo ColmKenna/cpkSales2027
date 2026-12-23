@@ -215,7 +215,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
             Assert.True(result.Errors.ContainsKey("Name"));
-            Assert.True(result.Errors.ContainsKey("AttachScope.ScopeName"));
+            Assert.True(result.Errors.ContainsKey("ScopeName"));
         });
 
         AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.AttachScope, invalidResourceName);
@@ -311,7 +311,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
                 new CreateApiResourceScopeCommand(ScopeName.Create(name), existingScope, "Display"));
 
             Assert.Equal(AdminMutationStatus.Conflict, result.Status);
-            Assert.True(result.Errors.ContainsKey("CreateScope.ScopeName"));
+            Assert.True(result.Errors.ContainsKey("ScopeName"));
         });
 
         AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.CreateScope, name);
@@ -340,7 +340,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
                 new CreateApiResourceScopeCommand(ScopeName.Create(name), existingIdentityResource, "Display"));
 
             Assert.Equal(AdminMutationStatus.Conflict, result.Status);
-            Assert.True(result.Errors.ContainsKey("CreateScope.ScopeName"));
+            Assert.True(result.Errors.ContainsKey("ScopeName"));
         });
 
         AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditAction.CreateScope, name);
@@ -362,12 +362,12 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
             AdminMutationResult invalidCharResult = await service.CreateScopeAsync(
                 new CreateApiResourceScopeCommand(ScopeName.Create(invalidCharResource), "invalid scope!", null));
             Assert.Equal(AdminMutationStatus.ValidationFailed, invalidCharResult.Status);
-            Assert.True(invalidCharResult.Errors.ContainsKey("CreateScope.ScopeName"));
+            Assert.True(invalidCharResult.Errors.ContainsKey("ScopeName"));
 
             AdminMutationResult overlongResult = await service.CreateScopeAsync(
                 new CreateApiResourceScopeCommand(ScopeName.Create(overlongResource), overlongScopeName, null));
             Assert.Equal(AdminMutationStatus.ValidationFailed, overlongResult.Status);
-            Assert.True(overlongResult.Errors.ContainsKey("CreateScope.ScopeName"));
+            Assert.True(overlongResult.Errors.ContainsKey("ScopeName"));
         });
 
         AuditLogEntry invalidEntry = await GetSingleAuditEntryAsync(AuditAction.CreateScope, invalidCharResource);

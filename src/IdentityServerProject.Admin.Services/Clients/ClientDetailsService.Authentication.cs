@@ -95,7 +95,7 @@ public sealed partial class ClientDetailsService
 
         if (input is null)
         {
-            errors.AddError("Input", "Authentication settings are required.");
+            errors.AddError(string.Empty, "Authentication settings are required.");
             input = new ClientAuthenticationInputModel();
         }
 
@@ -132,7 +132,7 @@ public sealed partial class ClientDetailsService
 
         string? validationError = await ValidateClientAsync(proposed, cancellationToken);
         if (validationError is not null)
-            return DenyInvalidClient("Input.GrantTypes", validationError, targetName);
+            return DenyInvalidClient(nameof(ClientAuthenticationInputModel.GrantTypes), validationError, targetName);
 
         List<string> affectedCorsOrigins =
             client.AllowedCorsOrigins.Select(o => o.Origin).Concat(normalizedAuth.CorsOrigins).ToList();

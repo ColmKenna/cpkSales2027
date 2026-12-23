@@ -10,6 +10,8 @@ namespace IdentityServerProject.Services.Clients;
 
 public sealed partial class ClientDetailsService
 {
+    private const string AllowedScopesField = nameof(ClientPermissionsModel.AllowedScopes);
+
     public async Task<ClientPermissionsModel?> GetClientPermissionsAsync(ClientId clientId,
         CancellationToken cancellationToken = default)
     {
@@ -111,13 +113,13 @@ public sealed partial class ClientDetailsService
         (List<string>? finalScopes, string? scopeError) = ResolveFinalScopes(
             requestedScopes, isInteractive, identityLookupNames, identityScopeSet, apiScopeSet);
         if (scopeError is not null)
-            return DenyInvalidClient("Input.AllowedScopes", scopeError, targetName);
+            return DenyInvalidClient(AllowedScopesField, scopeError, targetName);
 
         Duende.IdentityServer.Models.Client proposed = client.ToModel();
         proposed.AllowedScopes = finalScopes!;
         string? validationError = await ValidateClientAsync(proposed, cancellationToken);
         if (validationError is not null)
-            return DenyInvalidClient("Input.AllowedScopes", validationError, targetName);
+            return DenyInvalidClient(AllowedScopesField, validationError, targetName);
 
         ReplaceCollection(client.AllowedScopes, finalScopes!, scope => new ClientScope { Scope = scope });
         return TransactionOutcome.Commit(SerializableClientMutation<AdminMutationResult>.Commit(
@@ -133,7 +135,7 @@ public sealed partial class ClientDetailsService
 
         if (requestedScopes.Any(scope => scope.Length > ValidationConstants.MaxScopeNameLength))
             return AdminMutationResult.ValidationFailure(
-                "Input.AllowedScopes",
+                AllowedScopesField,
                 $"Scopes cannot exceed {ValidationConstants.MaxScopeNameLength} characters.");
 
         return null;

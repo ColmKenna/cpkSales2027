@@ -69,12 +69,12 @@ public sealed partial class ClientDetailsService
         var errors = new ValidationErrorDictionary();
         if (clientId.Length == 0) errors.AddError("Id", "Client ID is required.");
         if (trimmedName.Length == 0)
-            errors.AddError("Input.ClientName", "Client Name is required.");
+            errors.AddError(nameof(ClientBasicsModel.ClientName), "Client Name is required.");
         else if (trimmedName.Length > ValidationConstants.MaxNameLength)
-            errors.AddError("Input.ClientName",
+            errors.AddError(nameof(ClientBasicsModel.ClientName),
                 $"Client Name cannot exceed {ValidationConstants.MaxNameLength} characters.");
         if (trimmedDescription is not null && trimmedDescription.Length > ValidationConstants.MaxDescriptionLength)
-            errors.AddError("Input.Description",
+            errors.AddError(nameof(ClientBasicsModel.Description),
                 $"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters.");
         return errors;
     }
@@ -93,7 +93,7 @@ public sealed partial class ClientDetailsService
                 return await _audit.AuditDeniedAsync(
                     AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
                     "Client basics validation failed.",
-                    AdminMutationResult.ValidationFailure("Input.ClientName", validationError), cancellationToken);
+                    AdminMutationResult.ValidationFailure(nameof(ClientBasicsModel.ClientName), validationError), cancellationToken);
 
             client.ClientName = trimmedName;
             client.Description = trimmedDescription;

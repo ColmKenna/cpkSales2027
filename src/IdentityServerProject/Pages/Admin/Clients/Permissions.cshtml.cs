@@ -51,7 +51,7 @@ public sealed class PermissionsModel(IClientPermissionsService clientPermissions
 
         if (!result.Succeeded)
         {
-            ModelState.AddErrors(result.Errors);
+            ModelState.AddErrors(result.Errors, $"{nameof(Input)}.");
 
             ClientPermissionsModel? permissions =
                 await _clientPermissionsService.GetClientPermissionsAsync(ClientId.Create(Id), cancellationToken);

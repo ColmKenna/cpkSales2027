@@ -239,7 +239,7 @@ public class ApiScopeEditorPageModelTests
         var mock = new Mock<IApiScopeEditorService>();
         mock.Setup(s => s.AddClaimAsync(ScopeName.Create("sales.scope"), ClaimType.Create("Email"),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ConflictResult("Claim.ClaimType", "Already exists."));
+            .ReturnsAsync(AdminMutationResult.ConflictResult("ClaimType", "Already exists."));
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.scope"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
 

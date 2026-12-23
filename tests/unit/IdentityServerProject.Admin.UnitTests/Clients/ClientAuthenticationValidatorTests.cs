@@ -64,7 +64,7 @@ public class ClientAuthenticationValidatorTests
 
         Assert.True(errors.HasErrors);
         Assert.Single(errors.Keys);
-        Assert.True(errors.TryGetValue("Input.GrantTypes", out string[]? messages));
+        Assert.True(errors.TryGetValue("GrantTypes", out string[]? messages));
         Assert.Equal(["At least one grant type must be selected."], messages);
     }
 
@@ -113,22 +113,22 @@ public class ClientAuthenticationValidatorTests
         Assert.Equal(6, errors.Count);
         Assert.Equal(
             [$"Grant types cannot exceed {ValidationConstants.MaxGrantTypeLength} characters."],
-            errors["Input.GrantTypes"]);
+            errors["GrantTypes"]);
         Assert.Equal(
             ["Each Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit."],
-            errors["Input.RedirectUris"]);
+            errors["RedirectUris"]);
         Assert.Equal(
             ["Each Post-Logout Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit."],
-            errors["Input.PostLogoutRedirectUris"]);
+            errors["PostLogoutRedirectUris"]);
         Assert.Equal(
             ["Each CORS Origin must contain only an HTTP or HTTPS scheme, host, and optional port."],
-            errors["Input.CorsOrigins"]);
+            errors["CorsOrigins"]);
         Assert.Equal(
             ["Front-channel logout URI must be an absolute HTTP or HTTPS URL within the configured length limit."],
-            errors["Input.FrontChannelLogoutUri"]);
+            errors["FrontChannelLogoutUri"]);
         Assert.Equal(
             ["Back-channel logout URI must be an absolute HTTPS URL targeting an allowed public host within the configured length limit."],
-            errors["Input.BackChannelLogoutUri"]);
+            errors["BackChannelLogoutUri"]);
     }
 
     [Theory]
@@ -153,7 +153,7 @@ public class ClientAuthenticationValidatorTests
             errors);
 
         Assert.True(errors.HasErrors);
-        Assert.Contains("Input.BackChannelLogoutUri", errors.Keys);
+        Assert.Contains("BackChannelLogoutUri", errors.Keys);
     }
 
     [Fact]

@@ -8,7 +8,6 @@ namespace IdentityServerProject.Services.Apis;
 public sealed class SaveApiResourceBasicsResult
 {
     public required AdminMutationStatus Status { get; init; }
-    public ApiResourceBasicsValidationErrors? ValidationErrors { get; init; }
     public IReadOnlyDictionary<string, string[]> Errors { get; init; } = ValidationErrorDictionary.Empty;
 
     public bool Succeeded => Status == AdminMutationStatus.Succeeded;
@@ -33,7 +32,6 @@ public sealed class SaveApiResourceBasicsResult
     public static SaveApiResourceBasicsResult ValidationFailure(ApiResourceBasicsValidationErrors errors) => new()
     {
         Status = AdminMutationStatus.ValidationFailed,
-        ValidationErrors = errors,
         Errors = errors.ToDictionary()
     };
 }

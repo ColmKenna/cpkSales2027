@@ -441,10 +441,10 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
 
         Assert.False(result.Succeeded);
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-        Assert.Equal(["Client Name is required."], result.Errors["Input.ClientName"]);
+        Assert.Equal(["Client Name is required."], result.Errors["ClientName"]);
         Assert.Equal(
             [$"Description cannot exceed {ValidationConstants.MaxDescriptionLength} characters."],
-            result.Errors["Input.Description"]);
+            result.Errors["Description"]);
 
         AdminAuditEvent audit = Assert.Single(_auditEvents);
         Assert.Equal(AuditAction.UpdateBasics, audit.Action);
@@ -518,7 +518,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
         Assert.Equal(clientExists ? AdminMutationStatus.ValidationFailed : AdminMutationStatus.NotFound, result.Status);
         Assert.Equal(expectedDetails, result.ErrorMessage);
         if (clientExists)
-            Assert.Equal(authentication ? "Input.GrantTypes" : "Input.AllowedScopes", Assert.Single(result.Errors).Key);
+            Assert.Equal(authentication ? "GrantTypes" : "AllowedScopes", Assert.Single(result.Errors).Key);
 
         _cacheInvalidatorMock.VerifyNoOtherCalls();
         AssertAudit(

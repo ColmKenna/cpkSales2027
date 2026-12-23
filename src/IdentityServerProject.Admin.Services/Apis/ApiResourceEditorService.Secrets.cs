@@ -77,11 +77,11 @@ public sealed partial class ApiResourceEditorService
         AddIdentifierError(errors, "Name", "API Resource", name);
 
         if (description is not null && description.Length > ValidationConstants.MaxSecretDescriptionLength)
-            errors.AddError("Secret.Description",
+            errors.AddError(nameof(AddApiResourceSecretCommand.Description),
                 $"Description cannot exceed {ValidationConstants.MaxSecretDescriptionLength} characters.");
 
         if (expiration.HasValue && expiration.Value <= _timeProvider.GetUtcNow().UtcDateTime)
-            errors.AddError("Secret.Expiration", "Secret expiration date must be in the future.");
+            errors.AddError("Expiration", "Secret expiration date must be in the future.");
 
         return errors;
     }

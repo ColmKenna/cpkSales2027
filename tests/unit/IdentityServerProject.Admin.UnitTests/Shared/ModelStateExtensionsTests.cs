@@ -76,23 +76,6 @@ public class ModelStateExtensionsTests
     }
 
     [Fact]
-    public void AddErrors_DoesNotDoublePrefix_AlreadyPrefixedKeys()
-    {
-        var modelState = new ModelStateDictionary();
-        var errors = new Dictionary<string, string[]>
-        {
-            ["Input.ClientId"] = ["Client ID is invalid."],
-            ["input.ClientName"] = ["Case-sensitive ordinal check."]
-        };
-
-        modelState.AddErrors(errors, "Input.");
-
-        Assert.Equal(["Client ID is invalid."], modelState["Input.ClientId"]!.Errors.Select(e => e.ErrorMessage).ToArray());
-        Assert.False(modelState.ContainsKey("Input.Input.ClientId"));
-        Assert.Equal(["Case-sensitive ordinal check."], modelState["Input.input.ClientName"]!.Errors.Select(e => e.ErrorMessage).ToArray());
-    }
-
-    [Fact]
     public void AddErrors_LeavesModelStateUntouched_WhenErrorsDictionaryIsEmpty()
     {
         var modelState = new ModelStateDictionary();

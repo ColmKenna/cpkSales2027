@@ -1,5 +1,4 @@
 using IdentityServerProject.Services.Validation;
-using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace IdentityServerProject.Services.Apis;
 
@@ -41,21 +40,12 @@ public sealed class ApiResourceBasicsValidationErrors
         return errors;
     }
 
-    public void AddToModelState(ModelStateDictionary modelState, string prefix = "Basics")
-    {
-        foreach (string error in Name) modelState.AddModelError($"{prefix}.{nameof(Name)}", error);
-
-        foreach (string error in DisplayName) modelState.AddModelError($"{prefix}.{nameof(DisplayName)}", error);
-
-        foreach (string error in Description) modelState.AddModelError($"{prefix}.{nameof(Description)}", error);
-    }
-
     public ValidationErrorDictionary ToDictionary()
     {
         var dict = new ValidationErrorDictionary();
-        if (Name.Count > 0) dict.AddErrors("Basics.Name", Name);
-        if (DisplayName.Count > 0) dict.AddErrors("Basics.DisplayName", DisplayName);
-        if (Description.Count > 0) dict.AddErrors("Basics.Description", Description);
+        if (Name.Count > 0) dict.AddErrors(nameof(Name), Name);
+        if (DisplayName.Count > 0) dict.AddErrors(nameof(DisplayName), DisplayName);
+        if (Description.Count > 0) dict.AddErrors(nameof(Description), Description);
         return dict;
     }
 }

@@ -67,7 +67,7 @@ public sealed class BasicsModel(IClientOverviewService clientOverviewService) : 
 
         if (!result.Succeeded)
         {
-            ModelState.AddErrors(result.Errors);
+            ModelState.AddErrors(result.Errors, $"{nameof(Input)}.");
             ClientIdDisplay = Id;
             return Page();
         }

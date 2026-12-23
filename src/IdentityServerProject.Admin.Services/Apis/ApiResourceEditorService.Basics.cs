@@ -195,7 +195,7 @@ public sealed partial class ApiResourceEditorService
             $"An API Resource named '{name}' already exists.",
             cancellationToken);
 
-        return SaveApiResourceBasicsResult.ConflictResult("Basics.Name",
+        return SaveApiResourceBasicsResult.ConflictResult(nameof(SaveApiResourceBasicsCommand.Name),
             $"An API resource named '{name}' already exists.");
     }
 }

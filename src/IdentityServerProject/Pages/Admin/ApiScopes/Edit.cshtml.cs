@@ -88,7 +88,7 @@ public sealed class EditModel(IApiScopeEditorService apiScopeEditorService) : Pa
 
         if (!result.Succeeded)
         {
-            ModelState.AddErrors(result.Errors);
+            ModelState.AddErrors(result.Errors, $"{nameof(Claim)}.");
             return await RedisplayAsync(cancellationToken);
         }
 

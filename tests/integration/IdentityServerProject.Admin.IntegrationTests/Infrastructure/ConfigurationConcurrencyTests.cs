@@ -42,7 +42,7 @@ public sealed class ConfigurationConcurrencyTests
 
         Assert.Single(results, result => result.Status == AdminMutationStatus.Succeeded);
         Assert.Single(results, result => result.Status == AdminMutationStatus.Conflict
-                                         && result.Errors.ContainsKey("Basics.Name"));
+                                         && result.Errors.ContainsKey("Name"));
     }
 
     [Fact]

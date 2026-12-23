@@ -26,8 +26,8 @@ public class ApiResourceBasicsValidationErrorsTests
         Assert.Single(errors.Name);
         Assert.Equal("Name is required.", errors.Name[0]);
         ValidationErrorDictionary dict = errors.ToDictionary();
-        Assert.True(dict.ContainsKey("Basics.Name"));
-        Assert.Equal("Name is required.", dict["Basics.Name"][0]);
+        Assert.True(dict.ContainsKey("Name"));
+        Assert.Equal("Name is required.", dict["Name"][0]);
     }
 
     [Fact]
@@ -62,7 +62,7 @@ public class ApiResourceBasicsValidationErrorsTests
         Assert.Single(errors.DisplayName);
         Assert.Contains($"cannot exceed {ValidationConstants.MaxDisplayNameLength} characters", errors.DisplayName[0]);
         ValidationErrorDictionary dict = errors.ToDictionary();
-        Assert.True(dict.ContainsKey("Basics.DisplayName"));
+        Assert.True(dict.ContainsKey("DisplayName"));
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class ApiResourceBasicsValidationErrorsTests
         Assert.Single(errors.Description);
         Assert.Contains($"cannot exceed {ValidationConstants.MaxDescriptionLength} characters", errors.Description[0]);
         ValidationErrorDictionary dict = errors.ToDictionary();
-        Assert.True(dict.ContainsKey("Basics.Description"));
+        Assert.True(dict.ContainsKey("Description"));
     }
 
     [Fact]
@@ -95,9 +95,9 @@ public class ApiResourceBasicsValidationErrorsTests
         Assert.NotEmpty(errors.Description);
 
         ValidationErrorDictionary dict = errors.ToDictionary();
-        Assert.True(dict.ContainsKey("Basics.Name"));
-        Assert.True(dict.ContainsKey("Basics.DisplayName"));
-        Assert.True(dict.ContainsKey("Basics.Description"));
+        Assert.True(dict.ContainsKey("Name"));
+        Assert.True(dict.ContainsKey("DisplayName"));
+        Assert.True(dict.ContainsKey("Description"));
     }
 
     [Fact]

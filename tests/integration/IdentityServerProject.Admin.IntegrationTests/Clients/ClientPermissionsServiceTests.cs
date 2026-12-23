@@ -270,7 +270,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
                 ScopeSet.FromStrings(new[] { "openid", "scope.that.is.not.configured" }));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Input.AllowedScopes"));
+            Assert.True(result.Errors.ContainsKey("AllowedScopes"));
 
             Client persisted = await sp.GetRequiredService<ConfigurationDbContext>().Clients
                 .AsNoTracking().Include(client => client.AllowedScopes)
@@ -419,7 +419,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
                 requestedScopes);
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.TryGetValue("Input.AllowedScopes", out string[]? messages));
+            Assert.True(result.Errors.TryGetValue("AllowedScopes", out string[]? messages));
             // ScopeSet orders its values, and the random tag can sort either side of OPENID.
             Assert.Contains($"Unknown scope(s): {string.Join(", ", requestedScopes.ToValues())}.", messages!);
         });
@@ -456,7 +456,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
                 ScopeSet.FromStrings(new[] { $"{tag}.read" }));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.TryGetValue("Input.AllowedScopes", out string[]? messages));
+            Assert.True(result.Errors.TryGetValue("AllowedScopes", out string[]? messages));
             Assert.Contains("The required 'openid' identity resource is not configured.", messages!);
         });
     }
@@ -584,7 +584,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
         });
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-        Assert.True(result.Errors.ContainsKey("Input.AllowedScopes"));
+        Assert.True(result.Errors.ContainsKey("AllowedScopes"));
         Assert.Equal(7, capture.ReadCount);
         Assert.DoesNotContain(capture.Commands,
             c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)

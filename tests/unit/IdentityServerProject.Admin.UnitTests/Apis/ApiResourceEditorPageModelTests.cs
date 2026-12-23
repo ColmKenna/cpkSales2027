@@ -135,7 +135,7 @@ public class ApiResourceEditorPageModelTests
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("original.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
         mock.Setup(s => s.SaveBasicsAsync(It.IsAny<SaveApiResourceBasicsCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(SaveApiResourceBasicsResult.ConflictResult("Basics.Name",
+            .ReturnsAsync(SaveApiResourceBasicsResult.ConflictResult("Name",
                 "An API resource named 'taken.api' already exists."));
 
         EditorModel model = CreateModel(mock.Object);
@@ -351,7 +351,7 @@ public class ApiResourceEditorPageModelTests
         mock.Setup(s =>
                 s.RemoveClaimAsync(ScopeName.Create("sales.api"), ClaimType.Create("sub"),
                     It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ValidationFailure("Claim.ClaimType", "The sub claim cannot be removed."));
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("ClaimType", "The sub claim cannot be removed."));
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
         mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<string>());
@@ -475,7 +475,7 @@ public class ApiResourceEditorPageModelTests
             .ReturnsAsync(editor);
         mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<string>());
         mock.Setup(s => s.CreateScopeAsync(It.IsAny<CreateApiResourceScopeCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ConflictResult("CreateScope.ScopeName",
+            .ReturnsAsync(AdminMutationResult.ConflictResult("ScopeName",
                 "A scope named 'taken.scope' already exists."));
 
         EditorModel model = CreateModel(mock.Object);
@@ -600,7 +600,7 @@ public class ApiResourceEditorPageModelTests
         mock.Setup(s => s.AddClaimAsync(
                 new AddApiResourceClaimCommand(ScopeName.Create("sales.api"), ClaimType.Empty),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ValidationFailure("Claim.ClaimType", "Claim type is required."));
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("ClaimType", "Claim type is required."));
         mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.api"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(editor);
         mock.Setup(s => s.GetAllApiScopeNamesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<string>());

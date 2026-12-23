@@ -119,7 +119,7 @@ public sealed partial class ApiResourceEditorService
                 await transaction.RollbackAsync(ct);
                 return await _audit.AuditDeniedAsync(AuditAction.CreateScope, AuditReasonCode.NameCollision,
                     name, name, conflictMessage,
-                    AdminMutationResult.ConflictResult("CreateScope.ScopeName", conflictMessage), ct);
+                    AdminMutationResult.ConflictResult(nameof(CreateApiResourceScopeCommand.ScopeName), conflictMessage), ct);
             }
 
             return await PersistCreatedScopeAsync(transaction, entity, name, scopeName, scopeDisplayName, ct);
@@ -197,7 +197,7 @@ public sealed partial class ApiResourceEditorService
             string conflictMessage = $"A scope or identity resource named '{scopeName}' already exists.";
             await _audit.AuditDeniedAsync(AuditAction.CreateScope, AuditReasonCode.NameCollision,
                 resourceName, resourceName, conflictMessage, cancellationToken);
-            return AdminMutationResult.ConflictResult("CreateScope.ScopeName", conflictMessage);
+            return AdminMutationResult.ConflictResult(nameof(CreateApiResourceScopeCommand.ScopeName), conflictMessage);
         }
         catch (Exception)
         {
@@ -210,7 +210,7 @@ public sealed partial class ApiResourceEditorService
     {
         var errors = new ValidationErrorDictionary();
         AddIdentifierError(errors, "Name", "API Resource", resourceName);
-        AddIdentifierError(errors, "AttachScope.ScopeName", "Scope", scopeName);
+        AddIdentifierError(errors, nameof(ScopeName), "Scope", scopeName);
         return errors;
     }
 
@@ -224,15 +224,15 @@ public sealed partial class ApiResourceEditorService
         AddIdentifierError(errors, "Name", "API Resource", resourceName);
 
         if (string.IsNullOrWhiteSpace(scopeName))
-            errors.AddError("CreateScope.ScopeName", "Scope name is required.");
+            errors.AddError(nameof(CreateApiResourceScopeCommand.ScopeName), "Scope name is required.");
         else if (!ScopeValidationHelper.IsValidScopeName(scopeName))
-            errors.AddError("CreateScope.ScopeName", "Scope name contains invalid characters.");
+            errors.AddError(nameof(CreateApiResourceScopeCommand.ScopeName), "Scope name contains invalid characters.");
         else if (scopeName.Length > ValidationConstants.MaxScopeNameLength)
-            errors.AddError("CreateScope.ScopeName",
+            errors.AddError(nameof(CreateApiResourceScopeCommand.ScopeName),
                 $"Scope name cannot exceed {ValidationConstants.MaxScopeNameLength} characters.");
 
         if (scopeDisplayName is not null && scopeDisplayName.Length > ValidationConstants.MaxDisplayNameLength)
-            errors.AddError("CreateScope.ScopeDisplayName",
+            errors.AddError("ScopeDisplayName",
                 $"Display name cannot exceed {ValidationConstants.MaxDisplayNameLength} characters.");
 
         return errors;

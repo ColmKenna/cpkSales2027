@@ -96,7 +96,7 @@ public sealed class TokenSettingsModel(IClientTokenSettingsService clientTokenSe
 
         if (!result.Succeeded)
         {
-            ModelState.AddErrors(result.Errors);
+            ModelState.AddErrors(result.Errors, $"{nameof(Input)}.");
             ActiveTabIndex = ModelState.ResolveActiveTab(0, TabRules);
             return await ReloadPageAsync(cancellationToken);
         }

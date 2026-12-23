@@ -381,7 +381,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
         });
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-        Assert.True(result.Errors.ContainsKey("Input.GrantTypes"));
+        Assert.True(result.Errors.ContainsKey("GrantTypes"));
         Assert.Equal(6, capture.ReadCount);
         Assert.DoesNotContain(capture.Commands,
             c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));

@@ -22,7 +22,6 @@ public sealed record ClientAuthenticationValidationRequest
     public IEnumerable<string>? RedirectUris { get; init; }
     public IEnumerable<string>? PostLogoutRedirectUris { get; init; }
     public IEnumerable<string>? CorsOrigins { get; init; }
-    public string FieldPrefix { get; init; } = string.Empty;
     public bool RequireGrantType { get; init; }
     public bool ValidateLogoutUris { get; init; }
     public string? FrontChannelLogoutUri { get; init; }
@@ -40,7 +39,6 @@ public sealed record ClientAuthenticationValidationRequest
             RedirectUris = redirectUris,
             PostLogoutRedirectUris = postLogoutRedirectUris,
             CorsOrigins = corsOrigins,
-            FieldPrefix = string.Empty,
             RequireGrantType = false,
             ValidateLogoutUris = false
         };
@@ -52,15 +50,13 @@ public sealed record ClientAuthenticationValidationRequest
         IEnumerable<string>? corsOrigins,
         string? frontChannelLogoutUri = null,
         string? backChannelLogoutUri = null,
-        BackChannelLogoutPolicy? backChannelLogoutPolicy = null,
-        string fieldPrefix = "Input.") =>
+        BackChannelLogoutPolicy? backChannelLogoutPolicy = null) =>
         new()
         {
             GrantTypes = grantTypes,
             RedirectUris = redirectUris,
             PostLogoutRedirectUris = postLogoutRedirectUris,
             CorsOrigins = corsOrigins,
-            FieldPrefix = fieldPrefix,
             RequireGrantType = true,
             ValidateLogoutUris = true,
             FrontChannelLogoutUri = frontChannelLogoutUri,
@@ -121,18 +117,17 @@ public static class ClientAuthenticationValidator
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(errors);
 
-        string prefix = request.FieldPrefix ?? string.Empty;
-        List<string> grantTypes = ValidateGrantTypes(request.GrantTypes, request.RequireGrantType, prefix, errors);
+        List<string> grantTypes = ValidateGrantTypes(request.GrantTypes, request.RequireGrantType, errors);
         List<string> redirectUris = ValidateUris(
-            request.RedirectUris, ValidationConstants.MaxClientRedirectUriLength, $"{prefix}RedirectUris",
+            request.RedirectUris, ValidationConstants.MaxClientRedirectUriLength, nameof(request.RedirectUris),
             "Each Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit.", errors);
         List<string> postLogoutUris = ValidateUris(
             request.PostLogoutRedirectUris, ValidationConstants.MaxClientPostLogoutRedirectUriLength,
-            $"{prefix}PostLogoutRedirectUris",
+            nameof(request.PostLogoutRedirectUris),
             "Each Post-Logout Redirect URI must be an absolute HTTP or HTTPS URL within the configured length limit.",
             errors);
-        List<string> corsOrigins = ValidateCorsOrigins(request.CorsOrigins, prefix, errors);
-        (string? frontLogoutUri, string? backLogoutUri) = ValidateLogoutUris(request, prefix, errors);
+        List<string> corsOrigins = ValidateCorsOrigins(request.CorsOrigins, errors);
+        (string? frontLogoutUri, string? backLogoutUri) = ValidateLogoutUris(request, errors);
 
         return new NormalizedClientAuthentication(
             grantTypes, redirectUris, postLogoutUris, corsOrigins, frontLogoutUri, backLogoutUri);
@@ -141,14 +136,13 @@ public static class ClientAuthenticationValidator
     private static List<string> ValidateGrantTypes(
         IEnumerable<string>? grantTypes,
         bool requireGrantType,
-        string prefix,
         ValidationErrorDictionary errors)
     {
         List<string> normalizedGrantTypes = NormalizeDistinctValues(grantTypes, StringComparer.Ordinal);
         if (requireGrantType && normalizedGrantTypes.Count == 0)
-            errors.AddError($"{prefix}GrantTypes", "At least one grant type must be selected.");
+            errors.AddError(nameof(ClientAuthenticationValidationRequest.GrantTypes), "At least one grant type must be selected.");
         else if (normalizedGrantTypes.Any(grantType => grantType.Length > ValidationConstants.MaxGrantTypeLength))
-            errors.AddError($"{prefix}GrantTypes",
+            errors.AddError(nameof(ClientAuthenticationValidationRequest.GrantTypes),
                 $"Grant types cannot exceed {ValidationConstants.MaxGrantTypeLength} characters.");
 
         return normalizedGrantTypes;
@@ -171,12 +165,11 @@ public static class ClientAuthenticationValidator
 
     private static List<string> ValidateCorsOrigins(
         IEnumerable<string>? corsOrigins,
-        string prefix,
         ValidationErrorDictionary errors)
     {
         List<string> normalizedCorsOrigins = NormalizeCorsOrigins(corsOrigins, out bool hasInvalidCorsOrigin);
         if (hasInvalidCorsOrigin)
-            errors.AddError($"{prefix}CorsOrigins",
+            errors.AddError(nameof(ClientAuthenticationValidationRequest.CorsOrigins),
                 "Each CORS Origin must contain only an HTTP or HTTPS scheme, host, and optional port.");
 
         return normalizedCorsOrigins;
@@ -184,7 +177,6 @@ public static class ClientAuthenticationValidator
 
     private static (string? FrontChannelLogoutUri, string? BackChannelLogoutUri) ValidateLogoutUris(
         ClientAuthenticationValidationRequest request,
-        string prefix,
         ValidationErrorDictionary errors)
     {
         string? normalizedFrontChannelLogoutUri = NormalizeOptionalUri(request.FrontChannelLogoutUri);
@@ -196,7 +188,7 @@ public static class ClientAuthenticationValidator
         if (normalizedFrontChannelLogoutUri is not null &&
             !UriValidationHelper.IsValidHttpOrHttpsUri(normalizedFrontChannelLogoutUri,
                 ValidationConstants.MaxLogoutUriLength))
-            errors.AddError($"{prefix}FrontChannelLogoutUri",
+            errors.AddError(nameof(request.FrontChannelLogoutUri),
                 "Front-channel logout URI must be an absolute HTTP or HTTPS URL within the configured length limit.");
 
         BackChannelLogoutPolicy effectiveLogoutPolicy =
@@ -205,7 +197,7 @@ public static class ClientAuthenticationValidator
             !UriValidationHelper.IsValidBackChannelLogoutUri(normalizedBackChannelLogoutUri,
                 ValidationConstants.MaxLogoutUriLength,
                 effectiveLogoutPolicy))
-            errors.AddError($"{prefix}BackChannelLogoutUri",
+            errors.AddError(nameof(request.BackChannelLogoutUri),
                 effectiveLogoutPolicy.RequireHttps
                     ? "Back-channel logout URI must be an absolute HTTPS URL targeting an allowed public host within the configured length limit."
                     : "Back-channel logout URI must be an absolute HTTP or HTTPS URL targeting an allowed host within the configured length limit.");

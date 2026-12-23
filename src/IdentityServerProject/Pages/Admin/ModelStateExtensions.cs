@@ -15,11 +15,8 @@ public static class ModelStateExtensions
 
         foreach ((string field, string[] messages) in errors)
         {
-            string key = string.IsNullOrEmpty(keyPrefix) ||
-                         string.IsNullOrEmpty(field) ||
-                         field.StartsWith(keyPrefix, StringComparison.Ordinal)
-                ? field
-                : $"{keyPrefix}{field}";
+            // An error without a field is about the whole form, so it takes no prefix either.
+            string key = string.IsNullOrEmpty(field) ? field : $"{keyPrefix}{field}";
 
             foreach (string message in messages)
                 modelState.AddModelError(key, message);

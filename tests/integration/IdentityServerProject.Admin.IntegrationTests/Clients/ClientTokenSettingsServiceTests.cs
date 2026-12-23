@@ -201,8 +201,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Theory]
-    [InlineData(86401, 300, "Input.AccessTokenLifetime")]
-    [InlineData(3600, 3601, "Input.IdentityTokenLifetime")]
+    [InlineData(86401, 300, "AccessTokenLifetime")]
+    [InlineData(3600, 3601, "IdentityTokenLifetime")]
     public async Task Should_ReturnFieldErrorWithoutMutation_When_UpdatingTokenSettingsAboveUiMaximum(
         int accessLifetime,
         int identityLifetime,
@@ -373,7 +373,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
         });
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-        Assert.True(result.Errors.ContainsKey("Input.AccessTokenLifetime"));
+        Assert.True(result.Errors.ContainsKey("AccessTokenLifetime"));
         Assert.Equal(4, capture.ReadCount);
         Assert.DoesNotContain(capture.Commands,
             c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
@@ -392,9 +392,9 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Theory]
-    [InlineData(true, 59, 60, "Input.AbsoluteRefreshTokenLifetime")]
-    [InlineData(true, 3600, 59, "Input.SlidingRefreshTokenLifetime")]
-    [InlineData(true, 3600, 3601, "Input.SlidingRefreshTokenLifetime")]
+    [InlineData(true, 59, 60, "AbsoluteRefreshTokenLifetime")]
+    [InlineData(true, 3600, 59, "SlidingRefreshTokenLifetime")]
+    [InlineData(true, 3600, 3601, "SlidingRefreshTokenLifetime")]
     [InlineData(false, 59, 3601, null)]
     public async Task Should_OnlyApplyWithOfflineAccess_When_RefreshLifetimeValidation(bool offline, int absolute, int sliding, string? error)
     {
@@ -445,7 +445,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
                 ClientId.Create("some-client-id"), null!);
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Input"));
+            Assert.True(result.Errors.ContainsKey(string.Empty));
         });
     }
 

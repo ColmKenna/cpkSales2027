@@ -614,7 +614,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         });
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-        Assert.True(result.Errors.ContainsKey("Input.ClientName"));
+        Assert.True(result.Errors.ContainsKey("ClientName"));
         Assert.Equal(4, capture.ReadCount);
         Assert.DoesNotContain(capture.Commands,
             c => c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));

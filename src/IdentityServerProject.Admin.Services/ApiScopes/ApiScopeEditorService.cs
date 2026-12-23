@@ -13,7 +13,7 @@ public sealed class ApiScopeEditorService(
     IAuditWriter auditWriter,
     IConfigurationStoreCacheInvalidator cacheInvalidator) : IApiScopeEditorService
 {
-    private const string ClaimTypeField = "Claim.ClaimType";
+    private const string ClaimTypeField = nameof(ClaimType);
     private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.ApiScope);
     private readonly IConfigurationStoreCacheInvalidator _cacheInvalidator = cacheInvalidator;
     private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;

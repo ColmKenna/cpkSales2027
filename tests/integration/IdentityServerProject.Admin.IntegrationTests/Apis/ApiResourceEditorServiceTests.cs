@@ -165,8 +165,8 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
                 new SaveApiResourceBasicsCommand(null, ScopeName.Create(existingName), "Duplicate", "Desc"));
 
             Assert.Equal(AdminMutationStatus.Conflict, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.Name"));
-            Assert.Contains(result.Errors["Basics.Name"],
+            Assert.True(result.Errors.ContainsKey("Name"));
+            Assert.Contains(result.Errors["Name"],
                 msg => msg.Contains($"An API resource named '{existingName}' already exists."));
 
             ApiResourceEditorModel? editor = await service.GetForEditAsync(ScopeName.Create(existingName));
@@ -193,8 +193,8 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
                     null));
 
             Assert.Equal(AdminMutationStatus.Conflict, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.Name"));
-            Assert.Contains(result.Errors["Basics.Name"],
+            Assert.True(result.Errors.ContainsKey("Name"));
+            Assert.Contains(result.Errors["Name"],
                 msg => msg.Contains($"An API resource named '{existingName}' already exists."));
         });
     }
@@ -829,8 +829,8 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
                     new string('d', ValidationConstants.MaxDisplayNameLength + 1)));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.False(result.Errors.ContainsKey("CreateScope.DisplayName"));
-            Assert.True(result.Errors.ContainsKey("CreateScope.ScopeDisplayName"));
+            Assert.False(result.Errors.ContainsKey("DisplayName"));
+            Assert.True(result.Errors.ContainsKey("ScopeDisplayName"));
         });
     }
 }

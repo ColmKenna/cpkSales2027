@@ -74,7 +74,7 @@ public sealed partial class ClientDetailsService
                 return await _audit.AuditDeniedAsync(
                     AuditAction.UpdateTokenSettings, AuditReasonCode.ValidationFailed, clientId,
                     client.ClientName ?? clientId, "Client token settings validation failed.",
-                    AdminMutationResult.ValidationFailure("Input.AccessTokenLifetime", validationError),
+                    AdminMutationResult.ValidationFailure(nameof(ClientTokenSettingsInputModel.AccessTokenLifetime), validationError),
                     cancellationToken);
 
             ClientTokenSettingsAuditValue oldValues = ToAuditValue(client);
@@ -111,15 +111,15 @@ public sealed partial class ClientDetailsService
             errors.AddError("Id", "Client ID is required.");
         if (input is null)
         {
-            errors.AddError("Input", "Token settings are required.");
+            errors.AddError(string.Empty, "Token settings are required.");
             return errors;
         }
 
         if (!input.AccessTokenLifetime.IsValidAccessToken)
-            errors.AddError("Input.AccessTokenLifetime",
+            errors.AddError(nameof(ClientTokenSettingsInputModel.AccessTokenLifetime),
                 $"Access Token Lifetime must be between {ValidationConstants.MinAccessTokenLifetime} and {ValidationConstants.MaxAccessTokenLifetime} seconds.");
         if (!input.IdentityTokenLifetime.IsValidIdentityToken)
-            errors.AddError("Input.IdentityTokenLifetime",
+            errors.AddError(nameof(ClientTokenSettingsInputModel.IdentityTokenLifetime),
                 $"Identity Token Lifetime must be between {ValidationConstants.MinIdentityTokenLifetime} and {ValidationConstants.MaxIdentityTokenLifetime} seconds.");
 
         if (!input.AllowOfflineAccess)
@@ -127,15 +127,15 @@ public sealed partial class ClientDetailsService
 
         RefreshTokenSettings refresh = input.RefreshToken ?? new RefreshTokenSettings();
         if (!refresh.IsAbsoluteLifetimeValid)
-            errors.AddError("Input.AbsoluteRefreshTokenLifetime",
+            errors.AddError("AbsoluteRefreshTokenLifetime",
                 $"Absolute Refresh Token Lifetime must be between {ValidationConstants.MinRefreshTokenLifetime} and {ValidationConstants.MaxAbsoluteRefreshTokenLifetime} seconds.");
 
         if (!refresh.IsSlidingLifetimeValid)
-            errors.AddError("Input.SlidingRefreshTokenLifetime",
+            errors.AddError("SlidingRefreshTokenLifetime",
                 $"Sliding Refresh Token Lifetime must be between {ValidationConstants.MinRefreshTokenLifetime} and {ValidationConstants.MaxSlidingRefreshTokenLifetime} seconds.");
 
         if (!refresh.IsSlidingValid)
-            errors.AddError("Input.SlidingRefreshTokenLifetime",
+            errors.AddError("SlidingRefreshTokenLifetime",
                 "Sliding Refresh Token Lifetime cannot exceed the Absolute Refresh Token Lifetime.");
 
         return errors;

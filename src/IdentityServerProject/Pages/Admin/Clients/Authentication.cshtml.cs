@@ -101,7 +101,7 @@ public sealed class AuthenticationModel(
 
         if (!result.Succeeded)
         {
-            ModelState.AddErrors(result.Errors);
+            ModelState.AddErrors(result.Errors, $"{nameof(Input)}.");
             ActiveTabIndex = ModelState.ResolveActiveTab(0, TabRules);
             return await ReloadPageAsync(cancellationToken);
         }
@@ -156,7 +156,7 @@ public sealed class AuthenticationModel(
             errors);
 
         if (errors.HasErrors)
-            ModelState.AddErrors(errors);
+            ModelState.AddErrors(errors, $"{nameof(Input)}.");
     }
 
     private async Task<IActionResult> ReloadPageAsync(CancellationToken cancellationToken)

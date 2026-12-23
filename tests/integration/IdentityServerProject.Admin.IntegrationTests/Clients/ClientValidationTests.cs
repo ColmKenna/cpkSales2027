@@ -276,10 +276,10 @@ public class ClientValidationTests : IClassFixture<AdminWebFactory>
 
             Assert.False(result.Succeeded);
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.Contains("Input.GrantTypes", result.Errors.Keys);
-            Assert.Contains("Input.RedirectUris", result.Errors.Keys);
-            Assert.Contains("Input.PostLogoutRedirectUris", result.Errors.Keys);
-            Assert.Contains("Input.CorsOrigins", result.Errors.Keys);
+            Assert.Contains("GrantTypes", result.Errors.Keys);
+            Assert.Contains("RedirectUris", result.Errors.Keys);
+            Assert.Contains("PostLogoutRedirectUris", result.Errors.Keys);
+            Assert.Contains("CorsOrigins", result.Errors.Keys);
         });
 
         await _factory.RunInScopeAsync(async sp =>

@@ -282,7 +282,7 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
         Assert.Equal(["API Resource name is required."], result.Errors["Name"]);
         Assert.Equal([$"Claim type cannot exceed {ValidationConstants.MaxClaimTypeLength} characters."],
-            result.Errors["Claim.ClaimType"]);
+            result.Errors["ClaimType"]);
         Assert.Equal([AuditStep], _steps);
         AssertSingleAudit(ClaimOwner.ApiResource, AuditAction.AddClaim, AuditOutcome.Denied,
             AuditReasonCode.ValidationFailed, "API Resource claim validation failed.", targetName: string.Empty);

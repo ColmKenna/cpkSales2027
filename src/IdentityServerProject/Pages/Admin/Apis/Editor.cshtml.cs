@@ -91,7 +91,7 @@ public sealed class EditorModel(
             return NotFound();
 
         if (!result.Succeeded)
-            return await RedisplayWithErrorsAsync(result, EditorTab.Basics, cancellationToken);
+            return await RedisplayWithErrorsAsync(result.Errors, nameof(Basics), EditorTab.Basics, cancellationToken);
 
         return RedirectToPage(new { name = Basics.Name, tab = EditorTab.Basics });
     }
@@ -108,7 +108,7 @@ public sealed class EditorModel(
             return NotFound();
 
         if (!result.Success)
-            return await RedisplayWithErrorsAsync(result.Errors, EditorTab.Secrets, cancellationToken);
+            return await RedisplayWithErrorsAsync(result.Errors, nameof(Secret), EditorTab.Secrets, cancellationToken);
 
         if (await _secretRevealService.IssueHandleAsync(
                 SecretRevealPurpose.ApiResourceSecretGenerated,
@@ -134,7 +134,8 @@ public sealed class EditorModel(
             () => _apiResourceEditorService.AttachScopeAsync(ResourceScopeName,
                 ScopeName.Create(AttachScope.ScopeName), cancellationToken),
             EditorTab.Scopes,
-            cancellationToken);
+            cancellationToken,
+            form: nameof(AttachScope));
 
     public Task<IActionResult> OnPostCreateScopeAsync(CancellationToken cancellationToken = default) =>
         ExecuteEditorMutationAsync(
@@ -143,7 +144,8 @@ public sealed class EditorModel(
                     CreateScope.ScopeDisplayName),
                 cancellationToken),
             EditorTab.Scopes,
-            cancellationToken);
+            cancellationToken,
+            form: nameof(CreateScope));
 
     public Task<IActionResult> OnPostDetachScopeAsync(string scopeName,
         CancellationToken cancellationToken = default) =>
@@ -159,7 +161,8 @@ public sealed class EditorModel(
                 new AddApiResourceClaimCommand(ResourceScopeName, ClaimType.Create(Claim.ClaimType)),
                 cancellationToken),
             EditorTab.Claims,
-            cancellationToken);
+            cancellationToken,
+            form: nameof(Claim));
 
     public Task<IActionResult> OnPostRemoveClaimAsync(string claimType,
         CancellationToken cancellationToken = default) =>
@@ -167,7 +170,8 @@ public sealed class EditorModel(
             () => _apiResourceEditorService.RemoveClaimAsync(ResourceScopeName, ClaimType.Create(claimType),
                 cancellationToken),
             EditorTab.Claims,
-            cancellationToken);
+            cancellationToken,
+            form: nameof(Claim));
 
     public Task<IActionResult> OnPostEnableAsync(CancellationToken cancellationToken = default) =>
         ExecuteEditorMutationAsync(
@@ -203,21 +207,14 @@ public sealed class EditorModel(
         return Page();
     }
 
-    private async Task<IActionResult> RedisplayWithErrorsAsync(
-        SaveApiResourceBasicsResult result,
-        string tab,
-        CancellationToken cancellationToken)
-    {
-        AddErrorsToModelState(result);
-        return await RedisplayTabAsync(tab, cancellationToken);
-    }
-
+    /// <param name="form">The bound property whose fields the errors name, or null when nothing was typed.</param>
     private async Task<IActionResult> RedisplayWithErrorsAsync(
         IReadOnlyDictionary<string, string[]> errors,
+        string? form,
         string tab,
         CancellationToken cancellationToken)
     {
-        ModelState.AddErrors(errors);
+        ModelState.AddErrors(errors, form is null ? null : $"{form}.");
         return await RedisplayTabAsync(tab, cancellationToken);
     }
 
@@ -226,14 +223,6 @@ public sealed class EditorModel(
         await PopulateEditorAsync(cancellationToken);
         Tab = tab;
         return Page();
-    }
-
-    private void AddErrorsToModelState(SaveApiResourceBasicsResult result)
-    {
-        if (result.ValidationErrors is not null)
-            result.ValidationErrors.AddToModelState(ModelState);
-        else
-            ModelState.AddErrors(result.Errors);
     }
 
     private IActionResult RedirectToTabWithError(string tab, string message)
@@ -271,7 +260,8 @@ public sealed class EditorModel(
         string? confirmation = null,
         string? expectedConfirmation = null,
         string? confirmationError = null,
-        Func<IActionResult>? onSuccess = null)
+        Func<IActionResult>? onSuccess = null,
+        string? form = null)
     {
         if (!HasResourceName)
             return NotFound();
@@ -285,7 +275,7 @@ public sealed class EditorModel(
             return NotFound();
 
         if (!result.Succeeded)
-            return await RedisplayWithErrorsAsync(result.Errors, tab, cancellationToken);
+            return await RedisplayWithErrorsAsync(result.Errors, form, tab, cancellationToken);
 
         return onSuccess?.Invoke() ?? RedirectToEditorTab(tab);
     }

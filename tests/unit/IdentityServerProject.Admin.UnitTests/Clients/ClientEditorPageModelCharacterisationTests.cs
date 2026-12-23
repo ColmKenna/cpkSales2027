@@ -15,7 +15,7 @@ public class ClientEditorPageModelCharacterisationTests
         var service = new Mock<IClientAuthenticationService>();
         service.Setup(s => s.UpdateClientAuthenticationAsync(ClientId.Create("client-1"),
                 It.IsAny<ClientAuthenticationInputModel>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ValidationFailure("Input.RedirectUris",
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("RedirectUris",
                 "The redirect URI is already assigned to another client."));
         service.Setup(s => s.GetClientAuthenticationAsync(ClientId.Create("client-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ClientAuthenticationModel
@@ -82,7 +82,7 @@ public class ClientEditorPageModelCharacterisationTests
         var service = new Mock<IClientTokenSettingsService>();
         service.Setup(s => s.UpdateClientTokenSettingsAsync(ClientId.Create("client-1"),
                 It.IsAny<ClientTokenSettingsInputModel>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ValidationFailure("Input.AllowOfflineAccess",
+            .ReturnsAsync(AdminMutationResult.ValidationFailure("AllowOfflineAccess",
                 "Offline access is not permitted for this client."));
         service.Setup(s => s.GetClientTokenSettingsAsync(ClientId.Create("client-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ClientTokenSettingsModel

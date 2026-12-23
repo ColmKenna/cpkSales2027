@@ -30,13 +30,13 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                 await service.SaveBasicsAsync(new SaveApiResourceBasicsCommand(null, ScopeName.Create("   "), "Display",
                     "Desc"));
             Assert.Equal(AdminMutationStatus.ValidationFailed, whitespaceResult.Status);
-            Assert.True(whitespaceResult.Errors.ContainsKey("Basics.Name"));
+            Assert.True(whitespaceResult.Errors.ContainsKey("Name"));
 
             SaveApiResourceBasicsResult invalidCharResult = await service.SaveBasicsAsync(
                 new SaveApiResourceBasicsCommand(null, ScopeName.Create("invalid name with spaces"), "Display",
                     "Desc"));
             Assert.Equal(AdminMutationStatus.ValidationFailed, invalidCharResult.Status);
-            Assert.True(invalidCharResult.Errors.ContainsKey("Basics.Name"));
+            Assert.True(invalidCharResult.Errors.ContainsKey("Name"));
         });
     }
 
@@ -53,8 +53,8 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                 new SaveApiResourceBasicsCommand(null, ScopeName.Create(overlongName), "Display", "Desc"));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.Name"));
-            Assert.Contains(result.Errors["Basics.Name"],
+            Assert.True(result.Errors.ContainsKey("Name"));
+            Assert.Contains(result.Errors["Name"],
                 msg => msg.Contains($"cannot exceed {ValidationConstants.MaxNameLength} characters"));
         });
     }
@@ -72,8 +72,8 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                 new SaveApiResourceBasicsCommand(null, ScopeName.Create("valid-name"), overlongDisplayName, "Desc"));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.DisplayName"));
-            Assert.Contains(result.Errors["Basics.DisplayName"],
+            Assert.True(result.Errors.ContainsKey("DisplayName"));
+            Assert.Contains(result.Errors["DisplayName"],
                 msg => msg.Contains($"cannot exceed {ValidationConstants.MaxDisplayNameLength} characters"));
         });
     }
@@ -91,8 +91,8 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                 new SaveApiResourceBasicsCommand(null, ScopeName.Create("valid-name"), "Display", overlongDescription));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.Description"));
-            Assert.Contains(result.Errors["Basics.Description"],
+            Assert.True(result.Errors.ContainsKey("Description"));
+            Assert.Contains(result.Errors["Description"],
                 msg => msg.Contains($"cannot exceed {ValidationConstants.MaxDescriptionLength} characters"));
         });
     }
@@ -112,9 +112,9 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                 ScopeName.Create(overlongName), overlongDisplayName, overlongDescription));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.Name"));
-            Assert.True(result.Errors.ContainsKey("Basics.DisplayName"));
-            Assert.True(result.Errors.ContainsKey("Basics.Description"));
+            Assert.True(result.Errors.ContainsKey("Name"));
+            Assert.True(result.Errors.ContainsKey("DisplayName"));
+            Assert.True(result.Errors.ContainsKey("Description"));
         });
     }
 
@@ -142,7 +142,7 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                     "Updated Display", "Updated Desc"));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Basics.Name"));
+            Assert.True(result.Errors.ContainsKey("Name"));
 
             ApiResourceEditorModel? editor = await service.GetForEditAsync(ScopeName.Create(name));
             Assert.NotNull(editor);
@@ -176,14 +176,14 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
             ApiResourceAddSecretResult pastResult = await service.AddSecretAsync(
                 new AddApiResourceSecretCommand(ScopeName.Create(name), "desc", now.AddMinutes(-5).UtcDateTime));
             Assert.Equal(AdminMutationStatus.ValidationFailed, pastResult.Status);
-            Assert.True(pastResult.Errors.ContainsKey("Secret.Expiration"));
+            Assert.True(pastResult.Errors.ContainsKey("Expiration"));
 
             // Exact current time
             ApiResourceAddSecretResult currentResult =
                 await service.AddSecretAsync(new AddApiResourceSecretCommand(ScopeName.Create(name), "desc",
                     now.UtcDateTime));
             Assert.Equal(AdminMutationStatus.ValidationFailed, currentResult.Status);
-            Assert.True(currentResult.Errors.ContainsKey("Secret.Expiration"));
+            Assert.True(currentResult.Errors.ContainsKey("Expiration"));
 
             // Strictly future expiration
             ApiResourceAddSecretResult futureResult = await service.AddSecretAsync(
@@ -217,7 +217,7 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                     new CreateApiResourceScopeCommand(ScopeName.Create(name), scopeName, "Display"));
 
             Assert.Equal(AdminMutationStatus.Conflict, result.Status);
-            Assert.True(result.Errors.ContainsKey("CreateScope.ScopeName"));
+            Assert.True(result.Errors.ContainsKey("ScopeName"));
         });
     }
 
@@ -244,7 +244,7 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                     ClaimType.Create(overlongClaim)));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
-            Assert.True(result.Errors.ContainsKey("Claim.ClaimType"));
+            Assert.True(result.Errors.ContainsKey("ClaimType"));
         });
     }
 
@@ -266,14 +266,14 @@ public class ApiResourceValidationTests : IClassFixture<AdminWebFactory>
                     new CreateApiResourceScopeCommand(ScopeName.Create("   "), "   ", "Display"));
             Assert.Equal(AdminMutationStatus.ValidationFailed, scope.Status);
             Assert.True(scope.Errors.ContainsKey("Name"));
-            Assert.True(scope.Errors.ContainsKey("CreateScope.ScopeName"));
+            Assert.True(scope.Errors.ContainsKey("ScopeName"));
 
             AdminMutationResult claim =
                 await service.AddClaimAsync(new AddApiResourceClaimCommand(ScopeName.Create("   "),
                     ClaimType.Create("   ")));
             Assert.Equal(AdminMutationStatus.ValidationFailed, claim.Status);
             Assert.True(claim.Errors.ContainsKey("Name"));
-            Assert.True(claim.Errors.ContainsKey("Claim.ClaimType"));
+            Assert.True(claim.Errors.ContainsKey("ClaimType"));
         });
     }
 }

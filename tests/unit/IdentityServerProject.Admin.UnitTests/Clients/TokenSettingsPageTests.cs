@@ -61,15 +61,15 @@ public class TokenSettingsPageTests
     }
 
     [Theory]
-    [InlineData("Input.AbsoluteRefreshTokenLifetime")]
-    [InlineData("Input.SlidingRefreshTokenLifetime")]
-    public async Task Should_SelectConsentTab_When_ServiceValidationFailsOnRefreshTokenLifetime(string fieldKey)
+    [InlineData("AbsoluteRefreshTokenLifetime")]
+    [InlineData("SlidingRefreshTokenLifetime")]
+    public async Task Should_SelectConsentTab_When_ServiceValidationFailsOnRefreshTokenLifetime(string field)
     {
         var service = new Mock<IClientTokenSettingsService>();
         service.Setup(s => s.UpdateClientTokenSettingsAsync(ClientId.Create("client"),
                 It.IsAny<ClientTokenSettingsInputModel>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(IdentityServerProject.Services.Validation.AdminMutationResult.ValidationFailure(
-                fieldKey, "Out of range."));
+                field, "Out of range."));
         service.Setup(s => s.GetClientTokenSettingsAsync(ClientId.Create("client"), default))
             .ReturnsAsync(new ClientTokenSettingsModel { ClientId = ClientId.Create("client"), ClientName = "Client" });
         var page = new TokenSettingsModel(service.Object)

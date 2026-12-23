@@ -287,7 +287,7 @@ public class ClientsTokenSettingsIntegrationTests(AdminPageFactory<IClientTokenS
         var mock = Mock.Get(service);
         mock.Setup(s => s.UpdateClientTokenSettingsAsync(It.IsAny<ClientId>(),
                 It.IsAny<ClientTokenSettingsInputModel>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AdminMutationResult.ValidationFailure($"Input.{field}", "Invalid refresh lifetime"));
+            .ReturnsAsync(AdminMutationResult.ValidationFailure(field, "Invalid refresh lifetime"));
         using var client = CreateClient(service, false);
         const string url = "/Admin/Clients/TokenSettings/test-client";
         var (token, cookie) = await ExtractAntiForgeryTokenAndCookieAsync(client, url);
