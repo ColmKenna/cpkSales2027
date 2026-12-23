@@ -24,6 +24,8 @@ body.public-page .public-container {
     border: 1px solid var(--border);
     border-radius: 16px;
     box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    /* An email address or a provider's name can be longer than a phone is wide. */
+    overflow-wrap: anywhere;
 }
 
 .auth-card-header {
@@ -232,6 +234,10 @@ body.public-page .public-container {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+}
+
+.account-login button {
+    flex-shrink: 0;
 }
 
 .recovery-codes {
