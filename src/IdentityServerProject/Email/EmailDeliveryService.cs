@@ -13,45 +13,64 @@ public sealed class EmailDeliveryService(
     ILogger<EmailDeliveryService> logger) : BackgroundService
 {
     private const int MaxAttempts = 3;
+
+    /// <summary>
+    ///     Enough that one slow email does not hold up the others. Some mail services refuse more than three
+    ///     connections from one account.
+    /// </summary>
+    private const int SenderCount = 3;
+
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
 
-    private readonly Channel<EmailMessage> _queue = Channel.CreateBounded<EmailMessage>(1_000);
+    private readonly Channel<QueuedEmail> _queue = Channel.CreateBounded<QueuedEmail>(1_000);
 
-    public void Enqueue(EmailMessage message)
+    public void Enqueue(EmailMessage message) => Enqueue(new QueuedEmail(message, Attempt: 1));
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(Enumerable.Range(0, SenderCount).Select(_ => SendQueuedAsync(stoppingToken)));
+
+    private void Enqueue(QueuedEmail email)
     {
-        if (!_queue.Writer.TryWrite(message))
-            logger.LogError("The email queue is full. The email '{Subject}' was not sent.", message.Subject);
+        if (!_queue.Writer.TryWrite(email))
+            logger.LogError("The email queue is full. The email '{Subject}' was not sent.", email.Message.Subject);
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private async Task SendQueuedAsync(CancellationToken stoppingToken)
     {
-        await foreach (EmailMessage message in _queue.Reader.ReadAllAsync(stoppingToken))
-            await DeliverAsync(message, stoppingToken);
+        await foreach (QueuedEmail email in _queue.Reader.ReadAllAsync(stoppingToken))
+            await TrySendAsync(email, stoppingToken);
     }
 
-    private async Task DeliverAsync(EmailMessage message, CancellationToken stoppingToken)
+    private async Task TrySendAsync(QueuedEmail email, CancellationToken stoppingToken)
     {
-        for (int attempt = 1; ; attempt++)
+        try
         {
-            try
+            await transport.SendAsync(email.Message, stoppingToken);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            if (email.Attempt == MaxAttempts)
             {
-                await transport.SendAsync(message, stoppingToken);
+                logger.LogError(exception, "The email '{Subject}' was not sent after {Attempts} attempts.",
+                    email.Message.Subject, MaxAttempts);
                 return;
             }
-            catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
-            {
-                if (attempt == MaxAttempts)
-                {
-                    logger.LogError(exception, "The email '{Subject}' was not sent after {Attempts} attempts.",
-                        message.Subject, MaxAttempts);
-                    return;
-                }
 
-                logger.LogWarning(exception, "Attempt {Attempt} to send the email '{Subject}' failed.",
-                    attempt, message.Subject);
-            }
+            logger.LogWarning(exception, "Attempt {Attempt} to send the email '{Subject}' failed.",
+                email.Attempt, email.Message.Subject);
 
-            await Task.Delay(RetryDelay * attempt, timeProvider, stoppingToken);
+            // Not awaited, so the sender continues with the next email during the delay.
+            _ = RetryLaterAsync(email, stoppingToken);
         }
     }
+
+    private async Task RetryLaterAsync(QueuedEmail email, CancellationToken stoppingToken)
+    {
+        await Task.Delay(RetryDelay * email.Attempt, timeProvider, stoppingToken)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!stoppingToken.IsCancellationRequested)
+            Enqueue(email with { Attempt = email.Attempt + 1 });
+    }
+
+    private sealed record QueuedEmail(EmailMessage Message, int Attempt);
 }

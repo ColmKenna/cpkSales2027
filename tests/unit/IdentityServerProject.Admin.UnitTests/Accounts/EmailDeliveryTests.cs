@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 using IdentityServerProject.Configuration;
 using IdentityServerProject.Email;
 using Microsoft.Extensions.Caching.Memory;
@@ -31,6 +32,61 @@ public sealed class EmailDeliveryTests
     }
 
     [Fact]
+    public async Task Should_SendOtherEmails_When_OneIsWaitingToBeTriedAgain()
+    {
+        var transport = new StubTransport { FailingAddress = "bad@example.com" };
+        var clock = new HeldTimeProvider();
+        using var delivery = CreateDelivery(transport, clock);
+        await delivery.StartAsync(CancellationToken.None);
+
+        delivery.Enqueue(new EmailMessage("bad@example.com", "Bad", ""));
+        Assert.Equal(TimeSpan.FromSeconds(5), await clock.NextDelayAsync());
+        delivery.Enqueue(new EmailMessage("good@example.com", "Good", ""));
+        await transport.WaitForAttemptsAsync(2);
+        Assert.Equal(["Good"], transport.Delivered.Select(m => m.Subject));
+
+        clock.EndDelay();
+        Assert.Equal(TimeSpan.FromSeconds(10), await clock.NextDelayAsync());
+        transport.FailingAddress = null;
+        clock.EndDelay();
+        await transport.WaitForAttemptsAsync(4);
+        Assert.Equal(["Good", "Bad"], transport.Delivered.Select(m => m.Subject));
+        await delivery.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Should_SendOtherEmails_When_ServerIsSlowToAcceptOne()
+    {
+        var transport = new StubTransport { SlowAddress = "slow@example.com" };
+        using var delivery = CreateDelivery(transport);
+        await delivery.StartAsync(CancellationToken.None);
+
+        delivery.Enqueue(new EmailMessage("slow@example.com", "Slow", ""));
+        delivery.Enqueue(new EmailMessage("good@example.com", "Good", ""));
+        await transport.WaitForAttemptsAsync(1);
+
+        Assert.Equal(["Good"], transport.Delivered.Select(m => m.Subject));
+        await delivery.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Should_StopAtOnce_When_EmailsAreWaitingToBeTriedAgain()
+    {
+        var transport = new StubTransport { FailuresBeforeSuccess = 1 };
+        var clock = new HeldTimeProvider();
+        using var delivery = CreateDelivery(transport, clock);
+        await delivery.StartAsync(CancellationToken.None);
+        delivery.Enqueue(new EmailMessage("a@example.com", "Waiting", ""));
+        await clock.NextDelayAsync();
+
+        await delivery.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Empty(transport.Delivered);
+        Assert.True(delivery.ExecuteTask!.IsCompleted);
+        Assert.False(delivery.ExecuteTask.IsFaulted);
+    }
+
+    [Fact]
     public async Task Should_SendOncePerKindAndAddress_When_RequestedRepeatedly()
     {
         var transport = new StubTransport();
@@ -45,14 +101,15 @@ public sealed class EmailDeliveryTests
         emails.SendPasswordReset("b@example.com", "https://four");
         await transport.WaitForAttemptsAsync(3);
 
-        Assert.Equal(["a@example.com", "a@example.com", "b@example.com"], transport.Delivered.Select(m => m.To));
-        Assert.Contains("https://one", transport.Delivered.First().Body);
+        Assert.Equal(["a@example.com", "a@example.com", "b@example.com"], transport.Delivered.Select(m => m.To).Order());
+        Assert.Contains(transport.Delivered, message => message.Body.Contains("https://one"));
+        Assert.DoesNotContain(transport.Delivered, message => message.Body.Contains("https://two"));
         Assert.All(transport.Delivered, message => Assert.Contains("Contoso", message.Subject));
         await delivery.StopAsync(CancellationToken.None);
     }
 
-    private static EmailDeliveryService CreateDelivery(IEmailTransport transport) =>
-        new(transport, new InstantTimeProvider(), NullLogger<EmailDeliveryService>.Instance);
+    private static EmailDeliveryService CreateDelivery(IEmailTransport transport, TimeProvider? timeProvider = null) =>
+        new(transport, timeProvider ?? new InstantTimeProvider(), NullLogger<EmailDeliveryService>.Instance);
 
     private sealed class StubTransport : IEmailTransport
     {
@@ -60,15 +117,24 @@ public sealed class EmailDeliveryTests
         private int _attempts;
 
         public int FailuresBeforeSuccess { get; set; }
+        public string? FailingAddress { get; set; }
+
+        /// <summary>Emails to this address never finish, and do not count as an attempt.</summary>
+        public string? SlowAddress { get; init; }
+
         public ConcurrentQueue<EmailMessage> Delivered { get; } = new();
 
-        public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
+        public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
         {
-            bool isFailure = _attempts++ < FailuresBeforeSuccess;
+            if (message.To == SlowAddress)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+
+            bool isFailure = Interlocked.Increment(ref _attempts) <= FailuresBeforeSuccess || message.To == FailingAddress;
             if (!isFailure)
                 Delivered.Enqueue(message);
             _attempted.Release();
-            return isFailure ? throw new IOException("The server is unavailable.") : Task.CompletedTask;
+            if (isFailure)
+                throw new IOException("The server is unavailable.");
         }
 
         public async Task WaitForAttemptsAsync(int total)
@@ -83,5 +149,26 @@ public sealed class EmailDeliveryTests
     {
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             base.CreateTimer(callback, state, TimeSpan.Zero, period);
+    }
+
+    /// <summary>Holds each retry delay until the test ends it.</summary>
+    private sealed class HeldTimeProvider : TimeProvider
+    {
+        private readonly Channel<(TimeSpan Delay, Action End)> _started = Channel.CreateUnbounded<(TimeSpan, Action)>();
+        private Action? _end;
+
+        public async Task<TimeSpan> NextDelayAsync()
+        {
+            (TimeSpan delay, _end) = await _started.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            return delay;
+        }
+
+        public void EndDelay() => _end!();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _started.Writer.TryWrite((dueTime, () => callback(state)));
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);
+        }
     }
 }
