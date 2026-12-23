@@ -497,7 +497,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     }
 
     private static void AssertSplitLifecycleQueries(
-        ConfigurationDbCommandCounter counter,
+        DbCommandCounter counter,
         int expectedPropertiesRows,
         int expectedCorsRows)
     {

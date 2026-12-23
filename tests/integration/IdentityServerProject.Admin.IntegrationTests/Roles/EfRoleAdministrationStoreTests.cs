@@ -336,7 +336,7 @@ public class EfRoleAdministrationStoreTests(AdminWebFactory factory) : IClassFix
             await dbContext.SaveChangesAsync();
             dbContext.ChangeTracker.Clear();
 
-            ConfigurationDbCommandCounter capture = factory.IdentityCommands.BeginCapture();
+            DbCommandCounter capture = factory.IdentityCommands.BeginCapture();
 
             var deleted = await store.DeleteRoleAsync(RoleId.Create(role.Id), "SysAdmin");
 
@@ -423,7 +423,7 @@ public class EfRoleAdministrationStoreTests(AdminWebFactory factory) : IClassFix
             await dbContext.SaveChangesAsync();
             dbContext.ChangeTracker.Clear();
 
-            ConfigurationDbCommandCounter capture = factory.IdentityCommands.BeginCapture();
+            DbCommandCounter capture = factory.IdentityCommands.BeginCapture();
 
             var deleted = await store.DeleteRoleAsync(RoleId.Create(role.Id), "SysAdmin");
 

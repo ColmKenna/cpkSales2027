@@ -552,7 +552,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         return resource;
     }
 
-    private static string[] GetSelectCommands(ConfigurationDbCommandCounter capture) =>
+    private static string[] GetSelectCommands(DbCommandCounter capture) =>
         capture.Commands
             .Where(c => c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
             .ToArray();

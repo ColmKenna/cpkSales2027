@@ -1166,8 +1166,8 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            ConfigurationDbCommandCounter identityCapture = _factory.IdentityCommands.BeginCapture();
-            ConfigurationDbCommandCounter grantCapture = _factory.PersistedGrantCommands.BeginCapture();
+            DbCommandCounter identityCapture = _factory.IdentityCommands.BeginCapture();
+            DbCommandCounter grantCapture = _factory.PersistedGrantCommands.BeginCapture();
 
             UserDetailsModel? details =
                 await service.GetUserDetailsAsync(new UserActionContext(UserId.Create(userId), null));
@@ -1184,7 +1184,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IUserDetailsService service = sp.GetRequiredService<IUserDetailsService>();
-            ConfigurationDbCommandCounter identityCapture = _factory.IdentityCommands.BeginCapture();
+            DbCommandCounter identityCapture = _factory.IdentityCommands.BeginCapture();
 
             UserDetailsModel? missing =
                 await service.GetUserDetailsAsync(new UserActionContext(UserId.Create("missing-budget-user"), null));

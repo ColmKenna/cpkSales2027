@@ -1101,7 +1101,7 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
         {
             ApplicationDbContext dbContext = sp.GetRequiredService<ApplicationDbContext>();
             IIdentityUserAdministrationStore store = sp.GetRequiredService<IIdentityUserAdministrationStore>();
-            ConfigurationDbCommandCounter capture = _factory.IdentityCommands.BeginCapture();
+            DbCommandCounter capture = _factory.IdentityCommands.BeginCapture();
 
             UserAccountDetails? details = await store.FindUserDetailsAsync(UserId.Create(user.Id));
 
@@ -1129,7 +1129,7 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
         await _factory.RunInScopeAsync(async sp =>
         {
             IIdentityUserAdministrationStore store = sp.GetRequiredService<IIdentityUserAdministrationStore>();
-            ConfigurationDbCommandCounter capture = _factory.IdentityCommands.BeginCapture();
+            DbCommandCounter capture = _factory.IdentityCommands.BeginCapture();
 
             UserAccountDetails? details = await store.FindUserDetailsAsync(UserId.Create("missing-user-id-xyz"));
 
@@ -1154,7 +1154,7 @@ public class EfIdentityUserAdministrationStoreTests : IClassFixture<AdminWebFact
         {
             ApplicationDbContext dbContext = sp.GetRequiredService<ApplicationDbContext>();
             IIdentityUserAdministrationStore store = sp.GetRequiredService<IIdentityUserAdministrationStore>();
-            ConfigurationDbCommandCounter capture = _factory.IdentityCommands.BeginCapture();
+            DbCommandCounter capture = _factory.IdentityCommands.BeginCapture();
 
             UserDisplaySummary? summary = await store.FindUserDisplaySummaryAsync(UserId.Create(user.Id));
 

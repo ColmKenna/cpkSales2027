@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Data.Common;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Options;
 using Duende.IdentityServer.Models;
@@ -11,11 +10,9 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Testcontainers.MsSql;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
@@ -46,7 +43,7 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
     public string ConfigurationConnectionString { get; private set; } = null!;
     public string OperationalConnectionString { get; private set; } = null!;
     public RecordingBackChannelLogoutService BackChannelLogout { get; } = new();
-    public IdentityDbCommandCounter IdentityCommands { get; } = new();
+    public DbCommandCounter IdentityCommands { get; } = new();
 
     public async Task InitializeAsync()
     {
@@ -88,7 +85,7 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.ConfigureTestServices(services =>
         {
-            RemoveDbContext<ApplicationDbContext>(services);
+            services.RemoveDbContext<ApplicationDbContext>();
             services.AddScoped(_ => new ApplicationDbContext(
                 SqlOptions<ApplicationDbContext>(IdentityConnectionString)
                     .AddInterceptors(IdentityCommands)
@@ -180,23 +177,6 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         return services.BuildServiceProvider();
     }
 
-    private static void RemoveDbContext<TContext>(IServiceCollection services)
-        where TContext : DbContext
-    {
-        var descriptors = services.Where(descriptor =>
-                descriptor.ServiceType == typeof(DbContextOptions<TContext>)
-                || descriptor.ServiceType == typeof(TContext)
-                || (descriptor.ServiceType.IsGenericType
-                    && descriptor.ServiceType.Name.StartsWith("IDbContextPool", StringComparison.Ordinal)
-                    && descriptor.ServiceType.GenericTypeArguments[0] == typeof(TContext))
-                || (descriptor.ServiceType.IsGenericType
-                    && descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IConfigureOptions<>)
-                    && descriptor.ServiceType.GenericTypeArguments[0] == typeof(DbContextOptions<TContext>)))
-            .ToList();
-
-        foreach (ServiceDescriptor descriptor in descriptors) services.Remove(descriptor);
-    }
-
     private static void DeleteDatabase<TContext>(string connectionString, object? storeOptions = null)
         where TContext : DbContext
     {
@@ -239,40 +219,6 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         throw new InvalidOperationException(
             "The SQL Server test fixture has not started. Run the test through xUnit or configure " +
             "TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE.");
-    }
-}
-
-public sealed class IdentityDbCommandCounter : DbCommandInterceptor
-{
-    private int _readCount;
-
-    public int ReadCount => Volatile.Read(ref _readCount);
-
-    public void Reset() => Interlocked.Exchange(ref _readCount, 0);
-
-    public override InterceptionResult<DbDataReader> ReaderExecuting(
-        DbCommand command,
-        CommandEventData eventData,
-        InterceptionResult<DbDataReader> result)
-    {
-        CountRead(command);
-        return result;
-    }
-
-    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-        DbCommand command,
-        CommandEventData eventData,
-        InterceptionResult<DbDataReader> result,
-        CancellationToken cancellationToken = default)
-    {
-        CountRead(command);
-        return ValueTask.FromResult(result);
-    }
-
-    private void CountRead(DbCommand command)
-    {
-        if (command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
-            Interlocked.Increment(ref _readCount);
     }
 }
 
