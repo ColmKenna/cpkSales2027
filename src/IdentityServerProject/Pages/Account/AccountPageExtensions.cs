@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Text;
 using Duende.IdentityServer.Services;
 using IdentityServerProject.Data;
@@ -6,7 +7,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.AspNetCore.WebUtilities;
 
 namespace IdentityServerProject.Pages.Account;
 
@@ -49,14 +49,14 @@ internal static class AccountPageExtensions
     }
 
     /// <summary>Identity tokens contain characters that email programs and browsers can alter in a link.</summary>
-    public static string EncodeToken(string token) => WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
+    public static string EncodeToken(string token) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(token));
 
     /// <returns>The token, or an empty string that Identity then rejects as invalid.</returns>
     public static string DecodeToken(string? encoded)
     {
         try
         {
-            return Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(encoded ?? string.Empty));
+            return Encoding.UTF8.GetString(Base64Url.DecodeFromChars(encoded));
         }
         catch (FormatException)
         {

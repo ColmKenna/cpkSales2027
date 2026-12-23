@@ -77,6 +77,23 @@ public sealed class RegistrationAndPasswordTests : IDisposable
         Assert.Contains("This link does not work", browser.Text);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("!!!")]
+    [InlineData("abcde")] // one character too many to be a whole token
+    [InlineData("Zm9yZ2Vk")]
+    public async Task Should_OfferANewLink_When_RealUserHasADamagedCode(string code)
+    {
+        string id = await _site.CreateUserAsync("damaged@example.com", isConfirmed: false);
+        using Browser browser = _site.OpenBrowser();
+
+        await browser.OpenAsync($"/Account/ConfirmEmail?userId={id}&code={code}");
+        await browser.PressAsync("Confirm email address");
+
+        Assert.Contains("This link does not work", browser.Text);
+        Assert.False((await _site.FindAsync("damaged@example.com"))!.EmailConfirmed);
+    }
+
     [Fact]
     public async Task Should_ChangePasswordAndEndEverySession_When_ResetLinkIsUsed()
     {
