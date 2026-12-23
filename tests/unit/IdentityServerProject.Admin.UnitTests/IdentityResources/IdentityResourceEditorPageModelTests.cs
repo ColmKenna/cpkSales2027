@@ -67,6 +67,29 @@ public class IdentityResourceEditorPageModelTests
             model.ModelState[string.Empty]!.Errors.Single().ErrorMessage);
     }
 
+    [Fact]
+    public async Task Should_ReloadEditorAndShowFieldError_When_OnPostAddClaimWithInvalidClaimType()
+    {
+        var service = new Mock<IIdentityResourceEditorService>();
+        service.Setup(s =>
+                s.AddClaimAsync(ScopeName.Create("profile"), ClaimType.Create("Name"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IdentityResourceEditResult.InvalidClaimType("Already exists."));
+        service.Setup(s => s.GetForEditAsync(ScopeName.Create("profile"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Editor());
+        var model = new EditModel(service.Object)
+        {
+            Name = "profile",
+            Claim = new ClaimInputModel { ClaimType = "Name" }
+        };
+
+        IActionResult result = await model.OnPostAddClaimAsync(CancellationToken.None);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Equal("Profile", model.Input.DisplayName);
+        Assert.Equal("Already exists.", Assert.Single(model.ModelState["Claim.ClaimType"]!.Errors).ErrorMessage);
+        Assert.False(model.ModelState.ContainsKey(string.Empty));
+    }
+
     // ---------- Claim chip locking (B-004) ----------
     //
     // These are the point of moving the projection off the view: the rule deciding which claims a

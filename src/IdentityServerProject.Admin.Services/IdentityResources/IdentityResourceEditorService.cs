@@ -149,6 +149,12 @@ public sealed class IdentityResourceEditorService(
     private async Task<IdentityResourceEditResult> AddClaimCoreAsync(string name, ClaimType claimType,
         CancellationToken cancellationToken = default)
     {
+        if (!claimType.IsValid)
+            return await _audit.AuditDeniedAsync(AuditAction.AddClaim, AuditReasonCode.ValidationFailed, name, name,
+                ResourceClaimWorkflowHelper.InvalidClaimTypeMessage,
+                IdentityResourceEditResult.InvalidClaimType(ResourceClaimWorkflowHelper.InvalidClaimTypeMessage),
+                cancellationToken);
+
         // "openid" is a scope, never a user claim. Rejecting it on any resource predates the
         // resource-identity guard below and is kept because it is still correct — the two rules
         // are independent, and this one catches a nonsense edit the other has no opinion on.
@@ -198,6 +204,7 @@ public sealed class IdentityResourceEditorService(
             "Identity Resource",
             IdentityResourceEditResult.Succeeded,
             IdentityResourceEditResult.NotFound,
+            IdentityResourceEditResult.InvalidClaimType,
             ct => LoadIdentityResourceAsync(name, false, ct),
             resource => resource.UserClaims,
             resource => resource is null

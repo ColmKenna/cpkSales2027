@@ -13,6 +13,7 @@ public sealed class ApiScopeEditorService(
     IAuditWriter auditWriter,
     IConfigurationStoreCacheInvalidator cacheInvalidator) : IApiScopeEditorService
 {
+    private const string ClaimTypeField = "Claim.ClaimType";
     private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.ApiScope);
     private readonly IConfigurationStoreCacheInvalidator _cacheInvalidator = cacheInvalidator;
     private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
@@ -116,7 +117,7 @@ public sealed class ApiScopeEditorService(
         return true;
     }
 
-    public Task<bool> AddClaimAsync(ScopeName name, ClaimType claimType,
+    public Task<AdminMutationResult> AddClaimAsync(ScopeName name, ClaimType claimType,
         CancellationToken cancellationToken = default) =>
         _audit.ExecuteAuditedAsync(
             AuditAction.AddClaim,
@@ -125,12 +126,15 @@ public sealed class ApiScopeEditorService(
             () => AddClaimCoreAsync(name.Value, claimType, cancellationToken),
             cancellationToken);
 
-    private async Task<bool> AddClaimCoreAsync(string name, ClaimType claimType,
+    private async Task<AdminMutationResult> AddClaimCoreAsync(string name, ClaimType claimType,
         CancellationToken cancellationToken = default)
     {
         if (!claimType.IsValid)
             return await _audit.AuditDeniedAsync(AuditAction.AddClaim, AuditReasonCode.ValidationFailed, name, name,
-                "Claim type is required and must not exceed the maximum length.", false, cancellationToken);
+                ResourceClaimWorkflowHelper.InvalidClaimTypeMessage,
+                AdminMutationResult.ValidationFailure(
+                    ClaimTypeField, ResourceClaimWorkflowHelper.InvalidClaimTypeMessage),
+                cancellationToken);
 
         return await ResourceClaimWorkflowHelper.AddClaimAsync(
             _configurationDbContext, _cacheInvalidator, _audit, name, claimType,
@@ -143,18 +147,19 @@ public sealed class ApiScopeEditorService(
             AuditAction.RemoveClaim,
             name.Value,
             name.Value,
-            () => ResourceClaimWorkflowHelper.RemoveClaimAsync(
+            async () => (await ResourceClaimWorkflowHelper.RemoveClaimAsync(
                 _configurationDbContext, _cacheInvalidator, _audit, name.Value, claimType,
-                CreateClaimBehavior(name.Value, claimType), cancellationToken),
+                CreateClaimBehavior(name.Value, claimType), cancellationToken)).Succeeded,
             cancellationToken);
 
-    private ResourceClaimBehavior<ApiScope, ApiScopeClaim, bool> CreateClaimBehavior(
+    private ResourceClaimBehavior<ApiScope, ApiScopeClaim, AdminMutationResult> CreateClaimBehavior(
         string name, ClaimType claimType) =>
         new(
             "API Scope",
             $"API Scope '{name}'",
-            SucceededResult: true,
-            NotFoundResult: false,
+            AdminMutationResult.Success(),
+            AdminMutationResult.NotFoundResult(),
+            message => AdminMutationResult.ConflictResult(ClaimTypeField, message),
             ct => LoadScopeAsync(name, asNoTracking: false, ct),
             scope => scope.UserClaims,
             _ => $"API Scope '{name}' or claim '{claimType}' was not found.");

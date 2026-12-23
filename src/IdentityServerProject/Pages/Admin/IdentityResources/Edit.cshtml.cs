@@ -164,6 +164,7 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
                 return RedirectToPage(new { name });
 
             case IdentityResourceEditOutcome.Protected:
+            case IdentityResourceEditOutcome.InvalidClaimType:
                 IdentityResourceEditorModel? editor =
                     await _editorService.GetForEditAsync(ScopeName.Create(name), cancellationToken);
                 if (editor is null)
@@ -171,7 +172,10 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
 
                 Editor = editor;
                 Input = CreateInputModel(editor);
-                ModelState.AddModelError(string.Empty, result.ErrorMessage ?? "This change is not permitted.");
+                string errorKey = result.Outcome == IdentityResourceEditOutcome.InvalidClaimType
+                    ? ModelStateExtensions.FieldKey(nameof(Claim), nameof(Claim.ClaimType))
+                    : string.Empty;
+                ModelState.AddModelError(errorKey, result.ErrorMessage ?? "This change is not permitted.");
                 return Page();
 
             default:

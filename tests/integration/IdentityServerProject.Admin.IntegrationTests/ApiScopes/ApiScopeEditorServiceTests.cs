@@ -137,9 +137,9 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
 
-            bool success = await service.AddClaimAsync(ScopeName.Create(name), ClaimType.Create("email"));
+            AdminMutationResult result = await service.AddClaimAsync(ScopeName.Create(name), ClaimType.Create("email"));
 
-            Assert.True(success);
+            Assert.True(result.Succeeded);
         });
 
         await _factory.RunInScopeAsync(async sp =>
@@ -163,9 +163,9 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
 
-            bool success = await service.AddClaimAsync(ScopeName.Create(name), ClaimType.Create("email"));
+            AdminMutationResult result = await service.AddClaimAsync(ScopeName.Create(name), ClaimType.Create("email"));
 
-            Assert.True(success);
+            Assert.True(result.Succeeded);
         });
 
         await _factory.RunInScopeAsync(async sp =>
@@ -178,16 +178,16 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     }
 
     [Fact]
-    public async Task Should_ReturnFalse_When_AddClaimWithMissingScope()
+    public async Task Should_ReturnNotFound_When_AddClaimWithMissingScope()
     {
         await _factory.RunInScopeAsync(async sp =>
         {
             IApiScopeEditorService service = sp.GetRequiredService<IApiScopeEditorService>();
 
-            bool success = await service.AddClaimAsync(ScopeName.Create(Guid.NewGuid().ToString("N")),
+            AdminMutationResult result = await service.AddClaimAsync(ScopeName.Create(Guid.NewGuid().ToString("N")),
                 ClaimType.Create("email"));
 
-            Assert.False(success);
+            Assert.Equal(AdminMutationStatus.NotFound, result.Status);
         });
     }
 

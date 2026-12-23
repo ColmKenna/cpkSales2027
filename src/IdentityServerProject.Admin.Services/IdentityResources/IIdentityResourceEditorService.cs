@@ -54,8 +54,8 @@ public interface IIdentityResourceEditorService
 
     /// <summary>
     ///     Adds a user claim type to the resource. Adding a claim type that already exists is a no-op.
-    ///     Refused when the resource is protected, or when the claim type is "openid" (a scope, never
-    ///     a user claim).
+    ///     Refused when the resource is protected, when the claim type is "openid" (a scope, never a
+    ///     user claim), or when it is blank, too long, or a differently cased duplicate.
     /// </summary>
     Task<IdentityResourceEditResult> AddClaimAsync(ScopeName name, ClaimType claimType,
         CancellationToken cancellationToken = default);

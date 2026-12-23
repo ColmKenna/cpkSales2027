@@ -79,21 +79,18 @@ public sealed class EditModel(IApiScopeEditorService apiScopeEditorService) : Pa
             return NotFound();
 
         if (!ModelState.TryValidateClaimType(Claim.ClaimType, out ClaimType claimType))
-        {
-            ApiScopeEditorModel? editor =
-                await _apiScopeEditorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
-            if (editor is null)
-                return NotFound();
+            return await RedisplayAsync(cancellationToken);
 
-            Editor = editor;
-            Input = CreateInputModel(editor);
-            return Page();
-        }
-
-        bool success = await _apiScopeEditorService.AddClaimAsync(ScopeName.Create(Name), claimType,
+        AdminMutationResult result = await _apiScopeEditorService.AddClaimAsync(ScopeName.Create(Name), claimType,
             cancellationToken);
-        if (!success)
+        if (result.Status == AdminMutationStatus.NotFound)
             return NotFound();
+
+        if (!result.Succeeded)
+        {
+            ModelState.AddErrors(result.Errors);
+            return await RedisplayAsync(cancellationToken);
+        }
 
         return RedirectToPage(new { name = Name });
     }
@@ -107,6 +104,18 @@ public sealed class EditModel(IApiScopeEditorService apiScopeEditorService) : Pa
             return NotFound();
 
         return RedirectToPage(new { name });
+    }
+
+    private async Task<IActionResult> RedisplayAsync(CancellationToken cancellationToken)
+    {
+        ApiScopeEditorModel? editor =
+            await _apiScopeEditorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
+        if (editor is null)
+            return NotFound();
+
+        Editor = editor;
+        Input = CreateInputModel(editor);
+        return Page();
     }
 
     private static ResourceEditInputModel CreateInputModel(ApiScopeEditorModel editor) => new()

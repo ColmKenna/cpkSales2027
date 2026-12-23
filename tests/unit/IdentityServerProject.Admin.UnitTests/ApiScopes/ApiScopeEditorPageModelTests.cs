@@ -145,7 +145,7 @@ public class ApiScopeEditorPageModelTests
     {
         var mock = new Mock<IApiScopeEditorService>();
         mock.Setup(s => s.AddClaimAsync(ScopeName.Create("sales.scope"), ClaimType.Create("email"),
-            It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            It.IsAny<CancellationToken>())).ReturnsAsync(AdminMutationResult.Success());
 
         var model = new EditModel(mock.Object)
         {
@@ -165,7 +165,7 @@ public class ApiScopeEditorPageModelTests
         var mock = new Mock<IApiScopeEditorService>();
         mock.Setup(s =>
                 s.AddClaimAsync(ScopeName.Create("missing"), ClaimType.Create("email"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
+            .ReturnsAsync(AdminMutationResult.NotFoundResult());
 
         var model = new EditModel(mock.Object)
         {
@@ -230,6 +230,31 @@ public class ApiScopeEditorPageModelTests
         mock.Verify(
             s => s.AddClaimAsync(It.IsAny<ScopeName>(), It.IsAny<ClaimType>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task Should_ReloadEditorAndShowFieldError_When_OnPostAddClaimWithConflict()
+    {
+        ApiScopeEditorModel editor = MakeEditor();
+        var mock = new Mock<IApiScopeEditorService>();
+        mock.Setup(s => s.AddClaimAsync(ScopeName.Create("sales.scope"), ClaimType.Create("Email"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AdminMutationResult.ConflictResult("Claim.ClaimType", "Already exists."));
+        mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.scope"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(editor);
+
+        var model = new EditModel(mock.Object)
+        {
+            Name = "sales.scope",
+            Claim = new ClaimInputModel { ClaimType = "Email" }
+        };
+
+        IActionResult result = await model.OnPostAddClaimAsync(CancellationToken.None);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Same(editor, model.Editor);
+        Assert.Equal("Sales Scope", model.Input.DisplayName);
+        Assert.Equal("Already exists.", Assert.Single(model.ModelState["Claim.ClaimType"]!.Errors).ErrorMessage);
     }
 
     // ---------- OnPostRemoveClaimAsync ----------

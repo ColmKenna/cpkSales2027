@@ -189,6 +189,36 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(ClaimOwner.ApiResource, AdminMutationStatus.Conflict)]
+    [InlineData(ClaimOwner.ApiScope, AdminMutationStatus.Conflict)]
+    [InlineData(ClaimOwner.IdentityResource, AdminMutationStatus.ValidationFailed)]
+    public async Task AddClaimAsync_DatabaseReportsDuplicate_IsRefusedWithoutCacheInvalidation(
+        ClaimOwner owner, AdminMutationStatus expectedStatus)
+    {
+        await SeedAsync(owner, ResourceName);
+
+        AdminMutationStatus status = await AddClaimAsync(owner, "email", CompetingAdd(owner, "email"));
+
+        Assert.Equal(expectedStatus, status);
+        Assert.Equal(["email"], await GetClaimTypesAsync(owner));
+        Assert.Equal([AuditStep], _steps);
+        AssertSingleAudit(owner, AuditAction.AddClaim, AuditOutcome.Denied, AuditReasonCode.NameCollision,
+            "A claim type matching 'email' already exists on this resource. " +
+            "Claim types that differ only in letter case may count as the same.");
+    }
+
+    [Fact]
+    public async Task AddClaimAsync_DatabaseReportsDuplicate_LeavesNoPendingInsert()
+    {
+        await SeedAsync(ClaimOwner.ApiScope, ResourceName);
+        await using ConfigurationDbContext context = CreateContext(CompetingAdd(ClaimOwner.ApiScope, "email"));
+
+        await CreateApiScopeService(context).AddClaimAsync(ScopeName.Create(ResourceName), ClaimType.Create("email"));
+
+        Assert.False(context.ChangeTracker.HasChanges());
+    }
+
+    [Theory]
     [InlineData("openid", "email", "'openid'" + ProtectedSuffix)]
     [InlineData("openid", "sub", "'openid'" + ProtectedSuffix)]
     [InlineData("partner", "phone_number", "'partner'" + ProtectedSuffix)]
@@ -259,17 +289,21 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(ValidationConstants.MaxClaimTypeLength + 1)]
-    public async Task AddClaimAsync_InvalidApiScopeClaimType_AuditsValidationFailure(int claimTypeLength)
+    [InlineData(ClaimOwner.ApiScope, 0)]
+    [InlineData(ClaimOwner.ApiScope, ValidationConstants.MaxClaimTypeLength + 1)]
+    [InlineData(ClaimOwner.IdentityResource, 0)]
+    [InlineData(ClaimOwner.IdentityResource, ValidationConstants.MaxClaimTypeLength + 1)]
+    public async Task AddClaimAsync_InvalidClaimType_AuditsValidationFailureWithoutSaving(
+        ClaimOwner owner, int claimTypeLength)
     {
-        await SeedAsync(ClaimOwner.ApiScope, ResourceName);
+        await SeedAsync(owner, ResourceName);
 
-        await AddClaimAsync(ClaimOwner.ApiScope, new string('c', claimTypeLength));
+        AdminMutationStatus status = await AddClaimAsync(owner, new string('c', claimTypeLength));
 
-        Assert.Empty(await GetClaimTypesAsync(ClaimOwner.ApiScope));
+        Assert.Equal(AdminMutationStatus.ValidationFailed, status);
+        Assert.Empty(await GetClaimTypesAsync(owner));
         Assert.Equal([AuditStep], _steps);
-        AssertSingleAudit(ClaimOwner.ApiScope, AuditAction.AddClaim, AuditOutcome.Denied,
+        AssertSingleAudit(owner, AuditAction.AddClaim, AuditOutcome.Denied,
             AuditReasonCode.ValidationFailed, "Claim type is required and must not exceed the maximum length.");
     }
 
@@ -315,7 +349,7 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
         {
             ClaimOwner.ApiResource => (await CreateApiResourceService(context)
                 .AddClaimAsync(new AddApiResourceClaimCommand(name, claim))).Status,
-            ClaimOwner.ApiScope => ToStatus(await CreateApiScopeService(context).AddClaimAsync(name, claim)),
+            ClaimOwner.ApiScope => (await CreateApiScopeService(context).AddClaimAsync(name, claim)).Status,
             _ => ToStatus(await CreateIdentityResourceService(context).AddClaimAsync(name, claim))
         };
     }
@@ -330,19 +364,18 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
         return owner switch
         {
             ClaimOwner.ApiResource => (await CreateApiResourceService(context).RemoveClaimAsync(name, claim)).Status,
-            ClaimOwner.ApiScope => ToStatus(await CreateApiScopeService(context).RemoveClaimAsync(name, claim)),
+            ClaimOwner.ApiScope => await CreateApiScopeService(context).RemoveClaimAsync(name, claim)
+                ? AdminMutationStatus.Succeeded
+                : AdminMutationStatus.NotFound,
             _ => ToStatus(await CreateIdentityResourceService(context).RemoveClaimAsync(name, claim))
         };
     }
-
-    // The API scope service reports every refusal as false, which its page renders as 404.
-    private static AdminMutationStatus ToStatus(bool succeeded) =>
-        succeeded ? AdminMutationStatus.Succeeded : AdminMutationStatus.NotFound;
 
     private static AdminMutationStatus ToStatus(IdentityResourceEditResult result) => result.Outcome switch
     {
         IdentityResourceEditOutcome.Success => AdminMutationStatus.Succeeded,
         IdentityResourceEditOutcome.NotFound => AdminMutationStatus.NotFound,
+        IdentityResourceEditOutcome.InvalidClaimType => AdminMutationStatus.ValidationFailed,
         _ => AdminMutationStatus.Denied
     };
 
@@ -410,6 +443,27 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
         {
             StoreOptions = new ConfigurationStoreOptions()
         };
+    }
+
+    // Adds the claim through a second context after the first has checked for it, then forgets the
+    // winner's audit entry and cache invalidation so tests see only the losing add.
+    private BeforeSaveInterceptor CompetingAdd(ClaimOwner owner, string claimType) => new(async () =>
+    {
+        await AddClaimAsync(owner, claimType);
+        _auditEvents.Clear();
+        _steps.Clear();
+    });
+
+    private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await action();
+            return result;
+        }
     }
 
     private sealed class FailingSaveInterceptor : SaveChangesInterceptor

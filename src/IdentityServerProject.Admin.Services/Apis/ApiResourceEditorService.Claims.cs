@@ -66,6 +66,7 @@ public sealed partial class ApiResourceEditorService
             "API Resource",
             AdminMutationResult.Success(),
             AdminMutationResult.NotFoundResult(),
+            message => AdminMutationResult.ConflictResult("Claim.ClaimType", message),
             ct => LoadTrackedResourceWithClaimAsync(name, claimType.Value, ct),
             resource => resource.UserClaims,
             _ => $"API Resource '{name}' or claim '{claimType}' was not found.");

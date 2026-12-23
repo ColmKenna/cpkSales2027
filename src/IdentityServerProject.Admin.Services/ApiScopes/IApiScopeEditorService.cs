@@ -37,8 +37,12 @@ public interface IApiScopeEditorService
     /// </summary>
     Task<bool> UpdateBasicsAsync(UpdateApiScopeBasicsCommand command, CancellationToken cancellationToken = default);
 
-    /// <summary>Adds a user claim type to the scope. Adding a claim type that already exists is a no-op.</summary>
-    Task<bool> AddClaimAsync(ScopeName name, ClaimType claimType, CancellationToken cancellationToken = default);
+    /// <summary>
+    ///     Adds a user claim type to the scope. Adding a claim type that already exists is a no-op.
+    ///     Returns a conflict when the database treats it as a duplicate of a differently cased one.
+    /// </summary>
+    Task<AdminMutationResult> AddClaimAsync(ScopeName name, ClaimType claimType,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Removes a user claim type from the scope.</summary>
     Task<bool> RemoveClaimAsync(ScopeName name, ClaimType claimType, CancellationToken cancellationToken = default);

@@ -3,6 +3,7 @@ using Duende.IdentityServer.EntityFramework.Entities;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Validation;
+using Microsoft.EntityFrameworkCore;
 
 namespace IdentityServerProject.Services.Scopes;
 
@@ -12,6 +13,9 @@ namespace IdentityServerProject.Services.Scopes;
 /// </summary>
 /// <param name="ResourceLabel">Names the kind of resource when an add finds no such resource.</param>
 /// <param name="SuccessLabel">Names the resource in the audit entry for a completed change.</param>
+/// <param name="CreateConflictResult">
+///     Builds the result for an add the database refused as a duplicate, from an operator-facing message.
+/// </param>
 /// <param name="DescribeMissingClaim">
 ///     Audit details for a removal that found nothing to remove. Receives <c>null</c> when the
 ///     resource itself is missing.
@@ -25,6 +29,7 @@ internal readonly record struct ResourceClaimBehavior<TEntity, TClaim, TResult>(
     string SuccessLabel,
     TResult SucceededResult,
     TResult NotFoundResult,
+    Func<string, TResult> CreateConflictResult,
     Func<CancellationToken, Task<TEntity?>> LoadEntityAsync,
     Func<TEntity, List<TClaim>> GetClaims,
     Func<TEntity?, string> DescribeMissingClaim,
@@ -39,6 +44,8 @@ internal readonly record struct ResourceClaimBehavior<TEntity, TClaim, TResult>(
 /// </summary>
 internal static class ResourceClaimWorkflowHelper
 {
+    public const string InvalidClaimTypeMessage = "Claim type is required and must not exceed the maximum length.";
+
     public static async Task<TResult> AddClaimAsync<TEntity, TClaim, TResult>(
         ConfigurationDbContext dbContext,
         IConfigurationStoreCacheInvalidator cacheInvalidator,
@@ -67,8 +74,25 @@ internal static class ResourceClaimWorkflowHelper
         if (claims.Any(c => c.Type == claimType.Value))
             return behavior.SucceededResult;
 
-        claims.Add(new TClaim { Type = claimType.Value });
-        await SaveInvalidateAndAuditAsync(dbContext, cacheInvalidator, audit, AuditAction.AddClaim, name,
+        var claim = new TClaim { Type = claimType.Value };
+        claims.Add(claim);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (UniqueConstraintViolationDetector.IsUniqueConstraintViolation(ex))
+        {
+            // The check above is case-sensitive, but the unique index follows the database collation and
+            // may not be. Another administrator may also have added the claim since it was loaded.
+            claims.Remove(claim);
+            string message = $"A claim type matching '{claimType}' already exists on this resource. " +
+                             "Claim types that differ only in letter case may count as the same.";
+            return await audit.AuditDeniedAsync(
+                AuditAction.AddClaim, AuditReasonCode.NameCollision, name, name,
+                message, behavior.CreateConflictResult(message), cancellationToken);
+        }
+
+        await InvalidateAndAuditAsync(cacheInvalidator, audit, AuditAction.AddClaim, name,
             $"Added claim '{claimType}' to {behavior.SuccessLabel}", cancellationToken);
 
         return behavior.SucceededResult;
@@ -102,14 +126,14 @@ internal static class ResourceClaimWorkflowHelper
                 behavior.DescribeMissingClaim(entity), behavior.NotFoundResult, cancellationToken);
 
         claims.Remove(claim);
-        await SaveInvalidateAndAuditAsync(dbContext, cacheInvalidator, audit, AuditAction.RemoveClaim, name,
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await InvalidateAndAuditAsync(cacheInvalidator, audit, AuditAction.RemoveClaim, name,
             $"Removed claim '{claimType}' from {behavior.SuccessLabel}", cancellationToken);
 
         return behavior.SucceededResult;
     }
 
-    private static async Task SaveInvalidateAndAuditAsync(
-        ConfigurationDbContext dbContext,
+    private static async Task InvalidateAndAuditAsync(
         IConfigurationStoreCacheInvalidator cacheInvalidator,
         CategoryAuditHelper audit,
         AuditAction action,
@@ -117,7 +141,6 @@ internal static class ResourceClaimWorkflowHelper
         string details,
         CancellationToken cancellationToken)
     {
-        await dbContext.SaveChangesAsync(cancellationToken);
         await cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
         await audit.AuditSucceededAsync(action, name, name, details, cancellationToken);
     }
