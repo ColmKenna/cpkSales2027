@@ -9,6 +9,14 @@ async function readProjectFile(relativePath) {
     return readFile(new URL(relativePath, projectRoot), 'utf8');
 }
 
+// The scripts that every admin page loads, in the order that the layout lists them.
+async function readAdminScripts() {
+    const layout = await readProjectFile('Pages/Shared/_AdminLayout.cshtml');
+    const paths = [...layout.matchAll(/src="~\/(js\/[^"]+)"/g)].map(match => `wwwroot/${match[1]}`);
+    const scripts = await Promise.all(paths.map(readProjectFile));
+    return scripts.join('\n');
+}
+
 function createDom(body, url = 'https://admin.test/Admin') {
     return new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
         url,
@@ -27,7 +35,7 @@ async function executeDomReadyScript(dom, script) {
 }
 
 test('admin shell persists sidebar state', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(`<button id="burger"></button>`);
 
     await executeDomReadyScript(dom, script);
@@ -38,7 +46,7 @@ test('admin shell persists sidebar state', async () => {
 });
 
 test('admin shell still toggles when localStorage is unavailable', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom('<button id="burger"></button>');
     Object.defineProperty(dom.window, 'localStorage', {
         configurable: true,
@@ -80,7 +88,7 @@ function setViewportWidth(dom, width) {
 }
 
 test('desktop burger keeps aria-expanded synchronized with collapsed state', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 1280);
 
@@ -104,7 +112,7 @@ test('desktop burger keeps aria-expanded synchronized with collapsed state', asy
 });
 
 test('mobile sidebar starts closed and inert even when desktop collapse is saved', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 600);
     dom.window.localStorage.setItem('admin_sidebar_collapsed', 'true');
@@ -120,7 +128,7 @@ test('mobile sidebar starts closed and inert even when desktop collapse is saved
 });
 
 test('mobile sidebar opens into focus and closes on Escape returning focus to burger', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 600);
 
@@ -153,7 +161,7 @@ test('mobile sidebar opens into focus and closes on Escape returning focus to bu
 });
 
 test('mobile sidebar closes on close button and backdrop clicks returning focus to burger', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 600);
 
@@ -183,7 +191,7 @@ test('mobile sidebar closes on close button and backdrop clicks returning focus 
 });
 
 test('resizing across the 768px breakpoint synchronizes sidebar inert and aria-expanded state', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 1280);
 
@@ -215,7 +223,7 @@ test('resizing across the 768px breakpoint synchronizes sidebar inert and aria-e
 });
 
 test('mobile drawer toggles inert on skip-link and modal dialog ARIA on sidebar across open, close, and resize', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 600);
 
@@ -237,7 +245,7 @@ test('mobile drawer toggles inert on skip-link and modal dialog ARIA on sidebar 
     // Open mobile drawer: skip-link becomes inert and sidebar exposes modal dialog semantics
     burger.click();
     assert.equal(skipLink.hasAttribute('inert'), true);
-    assert.equal(skipLink.inert, true);
+    assert.equal(skipLink.hasAttribute('inert'), true);
     assert.equal(sidebar.getAttribute('role'), 'dialog');
     assert.equal(sidebar.getAttribute('aria-modal'), 'true');
     assert.equal(sidebar.getAttribute('aria-label'), 'Admin navigation');
@@ -245,7 +253,7 @@ test('mobile drawer toggles inert on skip-link and modal dialog ARIA on sidebar 
     // Close via Escape: skip-link and sidebar dialog attributes are cleared
     document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
     assert.equal(skipLink.hasAttribute('inert'), false);
-    assert.equal(skipLink.inert, false);
+    assert.equal(skipLink.hasAttribute('inert'), false);
     assert.equal(sidebar.hasAttribute('role'), false);
     assert.equal(sidebar.hasAttribute('aria-modal'), false);
     assert.equal(sidebar.hasAttribute('aria-label'), false);
@@ -280,14 +288,14 @@ test('mobile drawer toggles inert on skip-link and modal dialog ARIA on sidebar 
     setViewportWidth(dom, 1280);
     dom.window.dispatchEvent(new Event('resize'));
     assert.equal(skipLink.hasAttribute('inert'), false);
-    assert.equal(skipLink.inert, false);
+    assert.equal(skipLink.hasAttribute('inert'), false);
     assert.equal(sidebar.hasAttribute('role'), false);
     assert.equal(sidebar.hasAttribute('aria-modal'), false);
     assert.equal(sidebar.hasAttribute('aria-label'), false);
 });
 
 test('mobile viewport without sidebar never marks skip-link, header, or main inert', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(`
         <a href="#main-content" class="skip-link">Skip to main content</a>
         <header class="header"></header>
@@ -315,7 +323,7 @@ test('mobile viewport without sidebar never marks skip-link, header, or main ine
 });
 
 test('collapsed sidebar tooltips expose role=tooltip, aria-describedby, hover persistence, and Escape dismissal', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(sidebarShellMarkup);
     setViewportWidth(dom, 1280);
     dom.window.localStorage.setItem('admin_sidebar_collapsed', 'true');
@@ -356,7 +364,7 @@ test('collapsed sidebar tooltips expose role=tooltip, aria-describedby, hover pe
 });
 
 test('sidebar user status container is focusable only when desktop sidebar is collapsed and supports tooltip focus and Escape dismissal', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(`
         ${sidebarShellMarkup}
         <div class="side-user" data-tip="sysadmin" data-tip-scope="collapsed-sidebar">
@@ -420,7 +428,7 @@ test('sidebar user status container is focusable only when desktop sidebar is co
 });
 
 test('preloaded collapsed sidebar applies tabindex="0" to .side-user on desktop only', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const markup = `
         ${sidebarShellMarkup}
         <div class="side-user" data-tip="sysadmin" data-tip-scope="collapsed-sidebar">
@@ -444,7 +452,7 @@ test('preloaded collapsed sidebar applies tabindex="0" to .side-user on desktop 
 });
 
 test('inline data-tip buttons open regardless of sidebar state, toggle on tap/click, dismiss on outside click or Escape, and clamp within viewport', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(`
         ${sidebarShellMarkup}
         <button type="button" id="reservedBadge" class="badge badge-reserved"
@@ -519,7 +527,7 @@ const userMenuMarkup = `
 `;
 
 async function openUserMenu() {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(userMenuMarkup);
 
     await executeDomReadyScript(dom, script);
@@ -576,7 +584,7 @@ test('escape closes the user menu and returns focus to the toggle', async () => 
 });
 
 test('escape with the user menu already closed leaves focus where it is', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(userMenuMarkup);
 
     await executeDomReadyScript(dom, script);
@@ -592,7 +600,7 @@ test('escape with the user menu already closed leaves focus where it is', async 
 });
 
 test('admin shell populates scope deletion dialog and closes generic dialogs', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(`
         <button data-action="delete-scope" data-delete-name="sales.read" data-reference-count="2"></button>
         <dialog id="delete-scope-modal">
@@ -662,6 +670,7 @@ test('user details tabs update browser history and follow popstate navigation', 
 });
 
 test('API editor modal carries the selected secret id and enforces exact confirmation', async () => {
+    const adminScript = await readAdminScripts();
     const tabQueryScript = await readProjectFile('wwwroot/js/tab-query-sync.js');
     const script = await readProjectFile('wwwroot/js/api-resource-editor.js');
     const dom = createDom(`
@@ -678,6 +687,7 @@ test('API editor modal carries the selected secret id and enforces exact confirm
         opened = true;
     };
 
+    dom.window.eval(adminScript);
     dom.window.eval(tabQueryScript);
     await executeDomReadyScript(dom, script);
     dom.window.document.querySelector('[data-action="open-modal"]').click();
@@ -695,6 +705,7 @@ test('API editor modal carries the selected secret id and enforces exact confirm
 });
 
 test('grant revocation dialog copies the selected grant details', async () => {
+    const adminScript = await readAdminScripts();
     const script = await readProjectFile('wwwroot/js/grant-list.js');
     const dom = createDom(`
         <button data-action="revoke-grant" data-grant-key="grant-1" data-client-name="Sales" data-subject-id="user-1"></button>
@@ -711,6 +722,7 @@ test('grant revocation dialog copies the selected grant details', async () => {
         opened = true;
     };
 
+    dom.window.eval(adminScript);
     await executeDomReadyScript(dom, script);
     dom.window.document.querySelector('[data-action="revoke-grant"]').click();
 
@@ -721,7 +733,7 @@ test('grant revocation dialog copies the selected grant details', async () => {
 });
 
 test('identity resource dialog blocks deletion for referenced resources', async () => {
-    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const adminScript = await readAdminScripts();
     const script = await readProjectFile('wwwroot/js/identity-resource-list.js');
     const dom = createDom(`
         <button data-action="delete-resource" data-delete-name="profile" data-reference-count="3" data-non-editable="false"></button>
@@ -778,7 +790,7 @@ test('identity resource templates populate fields, claims, and model-binding inp
 });
 
 test('scope deletion dialog switches aria-describedby between blocked and confirm messages and restores focus on close', async () => {
-    const script = await readProjectFile('wwwroot/js/admin.js');
+    const script = await readAdminScripts();
     const dom = createDom(`
         <button id="delete-referenced" data-action="delete-scope" data-delete-name="sales.read" data-reference-count="2"></button>
         <button id="delete-unreferenced" data-action="delete-scope" data-delete-name="sales.write" data-reference-count="0"></button>
@@ -826,7 +838,7 @@ test('scope deletion dialog switches aria-describedby between blocked and confir
 });
 
 test('identity resource dialog updates aria-describedby for blocked and confirm states and restores focus on close', async () => {
-    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const adminScript = await readAdminScripts();
     const listScript = await readProjectFile('wwwroot/js/identity-resource-list.js');
     const dom = createDom(`
         <button id="delete-blocked" data-action="delete-resource" data-delete-name="openid" data-reference-count="0" data-non-editable="true"></button>
@@ -870,7 +882,7 @@ test('identity resource dialog updates aria-describedby for blocked and confirm 
 });
 
 test('api editor, client secrets, and grant revocation dialogs restore focus to trigger on close', async () => {
-    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const adminScript = await readAdminScripts();
     const tabQueryScript = await readProjectFile('wwwroot/js/tab-query-sync.js');
     const apiScript = await readProjectFile('wwwroot/js/api-resource-editor.js');
     const secretScript = await readProjectFile('wwwroot/js/client-secrets.js');
@@ -976,7 +988,7 @@ test('identity resource template buttons toggle aria-pressed alongside active cl
 });
 
 test('user-details uses shared admin.js ARIA token helpers without clobbering existing tokens or leaving empty attributes', async () => {
-    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const adminScript = await readAdminScripts();
     const tabQueryScript = await readProjectFile('wwwroot/js/tab-query-sync.js');
     const userDetailsScript = await readProjectFile('wwwroot/js/user-details.js');
     const dom = createDom(`
@@ -1027,7 +1039,7 @@ test('user-details uses shared admin.js ARIA token helpers without clobbering ex
 });
 
 test('client-secrets modal close invokes dialog.close() exactly once and guards missing dialog or close method', async () => {
-    const adminScript = await readProjectFile('wwwroot/js/admin.js');
+    const adminScript = await readAdminScripts();
     const secretScript = await readProjectFile('wwwroot/js/client-secrets.js');
     const dom = createDom(`
         <button id="open-secret-modal" data-action="revoke-secret" data-secret-id="9" data-secret-description="Prod Key"></button>

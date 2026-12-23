@@ -18,6 +18,8 @@ public sealed class StaticAssetCompressionAndCachingTests(AdminWebFactory fixtur
         "/css/public.css",
         "/css/shared.css",
         "/js/admin.js",
+        "/js/admin-dialogs.js",
+        "/js/admin-tooltips.js",
         "/js/api-resource-editor.js",
         "/js/client-presets.js",
         "/js/client-secrets.js",
@@ -147,9 +149,9 @@ public sealed class StaticAssetCompressionAndCachingTests(AdminWebFactory fixtur
             }
         }
 
-        Assert.True(totalRawBytes >= 120_000, $"Unexpected total raw size across 16 assets: {totalRawBytes} B");
-        Assert.True(totalGzipBytes <= 40_000, $"Expected total Gzip size <= 40 KB across 16 assets, got {totalGzipBytes} B");
-        Assert.True(totalBrotliBytes <= 40_000, $"Expected total Brotli size <= 40 KB across 16 assets, got {totalBrotliBytes} B");
+        Assert.True(totalRawBytes >= 120_000, $"Unexpected total raw size across all assets: {totalRawBytes} B");
+        Assert.True(totalGzipBytes <= 40_000, $"Expected total Gzip size <= 40 KB across all assets, got {totalGzipBytes} B");
+        Assert.True(totalBrotliBytes <= 40_000, $"Expected total Brotli size <= 40 KB across all assets, got {totalBrotliBytes} B");
     }
 
     [Theory]

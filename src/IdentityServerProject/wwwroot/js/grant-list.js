@@ -16,10 +16,7 @@ document.addEventListener('DOMContentLoaded', () => {
             clientText.textContent = clientName;
             subjectText.textContent = subjectId;
 
-            modal._modalTrigger = button;
-            if (typeof modal.showModal === 'function') {
-                modal.showModal();
-            }
+            openDialog(modal, button);
         });
     });
 });
