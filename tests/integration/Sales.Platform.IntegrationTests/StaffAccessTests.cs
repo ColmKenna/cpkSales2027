@@ -9,7 +9,7 @@ using Sales.Web.Services;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string Geography = "/api/v1/staff/head-office/geography";
 
@@ -54,6 +54,21 @@ public sealed class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.DoesNotContain("Team visits", message);
         }
     }
+
+    [Theory]
+    [InlineData("/css/site.css")]
+    [InlineData("/css/staff.css")]
+    public async Task Should_KeepVisualOrderSameAsFocusOrder_When_StylingTheHeader(string stylesheet)
+    {
+        using HttpClient browser = site.Browser();
+
+        string css = await browser.GetStringAsync(stylesheet);
+
+        Assert.DoesNotMatch(VisualReordering(), css);
+    }
+
+    [GeneratedRegex(@"(?<![-\w])order\s*:|(row|column)-reverse")]
+    private static partial Regex VisualReordering();
 
     [Fact]
     public async Task Should_OpenAStaffArea_When_HoldingAnyOneStaffRole()

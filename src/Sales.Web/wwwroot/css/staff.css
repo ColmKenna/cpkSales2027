@@ -103,11 +103,6 @@ h1 {
 }
 
 @media (max-width: 46rem) {
-    .nav-links {
-        order: 1;
-        width: 100%;
-    }
-
     .auth-controls {
         margin-left: auto;
     }
