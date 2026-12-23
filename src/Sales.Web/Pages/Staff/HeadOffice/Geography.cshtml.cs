@@ -1,12 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-public sealed class GeographyModel(SalesAuthorizedApiClient api) : PageModel
+public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int? RegionId { get; set; }
     [BindProperty(SupportsGet = true)] public int? CountyId { get; set; }
@@ -34,7 +33,8 @@ public sealed class GeographyModel(SalesAuthorizedApiClient api) : PageModel
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
-        ApiCallResult<PlaceDto> result = await api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken);
+        ApiCallResult<PlaceDto> result = await ReadAccessAsync(
+            api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name), $"A {Level} with this name already exists here.");
@@ -53,7 +53,8 @@ public sealed class GeographyModel(SalesAuthorizedApiClient api) : PageModel
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<GeographyDto> result = await api.GetGeographyAsync(RegionId, CountyId, After, cancellationToken);
+        ApiCallResult<GeographyDto> result = await ReadAccessAsync(
+            api.GetGeographyAsync(RegionId, CountyId, After, cancellationToken));
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 

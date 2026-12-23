@@ -264,6 +264,71 @@ public sealed class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.DoesNotContain("Next page", last);
     }
 
+    [Fact]
+    public async Task Should_CheckRolesOncePerApiCall_When_PageLoadsOrSavesData()
+    {
+        StaffSite.Account user = site.CreateAccount(["Head Office User"]);
+        using HttpClient browser = site.Browser(user);
+
+        string regions = await browser.GetStringAsync("/head-office/geography");
+        Assert.Equal(1, user.RoleChecks);
+
+        string name = $"Region {Guid.NewGuid():N}";
+        using HttpResponseMessage added = await PostPlaceAsync(browser, regions, name);
+        Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+        Assert.Equal(2, user.RoleChecks);
+
+        // A refused save is one call, and reloading the list to show the message is another.
+        using HttpResponseMessage duplicate = await PostPlaceAsync(browser, regions, name);
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        Assert.Equal(4, user.RoleChecks);
+    }
+
+    [Fact]
+    public async Task Should_LinkEveryAssignedAreaAndMarkTheCurrentOne_When_PageLoadsData()
+    {
+        using HttpClient browser = site.Browser(site.CreateAccount(["Head Office User", "Sales Manager"]));
+
+        string html = await browser.GetStringAsync("/head-office/geography");
+
+        Assert.Contains(@"href=""/manager/visits"">Manager</a>", html);
+        Assert.Matches(@"<a[^>]*aria-current=""true""[^>]*>Head Office</a>", html);
+        Assert.DoesNotContain("/rep/home", html);
+    }
+
+    [Theory]
+    [InlineData("Sales Manager", @"href=""/manager/visits""")]
+    [InlineData("SysAdmin", @"href=""/staff""")]
+    public async Task Should_DenyDataPageAndKeepOwnNavigation_When_RoleIsNotAssigned(string role, string link)
+    {
+        using HttpClient browser = site.Browser(site.CreateAccount([role]));
+
+        using HttpResponseMessage response = await browser.GetAsync("/head-office/geography");
+        string html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Contains("Access denied", html);
+        Assert.Contains(link, html);
+        Assert.DoesNotContain("New region name", html);
+        Assert.DoesNotContain("/head-office/worklist", html);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.Unauthorized, HttpStatusCode.Redirect)]
+    public async Task Should_NotShowDataPage_When_RolesCannotBeConfirmed(HttpStatusCode failure, HttpStatusCode status)
+    {
+        StaffSite.Account user = site.CreateAccount(["Head Office User"]);
+        user.Status = failure;
+        using HttpClient browser = site.Browser(user);
+
+        using HttpResponseMessage response = await browser.GetAsync("/head-office/geography");
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.DoesNotContain("New region name", await response.Content.ReadAsStringAsync());
+    }
+
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 

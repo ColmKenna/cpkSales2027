@@ -82,6 +82,8 @@ public sealed class StaffSite : IAsyncLifetime
 
     public sealed class Account(string subject, string token, string[] roles)
     {
+        private int _roleChecks;
+
         public string Subject { get; } = subject;
         public string Token { get; } = token;
         public string[] Roles { get; set; } = roles;
@@ -89,6 +91,11 @@ public sealed class StaffSite : IAsyncLifetime
 
         /// <summary>Replaces the identity server's whole reply, for replies it should never send.</summary>
         public Func<HttpResponseMessage>? Reply { get; set; }
+
+        /// <summary>How many times the identity server has been asked for this account's roles.</summary>
+        public int RoleChecks => Volatile.Read(ref _roleChecks);
+
+        internal void CountRoleCheck() => Interlocked.Increment(ref _roleChecks);
     }
 
     public Account CreateAccount(string[] roles, string scope = "api")
@@ -151,6 +158,7 @@ public sealed class StaffSite : IAsyncLifetime
             Assert.Equal("/api/me/roles", request.RequestUri?.AbsolutePath);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Account account = accounts[request.Headers.Authorization!.Parameter!];
+            account.CountRoleCheck();
             if (account.Reply is not null)
                 return Task.FromResult(account.Reply());
 

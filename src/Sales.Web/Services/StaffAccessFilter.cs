@@ -5,26 +5,23 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Sales.Web.Services;
 
-internal sealed record StaffArea(string Role, string Label, string Folder, string LandingPage)
+/// <summary>
+///     Opens a staff page only while the caller holds its area's role. Pages with no data ask Sales.Api
+///     first; a <see cref="StaffDataPageModel" /> learns the same from the call that loads its data.
+/// </summary>
+internal sealed class StaffAccessFilter(SalesAuthorizedApiClient api) : IAsyncResourceFilter, IAsyncResultFilter
 {
-    public string Page => Folder + LandingPage;
-}
-
-internal sealed record StaffNavigation(IReadOnlyList<StaffArea> Allowed, StaffArea? Current);
-
-internal sealed class StaffAccessFilter(SalesAuthorizedApiClient api) : IAsyncResourceFilter
-{
-    private static readonly StaffArea[] Areas =
-    [
-        new(StaffRoles.Rep, "Rep", "/Staff/Rep/", "Home"),
-        new(StaffRoles.Manager, "Manager", "/Staff/Manager/", "Visits"),
-        new(StaffRoles.HeadOffice, "Head Office", "/Staff/HeadOffice/", "Worklist")
-    ];
-
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
         HttpContext http = context.HttpContext;
         http.Response.Headers.CacheControl = "no-store";
+        var descriptor = (CompiledPageActionDescriptor)context.ActionDescriptor;
+        if (descriptor.ModelTypeInfo?.IsSubclassOf(typeof(StaffDataPageModel)) == true)
+        {
+            await next();
+            return;
+        }
+
         ApiCallResult<string[]> result = await api.GetStaffRolesAsync(http.RequestAborted);
         if (result.Value is null)
         {
@@ -32,22 +29,29 @@ internal sealed class StaffAccessFilter(SalesAuthorizedApiClient api) : IAsyncRe
             return;
         }
 
-        StaffArea[] allowed = Areas.Where(area => result.Value.Contains(area.Role, StringComparer.Ordinal)).ToArray();
-        string page = ((PageActionDescriptor)context.ActionDescriptor).ViewEnginePath;
-        if (page == "/Staff/Index")
+        StaffNavigation navigation = StaffNavigation.For(result.Value, descriptor.ViewEnginePath);
+        if (descriptor.ViewEnginePath == "/Staff/Index")
         {
             // A signed-in customer with no staff assignments keeps the original catalogue.
-            context.Result = new RedirectToPageResult(allowed.FirstOrDefault()?.Page ?? "/Index");
+            context.Result = new RedirectToPageResult(navigation.Allowed.FirstOrDefault()?.Page ?? "/Index");
             return;
         }
 
-        StaffArea? current = allowed.FirstOrDefault(area => page.StartsWith(area.Folder, StringComparison.Ordinal));
-        http.Features.Set(new StaffNavigation(allowed, current));
-        if (current is null)
+        http.Features.Set(navigation);
+        if (navigation.Current is null)
         {
             context.Result = Failure(HttpStatusCode.Forbidden);
             return;
         }
+
+        await next();
+    }
+
+    public async Task OnResultExecutionAsync(ResultExecutingContext context, ResultExecutionDelegate next)
+    {
+        // Refuse by default: a data page that never heard its role confirmed must not render.
+        if (context.Result is PageResult && context.HttpContext.Features.Get<StaffNavigation>()?.Current is null)
+            context.Result = Failure(HttpStatusCode.Forbidden);
 
         await next();
     }

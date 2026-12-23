@@ -31,6 +31,9 @@ public sealed record OrderPageDto(IReadOnlyList<OrderDto> Items, string? NextCur
 public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMessage)
 {
     internal HttpStatusCode? StatusCode { get; init; }
+
+    /// <summary>The caller's current staff roles, when a role-protected endpoint reported them.</summary>
+    internal string[]? StaffRoles { get; init; }
 }
 
 public sealed record PlaceDto(int Id, string Name);
@@ -256,12 +259,13 @@ file static class SalesApiClientHelper
         try
         {
             using HttpResponseMessage response = await httpClient.SendAsync(ownedRequest, cancellationToken);
-            return response.IsSuccessStatusCode
+            ApiCallResult<T> result = response.IsSuccessStatusCode
                 ? await readSuccessAsync(response)
                 : new ApiCallResult<T>(false, fallbackValue, describeFailure(response.StatusCode))
                 {
                     StatusCode = response.StatusCode
                 };
+            return result with { StaffRoles = ReadStaffRoles(response) };
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or ExecutionRejectedException)
         {
@@ -273,4 +277,10 @@ file static class SalesApiClientHelper
             return new ApiCallResult<T>(false, fallbackValue, TimeoutErrorMessage);
         }
     }
+
+    private static string[]? ReadStaffRoles(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(StaffRoles.HeaderName, out IEnumerable<string>? values)
+            ? values.SelectMany(value => value.Split(
+                ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToArray()
+            : null;
 }
