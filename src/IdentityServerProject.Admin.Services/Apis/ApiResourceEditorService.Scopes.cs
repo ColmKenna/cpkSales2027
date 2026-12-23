@@ -43,27 +43,31 @@ public sealed partial class ApiResourceEditorService
                 AdminMutationResult.NotFoundResult(),
                 cancellationToken);
 
-        bool scopeExists = await _configurationDbContext.ApiScopes
+        // The database may ignore letter case, so attach the name it holds rather than the one typed.
+        string? storedScopeName = await _configurationDbContext.ApiScopes
             .AsNoTracking()
-            .AnyAsync(s => s.Name == scopeNameStr, cancellationToken);
-        if (!scopeExists)
+            .Where(s => s.Name == scopeNameStr)
+            .Select(s => s.Name)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (storedScopeName is null)
             return await _audit.AuditDeniedAsync(
                 AuditAction.AttachScope, AuditReasonCode.NotFound, name, name,
                 $"API Scope '{scopeNameStr}' was not found.",
                 AdminMutationResult.NotFoundResult(),
                 cancellationToken);
 
-        if (entity.Scopes.Any(s => s.Scope == scopeNameStr))
+        // Only the scopes that the database matched to this name were loaded.
+        if (entity.Scopes.Count > 0)
             return AdminMutationResult.Success();
 
-        entity.Scopes.Add(new ApiResourceScope { Scope = scopeNameStr });
+        entity.Scopes.Add(new ApiResourceScope { Scope = storedScopeName });
         await _configurationDbContext.SaveChangesAsync(cancellationToken);
 
         await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
 
         await _audit.AuditSucceededAsync(
             AuditAction.AttachScope, name, name,
-            $"Attached scope '{scopeNameStr}' to API Resource", cancellationToken);
+            $"Attached scope '{storedScopeName}' to API Resource", cancellationToken);
 
         return AdminMutationResult.Success();
     }
