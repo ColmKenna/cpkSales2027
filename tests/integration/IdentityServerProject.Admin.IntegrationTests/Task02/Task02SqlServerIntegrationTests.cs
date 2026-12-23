@@ -199,7 +199,7 @@ public sealed class Task02SqlServerIntegrationTests
     {
         string tag = Guid.NewGuid().ToString("N");
         var userIds = new List<string>();
-        string seedAdminId = string.Empty;
+        var otherAdminIds = new List<string>();
 
         await _factory.RunInScopeAsync(async services =>
         {
@@ -216,10 +216,14 @@ public sealed class Task02SqlServerIntegrationTests
                 userIds.Add(user.Id);
             }
 
-            ApplicationUser? seedAdmin = await users.FindByNameAsync("admin@example.com");
-            Assert.NotNull(seedAdmin);
-            seedAdminId = seedAdmin!.Id;
-            Assert.True((await users.RemoveFromRoleAsync(seedAdmin, Config.SysAdminRole)).Succeeded);
+            // The database is shared, so other tests may have left administrators behind as well as the seeded one.
+            foreach (ApplicationUser admin in await users.GetUsersInRoleAsync(Config.SysAdminRole))
+            {
+                if (userIds.Contains(admin.Id)) continue;
+
+                Assert.True((await users.RemoveFromRoleAsync(admin, Config.SysAdminRole)).Succeeded);
+                otherAdminIds.Add(admin.Id);
+            }
         });
 
         try
@@ -261,9 +265,11 @@ public sealed class Task02SqlServerIntegrationTests
             await _factory.RunInScopeAsync(async services =>
             {
                 UserManager<ApplicationUser> users = services.GetRequiredService<UserManager<ApplicationUser>>();
-                ApplicationUser? seedAdmin = await users.FindByIdAsync(seedAdminId);
-                if (seedAdmin != null && !await users.IsInRoleAsync(seedAdmin, Config.SysAdminRole))
-                    await users.AddToRoleAsync(seedAdmin, Config.SysAdminRole);
+                foreach (string adminId in otherAdminIds)
+                {
+                    ApplicationUser? admin = await users.FindByIdAsync(adminId);
+                    if (admin != null) await users.AddToRoleAsync(admin, Config.SysAdminRole);
+                }
             });
         }
     }
