@@ -46,43 +46,22 @@ internal static class ScopeResourceWorkflowHelper
         return null;
     }
 
+    /// <summary>
+    ///     Refuses a name that is already taken. The sets are checked in order, and the first one that holds
+    ///     the name decides the message.
+    /// </summary>
     public static async Task<AdminMutationResult?> CheckCreateNameCollisionAsync(
-        ConfigurationDbContext dbContext,
         CategoryAuditHelper audit,
         string name,
         string targetName,
-        bool checkIdentityResourcesFirst,
-        string apiScopeCollisionMessage,
+        (IQueryable<string> Names, string CollisionMessage)[] takenNames,
         CancellationToken cancellationToken)
     {
-        const string identityResourceCollisionMessage = "An identity resource with this name already exists.";
-
-        if (checkIdentityResourcesFirst && await dbContext.IdentityResources
-                .AsNoTracking()
-                .AnyAsync(r => r.Name == name, cancellationToken))
-            return await audit.AuditDeniedAsync(
-                AuditAction.Create, AuditReasonCode.NameCollision, name, targetName,
-                identityResourceCollisionMessage,
-                AdminMutationResult.ConflictResult(string.Empty, identityResourceCollisionMessage),
-                cancellationToken);
-
-        if (await dbContext.ApiScopes
-                .AsNoTracking()
-                .AnyAsync(s => s.Name == name, cancellationToken))
-            return await audit.AuditDeniedAsync(
-                AuditAction.Create, AuditReasonCode.NameCollision, name, targetName,
-                apiScopeCollisionMessage,
-                AdminMutationResult.ConflictResult(string.Empty, apiScopeCollisionMessage),
-                cancellationToken);
-
-        if (!checkIdentityResourcesFirst && await dbContext.IdentityResources
-                .AsNoTracking()
-                .AnyAsync(r => r.Name == name, cancellationToken))
-            return await audit.AuditDeniedAsync(
-                AuditAction.Create, AuditReasonCode.NameCollision, name, targetName,
-                identityResourceCollisionMessage,
-                AdminMutationResult.ConflictResult(string.Empty, identityResourceCollisionMessage),
-                cancellationToken);
+        foreach ((IQueryable<string> names, string message) in takenNames)
+            if (await names.AnyAsync(taken => taken == name, cancellationToken))
+                return await audit.AuditDeniedAsync(
+                    AuditAction.Create, AuditReasonCode.NameCollision, name, targetName,
+                    message, AdminMutationResult.ConflictResult(string.Empty, message), cancellationToken);
 
         return null;
     }

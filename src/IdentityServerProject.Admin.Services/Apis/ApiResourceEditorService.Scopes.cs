@@ -187,7 +187,7 @@ public sealed partial class ApiResourceEditorService
 
             return AdminMutationResult.Success();
         }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        catch (DbUpdateException ex) when (IsNameCollision(ex))
         {
             await transaction.RollbackAsync(cancellationToken);
             string conflictMessage = $"A scope or identity resource named '{scopeName}' already exists.";

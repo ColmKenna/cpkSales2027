@@ -239,7 +239,7 @@ public sealed partial class ClientCreateService(
 
             return ClientCreateResult.Succeeded(clientId, plaintextSecret);
         }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        catch (DbUpdateException ex) when (IsClientIdCollision(ex))
         {
             return await DenyClientIdInUseAsync(clientId, clientName, cancellationToken);
         }

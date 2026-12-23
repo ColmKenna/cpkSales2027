@@ -56,9 +56,13 @@ public sealed class IdentityResourceEditorService(
         }
 
         if (await ScopeResourceWorkflowHelper.CheckCreateNameCollisionAsync(
-                _configurationDbContext, _audit, name, targetName,
-                checkIdentityResourcesFirst: true,
-                "An API scope with this name already exists.",
+                _audit, name, targetName,
+                [
+                    (_configurationDbContext.IdentityResources.Select(r => r.Name),
+                        "An identity resource with this name already exists."),
+                    (_configurationDbContext.ApiScopes.Select(s => s.Name),
+                        "An API scope with this name already exists.")
+                ],
                 cancellationToken) is { } collisionFailure)
             return collisionFailure;
 

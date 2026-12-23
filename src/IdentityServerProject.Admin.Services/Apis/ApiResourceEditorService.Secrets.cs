@@ -32,17 +32,7 @@ public sealed partial class ApiResourceEditorService
         name = name?.Trim() ?? string.Empty;
         string? description = NormalizeNullableString(rawDescription);
 
-        var errors = new ValidationErrorDictionary();
-
-        AddIdentifierError(errors, "Name", "API Resource", name);
-
-        if (description is not null && description.Length > ValidationConstants.MaxSecretDescriptionLength)
-            errors.AddError("Secret.Description",
-                $"Description cannot exceed {ValidationConstants.MaxSecretDescriptionLength} characters.");
-
-        if (expiration.HasValue && expiration.Value <= _timeProvider.GetUtcNow().UtcDateTime)
-            errors.AddError("Secret.Expiration", "Secret expiration date must be in the future.");
-
+        ValidationErrorDictionary errors = ValidateSecretInput(name, description, expiration);
         if (errors.HasErrors)
         {
             await _audit.AuditDeniedAsync(AuditAction.GenerateSecret, AuditReasonCode.ValidationFailed, name, name,
@@ -79,6 +69,21 @@ public sealed partial class ApiResourceEditorService
             "Added secret to API Resource", cancellationToken);
 
         return ApiResourceAddSecretResult.Succeeded(plaintextSecret);
+    }
+
+    private ValidationErrorDictionary ValidateSecretInput(string name, string? description, DateTime? expiration)
+    {
+        var errors = new ValidationErrorDictionary();
+        AddIdentifierError(errors, "Name", "API Resource", name);
+
+        if (description is not null && description.Length > ValidationConstants.MaxSecretDescriptionLength)
+            errors.AddError("Secret.Description",
+                $"Description cannot exceed {ValidationConstants.MaxSecretDescriptionLength} characters.");
+
+        if (expiration.HasValue && expiration.Value <= _timeProvider.GetUtcNow().UtcDateTime)
+            errors.AddError("Secret.Expiration", "Secret expiration date must be in the future.");
+
+        return errors;
     }
 
     public Task<AdminMutationResult> RevokeSecretAsync(ScopeName name, int secretId,

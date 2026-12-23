@@ -175,7 +175,7 @@ public sealed partial class ApiResourceEditorService
 
             return SaveApiResourceBasicsResult.SucceededResult();
         }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        catch (DbUpdateException ex) when (IsNameCollision(ex))
         {
             return await CreateNameCollisionResultAsync(action, name, displayName, cancellationToken);
         }

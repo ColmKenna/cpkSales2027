@@ -87,12 +87,6 @@ public sealed partial class ClientCreateService
         return existingScopes;
     }
 
-    private static bool IsUniqueConstraintViolation(DbUpdateException exception)
-    {
-        string message = exception.InnerException?.Message ?? exception.Message;
-        bool isClientIdConstraint = message.Contains("IX_Clients_ClientId", StringComparison.OrdinalIgnoreCase)
-                                    || message.Contains("Clients.ClientId", StringComparison.OrdinalIgnoreCase);
-
-        return isClientIdConstraint && UniqueConstraintViolationDetector.IsUniqueConstraintViolation(exception);
-    }
+    private static bool IsClientIdCollision(DbUpdateException exception) =>
+        UniqueConstraintViolationDetector.IsViolationOf(exception, "IX_Clients_ClientId", "Clients.ClientId");
 }

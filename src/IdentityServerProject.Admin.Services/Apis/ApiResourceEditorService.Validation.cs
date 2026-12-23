@@ -22,18 +22,10 @@ public sealed partial class ApiResourceEditorService
             errors.AddError(field, $"{displayName} name contains invalid characters.");
     }
 
-    private static bool IsUniqueConstraintViolation(DbUpdateException exception)
-    {
-        string message = exception.InnerException?.Message ?? exception.Message;
-        bool isKnownConstraint = message.Contains("IX_ApiResources_Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("IX_ApiScopes_Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("IX_ApiResourceScopes_ApiResourceId_Scope",
-                                     StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("ApiResources.Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("ApiScopes.Name", StringComparison.OrdinalIgnoreCase)
-                                 || message.Contains("ApiResourceScopes.ApiResourceId, ApiResourceScopes.Scope",
-                                     StringComparison.OrdinalIgnoreCase);
-
-        return isKnownConstraint && UniqueConstraintViolationDetector.IsUniqueConstraintViolation(exception);
-    }
+    private static bool IsNameCollision(DbUpdateException exception) =>
+        UniqueConstraintViolationDetector.IsViolationOf(
+            exception,
+            "IX_ApiResources_Name", "ApiResources.Name",
+            "IX_ApiScopes_Name", "ApiScopes.Name",
+            "IX_ApiResourceScopes_ApiResourceId_Scope", "ApiResourceScopes.ApiResourceId, ApiResourceScopes.Scope");
 }
