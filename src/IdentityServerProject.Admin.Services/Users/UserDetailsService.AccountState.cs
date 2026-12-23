@@ -1,6 +1,5 @@
 using IdentityServerProject.Services.AuditLogs;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace IdentityServerProject.Services.Users;
 

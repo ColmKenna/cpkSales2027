@@ -1,7 +1,6 @@
 using Duende.IdentityServer.Models;
 using IdentityServerProject.Services.AuditLogs;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using PersistedGrant = Duende.IdentityServer.EntityFramework.Entities.PersistedGrant;
 
 namespace IdentityServerProject.Services.Users;
