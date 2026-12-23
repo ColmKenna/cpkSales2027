@@ -58,19 +58,17 @@ public sealed partial class ClientDetailsService
     public Task<AdminMutationResult> UpdateClientPermissionsAsync(ClientId clientId, ScopeSet allowedScopes,
         CancellationToken cancellationToken = default)
     {
-        string normalizedClientId = clientId.Value?.Trim() ?? string.Empty;
         return _audit.ExecuteAuditedAsync(
             AuditAction.UpdatePermissions,
-            normalizedClientId,
-            normalizedClientId,
-            () => UpdateClientPermissionsCoreAsync(normalizedClientId, allowedScopes ?? ScopeSet.Empty, cancellationToken),
+            clientId.Value,
+            clientId.Value,
+            () => UpdateClientPermissionsCoreAsync(clientId.Value, allowedScopes ?? ScopeSet.Empty, cancellationToken),
             cancellationToken);
     }
 
     private async Task<AdminMutationResult> UpdateClientPermissionsCoreAsync(string clientId, ScopeSet allowedScopes,
         CancellationToken cancellationToken = default)
     {
-        clientId = clientId?.Trim() ?? string.Empty;
         IReadOnlyList<string> requestedScopes = allowedScopes.ToValues();
         if (ValidatePermissionsInput(clientId, requestedScopes) is { } inputFailure)
             return await _audit.AuditDeniedAsync(

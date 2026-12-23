@@ -11,7 +11,7 @@ public sealed partial class ApiResourceEditorService
     public Task<AdminMutationResult> SetEnabledAsync(ScopeName name, bool enabled,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(name.Value);
+        string resourceName = name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.SetEnabled,
             resourceName,
@@ -23,7 +23,6 @@ public sealed partial class ApiResourceEditorService
     private async Task<AdminMutationResult> SetEnabledCoreAsync(string name, bool enabled,
         CancellationToken cancellationToken = default)
     {
-        name = name?.Trim() ?? string.Empty;
         ApiResource? entity =
             await _configurationDbContext.ApiResources.FirstOrDefaultAsync(r => r.Name == name, cancellationToken);
         if (entity is null)
@@ -47,7 +46,7 @@ public sealed partial class ApiResourceEditorService
 
     public Task<AdminMutationResult> DeleteAsync(ScopeName name, CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(name.Value);
+        string resourceName = name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.Delete,
             resourceName,
@@ -58,7 +57,6 @@ public sealed partial class ApiResourceEditorService
 
     private async Task<AdminMutationResult> DeleteCoreAsync(string name, CancellationToken cancellationToken = default)
     {
-        name = name?.Trim() ?? string.Empty;
         ApiResource? entity =
             await _configurationDbContext.ApiResources.FirstOrDefaultAsync(r => r.Name == name, cancellationToken);
         if (entity is null)

@@ -11,6 +11,9 @@ namespace IdentityServerProject.Services.AuditLogs;
 public readonly record struct AuditCategory(string Value)
     : IComparable<AuditCategory>, IEquatable<AuditCategory>, IParsable<AuditCategory>
 {
+    /// <summary>The trimmed value. Empty, never null, also for a default instance.</summary>
+    public string Value { get => field ?? string.Empty; } = Value?.Trim() ?? string.Empty;
+
     public static readonly AuditCategory Empty = new(string.Empty);
     public static readonly AuditCategory User = new("User");
     public static readonly AuditCategory Client = new("Client");
@@ -39,13 +42,17 @@ public readonly record struct AuditCategory(string Value)
         return true;
     }
 
-    public static AuditCategory Create(string? value) => new(value?.Trim() ?? string.Empty);
+    public static AuditCategory Create(string? value) => new(value ?? string.Empty);
 
-    public static implicit operator string(AuditCategory category) => category.Value ?? string.Empty;
+    public static implicit operator string(AuditCategory category) => category.Value;
 
     public static explicit operator AuditCategory(string? value) => Create(value);
 
-    public override string ToString() => Value ?? string.Empty;
+    public bool Equals(AuditCategory other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
+
+    public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);
+
+    public override string ToString() => Value;
 }
 
 public sealed class AuditCategoryJsonConverter : JsonConverter<AuditCategory>
@@ -58,5 +65,5 @@ public sealed class AuditCategoryJsonConverter : JsonConverter<AuditCategory>
     }
 
     public override void Write(Utf8JsonWriter writer, AuditCategory value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value.Value ?? string.Empty);
+        writer.WriteStringValue(value.Value);
 }

@@ -84,13 +84,13 @@ public sealed class EfAdminAuditStore(ApplicationDbContext dbContext) : IAdminAu
 
         if (filter.Category.HasValue && !filter.Category.Value.IsEmpty)
         {
-            string category = filter.Category.Value.Value.Trim();
+            string category = filter.Category.Value.Value;
             query = query.Where(e => e.Category == category);
         }
 
         if (filter.Action.HasValue && !filter.Action.Value.IsEmpty)
         {
-            string action = filter.Action.Value.Value.Trim();
+            string action = filter.Action.Value.Value;
             query = query.Where(e => e.Action == action);
         }
 

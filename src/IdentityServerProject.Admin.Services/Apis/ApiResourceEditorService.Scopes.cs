@@ -12,7 +12,7 @@ public sealed partial class ApiResourceEditorService
     public Task<AdminMutationResult> AttachScopeAsync(ScopeName name, ScopeName scopeName,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(name.Value);
+        string resourceName = name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.AttachScope,
             resourceName,
@@ -24,8 +24,7 @@ public sealed partial class ApiResourceEditorService
     private async Task<AdminMutationResult> AttachScopeCoreAsync(string name, ScopeName scopeName,
         CancellationToken cancellationToken = default)
     {
-        name = TrimOrEmpty(name);
-        string scopeNameStr = TrimOrEmpty(scopeName.Value);
+        string scopeNameStr = scopeName.Value;
 
         ValidationErrorDictionary errors = ValidateAttachScopeInput(name, scopeNameStr);
         if (errors.HasErrors)
@@ -76,7 +75,7 @@ public sealed partial class ApiResourceEditorService
         CreateApiResourceScopeCommand command,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(command?.ResourceName.Value);
+        string resourceName = command?.ResourceName.Value ?? string.Empty;
         return _audit.ExecuteAuditedAsync(
             AuditAction.CreateScope,
             resourceName,
@@ -88,8 +87,8 @@ public sealed partial class ApiResourceEditorService
     private async Task<AdminMutationResult> CreateScopeCoreAsync(CreateApiResourceScopeCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = TrimOrEmpty(command.ResourceName.Value);
-        string scopeName = TrimOrEmpty(command.ScopeName);
+        string name = command.ResourceName.Value;
+        string scopeName = command.ScopeName?.Trim() ?? string.Empty;
         string? scopeDisplayName = NormalizeNullableString(command.DisplayName);
 
         ValidationErrorDictionary errors = ValidateCreateScopeInput(name, scopeName, scopeDisplayName);
@@ -129,7 +128,7 @@ public sealed partial class ApiResourceEditorService
     public Task<AdminMutationResult> DetachScopeAsync(ScopeName name, ScopeName scopeName,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(name.Value);
+        string resourceName = name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.DetachScope,
             resourceName,
@@ -141,8 +140,7 @@ public sealed partial class ApiResourceEditorService
     private async Task<AdminMutationResult> DetachScopeCoreAsync(string name, ScopeName scopeName,
         CancellationToken cancellationToken = default)
     {
-        name = name?.Trim() ?? string.Empty;
-        string scopeNameStr = scopeName.Value?.Trim() ?? string.Empty;
+        string scopeNameStr = scopeName.Value;
 
         ApiResource? entity = await LoadTrackedResourceWithScopeAsync(name, scopeNameStr, cancellationToken);
         ApiResourceScope? scope = entity?.Scopes.FirstOrDefault(s => s.Scope == scopeNameStr);
@@ -244,6 +242,4 @@ public sealed partial class ApiResourceEditorService
         DisplayName = scopeDisplayName,
         Enabled = true
     };
-
-    private static string TrimOrEmpty(string? value) => value?.Trim() ?? string.Empty;
 }

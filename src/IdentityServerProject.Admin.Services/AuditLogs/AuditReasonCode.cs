@@ -11,6 +11,9 @@ namespace IdentityServerProject.Services.AuditLogs;
 public readonly record struct AuditReasonCode(string Value)
     : IComparable<AuditReasonCode>, IEquatable<AuditReasonCode>, IParsable<AuditReasonCode>
 {
+    /// <summary>The trimmed value. Empty, never null, also for a default instance.</summary>
+    public string Value { get => field ?? string.Empty; } = Value?.Trim() ?? string.Empty;
+
     public static readonly AuditReasonCode Empty = new(string.Empty);
 
     public static readonly AuditReasonCode Succeeded = new("Succeeded");
@@ -52,13 +55,17 @@ public readonly record struct AuditReasonCode(string Value)
         return true;
     }
 
-    public static AuditReasonCode From(string? value) => new(value?.Trim() ?? string.Empty);
+    public static AuditReasonCode From(string? value) => new(value ?? string.Empty);
 
-    public static implicit operator string(AuditReasonCode code) => code.Value ?? string.Empty;
+    public static implicit operator string(AuditReasonCode code) => code.Value;
 
     public static explicit operator AuditReasonCode(string? value) => From(value);
 
-    public override string ToString() => Value ?? string.Empty;
+    public bool Equals(AuditReasonCode other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
+
+    public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);
+
+    public override string ToString() => Value;
 }
 
 public sealed class AuditReasonCodeJsonConverter : JsonConverter<AuditReasonCode>
@@ -71,5 +78,5 @@ public sealed class AuditReasonCodeJsonConverter : JsonConverter<AuditReasonCode
     }
 
     public override void Write(Utf8JsonWriter writer, AuditReasonCode value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value.Value ?? string.Empty);
+        writer.WriteStringValue(value.Value);
 }

@@ -52,14 +52,14 @@ public sealed class GrantListService(
         string? subjectIdStr = filter?.SubjectId?.Value;
         if (!string.IsNullOrWhiteSpace(subjectIdStr))
         {
-            string? escapedSubjectId = LikeExtensions.EscapeLikePattern(subjectIdStr.Trim());
+            string? escapedSubjectId = LikeExtensions.EscapeLikePattern(subjectIdStr);
             query = query.Where(g => g.SubjectId != null && EF.Functions.Like(g.SubjectId, $"{escapedSubjectId}%"));
         }
 
         string? clientIdStr = filter?.ClientId?.Value;
         if (!string.IsNullOrWhiteSpace(clientIdStr))
         {
-            string? escapedClientId = LikeExtensions.EscapeLikePattern(clientIdStr.Trim());
+            string? escapedClientId = LikeExtensions.EscapeLikePattern(clientIdStr);
             query = query.Where(g => EF.Functions.Like(g.ClientId, $"{escapedClientId}%"));
         }
 
@@ -141,15 +141,15 @@ public sealed class GrantListService(
     public Task<RevokeGrantResult> RevokeGrantAsync(GrantKey key, CancellationToken cancellationToken = default) =>
         _audit.ExecuteAuditedAsync(
             AuditAction.Revoke,
-            key.Value ?? string.Empty,
-            key.Value ?? string.Empty,
+            key.Value,
+            key.Value,
             () => RevokeGrantCoreAsync(key, cancellationToken),
             cancellationToken);
 
     private async Task<RevokeGrantResult> RevokeGrantCoreAsync(GrantKey key,
         CancellationToken cancellationToken = default)
     {
-        string keyStr = key.Value ?? string.Empty;
+        string keyStr = key.Value;
         PersistedGrant? grant = await _persistedGrantDbContext.PersistedGrants
             .FirstOrDefaultAsync(g => g.Key == keyStr, cancellationToken);
 

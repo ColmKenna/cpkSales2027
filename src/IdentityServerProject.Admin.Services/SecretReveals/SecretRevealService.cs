@@ -258,7 +258,7 @@ public sealed class SecretRevealService : ISecretRevealService
         _protector.CreateProtector(actorSubjectId, purpose.ToString(), targetId);
 
     private UserId ResolveActorSubjectId() =>
-        UserId.Create(AuditActorResolver.Resolve(_httpContextAccessor.HttpContext?.User).SubjectId.Trim());
+        UserId.Create(AuditActorResolver.Resolve(_httpContextAccessor.HttpContext?.User).SubjectId);
 
     private static string NormalizeTarget(string? targetId) => targetId?.Trim() ?? string.Empty;
 

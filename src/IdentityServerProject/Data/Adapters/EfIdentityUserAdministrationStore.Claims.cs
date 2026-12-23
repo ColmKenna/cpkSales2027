@@ -13,7 +13,7 @@ public sealed partial class EfIdentityUserAdministrationStore
     {
         string claimType = claim.Type ?? string.Empty;
         string claimValue = claim.Value ?? string.Empty;
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
 
         return ExecuteWithUserAsync(
             userIdValue,
@@ -34,7 +34,7 @@ public sealed partial class EfIdentityUserAdministrationStore
     {
         string claimType = claim.Type ?? string.Empty;
         string claimValue = claim.Value ?? string.Empty;
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
 
         return ExecuteWithUserAsync(
             userIdValue,

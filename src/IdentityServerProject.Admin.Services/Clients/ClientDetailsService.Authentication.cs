@@ -55,19 +55,17 @@ public sealed partial class ClientDetailsService
     public Task<AdminMutationResult> UpdateClientAuthenticationAsync(ClientId clientId,
         ClientAuthenticationInputModel input, CancellationToken cancellationToken = default)
     {
-        string normalizedClientId = clientId.Value?.Trim() ?? string.Empty;
         return _audit.ExecuteAuditedAsync(
             AuditAction.UpdateAuthentication,
-            normalizedClientId,
-            normalizedClientId,
-            () => UpdateClientAuthenticationCoreAsync(normalizedClientId, input, cancellationToken),
+            clientId.Value,
+            clientId.Value,
+            () => UpdateClientAuthenticationCoreAsync(clientId.Value, input, cancellationToken),
             cancellationToken);
     }
 
     private async Task<AdminMutationResult> UpdateClientAuthenticationCoreAsync(string clientId,
         ClientAuthenticationInputModel input, CancellationToken cancellationToken = default)
     {
-        clientId = clientId?.Trim() ?? string.Empty;
         (ClientAuthenticationInputModel validatedInput, NormalizedClientAuthentication normalizedAuth,
             ValidationErrorDictionary errors) = ValidateAuthenticationInput(clientId, input);
         if (errors.HasErrors)

@@ -28,7 +28,7 @@ public sealed class ApiScopeEditorService(
     public Task<AdminMutationResult> CreateAsync(CreateApiScopeCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.Create,
             name,
@@ -41,7 +41,7 @@ public sealed class ApiScopeEditorService(
         CreateApiScopeCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         string targetName = command.DisplayName ?? name;
 
         if (await ScopeResourceWorkflowHelper.ValidateCreateNameAsync(
@@ -82,7 +82,7 @@ public sealed class ApiScopeEditorService(
     public Task<bool> UpdateBasicsAsync(UpdateApiScopeBasicsCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.Update,
             name,
@@ -95,7 +95,7 @@ public sealed class ApiScopeEditorService(
         UpdateApiScopeBasicsCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         string targetName = command.DisplayName ?? name;
 
         ApiScope? entity = await _configurationDbContext.ApiScopes

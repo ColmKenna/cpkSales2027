@@ -10,7 +10,7 @@ public sealed partial class EfIdentityUserAdministrationStore
     public Task<RoleAdditionOutcome> AddRoleAsync(UserId userId, string role,
         CancellationToken cancellationToken = default)
     {
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
 
         return ExecuteWithUserAsync(
             userIdValue,
@@ -23,7 +23,7 @@ public sealed partial class EfIdentityUserAdministrationStore
         UserId userId, string role, string protectedRoleName, UserId? actingUserId,
         CancellationToken cancellationToken = default)
     {
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
         string? actingUserIdValue = actingUserId?.Value;
 
         return ExecuteWithUserAsync(

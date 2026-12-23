@@ -14,7 +14,7 @@ public sealed partial class ApiResourceEditorService
         AddApiResourceSecretCommand command,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(command?.ResourceName.Value);
+        string resourceName = command?.ResourceName.Value ?? string.Empty;
         return _audit.ExecuteAuditedAsync(
             AuditAction.GenerateSecret,
             resourceName,
@@ -29,7 +29,6 @@ public sealed partial class ApiResourceEditorService
         DateTime? expiration,
         CancellationToken cancellationToken = default)
     {
-        name = name?.Trim() ?? string.Empty;
         string? description = NormalizeNullableString(rawDescription);
 
         ValidationErrorDictionary errors = ValidateSecretInput(name, description, expiration);
@@ -89,7 +88,7 @@ public sealed partial class ApiResourceEditorService
     public Task<AdminMutationResult> RevokeSecretAsync(ScopeName name, int secretId,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(name.Value);
+        string resourceName = name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.RevokeSecret,
             resourceName,
@@ -101,7 +100,6 @@ public sealed partial class ApiResourceEditorService
     private async Task<AdminMutationResult> RevokeSecretCoreAsync(string name, int secretId,
         CancellationToken cancellationToken = default)
     {
-        name = name?.Trim() ?? string.Empty;
         ApiResource? entity = await LoadTrackedResourceWithSecretAsync(name, secretId, cancellationToken);
         ApiResourceSecret? secret = entity?.Secrets.FirstOrDefault(s => s.Id == secretId);
         if (entity is null || secret is null)

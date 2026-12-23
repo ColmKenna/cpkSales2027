@@ -13,7 +13,7 @@ public sealed partial class ApiResourceEditorService
         if (name.IsEmpty)
             return null;
 
-        ApiResource? entity = await LoadResourceAsync(name.Value.Trim(), cancellationToken);
+        ApiResource? entity = await LoadResourceAsync(name.Value, cancellationToken);
         return entity is null ? null : MapToEditorModel(entity);
     }
 
@@ -31,8 +31,8 @@ public sealed partial class ApiResourceEditorService
         SaveApiResourceBasicsCommand command,
         CancellationToken cancellationToken = default)
     {
-        string? originalName = command.OriginalName?.Value?.Trim();
-        string name = command.Name.Value?.Trim() ?? string.Empty;
+        string? originalName = command.OriginalName?.Value;
+        string name = command.Name.Value;
         string? displayName = NormalizeNullableString(command.DisplayName);
         string? description = NormalizeNullableString(command.Description);
         AuditAction action = originalName is null ? AuditAction.Create : AuditAction.UpdateBasics;

@@ -9,7 +9,7 @@ public sealed partial class EfIdentityUserAdministrationStore
     public async Task<UserUnlockOutcome> UnlockUserAsync(
         UserId userId, CancellationToken cancellationToken = default)
     {
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
         ApplicationUser? user = await _userManager.FindByIdAsync(userIdValue);
         if (user is null) return new UserUnlockOutcome(UserUnlockResult.NotFound, userIdValue);
 
@@ -121,7 +121,7 @@ public sealed partial class EfIdentityUserAdministrationStore
         CancellationToken cancellationToken,
         string? blockedUserId = null)
     {
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
 
         return ExecuteWithUserAsync(
             userIdValue,

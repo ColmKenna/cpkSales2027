@@ -32,7 +32,7 @@ public sealed class IdentityResourceEditorService(
     public Task<AdminMutationResult> CreateAsync(CreateIdentityResourceCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.Create,
             name,
@@ -45,7 +45,7 @@ public sealed class IdentityResourceEditorService(
         CreateIdentityResourceCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         string targetName = command.DisplayName ?? name;
 
         if (await ScopeResourceWorkflowHelper.ValidateCreateNameAsync(
@@ -122,7 +122,7 @@ public sealed class IdentityResourceEditorService(
     public Task<IdentityResourceEditResult> UpdateBasicsAsync(UpdateIdentityResourceBasicsCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         return _audit.ExecuteAuditedAsync(
             AuditAction.Update,
             name,
@@ -135,7 +135,7 @@ public sealed class IdentityResourceEditorService(
         UpdateIdentityResourceBasicsCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.Name.Value ?? string.Empty;
+        string name = command.Name.Value;
         string targetName = command.DisplayName ?? name;
 
         IdentityResource? entity = await _configurationDbContext.IdentityResources

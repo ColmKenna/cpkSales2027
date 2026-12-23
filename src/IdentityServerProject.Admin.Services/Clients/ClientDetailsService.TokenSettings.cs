@@ -46,7 +46,6 @@ public sealed partial class ClientDetailsService
     private async Task<AdminMutationResult> UpdateClientTokenSettingsCoreAsync(string clientId,
         ClientTokenSettingsInputModel input, CancellationToken cancellationToken = default)
     {
-        clientId = clientId?.Trim() ?? string.Empty;
         ValidationErrorDictionary errors = ValidateTokenSettingsInput(clientId, input);
         if (errors.HasErrors)
             return await _audit.AuditDeniedAsync(

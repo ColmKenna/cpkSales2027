@@ -10,7 +10,7 @@ public sealed partial class ApiResourceEditorService
     public Task<AdminMutationResult> AddClaimAsync(AddApiResourceClaimCommand command,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(command?.ResourceName.Value);
+        string resourceName = command?.ResourceName.Value ?? string.Empty;
         return _audit.ExecuteAuditedAsync(
             AuditAction.AddClaim,
             resourceName,
@@ -22,7 +22,7 @@ public sealed partial class ApiResourceEditorService
     private async Task<AdminMutationResult> AddClaimCoreAsync(AddApiResourceClaimCommand command,
         CancellationToken cancellationToken = default)
     {
-        string name = command.ResourceName.Value?.Trim() ?? string.Empty;
+        string name = command.ResourceName.Value;
         var claimType = ClaimType.Create(command.ClaimType.Value);
 
         var errors = new ValidationErrorDictionary();
@@ -47,7 +47,7 @@ public sealed partial class ApiResourceEditorService
     public Task<AdminMutationResult> RemoveClaimAsync(ScopeName name, ClaimType claimType,
         CancellationToken cancellationToken = default)
     {
-        string resourceName = TrimOrEmpty(name.Value);
+        string resourceName = name.Value;
         var claim = ClaimType.Create(claimType.Value);
         return _audit.ExecuteAuditedAsync(
             AuditAction.RemoveClaim,

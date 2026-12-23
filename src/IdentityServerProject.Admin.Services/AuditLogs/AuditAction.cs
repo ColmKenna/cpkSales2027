@@ -11,6 +11,9 @@ namespace IdentityServerProject.Services.AuditLogs;
 public readonly record struct AuditAction(string Value)
     : IComparable<AuditAction>, IEquatable<AuditAction>, IParsable<AuditAction>
 {
+    /// <summary>The trimmed value. Empty, never null, also for a default instance.</summary>
+    public string Value { get => field ?? string.Empty; } = Value?.Trim() ?? string.Empty;
+
     public static readonly AuditAction Empty = new(string.Empty);
 
     // Shared across categories
@@ -71,13 +74,17 @@ public readonly record struct AuditAction(string Value)
         return true;
     }
 
-    public static AuditAction From(string? value) => new(value?.Trim() ?? string.Empty);
+    public static AuditAction From(string? value) => new(value ?? string.Empty);
 
-    public static implicit operator string(AuditAction action) => action.Value ?? string.Empty;
+    public static implicit operator string(AuditAction action) => action.Value;
 
     public static explicit operator AuditAction(string? value) => From(value);
 
-    public override string ToString() => Value ?? string.Empty;
+    public bool Equals(AuditAction other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
+
+    public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);
+
+    public override string ToString() => Value;
 }
 
 public sealed class AuditActionJsonConverter : JsonConverter<AuditAction>
@@ -90,5 +97,5 @@ public sealed class AuditActionJsonConverter : JsonConverter<AuditAction>
     }
 
     public override void Write(Utf8JsonWriter writer, AuditAction value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value.Value ?? string.Empty);
+        writer.WriteStringValue(value.Value);
 }

@@ -10,6 +10,9 @@ namespace IdentityServerProject.Services.Clients;
 [JsonConverter(typeof(ClientIdJsonConverter))]
 public readonly record struct ClientId(string Value) : IComparable<ClientId>, IEquatable<ClientId>
 {
+    /// <summary>The trimmed value. Empty, never null, also for a default instance.</summary>
+    public string Value { get => field ?? string.Empty; } = Value?.Trim() ?? string.Empty;
+
     public static readonly ClientId Empty = new(string.Empty);
 
     public bool IsEmpty => string.IsNullOrWhiteSpace(Value);
@@ -18,13 +21,17 @@ public readonly record struct ClientId(string Value) : IComparable<ClientId>, IE
 
     public int CompareTo(ClientId other) => string.Compare(Value, other.Value, StringComparison.Ordinal);
 
-    public static ClientId Create(string? value) => new(value?.Trim() ?? string.Empty);
+    public static ClientId Create(string? value) => new(value ?? string.Empty);
 
-    public static implicit operator string(ClientId id) => id.Value ?? string.Empty;
+    public static implicit operator string(ClientId id) => id.Value;
 
     public static explicit operator ClientId(string? value) => Create(value);
 
-    public override string ToString() => Value ?? string.Empty;
+    public bool Equals(ClientId other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
+
+    public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);
+
+    public override string ToString() => Value;
 }
 
 public sealed class ClientIdJsonConverter : JsonConverter<ClientId>
@@ -37,5 +44,5 @@ public sealed class ClientIdJsonConverter : JsonConverter<ClientId>
     }
 
     public override void Write(Utf8JsonWriter writer, ClientId value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value.Value ?? string.Empty);
+        writer.WriteStringValue(value.Value);
 }

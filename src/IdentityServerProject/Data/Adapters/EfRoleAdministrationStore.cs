@@ -82,7 +82,7 @@ public sealed class EfRoleAdministrationStore(
     public Task<(RoleDeleteOutcome Status, string TargetName, IReadOnlyList<UserId> AffectedUserIds)> DeleteRoleAsync(
         RoleId roleId, string protectedRoleName, CancellationToken cancellationToken = default)
     {
-        string roleIdStr = roleId.Value ?? string.Empty;
+        string roleIdStr = roleId.Value;
 
         return _dbContext.ExecuteWithRetryAsync<(RoleDeleteOutcome Status, string TargetName, IReadOnlyList<UserId> AffectedUserIds)>(
             async ct =>

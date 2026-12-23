@@ -44,7 +44,6 @@ public sealed partial class ClientDetailsService
     private async Task<AdminMutationResult> UpdateClientBasicsCoreAsync(string clientId, string clientName,
         string? description, CancellationToken cancellationToken = default)
     {
-        clientId = clientId?.Trim() ?? string.Empty;
         string trimmedName = clientName?.Trim() ?? string.Empty;
         string? trimmedDescription = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
 

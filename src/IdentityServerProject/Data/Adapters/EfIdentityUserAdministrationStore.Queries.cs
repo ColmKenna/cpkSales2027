@@ -46,7 +46,7 @@ public sealed partial class EfIdentityUserAdministrationStore
     public async Task<UserAccountDetails?> FindUserDetailsAsync(UserId userId,
         CancellationToken cancellationToken = default)
     {
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
 
         UserDetailsProjection? user = await FindUserDetailsProjectionAsync(userIdValue, cancellationToken);
         if (user is null) return null;
@@ -71,7 +71,7 @@ public sealed partial class EfIdentityUserAdministrationStore
     public async Task<UserDisplaySummary?> FindUserDisplaySummaryAsync(UserId userId,
         CancellationToken cancellationToken = default)
     {
-        string userIdValue = userId.Value ?? string.Empty;
+        string userIdValue = userId.Value;
 
         return await _dbContext.Users
             .AsNoTracking()

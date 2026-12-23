@@ -23,7 +23,7 @@ public sealed class EfSecretRevealStore(ApplicationDbContext dbContext) : ISecre
         DateTimeOffset expiresUtc,
         CancellationToken cancellationToken = default)
     {
-        string actorSubjectIdStr = securityContext.ActorSubjectId.Value ?? string.Empty;
+        string actorSubjectIdStr = securityContext.ActorSubjectId.Value;
         _dbContext.SecretRevealRecords.Add(new SecretRevealRecord
         {
             HandleDigest = handleDigest,
@@ -53,7 +53,7 @@ public sealed class EfSecretRevealStore(ApplicationDbContext dbContext) : ISecre
         DateTimeOffset now,
         CancellationToken cancellationToken = default)
     {
-        string actorSubjectIdStr = securityContext.ActorSubjectId.Value ?? string.Empty;
+        string actorSubjectIdStr = securityContext.ActorSubjectId.Value;
         string purposeStr = securityContext.Purpose.ToString();
         string targetId = securityContext.TargetId;
         var lookup = SecretRevealLookup.NotFound();
