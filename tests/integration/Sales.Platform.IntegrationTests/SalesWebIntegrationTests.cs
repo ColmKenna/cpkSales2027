@@ -149,6 +149,23 @@ public sealed partial class SalesWebIntegrationTests
     }
 
     [Fact]
+    public async Task Should_AskBeforeSigningOut_When_LogoutPageIsOpenedDirectly()
+    {
+        await using WebApplicationFactory<SalesWebEntryPoint> factory = CreateWebFactory(authenticateUser: true);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/Account/Logout");
+        string html = await response.Content.ReadAsStringAsync();
+        string main = html[html.IndexOf("<main", StringComparison.Ordinal)..];
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("<title>Sign out - Field Sales</title>", html);
+        Assert.Contains("<h1>Sign out</h1>", main);
+        Assert.Contains("<form method=\"post\"", main);
+        Assert.False(string.IsNullOrEmpty(ExtractAntiforgeryToken(main)));
+    }
+
+    [Fact]
     public async Task Should_RequireAuthentication_When_OrdersPage()
     {
         await using WebApplicationFactory<SalesWebEntryPoint> factory = CreateWebFactory();

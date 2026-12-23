@@ -1,2 +1,13 @@
 @page
 @model Sales.Web.Pages.Account.LogoutModel
+@{
+    ViewData["Title"] = "Sign out";
+}
+
+<section class="card">
+    <h1>Sign out</h1>
+    <p>You are signed in. Do you want to sign out of Field Sales?</p>
+    <form method="post">
+        <button type="submit" class="btn btn-primary">Sign out</button>
+    </form>
+</section>
