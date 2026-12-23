@@ -98,7 +98,7 @@ app.MapGet("/api/v1/me", (ClaimsPrincipal user) =>
 RouteGroupBuilder staff = app.MapGroup("/api/v1/staff")
     .RequireAuthorization(SalesAuthPolicies.ApiScopePolicy)
     .WithTags("Staff");
-staff.MapGet("/access", StaffRoleClient.GetAccessAsync);
+staff.MapGet("/access", StaffAuthorization.GetAccessAsync);
 staff.MapGroup("/head-office").RequireStaffRole(StaffRoles.HeadOffice).MapGeographyEndpoints();
 
 app.MapCatalogEndpoints();

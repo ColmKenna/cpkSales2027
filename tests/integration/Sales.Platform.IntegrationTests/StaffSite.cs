@@ -86,6 +86,9 @@ public sealed class StaffSite : IAsyncLifetime
         public string Token { get; } = token;
         public string[] Roles { get; set; } = roles;
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+
+        /// <summary>Replaces the identity server's whole reply, for replies it should never send.</summary>
+        public Func<HttpResponseMessage>? Reply { get; set; }
     }
 
     public Account CreateAccount(string[] roles, string scope = "api")
@@ -148,6 +151,9 @@ public sealed class StaffSite : IAsyncLifetime
             Assert.Equal("/api/me/roles", request.RequestUri?.AbsolutePath);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Account account = accounts[request.Headers.Authorization!.Parameter!];
+            if (account.Reply is not null)
+                return Task.FromResult(account.Reply());
+
             return Task.FromResult(new HttpResponseMessage(account.Status)
             {
                 Content = JsonContent.Create(new { sub = account.Subject, account.Roles })

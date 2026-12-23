@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
@@ -5,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Internal;
 using Sales.Web.Pages.Account;
+using Sales.Web.Pages.Staff.HeadOffice;
 using Sales.Web.Services;
 
 namespace Sales.Api.UnitTests;
@@ -127,6 +129,35 @@ public class SalesWebTests
         Assert.Equal("/api/v1/orders?limit=25&cursor=orders-cursor-1", capturedUri);
         Assert.Single(result.Value!.Items);
         Assert.Equal("orders-cursor-2", result.Value.NextCursor);
+    }
+
+    [Fact]
+    public async Task Should_FormatIdsInvariantly_When_CurrentCultureUsesAnotherMinusSign()
+    {
+        string? capturedUri = null;
+        using var http = new HttpClient(new DelegateHandler(request =>
+        {
+            capturedUri = request.RequestUri?.PathAndQuery;
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "\u2212";
+        CultureInfo original = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            var model = new GeographyModel(new SalesAuthorizedApiClient(http)) { RegionId = -5 };
+
+            Assert.IsType<NotFoundResult>(await model.OnGetAsync(CancellationToken.None));
+            Assert.Equal("/api/v1/staff/head-office/geography?regionId=-5", capturedUri);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
     }
 
     [Theory]
@@ -295,6 +326,7 @@ public class SalesWebTests
     [InlineData("timeout")]
     [InlineData("status")]
     [InlineData("null")]
+    [InlineData("malformed")]
     public async Task Should_NotCacheFailedOrNullApiInfoAndRecoverImmediately_When_ApiRecovers(string failure)
     {
         int requestCount = 0;
@@ -308,6 +340,7 @@ public class SalesWebTests
                     "unreachable" => throw new HttpRequestException(),
                     "timeout" => throw new TaskCanceledException(),
                     "status" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                    "malformed" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{", Encoding.UTF8, "application/json") },
                     _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("null", Encoding.UTF8, "application/json") }
                 };
             }

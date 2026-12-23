@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -51,6 +52,18 @@ public sealed class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Contains("Access denied", message);
             Assert.DoesNotContain("Manage geography", message);
             Assert.DoesNotContain("Team visits", message);
+        }
+    }
+
+    [Fact]
+    public async Task Should_OpenAStaffArea_When_HoldingAnyOneStaffRole()
+    {
+        foreach (string role in StaffRoles.All)
+        {
+            using HttpClient browser = site.Browser(site.CreateAccount([role]));
+            using HttpResponseMessage response = await browser.GetAsync("/staff");
+            string? landing = response.Headers.Location?.OriginalString;
+            Assert.True(landing is not (null or "/"), $"'{role}' has no area in Sales.Web.");
         }
     }
 
@@ -139,6 +152,47 @@ public sealed class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.DoesNotContain("Team visits", await response.Content.ReadAsStringAsync());
     }
 
+    public static TheoryData<string, Func<HttpResponseMessage>> UnusableRoleReplies => new()
+    {
+        { "server error", () => new HttpResponseMessage(HttpStatusCode.InternalServerError) },
+        { "not found", () => new HttpResponseMessage(HttpStatusCode.NotFound) },
+        { "redirect", () => new HttpResponseMessage(HttpStatusCode.Redirect) },
+        { "malformed", () => Json("{") },
+        { "null", () => Json("null") },
+        { "someone else's roles", () => Json(@"{""sub"":""another-user"",""roles"":[""Head Office User""]}") },
+        { "unreachable", () => throw new HttpRequestException("Unreachable.") },
+        { "timeout", () => throw new TaskCanceledException("Timed out.") }
+    };
+
+    [Theory]
+    [MemberData(nameof(UnusableRoleReplies), DisableDiscoveryEnumeration = true)]
+    public async Task Should_ReportUnavailableAndGrantNothing_When_RolesCannotBeConfirmed(
+        string reason, Func<HttpResponseMessage> reply)
+    {
+        StaffSite.Account user = site.CreateAccount(["Head Office User"]);
+        user.Reply = reply;
+        using HttpClient api = site.Api(user);
+
+        using HttpResponseMessage access = await api.GetAsync("/api/v1/staff/access");
+        using HttpResponseMessage geography = await api.GetAsync(Geography);
+
+        Assert.True(access.StatusCode == HttpStatusCode.ServiceUnavailable, reason);
+        Assert.True(geography.StatusCode == HttpStatusCode.ServiceUnavailable, reason);
+        Assert.True(access.Headers.CacheControl?.NoStore);
+        Assert.True(geography.Headers.CacheControl?.NoStore);
+    }
+
+    [Fact]
+    public async Task Should_ReturnOnlyStaffRoles_When_ReadingAccess()
+    {
+        using HttpClient api = site.Api(site.CreateAccount(["SysAdmin", "Head Office User", "Field Salesperson"]));
+
+        using HttpResponseMessage response = await api.GetAsync("/api/v1/staff/access");
+
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(["Head Office User", "Field Salesperson"], (await response.Content.ReadFromJsonAsync<string[]>())!);
+    }
+
     [Fact]
     public async Task Should_CreateAndBrowseGeography_When_FollowingHeadOfficeForms()
     {
@@ -209,6 +263,9 @@ public sealed class StaffAccessTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.DoesNotContain("County 50", last);
         Assert.DoesNotContain("Next page", last);
     }
+
+    private static HttpResponseMessage Json(string body) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
     private static async Task<string> AddPlaceAsync(HttpClient browser, string html, string name)
     {

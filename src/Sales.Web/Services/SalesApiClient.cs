@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -94,18 +95,9 @@ public sealed class SalesPublicApiClient(HttpClient httpClient, IMemoryCache? me
 
     private async Task<ApiInfoDto?> FetchApiInfoAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            using HttpResponseMessage response = await httpClient.GetAsync("/api/v1/info", cancellationToken);
-            if (!response.IsSuccessStatusCode)
-                return null;
-
-            return await response.Content.ReadFromJsonAsync<ApiInfoDto>(cancellationToken);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
+        ApiCallResult<ApiInfoDto> result = await SalesApiClientHelper.SendForValueAsync<ApiInfoDto>(
+            httpClient, new HttpRequestMessage(HttpMethod.Get, "/api/v1/info"), cancellationToken);
+        return result.Value;
     }
 }
 
@@ -116,45 +108,33 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient)
     public const string NextCursorHeaderName = SalesApiClientHelper.NextCursorHeaderName;
 
     internal Task<ApiCallResult<string[]>> GetStaffRolesAsync(CancellationToken cancellationToken) =>
-        SendStaffRequestAsync<string[]>(new HttpRequestMessage(HttpMethod.Get, "/api/v1/staff/access"), cancellationToken);
+        SalesApiClientHelper.SendForValueAsync<string[]>(
+            httpClient, new HttpRequestMessage(HttpMethod.Get, "/api/v1/staff/access"), cancellationToken);
 
     internal Task<ApiCallResult<GeographyDto>> GetGeographyAsync(
         int? regionId, int? countyId, string? after, CancellationToken cancellationToken)
     {
         string path = QueryHelpers.AddQueryString(GeographyPath, new Dictionary<string, string?>
         {
-            ["regionId"] = regionId?.ToString(),
-            ["countyId"] = countyId?.ToString(),
+            ["regionId"] = regionId?.ToString(CultureInfo.InvariantCulture),
+            ["countyId"] = countyId?.ToString(CultureInfo.InvariantCulture),
             ["after"] = after
         });
-        return SendStaffRequestAsync<GeographyDto>(new HttpRequestMessage(HttpMethod.Get, path), cancellationToken);
+        return SalesApiClientHelper.SendForValueAsync<GeographyDto>(
+            httpClient, new HttpRequestMessage(HttpMethod.Get, path), cancellationToken);
     }
 
     internal Task<ApiCallResult<PlaceDto>> AddPlaceAsync(
         string name, int? regionId, int? countyId, CancellationToken cancellationToken)
     {
         string level = countyId.HasValue ? "towns" : regionId.HasValue ? "counties" : "regions";
-        return SendStaffRequestAsync<PlaceDto>(new HttpRequestMessage(HttpMethod.Post, $"{GeographyPath}/{level}")
-        {
-            Content = JsonContent.Create(new { name, regionId, countyId })
-        }, cancellationToken);
-    }
-
-    private async Task<ApiCallResult<T>> SendStaffRequestAsync<T>(
-        HttpRequestMessage request, CancellationToken cancellationToken) where T : class
-    {
-        using (request)
-            return await SalesApiClientHelper.ExecuteAsync<T>(async () =>
+        return SalesApiClientHelper.SendForValueAsync<PlaceDto>(
+            httpClient,
+            new HttpRequestMessage(HttpMethod.Post, $"{GeographyPath}/{level}")
             {
-                using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
-                if (!response.IsSuccessStatusCode)
-                    return new ApiCallResult<T>(false, null, "The request failed.") { StatusCode = response.StatusCode };
-
-                T? result = await response.Content.ReadFromJsonAsync<T>(cancellationToken);
-                return result is null
-                    ? new ApiCallResult<T>(false, null, "Sales.Api returned an empty response.")
-                    : new ApiCallResult<T>(true, result, null);
-            }, null, cancellationToken);
+                Content = JsonContent.Create(new { name, regionId, countyId })
+            },
+            cancellationToken);
     }
 
     public Task<ApiCallResult<IReadOnlyList<OrderDto>>> GetOrdersAsync(CancellationToken cancellationToken) =>
@@ -182,23 +162,12 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient)
             cancellationToken);
 
     public Task<ApiCallResult<OrderDto>> CreateOrderAsync(CreateOrderDto request, CancellationToken cancellationToken) =>
-        SalesApiClientHelper.ExecuteAsync(
-            async () =>
-            {
-                using HttpResponseMessage response = await httpClient.PostAsJsonAsync("/api/v1/orders", request, cancellationToken);
-                if (!response.IsSuccessStatusCode)
-                    return new ApiCallResult<OrderDto>(
-                        false,
-                        null,
-                        $"Could not place order (HTTP {(int)response.StatusCode}).");
-
-                OrderDto? created = await response.Content.ReadFromJsonAsync<OrderDto>(cancellationToken);
-                return created is null
-                    ? new ApiCallResult<OrderDto>(false, null, "Sales.Api returned an empty order response.")
-                    : new ApiCallResult<OrderDto>(true, created, null);
-            },
-            fallbackValue: null,
-            cancellationToken);
+        SalesApiClientHelper.SendForValueAsync<OrderDto>(
+            httpClient,
+            new HttpRequestMessage(HttpMethod.Post, "/api/v1/orders") { Content = JsonContent.Create(request) },
+            cancellationToken,
+            static status => $"Could not place order (HTTP {(int)status}).",
+            "Sales.Api returned an empty order response.");
 }
 
 file static class SalesApiClientHelper
@@ -226,22 +195,19 @@ file static class SalesApiClientHelper
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
 
-        string requestUri = string.IsNullOrEmpty(cursor)
-            ? $"{endpointPath}?limit={limit}"
-            : $"{endpointPath}?limit={limit}&cursor={Uri.EscapeDataString(cursor)}";
+        string requestUri = QueryHelpers.AddQueryString(endpointPath, new Dictionary<string, string?>
+        {
+            ["limit"] = limit.ToString(CultureInfo.InvariantCulture),
+            ["cursor"] = string.IsNullOrEmpty(cursor) ? null : cursor
+        });
 
         TPage emptyPage = createPage([], null);
 
-        return ExecuteAsync(
-            async () =>
+        return SendAsync(
+            httpClient,
+            new HttpRequestMessage(HttpMethod.Get, requestUri),
+            async response =>
             {
-                using HttpResponseMessage response = await httpClient.GetAsync(requestUri, cancellationToken);
-                if (!response.IsSuccessStatusCode)
-                    return new ApiCallResult<TPage>(
-                        false,
-                        emptyPage,
-                        $"{apiLabel} returned HTTP {(int)response.StatusCode}.");
-
                 List<TItem>? items = await response.Content.ReadFromJsonAsync<List<TItem>>(cancellationToken);
                 string? nextCursor = response.Headers.TryGetValues(NextCursorHeaderName, out IEnumerable<string>? values)
                     ? values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))
@@ -249,18 +215,53 @@ file static class SalesApiClientHelper
 
                 return new ApiCallResult<TPage>(true, createPage(items ?? [], nextCursor), null);
             },
+            status => $"{apiLabel} returned HTTP {(int)status}.",
             emptyPage,
             cancellationToken);
     }
 
-    public static async Task<ApiCallResult<T>> ExecuteAsync<T>(
-        Func<Task<ApiCallResult<T>>> operation,
+    /// <summary>
+    ///     Sends a request whose successful response is one JSON value. A missing value is a failure.
+    /// </summary>
+    public static Task<ApiCallResult<T>> SendForValueAsync<T>(
+        HttpClient httpClient,
+        HttpRequestMessage request,
+        CancellationToken cancellationToken,
+        Func<HttpStatusCode, string>? describeFailure = null,
+        string emptyResponseMessage = "Sales.Api returned an empty response.")
+        where T : class =>
+        SendAsync(
+            httpClient,
+            request,
+            async response => await response.Content.ReadFromJsonAsync<T>(cancellationToken) is { } value
+                ? new ApiCallResult<T>(true, value, null)
+                : new ApiCallResult<T>(false, null, emptyResponseMessage),
+            describeFailure ?? (static status => $"Sales.Api returned HTTP {(int)status}."),
+            fallbackValue: null,
+            cancellationToken);
+
+    /// <summary>
+    ///     The one place that sends a request to Sales.Api and turns refusals, outages and timeouts into a
+    ///     failed result. The caller's own cancellation is still thrown.
+    /// </summary>
+    private static async Task<ApiCallResult<T>> SendAsync<T>(
+        HttpClient httpClient,
+        HttpRequestMessage request,
+        Func<HttpResponseMessage, Task<ApiCallResult<T>>> readSuccessAsync,
+        Func<HttpStatusCode, string> describeFailure,
         T? fallbackValue,
         CancellationToken cancellationToken)
     {
+        using HttpRequestMessage ownedRequest = request;
         try
         {
-            return await operation();
+            using HttpResponseMessage response = await httpClient.SendAsync(ownedRequest, cancellationToken);
+            return response.IsSuccessStatusCode
+                ? await readSuccessAsync(response)
+                : new ApiCallResult<T>(false, fallbackValue, describeFailure(response.StatusCode))
+                {
+                    StatusCode = response.StatusCode
+                };
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or ExecutionRejectedException)
         {
