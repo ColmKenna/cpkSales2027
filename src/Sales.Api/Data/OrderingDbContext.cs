@@ -27,23 +27,23 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     {
         modelBuilder.Entity<Region>(region =>
         {
-            region.Property(r => r.Name).HasMaxLength(IPlace.MaxNameLength);
-            UseCaseSensitiveCollation(region.Property(r => r.NormalizedName).HasMaxLength(IPlace.MaxNameLength));
+            region.Property(r => r.Name).HasMaxLength(GeographyLevel.MaxNameLength);
+            UseCaseSensitiveCollation(region.Property(r => r.NormalizedName).HasMaxLength(GeographyLevel.MaxNameLength));
             region.HasIndex(r => r.NormalizedName).IsUnique();
         });
 
         modelBuilder.Entity<County>(county =>
         {
-            county.Property(c => c.Name).HasMaxLength(IPlace.MaxNameLength);
-            UseCaseSensitiveCollation(county.Property(c => c.NormalizedName).HasMaxLength(IPlace.MaxNameLength));
+            county.Property(c => c.Name).HasMaxLength(GeographyLevel.MaxNameLength);
+            UseCaseSensitiveCollation(county.Property(c => c.NormalizedName).HasMaxLength(GeographyLevel.MaxNameLength));
             county.HasOne(c => c.Region).WithMany().HasForeignKey(c => c.RegionId).OnDelete(DeleteBehavior.Restrict);
             county.HasIndex(c => new { c.RegionId, c.NormalizedName }).IsUnique();
         });
 
         modelBuilder.Entity<Town>(town =>
         {
-            town.Property(t => t.Name).HasMaxLength(IPlace.MaxNameLength);
-            UseCaseSensitiveCollation(town.Property(t => t.NormalizedName).HasMaxLength(IPlace.MaxNameLength));
+            town.Property(t => t.Name).HasMaxLength(GeographyLevel.MaxNameLength);
+            UseCaseSensitiveCollation(town.Property(t => t.NormalizedName).HasMaxLength(GeographyLevel.MaxNameLength));
             town.HasOne(t => t.County).WithMany().HasForeignKey(t => t.CountyId).OnDelete(DeleteBehavior.Restrict);
             town.HasIndex(t => new { t.CountyId, t.NormalizedName }).IsUnique();
         });

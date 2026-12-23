@@ -11,15 +11,22 @@ public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPage
     [BindProperty(SupportsGet = true)] public int? CountyId { get; set; }
     [BindProperty(SupportsGet = true)] public string? After { get; set; }
 
-    [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(100)]
+    [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(GeographyLevel.MaxNameLength)]
     public string Name { get; set; } = string.Empty;
 
     [TempData] public string? StatusMessage { get; set; }
 
     public GeographyDto Geography { get; private set; } = null!;
-    public string Level => CountyId.HasValue ? "town" : RegionId.HasValue ? "county" : "region";
-    public string Heading => CountyId.HasValue ? $"Towns in {Geography.County!.Name}"
-        : RegionId.HasValue ? $"Counties in {Geography.Region!.Name}" : "Regions";
+
+    /// <summary>What this page lists and adds. Null only for a county without its region, which is refused.</summary>
+    private GeographyLevel? Listed => GeographyLevel.Under(RegionId, CountyId);
+
+    public string Level => Listed!.Name;
+    public string? LevelBelow => Listed!.Below?.Plural;
+
+    public string Heading => (Geography.County ?? Geography.Region) is { } parent
+        ? $"{Listed!.Plural} in {parent.Name}"
+        : Listed!.Plural;
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
         ModelState.IsValid ? LoadAsync(cancellationToken) : Task.FromResult<IActionResult>(BadRequest());
@@ -27,7 +34,7 @@ public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPage
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         if (ModelState[nameof(RegionId)]?.Errors.Count > 0 || ModelState[nameof(CountyId)]?.Errors.Count > 0 ||
-            (CountyId.HasValue && !RegionId.HasValue))
+            Listed is null)
             return BadRequest();
 
         if (!ModelState.IsValid)
@@ -45,11 +52,13 @@ public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPage
             return StaffAccessFilter.Failure(result.StatusCode);
 
         StatusMessage = $"Added {created.Name}.";
-        if (!RegionId.HasValue)
-            return RedirectToPage(new { regionId = created.Id });
-
-        return RedirectToPage(new { regionId = RegionId, countyId = CountyId ?? created.Id });
+        (int regionId, int? countyId) = ListFor(created);
+        return RedirectToPage(new { regionId, countyId });
     }
+
+    /// <summary>The list a place opens: the places under it or, for a town, the list it is in.</summary>
+    public (int RegionId, int? CountyId) ListFor(PlaceDto place) =>
+        RegionId is { } regionId ? (regionId, CountyId ?? place.Id) : (place.Id, null);
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {

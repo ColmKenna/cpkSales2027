@@ -55,6 +55,7 @@ builder.AddSqlServerDbContext<OrderingDbContext>("OrderingDb");
 builder.Services.AddHostedService<OrderingDatabaseInitializer>();
 
 builder.Services.AddCatalogFeature();
+builder.Services.AddGeographyFeature();
 builder.Services.AddOrdersFeature();
 
 WebApplication app = builder.Build();

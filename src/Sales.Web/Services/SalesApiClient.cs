@@ -130,10 +130,11 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient)
     internal Task<ApiCallResult<PlaceDto>> AddPlaceAsync(
         string name, int? regionId, int? countyId, CancellationToken cancellationToken)
     {
-        string level = countyId.HasValue ? "towns" : regionId.HasValue ? "counties" : "regions";
+        GeographyLevel level = GeographyLevel.Under(regionId, countyId)
+            ?? throw new ArgumentException("A county needs its region.", nameof(countyId));
         return SalesApiClientHelper.SendForValueAsync<PlaceDto>(
             httpClient,
-            new HttpRequestMessage(HttpMethod.Post, $"{GeographyPath}/{level}")
+            new HttpRequestMessage(HttpMethod.Post, $"{GeographyPath}/{level.RouteSegment}")
             {
                 Content = JsonContent.Create(new { name, regionId, countyId })
             },

@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 
@@ -24,8 +25,8 @@ internal sealed class OrderingTestDatabase : IAsyncDisposable
         return database;
     }
 
-    public OrderingDbContext CreateContext() =>
-        new(new DbContextOptionsBuilder<OrderingDbContext>().UseSqlite(_connection).Options);
+    public OrderingDbContext CreateContext(params IInterceptor[] interceptors) =>
+        new(new DbContextOptionsBuilder<OrderingDbContext>().UseSqlite(_connection).AddInterceptors(interceptors).Options);
 
     public ValueTask DisposeAsync() => _connection.DisposeAsync();
 }

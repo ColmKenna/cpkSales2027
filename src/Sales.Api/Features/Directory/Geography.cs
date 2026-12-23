@@ -2,7 +2,6 @@ namespace Sales.Api.Features.Directory;
 
 internal interface IPlace
 {
-    public const int MaxNameLength = 100;
     int Id { get; }
     string Name { get; }
 }

@@ -26,7 +26,7 @@
     <form method="post" class="form-row" asp-route-regionId="@Model.RegionId" asp-route-countyId="@Model.CountyId">
         <div class="field">
             <label asp-for="Name">New @Model.Level name</label>
-            <input asp-for="Name" required maxlength="100" aria-describedby="name-error"
+            <input asp-for="Name" required maxlength="@GeographyLevel.MaxNameLength" aria-describedby="name-error"
                    aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
             <span id="name-error" asp-validation-for="Name"></span>
         </div>
@@ -42,15 +42,15 @@
             @foreach (PlaceDto item in Model.Geography.Items)
             {
                 <li>
-                    @if (Model.CountyId.HasValue)
+                    @if (Model.LevelBelow is null)
                     {
                         <span>@item.Name</span>
                     }
                     else
                     {
-                        <a asp-page="./Geography" asp-route-regionId="@(Model.RegionId ?? item.Id)"
-                           asp-route-countyId="@(Model.RegionId.HasValue ? item.Id : (int?)null)">
-                            @item.Name <span>@(Model.RegionId.HasValue ? "Towns" : "Counties") →</span>
+                        (int regionId, int? countyId) = Model.ListFor(item);
+                        <a asp-page="./Geography" asp-route-regionId="@regionId" asp-route-countyId="@countyId">
+                            @item.Name <span>@Model.LevelBelow →</span>
                         </a>
                     }
                 </li>
