@@ -31,13 +31,20 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
         foreach (IDisposable disposable in _disposables) disposable.Dispose();
     }
 
-    private HttpClient CreateClient(IClientOverviewService clientDetailsService, bool allowAutoRedirect = true)
+    private HttpClient CreateClient(
+        IClientOverviewService overviewService,
+        IClientLifecycleService lifecycleService,
+        bool allowAutoRedirect = true)
     {
         var baseFactory = fixture;
 
         WebApplicationFactory<Program> factory = baseFactory.WithWebHostBuilder(builder =>
         {
-            builder.ConfigureTestServices(services => { services.AddSingleton(clientDetailsService); });
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(overviewService);
+                services.AddSingleton(lifecycleService);
+            });
         });
         _disposables.Add(factory);
 
@@ -73,14 +80,15 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
     public async Task Should_ToggleEnabledState_When_OnPostToggleStatusExecuted()
     {
         var mockService = new Mock<IClientOverviewService>();
+        var lifecycleService = new Mock<IClientLifecycleService>();
         mockService.Setup(s =>
                 s.GetClientDetailsAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SampleClientDetails());
-        mockService.Setup(s =>
+        lifecycleService.Setup(s =>
                 s.ToggleClientStatusAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
-        using HttpClient client = CreateClient(mockService.Object, false);
+        using HttpClient client = CreateClient(mockService.Object, lifecycleService.Object, false);
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Clients/Details/coop.market.razor");
@@ -98,7 +106,7 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
         // Asserts redirection back to Details page on successful toggle
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal("/Admin/Clients/Details/coop.market.razor", response.Headers.Location?.OriginalString);
-        mockService.Verify(
+        lifecycleService.Verify(
             s => s.ToggleClientStatusAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -107,13 +115,14 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
     public async Task Should_Return404_When_ToggleStatusExecutedForNonExistentClient()
     {
         var mockService = new Mock<IClientOverviewService>();
+        var lifecycleService = new Mock<IClientLifecycleService>();
         mockService.Setup(s => s.GetClientDetailsAsync(ClientId.Create("existing-id"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SampleClientDetails("existing-id"));
-        mockService.Setup(s =>
+        lifecycleService.Setup(s =>
                 s.ToggleClientStatusAsync(ClientId.Create("non-existent-id"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
-        using HttpClient client = CreateClient(mockService.Object, false);
+        using HttpClient client = CreateClient(mockService.Object, lifecycleService.Object, false);
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, "/Admin/Clients/Details/existing-id");
@@ -129,7 +138,7 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
         using HttpResponseMessage response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        mockService.Verify(
+        lifecycleService.Verify(
             s => s.ToggleClientStatusAsync(ClientId.Create("non-existent-id"), It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -191,7 +200,7 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
 
         await baseFactory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientSecretsService service = sp.GetRequiredService<IClientSecretsService>();
             ClientSecretsModel? secrets = await service.GetClientSecretsAsync(ClientId.Create(clientId));
             Assert.NotNull(secrets);
             Assert.Single(secrets!.Secrets);
@@ -210,7 +219,7 @@ public class DestructiveHandlerCharacterisationTests(AdminWebFactory fixture) : 
 
         await baseFactory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
             configDb.Clients.Add(new Client
             {

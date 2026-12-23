@@ -37,7 +37,7 @@ public class ClientsDetailsPageModelTests
             .Setup(s => s.GetClientDetailsAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SampleClientDetails());
 
-        var pageModel = new DetailsModel(mockService.Object);
+        var pageModel = new DetailsModel(mockService.Object, Mock.Of<IClientLifecycleService>());
 
         IActionResult result = await pageModel.OnGetAsync("coop.market.razor", CancellationToken.None);
 
@@ -55,7 +55,7 @@ public class ClientsDetailsPageModelTests
             .Setup(s => s.GetClientDetailsAsync(ClientId.Create("non-existent"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ClientDetailsModel?)null);
 
-        var pageModel = new DetailsModel(mockService.Object);
+        var pageModel = new DetailsModel(mockService.Object, Mock.Of<IClientLifecycleService>());
 
         IActionResult result = await pageModel.OnGetAsync("non-existent", CancellationToken.None);
 
@@ -65,12 +65,12 @@ public class ClientsDetailsPageModelTests
     [Fact]
     public async Task OnPostToggleStatusAsync_ExistingClient_CallsServiceAndRedirectsToDetails()
     {
-        var mockService = new Mock<IClientOverviewService>();
+        var mockService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.ToggleClientStatusAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
-        var pageModel = new DetailsModel(mockService.Object);
+        var pageModel = new DetailsModel(Mock.Of<IClientOverviewService>(), mockService.Object);
 
         IActionResult result = await pageModel.OnPostToggleStatusAsync("coop.market.razor", CancellationToken.None);
 
@@ -86,12 +86,12 @@ public class ClientsDetailsPageModelTests
     [Fact]
     public async Task OnPostToggleStatusAsync_NonExistentClient_ReturnsNotFoundResult()
     {
-        var mockService = new Mock<IClientOverviewService>();
+        var mockService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.ToggleClientStatusAsync(ClientId.Create("non-existent"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
-        var pageModel = new DetailsModel(mockService.Object);
+        var pageModel = new DetailsModel(Mock.Of<IClientOverviewService>(), mockService.Object);
 
         IActionResult result = await pageModel.OnPostToggleStatusAsync("non-existent", CancellationToken.None);
 
@@ -103,9 +103,9 @@ public class ClientsDetailsPageModelTests
     [Fact]
     public async Task OnPostDeleteAsync_MissingId_ReturnsNotFoundWithoutCallingService()
     {
-        var mockService = new Mock<IClientOverviewService>();
+        var mockService = new Mock<IClientLifecycleService>();
 
-        var pageModel = new DetailsModel(mockService.Object);
+        var pageModel = new DetailsModel(Mock.Of<IClientOverviewService>(), mockService.Object);
 
         IActionResult result = await pageModel.OnPostDeleteAsync("  ", CancellationToken.None);
 
@@ -118,12 +118,12 @@ public class ClientsDetailsPageModelTests
     [Fact]
     public async Task OnPostDeleteAsync_ClientNotFound_ReturnsNotFound()
     {
-        var mockService = new Mock<IClientOverviewService>();
+        var mockService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClientDeleteResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
 
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE" };
+        var pageModel = new DetailsModel(Mock.Of<IClientOverviewService>(), mockService.Object) { DeleteConfirmation = "DELETE" };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
@@ -136,12 +136,12 @@ public class ClientsDetailsPageModelTests
     {
         const string blockReason =
             "Client has been disabled for 3 day(s). It can be deleted in 87 more day(s) (90-day retention rule).";
-        var mockService = new Mock<IClientOverviewService>();
+        var mockService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClientDeleteResult.Failed(blockReason));
 
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE" };
+        var pageModel = new DetailsModel(Mock.Of<IClientOverviewService>(), mockService.Object) { DeleteConfirmation = "DELETE" };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
@@ -154,12 +154,12 @@ public class ClientsDetailsPageModelTests
     [Fact]
     public async Task OnPostDeleteAsync_Success_RedirectsToIndex()
     {
-        var mockService = new Mock<IClientOverviewService>();
+        var mockService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClientDeleteResult.Succeeded());
 
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = " DELETE " };
+        var pageModel = new DetailsModel(Mock.Of<IClientOverviewService>(), mockService.Object) { DeleteConfirmation = " DELETE " };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
@@ -178,10 +178,11 @@ public class ClientsDetailsPageModelTests
     public async Task OnPostDeleteAsync_InvalidTypedConfirmation_ReturnsPageWithModelStateErrorAndDoesNotCallService(string? confirmation)
     {
         var mockService = new Mock<IClientOverviewService>();
+        var lifecycleService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.GetClientDetailsAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(SampleClientDetails());
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = confirmation };
+        var pageModel = new DetailsModel(mockService.Object, lifecycleService.Object) { DeleteConfirmation = confirmation };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("coop.market.razor", CancellationToken.None);
 
@@ -194,7 +195,7 @@ public class ClientsDetailsPageModelTests
             "Type DELETE exactly to confirm permanent deletion.",
             pageModel.ModelState[nameof(DetailsModel.DeleteConfirmation)]!.Errors.Single().ErrorMessage);
         Assert.Equal(confirmation, pageModel.DeleteConfirmation);
-        mockService.Verify(
+        lifecycleService.Verify(
             s => s.DeleteClientAsync(It.IsAny<ClientId>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
@@ -203,15 +204,16 @@ public class ClientsDetailsPageModelTests
     public async Task OnPostDeleteAsync_InvalidTypedConfirmationAndClientNotFound_ReturnsNotFound()
     {
         var mockService = new Mock<IClientOverviewService>();
+        var lifecycleService = new Mock<IClientLifecycleService>();
         mockService
             .Setup(s => s.GetClientDetailsAsync(ClientId.Create("missing"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ClientDetailsModel?)null);
-        var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "wrong" };
+        var pageModel = new DetailsModel(mockService.Object, lifecycleService.Object) { DeleteConfirmation = "wrong" };
 
         IActionResult result = await pageModel.OnPostDeleteAsync("missing", CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
-        mockService.Verify(
+        lifecycleService.Verify(
             s => s.DeleteClientAsync(It.IsAny<ClientId>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }

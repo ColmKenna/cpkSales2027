@@ -75,7 +75,7 @@ public sealed partial class ClientDetailsService
                 AdminMutationResult.ValidationFailure(errors),
                 cancellationToken);
 
-        return await ExecuteSerializableClientMutationAsync(
+        return await _mutations.ExecuteAsync(
             AuditAction.UpdateAuthentication,
             clientId,
             (setTargetName, ct) =>

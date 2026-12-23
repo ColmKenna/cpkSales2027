@@ -77,7 +77,7 @@ public sealed partial class ClientDetailsService
                 inputFailure,
                 cancellationToken);
 
-        return await ExecuteSerializableClientMutationAsync(
+        return await _mutations.ExecuteAsync(
             AuditAction.UpdatePermissions,
             clientId,
             (setTargetName, ct) => TryUpdateClientPermissionsAsync(clientId, requestedScopes, setTargetName, ct),

@@ -98,7 +98,7 @@ public class ConfigurationStoreCacheIntegrationTests(AdminWebFactory factory) : 
         // Disable client via Admin service
         await factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService overview = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService overview = sp.GetRequiredService<IClientLifecycleService>();
             bool toggled = await overview.ToggleClientStatusAsync(ClientId.Create("disable-client"));
             Assert.True(toggled);
         });

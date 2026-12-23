@@ -18,20 +18,14 @@ public sealed partial class ClientDetailsService(
     : IClientOverviewService,
         IClientAuthenticationService,
         IClientPermissionsService,
-        IClientSecretsService,
         IClientTokenSettingsService
 {
-    private const string ClientNotFoundMessage = "Client not found.";
-
-    public const string DisabledAtPropertyKey = "admin:disabledAt";
-    public const int MinimumDisabledDaysBeforeDelete = 90;
     private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.Client);
     private readonly BackChannelLogoutPolicy _backChannelLogoutPolicy =
         backChannelLogoutPolicy ?? BackChannelLogoutPolicy.Strict;
-    private readonly IConfigurationStoreCacheInvalidator _cacheInvalidator = cacheInvalidator;
     private readonly IClientConfigurationValidator _clientConfigurationValidator = clientConfigurationValidator;
-
     private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
+    private readonly ClientMutationRunner _mutations = new(configurationDbContext, auditWriter, cacheInvalidator);
     private readonly TimeProvider _timeProvider = timeProvider;
 
     private Task<Client?> LoadTrackedClientForAuthenticationUpdateAsync(
@@ -78,32 +72,6 @@ public sealed partial class ClientDetailsService(
             : validationContext.ErrorMessage ?? "Invalid client configuration.";
     }
 
-    private readonly record struct SerializableClientMutation<TResult>(
-        TResult Result,
-        string TargetName,
-        bool Succeeded,
-        string AuditDetails,
-        AuditReasonCode DeniedReasonCode = default,
-        IReadOnlyList<string>? CorsOriginsToInvalidate = null)
-    {
-        /// <summary>What the audit log shows as changed. Null when the details say enough.</summary>
-        public (IAuditValue Old, IAuditValue New)? ChangedValues { get; init; }
-
-        public static SerializableClientMutation<TResult> Commit(
-            TResult result,
-            string targetName,
-            string auditDetails,
-            IReadOnlyList<string>? corsOriginsToInvalidate = null) =>
-            new(result, targetName, true, auditDetails, default, corsOriginsToInvalidate);
-
-        public static SerializableClientMutation<TResult> Deny(
-            TResult result,
-            string targetName,
-            AuditReasonCode reasonCode,
-            string auditDetails) =>
-            new(result, targetName, false, auditDetails, reasonCode);
-    }
-
     private static TransactionOutcome<SerializableClientMutation<AdminMutationResult>> DenyMissingClient(
         string clientId)
     {
@@ -120,41 +88,6 @@ public sealed partial class ClientDetailsService(
         AdminMutationResult result, string targetName, AuditReasonCode reasonCode, string auditDetails) =>
         TransactionOutcome.Rollback(SerializableClientMutation<AdminMutationResult>.Deny(
             result, targetName, reasonCode, auditDetails));
-
-    private async Task<TResult> ExecuteSerializableClientMutationAsync<TResult>(
-        AuditAction action,
-        string clientId,
-        Func<Action<string>, CancellationToken, Task<TransactionOutcome<SerializableClientMutation<TResult>>>> mutateAsync,
-        CancellationToken cancellationToken)
-    {
-        string targetName = clientId;
-        try
-        {
-            SerializableClientMutation<TResult> attempt = await _configurationDbContext.ExecuteSerializableAsync(
-                ct => mutateAsync(name => targetName = name, ct),
-                cancellationToken);
-
-            targetName = attempt.TargetName;
-            if (!attempt.Succeeded)
-                return await _audit.AuditDeniedAsync(
-                    action, attempt.DeniedReasonCode, clientId, targetName,
-                    attempt.AuditDetails, attempt.Result, cancellationToken);
-
-            await _cacheInvalidator.InvalidateClientAsync(clientId, cancellationToken);
-            if (attempt.CorsOriginsToInvalidate is { Count: > 0 } corsOrigins)
-                await _cacheInvalidator.InvalidateCorsOriginsAsync(corsOrigins, cancellationToken);
-
-            await _audit.AuditSucceededAsync(
-                action, clientId, targetName, attempt.AuditDetails,
-                attempt.ChangedValues?.Old, attempt.ChangedValues?.New, cancellationToken);
-            return attempt.Result;
-        }
-        catch (Exception ex)
-        {
-            await _audit.AuditFailedAsync(action, clientId, targetName, ex, cancellationToken);
-            throw;
-        }
-    }
 
     private static void ReplaceCollection<TValue, TEntity>(
         ICollection<TEntity> target,

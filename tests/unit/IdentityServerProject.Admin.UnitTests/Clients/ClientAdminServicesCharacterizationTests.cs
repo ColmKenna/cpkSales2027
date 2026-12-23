@@ -222,7 +222,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
     public async Task GenerateClientSecretAsync_PastExpiration_DeniesWithValidationErrorAndSkipsCacheInvalidation()
     {
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientSecretsService service = CreateClientSecretsService(context);
 
         ClientSecretGenerateResult result = await service.GenerateClientSecretAsync(
             ClientId.Create("any-client"),
@@ -247,7 +247,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
     public async Task GenerateClientSecretAsync_MissingClient_DeniesWithNotFoundAuditAndSkipsCacheInvalidation()
     {
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientSecretsService service = CreateClientSecretsService(context);
 
         ClientSecretGenerateResult result = await service.GenerateClientSecretAsync(
             ClientId.Create("missing-client"),
@@ -288,7 +288,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
                 .SingleAsync();
 
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientSecretsService service = CreateClientSecretsService(context);
 
         ClientSecretRevokeResult result = await service.RevokeClientSecretAsync(
             ClientId.Create("confidential-client"),
@@ -319,7 +319,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
         });
 
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientLifecycleService service = CreateClientLifecycleService(context);
 
         bool toggled = await service.ToggleClientStatusAsync(ClientId.Create("toggle-client"));
 
@@ -344,7 +344,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
     public async Task ToggleClientStatusAsync_MissingClient_AuditsDeniedAndSkipsCacheInvalidation()
     {
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientLifecycleService service = CreateClientLifecycleService(context);
 
         bool toggled = await service.ToggleClientStatusAsync(ClientId.Create("missing-toggle"));
 
@@ -362,7 +362,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
     [Fact]
     public async Task DeleteClientAsync_EligibleDisabledClient_DeletesInvalidatesClientAndCorsCachesAndAudits()
     {
-        DateTime disabledAt = FixedNow.AddDays(-ClientDetailsService.MinimumDisabledDaysBeforeDelete).UtcDateTime;
+        DateTime disabledAt = FixedNow.AddDays(-ClientDeletePolicy.MinimumDisabledDaysBeforeDelete).UtcDateTime;
         await SeedClientAsync(new Client
         {
             ClientId = "delete-client",
@@ -373,14 +373,14 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
             [
                 new ClientProperty
                 {
-                    Key = ClientDetailsService.DisabledAtPropertyKey,
+                    Key = ClientDeletePolicy.DisabledAtPropertyKey,
                     Value = disabledAt.ToString("O")
                 }
             ]
         });
 
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientLifecycleService service = CreateClientLifecycleService(context);
 
         ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create("delete-client"));
 
@@ -411,7 +411,7 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
         });
 
         await using ConfigurationDbContext context = CreateContext();
-        ClientDetailsService service = CreateClientDetailsService(context);
+        ClientLifecycleService service = CreateClientLifecycleService(context);
 
         ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create("enabled-client"));
 
@@ -677,4 +677,10 @@ public sealed class ClientAdminServicesCharacterizationTests : IDisposable
 
     private ClientDetailsService CreateClientDetailsService(ConfigurationDbContext context) =>
         new(context, _auditWriterMock.Object, _validatorMock.Object, _timeProvider, _cacheInvalidatorMock.Object);
+
+    private ClientSecretsService CreateClientSecretsService(ConfigurationDbContext context) =>
+        new(context, _auditWriterMock.Object, _timeProvider, _cacheInvalidatorMock.Object);
+
+    private ClientLifecycleService CreateClientLifecycleService(ConfigurationDbContext context) =>
+        new(context, _auditWriterMock.Object, _timeProvider, _cacheInvalidatorMock.Object);
 }

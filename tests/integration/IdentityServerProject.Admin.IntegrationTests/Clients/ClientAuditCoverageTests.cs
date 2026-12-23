@@ -11,9 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace IdentityServerProject.Admin.IntegrationTests.Clients;
 
 /// <summary>
-///     Verifies TASK-04 audit coverage for <see cref="ClientCreateService" /> and
-///     <see cref="ClientDetailsService" />: both already audited success, but neither
-///     audited denial or unexpected-failure outcomes before this task.
+///     Verifies that the client services audit refused and failed changes, not only successful ones.
 /// </summary>
 public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 {
@@ -130,7 +128,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
             Assert.False(result.Success);
         });
@@ -147,7 +145,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
             Assert.False(result.Success);
         });
@@ -164,7 +162,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             bool result = await service.ToggleClientStatusAsync(ClientId.Create(clientId));
             Assert.False(result);
         });
@@ -182,7 +180,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             bool result = await service.ToggleClientStatusAsync(ClientId.Create(clientId));
             Assert.True(result);
         });
@@ -209,7 +207,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientSecretsService service = sp.GetRequiredService<IClientSecretsService>();
             ClientSecretRevokeResult
                 result = await service.RevokeClientSecretAsync(ClientId.Create(clientId), secretId);
             Assert.False(result.Success);
@@ -227,7 +225,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
 
         await Assert.ThrowsAnyAsync<Exception>(() => _factory.RunInScopeAsync(async sp =>
         {
-            ClientDetailsService service = sp.GetRequiredService<ClientDetailsService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             await sp.GetRequiredService<ConfigurationDbContext>().DisposeAsync();
             await service.ToggleClientStatusAsync(ClientId.Create(clientId));
         }));

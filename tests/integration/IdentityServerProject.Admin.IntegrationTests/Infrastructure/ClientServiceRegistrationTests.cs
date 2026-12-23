@@ -1,13 +1,16 @@
+using Duende.IdentityServer.EntityFramework.DbContexts;
+using Duende.IdentityServer.Models;
 using IdentityServerProject.Services.Clients;
+using IdentityServerProject.Services.Validation;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Time.Testing;
+using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
+using ClientGrantType = Duende.IdentityServer.EntityFramework.Entities.ClientGrantType;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
 /// <summary>
-///     ClientDetailsService is surfaced through five per-concern interfaces. Nothing else asserts
-///     that they share one instance, and a registration that handed out several would give each its
-///     own EF ChangeTracker - a page model could then read state a sibling had not yet saved.
+///     The client pages use several services in one request. They share the request's database context, so each
+///     one sees what another has just changed.
 /// </summary>
 public sealed class ClientServiceRegistrationTests : IDisposable
 {
@@ -16,22 +19,34 @@ public sealed class ClientServiceRegistrationTests : IDisposable
     public void Dispose() => _factory.Dispose();
 
     [Fact]
-    public async Task Should_ResolveOneInstance_When_AllClientInterfacesRequestedInOneScope()
+    public async Task Should_SeeTheChange_When_AnotherClientServiceMadeItInTheSameRequest()
     {
-        await _factory.RunInScopeAsync(sp =>
+        var clientId = ClientId.Create("shared-context-client");
+        await _factory.RunInScopeAsync(async sp =>
         {
-            var overview = sp.GetRequiredService<IClientOverviewService>();
-            var authentication = sp.GetRequiredService<IClientAuthenticationService>();
-            var permissions = sp.GetRequiredService<IClientPermissionsService>();
-            var secrets = sp.GetRequiredService<IClientSecretsService>();
-            var tokenSettings = sp.GetRequiredService<IClientTokenSettingsService>();
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+            configDb.Clients.Add(new Client
+            {
+                ClientId = clientId,
+                ClientName = "Before",
+                Enabled = true,
+                AllowedGrantTypes = [new ClientGrantType { GrantType = GrantType.ClientCredentials }]
+            });
+            await configDb.SaveChangesAsync();
 
-            Assert.Same(overview, authentication);
-            Assert.Same(overview, permissions);
-            Assert.Same(overview, secrets);
-            Assert.Same(overview, tokenSettings);
+            IClientOverviewService overview = sp.GetRequiredService<IClientOverviewService>();
+            Assert.True(await sp.GetRequiredService<IClientLifecycleService>().ToggleClientStatusAsync(clientId));
+            Assert.True((await sp.GetRequiredService<IClientSecretsService>()
+                .GenerateClientSecretAsync(clientId, "secret")).Success);
+            AdminMutationResult renamed = await overview.UpdateClientBasicsAsync(clientId, "After", null);
+            Assert.True(renamed.Succeeded, renamed.ErrorMessage);
 
-            return Task.CompletedTask;
+            ClientDetailsModel? details = await overview.GetClientDetailsAsync(clientId);
+
+            Assert.NotNull(details);
+            Assert.False(details.Enabled);
+            Assert.Equal("After", details.ClientName);
+            Assert.Equal(1, details.SecretsCount);
         });
     }
 
@@ -53,5 +68,4 @@ public sealed class ClientServiceRegistrationTests : IDisposable
             return Task.CompletedTask;
         });
     }
-
 }

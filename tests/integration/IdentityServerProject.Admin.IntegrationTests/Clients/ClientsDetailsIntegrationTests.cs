@@ -9,9 +9,11 @@ using Moq;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Clients;
 
-public class ClientsDetailsIntegrationTests(AdminPageFactory<IClientOverviewService> fixture) : IClassFixture<AdminPageFactory<IClientOverviewService>>
+public interface IClientDetailsPageServices : IClientOverviewService, IClientLifecycleService;
+
+public class ClientsDetailsIntegrationTests(AdminPageFactory<IClientDetailsPageServices> fixture) : IClassFixture<AdminPageFactory<IClientDetailsPageServices>>
 {
-    private HttpClient CreateClient(IClientOverviewService clientDetailsService, bool allowAutoRedirect = true) =>
+    private HttpClient CreateClient(IClientDetailsPageServices clientDetailsService, bool allowAutoRedirect = true) =>
         fixture.CreatePageClient(clientDetailsService, allowAutoRedirect);
 
     private static ClientDetailsModel SampleClientDetails(string id = "coop.market.razor", bool enabled = true) => new()
@@ -36,12 +38,12 @@ public class ClientsDetailsIntegrationTests(AdminPageFactory<IClientOverviewServ
         DeleteBlockReason = "Client must be disabled before it can be deleted."
     };
 
-    private static IClientOverviewService MockService(
+    private static IClientDetailsPageServices MockService(
         ClientDetailsModel? details = null,
         bool toggleSuccess = true,
         ClientDeleteResult? deleteResult = null)
     {
-        var mock = new Mock<IClientOverviewService>();
+        var mock = new Mock<IClientDetailsPageServices>();
         mock.Setup(s => s.GetClientDetailsAsync(It.IsAny<ClientId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ClientId id, CancellationToken _) =>
                 id.Value == "non-existent" ? null : details ?? SampleClientDetails(id.Value));

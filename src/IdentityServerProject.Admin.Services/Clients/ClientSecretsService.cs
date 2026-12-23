@@ -1,7 +1,9 @@
 using Duende.IdentityModel;
+using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.Models;
 using IdentityServerProject.Services.AuditLogs;
+using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Secrets;
 using IdentityServerProject.Services.Validation;
 using Microsoft.EntityFrameworkCore;
@@ -9,8 +11,19 @@ using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
 namespace IdentityServerProject.Services.Clients;
 
-public sealed partial class ClientDetailsService
+public sealed class ClientSecretsService(
+    ConfigurationDbContext configurationDbContext,
+    IAuditWriter auditWriter,
+    TimeProvider timeProvider,
+    IConfigurationStoreCacheInvalidator cacheInvalidator) : IClientSecretsService
 {
+    private const string ClientNotFoundMessage = ClientMutationRunner.ClientNotFoundMessage;
+
+    private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.Client);
+    private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
+    private readonly ClientMutationRunner _mutations = new(configurationDbContext, auditWriter, cacheInvalidator);
+    private readonly TimeProvider _timeProvider = timeProvider;
+
     public async Task<ClientSecretsModel?> GetClientSecretsAsync(ClientId clientId,
         CancellationToken cancellationToken = default)
     {
@@ -62,7 +75,7 @@ public sealed partial class ClientDetailsService
                 AuditAction.GenerateSecret, reasonCode, clientId, clientId,
                 auditDetails!, deniedResult, cancellationToken);
 
-        return ExecuteSerializableClientMutationAsync(
+        return _mutations.ExecuteAsync(
             AuditAction.GenerateSecret,
             clientId,
             (setTargetName, ct) =>
@@ -155,7 +168,7 @@ public sealed partial class ClientDetailsService
                 cancellationToken);
 
         DateTimeOffset utcNow = _timeProvider.GetUtcNow();
-        return ExecuteSerializableClientMutationAsync(
+        return _mutations.ExecuteAsync(
             AuditAction.RevokeSecret,
             clientId,
             (setTargetName, ct) => TryRevokeClientSecretAsync(clientId, secretId, utcNow, setTargetName, ct),

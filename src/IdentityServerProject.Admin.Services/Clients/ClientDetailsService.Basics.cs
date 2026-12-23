@@ -53,7 +53,7 @@ public sealed partial class ClientDetailsService
                 AuditAction.UpdateBasics, AuditReasonCode.ValidationFailed, clientId, trimmedName,
                 "Client basics validation failed.", AdminMutationResult.ValidationFailure(errors), cancellationToken);
 
-        return await ExecuteSerializableClientMutationAsync(
+        return await _mutations.ExecuteAsync(
             AuditAction.UpdateBasics,
             clientId,
             (setTargetName, ct) =>

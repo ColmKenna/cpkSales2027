@@ -54,7 +54,7 @@ public sealed partial class ClientDetailsService
                 AdminMutationResult.ValidationFailure(errors),
                 cancellationToken);
 
-        return await ExecuteSerializableClientMutationAsync(
+        return await _mutations.ExecuteAsync(
             AuditAction.UpdateTokenSettings,
             clientId,
             (setTargetName, ct) => TryUpdateClientTokenSettingsAsync(clientId, input, setTargetName, ct),

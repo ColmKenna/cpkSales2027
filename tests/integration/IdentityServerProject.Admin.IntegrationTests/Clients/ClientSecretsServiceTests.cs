@@ -1,7 +1,6 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
-using Duende.IdentityServer.Validation;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Caching;
@@ -291,10 +290,9 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            var service = new ClientDetailsService(
+            var service = new ClientSecretsService(
                 configDb,
                 sp.GetRequiredService<IAuditWriter>(),
-                sp.GetRequiredService<IClientConfigurationValidator>(),
                 fakeTime,
                 sp.GetRequiredService<IConfigurationStoreCacheInvalidator>());
 
@@ -360,9 +358,8 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
         });
         await _factory.RunInScopeAsync(async sp =>
         {
-            var service = new ClientDetailsService(sp.GetRequiredService<ConfigurationDbContext>(),
-                sp.GetRequiredService<IAuditWriter>(), sp.GetRequiredService<IClientConfigurationValidator>(),
-                clock, sp.GetRequiredService<IConfigurationStoreCacheInvalidator>());
+            var service = new ClientSecretsService(sp.GetRequiredService<ConfigurationDbContext>(),
+                sp.GetRequiredService<IAuditWriter>(), clock, sp.GetRequiredService<IConfigurationStoreCacheInvalidator>());
             var clientId = ClientId.Create(id);
             var secrets = await service.GetClientSecretsAsync(clientId);
             int target = secrets!.Secrets.Single(s => s.Description == "target").Id;

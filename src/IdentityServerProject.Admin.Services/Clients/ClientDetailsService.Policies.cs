@@ -1,4 +1,3 @@
-using System.Globalization;
 using Duende.IdentityServer.Models;
 using Client = Duende.IdentityServer.EntityFramework.Entities.Client;
 
@@ -46,38 +45,5 @@ public sealed partial class ClientDetailsService
         return mismatches.Count > 0
             ? (true, string.Join("; ", mismatches))
             : (false, null);
-    }
-
-    private static (bool CanDelete, string? BlockReason) EvaluateDeleteEligibility(Client entity, DateTimeOffset utcNow) =>
-        EvaluateDeleteEligibility(
-            entity.Enabled,
-            entity.Properties.FirstOrDefault(p => p.Key == DisabledAtPropertyKey)?.Value,
-            utcNow);
-
-    private static (bool CanDelete, string? BlockReason) EvaluateDeleteEligibility(
-        bool enabled,
-        string? disabledAtValue,
-        DateTimeOffset utcNow)
-    {
-        if (enabled)
-            return (false, "Client must be disabled before it can be deleted.");
-
-        if (!DateTime.TryParse(disabledAtValue, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
-                out DateTime disabledAt))
-            return (false,
-                $"Client must be disabled for at least {MinimumDisabledDaysBeforeDelete} days before it can be deleted.");
-
-        double daysDisabled = (utcNow.UtcDateTime - disabledAt.ToUniversalTime()).TotalDays;
-        if (daysDisabled < MinimumDisabledDaysBeforeDelete)
-            return DenyRetentionPeriodBlocked(daysDisabled);
-
-        return (true, null);
-    }
-
-    private static (bool CanDelete, string? BlockReason) DenyRetentionPeriodBlocked(double daysDisabled)
-    {
-        int daysRemaining = MinimumDisabledDaysBeforeDelete - (int)Math.Floor(daysDisabled);
-        return (false,
-            $"Client has been disabled for {(int)Math.Floor(daysDisabled)} day(s). It can be deleted in {daysRemaining} more day(s) (90-day retention rule).");
     }
 }

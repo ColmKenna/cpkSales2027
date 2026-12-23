@@ -38,15 +38,14 @@ public static class IdentityServerAdminServicesCollectionExtensions
         services.AddScoped<IApiScopeEditorService, ApiScopeEditorService>();
         services.AddScoped<IClientListService, ClientListService>();
         services.AddSingleton<IClientPresetService, ClientPresetService>();
-        // One ClientDetailsService per request, surfaced through five per-concern interfaces. The
-        // concrete registration is what makes them share an instance - and therefore one EF
-        // ChangeTracker. Registering each interface independently would give every one its own.
+        // One class serves the four client settings interfaces, so a request needs only one instance of it.
         services.AddScoped<ClientDetailsService>();
         services.AddScoped<IClientOverviewService>(sp => sp.GetRequiredService<ClientDetailsService>());
         services.AddScoped<IClientAuthenticationService>(sp => sp.GetRequiredService<ClientDetailsService>());
         services.AddScoped<IClientPermissionsService>(sp => sp.GetRequiredService<ClientDetailsService>());
-        services.AddScoped<IClientSecretsService>(sp => sp.GetRequiredService<ClientDetailsService>());
         services.AddScoped<IClientTokenSettingsService>(sp => sp.GetRequiredService<ClientDetailsService>());
+        services.AddScoped<IClientSecretsService, ClientSecretsService>();
+        services.AddScoped<IClientLifecycleService, ClientLifecycleService>();
         services.AddScoped<IClientCreateService, ClientCreateService>();
         services.AddScoped<IGrantListService, GrantListService>();
         services.AddScoped<UserGrantRevoker>();

@@ -5,8 +5,11 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace IdentityServerProject.Pages.Admin.Clients;
 
-public sealed class DetailsModel(IClientOverviewService clientOverviewService) : PageModel
+public sealed class DetailsModel(
+    IClientOverviewService clientOverviewService,
+    IClientLifecycleService clientLifecycleService) : PageModel
 {
+    private readonly IClientLifecycleService _clientLifecycleService = clientLifecycleService;
     private readonly IClientOverviewService _clientOverviewService = clientOverviewService;
 
     public ClientDetailsModel Client { get; private set; } = default!;
@@ -34,7 +37,7 @@ public sealed class DetailsModel(IClientOverviewService clientOverviewService) :
         if (string.IsNullOrWhiteSpace(id))
             return NotFound();
 
-        bool success = await _clientOverviewService.ToggleClientStatusAsync(ClientId.Create(id), cancellationToken);
+        bool success = await _clientLifecycleService.ToggleClientStatusAsync(ClientId.Create(id), cancellationToken);
         if (!success)
             return NotFound();
 
@@ -60,7 +63,7 @@ public sealed class DetailsModel(IClientOverviewService clientOverviewService) :
         }
 
         ClientDeleteResult result =
-            await _clientOverviewService.DeleteClientAsync(ClientId.Create(id), cancellationToken);
+            await _clientLifecycleService.DeleteClientAsync(ClientId.Create(id), cancellationToken);
         if (!result.Success)
         {
             if (result.Status == AdminMutationStatus.NotFound)

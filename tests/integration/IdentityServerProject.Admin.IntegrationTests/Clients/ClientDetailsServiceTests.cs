@@ -108,7 +108,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     {
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             bool result = await service.ToggleClientStatusAsync(ClientId.Create("non-existent-client-id-abc"));
             Assert.False(result);
         });
@@ -156,14 +156,15 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientOverviewService overview = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService lifecycle = sp.GetRequiredService<IClientLifecycleService>();
 
-            ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
+            ClientDeleteResult result = await lifecycle.DeleteClientAsync(ClientId.Create(clientId));
 
             Assert.False(result.Success);
             Assert.Equal("Client must be disabled before it can be deleted.", result.ErrorMessage);
 
-            ClientDetailsModel? stillExists = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+            ClientDetailsModel? stillExists = await overview.GetClientDetailsAsync(ClientId.Create(clientId));
             Assert.NotNull(stillExists);
         });
     }
@@ -176,22 +177,23 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientOverviewService overview = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService lifecycle = sp.GetRequiredService<IClientLifecycleService>();
 
             // Disable via the service so admin:disabledAt is stamped with "now".
-            await service.ToggleClientStatusAsync(ClientId.Create(clientId));
+            await lifecycle.ToggleClientStatusAsync(ClientId.Create(clientId));
 
-            ClientDetailsModel? details = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+            ClientDetailsModel? details = await overview.GetClientDetailsAsync(ClientId.Create(clientId));
             Assert.NotNull(details);
             Assert.False(details!.Enabled);
             Assert.False(details.CanDelete);
 
-            ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
+            ClientDeleteResult result = await lifecycle.DeleteClientAsync(ClientId.Create(clientId));
 
             Assert.False(result.Success);
             Assert.Contains("90-day retention rule", result.ErrorMessage);
 
-            ClientDetailsModel? stillExists = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+            ClientDetailsModel? stillExists = await overview.GetClientDetailsAsync(ClientId.Create(clientId));
             Assert.NotNull(stillExists);
         });
     }
@@ -218,16 +220,17 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientOverviewService overview = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService lifecycle = sp.GetRequiredService<IClientLifecycleService>();
 
-            ClientDetailsModel? details = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+            ClientDetailsModel? details = await overview.GetClientDetailsAsync(ClientId.Create(clientId));
             Assert.NotNull(details);
             Assert.True(details!.CanDelete);
 
-            ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
+            ClientDeleteResult result = await lifecycle.DeleteClientAsync(ClientId.Create(clientId));
             Assert.True(result.Success);
 
-            ClientDetailsModel? afterDelete = await service.GetClientDetailsAsync(ClientId.Create(clientId));
+            ClientDetailsModel? afterDelete = await overview.GetClientDetailsAsync(ClientId.Create(clientId));
             Assert.Null(afterDelete);
         });
     }
@@ -237,7 +240,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     {
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create("non-existent-client-id-xyz"));
             Assert.False(result.Success);
         });
@@ -251,7 +254,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
 
             await service.ToggleClientStatusAsync(ClientId.Create(clientId));
@@ -278,7 +281,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         model.AllowedCorsOrigins = new List<string> { "https://localhost:5001" };
         model.Properties = new Dictionary<string, string>
         {
-            [ClientDetailsService.DisabledAtPropertyKey] = DateTime.UtcNow.AddDays(-91).ToString("O"),
+            [ClientDeletePolicy.DisabledAtPropertyKey] = DateTime.UtcNow.AddDays(-91).ToString("O"),
             ["custom:unrelated"] = "should-not-transfer"
         };
         await SeedAsync(model);
@@ -403,7 +406,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             bool disabled = await service.ToggleClientStatusAsync(ClientId.Create(clientId));
             Assert.True(disabled);
         });
@@ -420,7 +423,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.False(entity.Enabled);
             Assert.Equal(11, entity.Properties.Count);
-            Assert.Contains(entity.Properties, p => p.Key == ClientDetailsService.DisabledAtPropertyKey);
+            Assert.Contains(entity.Properties, p => p.Key == ClientDeletePolicy.DisabledAtPropertyKey);
             for (int i = 0; i < 10; i++)
                 Assert.Contains(entity.Properties, p => p.Key == $"custom:prop{i}" && p.Value == $"value-{i}");
         });
@@ -429,7 +432,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             bool reEnabled = await service.ToggleClientStatusAsync(ClientId.Create(clientId));
             Assert.True(reEnabled);
         });
@@ -446,7 +449,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.True(entity.Enabled);
             Assert.Equal(10, entity.Properties.Count);
-            Assert.DoesNotContain(entity.Properties, p => p.Key == ClientDetailsService.DisabledAtPropertyKey);
+            Assert.DoesNotContain(entity.Properties, p => p.Key == ClientDeletePolicy.DisabledAtPropertyKey);
             for (int i = 0; i < 10; i++)
                 Assert.Contains(entity.Properties, p => p.Key == $"custom:prop{i}" && p.Value == $"value-{i}");
         });
@@ -462,7 +465,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             .ToList();
         model.Properties = Enumerable.Range(1, 9)
             .ToDictionary(i => $"custom:prop{i}", i => $"value-{i}");
-        model.Properties[ClientDetailsService.DisabledAtPropertyKey] =
+        model.Properties[ClientDeletePolicy.DisabledAtPropertyKey] =
             DateTime.UtcNow.AddDays(-91).ToString("O");
         await SeedAsync(model);
 
@@ -480,7 +483,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
         await _factory.RunInScopeAsync(async sp =>
         {
-            IClientOverviewService service = sp.GetRequiredService<IClientOverviewService>();
+            IClientLifecycleService service = sp.GetRequiredService<IClientLifecycleService>();
             ClientDeleteResult result = await service.DeleteClientAsync(ClientId.Create(clientId));
             Assert.True(result.Success, result.ErrorMessage);
         });
@@ -519,7 +522,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             sql => sql.Contains("ClientProperties", StringComparison.Ordinal));
         Assert.True(propertiesIndex > 0, "Expected a dedicated SELECT for ClientProperties.");
         Assert.DoesNotContain("ClientCorsOrigins", selectCommands[propertiesIndex], StringComparison.Ordinal);
-        Assert.Contains(ClientDetailsService.DisabledAtPropertyKey, selectCommands[propertiesIndex],
+        Assert.Contains(ClientDeletePolicy.DisabledAtPropertyKey, selectCommands[propertiesIndex],
             StringComparison.Ordinal);
         Assert.Equal(expectedPropertiesRows, rowCounts[propertiesIndex]);
 

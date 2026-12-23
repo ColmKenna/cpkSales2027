@@ -7,7 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
-// Share one host per page test class while keeping each client's stub independent.
+// Share one host per page test class while keeping each client's stub independent. For a page that needs
+// several services, use an interface that inherits them: the stub then replaces each one.
 public sealed class AdminPageFactory<TService> : AdminWebFactory where TService : class
 {
     private const string ClientKey = "X-Test-Client";
@@ -27,6 +28,8 @@ public sealed class AdminPageFactory<TService> : AdminWebFactory where TService 
                     throw new InvalidOperationException($"Missing test client for {typeof(TService).Name}.");
                 return service;
             });
+            foreach (Type inherited in typeof(TService).GetInterfaces())
+                services.AddScoped(inherited, sp => sp.GetRequiredService<TService>());
         });
     }
 
