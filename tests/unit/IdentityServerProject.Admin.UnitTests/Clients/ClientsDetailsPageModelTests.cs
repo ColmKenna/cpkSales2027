@@ -1,5 +1,6 @@
 using IdentityServerProject.Pages.Admin.Clients;
 using IdentityServerProject.Services.Clients;
+using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Moq;
@@ -120,7 +121,7 @@ public class ClientsDetailsPageModelTests
         var mockService = new Mock<IClientOverviewService>();
         mockService
             .Setup(s => s.DeleteClientAsync(ClientId.Create("coop.market.razor"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ClientDeleteResult.Failed("Client not found."));
+            .ReturnsAsync(ClientDeleteResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
 
         var pageModel = new DetailsModel(mockService.Object) { DeleteConfirmation = "DELETE" };
 

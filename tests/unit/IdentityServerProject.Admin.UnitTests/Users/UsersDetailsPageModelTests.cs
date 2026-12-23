@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using IdentityServerProject.Pages.Admin.Users;
 using IdentityServerProject.Services.Users;
+using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -57,7 +58,7 @@ public class UsersDetailsPageModelTests
     {
         var service = new Mock<IUserDetailsService>();
         service.Setup(s => s.AddRoleAsync(UserId.Create("user-1"), "missing-role", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RoleChangeResult.Failed("Role not found."));
+            .ReturnsAsync(RoleChangeResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
         DetailsModel model = CreateModel(service);
         model.Id = "user-1";
 
@@ -312,19 +313,19 @@ public class UsersDetailsPageModelTests
     {
         var service = new Mock<IUserDetailsService>();
         service.Setup(s => s.AddRoleAsync(It.IsAny<UserId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RoleChangeResult.Failed("User not found."));
+            .ReturnsAsync(RoleChangeResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
         service.Setup(s => s.RemoveRoleAsync(It.IsAny<UserId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RoleChangeResult.Failed("User not found."));
+            .ReturnsAsync(RoleChangeResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
         service.Setup(s => s.AddClaimAsync(It.IsAny<UserId>(), It.IsAny<UserClaim>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ClaimChangeResult.Failed("User not found."));
+            .ReturnsAsync(ClaimChangeResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
         service.Setup(s => s.RemoveClaimAsync(It.IsAny<UserId>(), It.IsAny<UserClaim>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ClaimChangeResult.Failed("User not found."));
+            .ReturnsAsync(ClaimChangeResult.Failed("Gone.", status: AdminMutationStatus.NotFound));
         service.Setup(s => s.RevokeUserAccessAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserAccessRevokeResult.Failed("User not found."));
+            .ReturnsAsync(UserAccessRevokeResult.Failed("Gone.", AdminMutationStatus.NotFound));
         service.Setup(s => s.SuspendUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserActionResult.Failed("User not found."));
+            .ReturnsAsync(UserActionResult.Failed("Gone.", AdminMutationStatus.NotFound));
         service.Setup(s => s.DeleteUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserActionResult.Failed("User not found."));
+            .ReturnsAsync(UserActionResult.Failed("Gone.", AdminMutationStatus.NotFound));
 
         DetailsModel model = CreateModel(service);
         model.Id = "user-1";

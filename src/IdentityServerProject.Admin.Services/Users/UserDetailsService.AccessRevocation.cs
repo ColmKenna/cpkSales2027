@@ -1,5 +1,6 @@
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Grants;
+using IdentityServerProject.Services.Validation;
 
 namespace IdentityServerProject.Services.Users;
 
@@ -12,7 +13,8 @@ public sealed partial class UserDetailsService
         if (string.IsNullOrWhiteSpace(userId))
             return await _audit.AuditDeniedAsync(
                 AuditAction.RevokeUserAccess, AuditReasonCode.NotFound, userId, userId,
-                "User not found.", UserAccessRevokeResult.Failed("User not found."), cancellationToken);
+                "User not found.", UserAccessRevokeResult.Failed("User not found.", AdminMutationStatus.NotFound),
+                cancellationToken);
 
         string targetName = userId.Value;
         RevokedUserGrants revoked;
@@ -25,7 +27,8 @@ public sealed partial class UserDetailsService
             if (rotation.Status == UserActionStatus.UserNotFound)
                 return await _audit.AuditDeniedAsync(
                     AuditAction.RevokeUserAccess, AuditReasonCode.NotFound, userId, userId,
-                    "User not found.", UserAccessRevokeResult.Failed("User not found."), cancellationToken);
+                    "User not found.", UserAccessRevokeResult.Failed("User not found.", AdminMutationStatus.NotFound),
+                    cancellationToken);
 
             if (rotation.Status == UserActionStatus.SelfActionBlocked)
             {

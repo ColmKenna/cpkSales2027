@@ -4,6 +4,7 @@ using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.Clients;
+using IdentityServerProject.Services.Validation;
 using Moq;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Clients;
@@ -48,7 +49,7 @@ public class ClientsDetailsIntegrationTests(AdminPageFactory<IClientOverviewServ
             .ReturnsAsync(toggleSuccess);
         mock.Setup(s => s.DeleteClientAsync(It.IsAny<ClientId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ClientId id, CancellationToken _) => id.Value == "non-existent"
-                ? ClientDeleteResult.Failed("Client not found.")
+                ? ClientDeleteResult.Failed("Client not found.", status: AdminMutationStatus.NotFound)
                 : deleteResult ?? ClientDeleteResult.Failed("Client must be disabled before it can be deleted."));
         return mock.Object;
     }

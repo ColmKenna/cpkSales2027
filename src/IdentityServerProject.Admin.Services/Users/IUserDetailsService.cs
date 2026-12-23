@@ -63,30 +63,39 @@ public sealed class RoleChangeResult
 
 public sealed class ClaimChangeResult
 {
-    public bool Success { get; init; }
+    public bool Success => Status == AdminMutationStatus.Succeeded;
+    public AdminMutationStatus Status { get; init; }
     public string? ErrorMessage { get; init; }
 
-    public static ClaimChangeResult Succeeded() => new() { Success = true };
+    public static ClaimChangeResult Succeeded() => new() { Status = AdminMutationStatus.Succeeded };
 
     /// <summary>The <see cref="UserClaim" /> property that needs correcting, or null when it is neither or both.</summary>
     public string? Field { get; init; }
 
-    public static ClaimChangeResult Failed(string errorMessage, string? field = null) =>
-        new() { Success = false, ErrorMessage = errorMessage, Field = field };
+    public static ClaimChangeResult Failed(
+        string errorMessage, string? field = null, AdminMutationStatus status = AdminMutationStatus.Denied) =>
+        new() { Status = status, ErrorMessage = errorMessage, Field = field };
 }
 
 public sealed class UserAccessRevokeResult
 {
-    public bool Success { get; init; }
+    public bool Success => Status == AdminMutationStatus.Succeeded;
+    public AdminMutationStatus Status { get; init; }
     public string? ErrorMessage { get; init; }
     public string? WarningMessage { get; init; }
     public int RevokedGrantCount { get; init; }
 
     public static UserAccessRevokeResult Succeeded(int revokedGrantCount, string? warningMessage = null) =>
-        new() { Success = true, RevokedGrantCount = revokedGrantCount, WarningMessage = warningMessage };
+        new()
+        {
+            Status = AdminMutationStatus.Succeeded,
+            RevokedGrantCount = revokedGrantCount,
+            WarningMessage = warningMessage
+        };
 
-    public static UserAccessRevokeResult Failed(string errorMessage) =>
-        new() { Success = false, ErrorMessage = errorMessage };
+    public static UserAccessRevokeResult Failed(
+        string errorMessage, AdminMutationStatus status = AdminMutationStatus.Denied) =>
+        new() { Status = status, ErrorMessage = errorMessage };
 }
 
 /// <summary>
@@ -190,15 +199,17 @@ public sealed class PasswordResetResult
 /// <summary>The result of resetting two-factor sign-in, or of suspending or deleting a user.</summary>
 public sealed class UserActionResult
 {
-    public bool Success { get; init; }
+    public bool Success => Status == AdminMutationStatus.Succeeded;
+    public AdminMutationStatus Status { get; init; }
     public string? ErrorMessage { get; init; }
 
     /// <summary>What did not work, although the action itself did.</summary>
     public string? WarningMessage { get; init; }
 
     public static UserActionResult Succeeded(string? warningMessage = null) =>
-        new() { Success = true, WarningMessage = warningMessage };
+        new() { Status = AdminMutationStatus.Succeeded, WarningMessage = warningMessage };
 
-    public static UserActionResult Failed(string errorMessage) =>
-        new() { Success = false, ErrorMessage = errorMessage };
+    public static UserActionResult Failed(
+        string errorMessage, AdminMutationStatus status = AdminMutationStatus.Denied) =>
+        new() { Status = status, ErrorMessage = errorMessage };
 }

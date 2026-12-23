@@ -1101,7 +1101,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
     {
         var service = sp.GetRequiredService<IUserDetailsService>();
         var result = await service.AddClaimAsync(UserId.Create(Guid.NewGuid().ToString()), new UserClaim("dept", "Sales"));
-        Assert.False(result.Success);
+        Assert.Equal(AdminMutationStatus.NotFound, result.Status);
         Assert.Equal("User not found.", result.ErrorMessage);
     });
 
@@ -1110,7 +1110,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
     {
         var service = sp.GetRequiredService<IUserDetailsService>();
         var result = await service.RemoveRoleAsync(UserId.Create(Guid.NewGuid().ToString()), "Reader");
-        Assert.False(result.Success);
+        Assert.Equal(AdminMutationStatus.NotFound, result.Status);
         Assert.Equal("User not found.", result.ErrorMessage);
     });
 
@@ -1119,7 +1119,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
     {
         var service = sp.GetRequiredService<IUserDetailsService>();
         var result = await service.RevokeUserAccessAsync(new UserActionContext(UserId.Create(Guid.NewGuid().ToString()), null));
-        Assert.False(result.Success);
+        Assert.Equal(AdminMutationStatus.NotFound, result.Status);
         Assert.Equal("User not found.", result.ErrorMessage);
     });
 

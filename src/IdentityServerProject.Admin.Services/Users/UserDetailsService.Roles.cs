@@ -24,12 +24,12 @@ public sealed partial class UserDetailsService
             case RoleAdditionStatus.UserNotFound:
                 await _audit.AuditDeniedAsync(AuditAction.AddRole, AuditReasonCode.NotFound, userId, outcome.TargetName,
                     "User not found.", cancellationToken);
-                return RoleChangeResult.Failed("User not found.");
+                return RoleChangeResult.Failed("User not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound);
 
             case RoleAdditionStatus.RoleNotFound:
                 await _audit.AuditDeniedAsync(AuditAction.AddRole, AuditReasonCode.NotFound, userId, outcome.TargetName,
                     "Role not found.", cancellationToken);
-                return RoleChangeResult.Failed("Role not found.");
+                return RoleChangeResult.Failed("Role not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound);
 
             case RoleAdditionStatus.AlreadyMember:
                 return RoleChangeResult.Succeeded();
@@ -88,8 +88,9 @@ public sealed partial class UserDetailsService
         {
             RoleRemovalStatus.UserNotFound => (AuditReasonCode.NotFound, "User not found.",
                 RoleChangeResult.Failed("User not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound)),
+            // Not "NotFound": the user's page still exists, and explains that the role has gone.
             RoleRemovalStatus.RoleNotFound => (AuditReasonCode.NotFound, "Role not found.",
-                RoleChangeResult.Failed("Role not found.", AuditReasonCode.NotFound, AdminMutationStatus.NotFound)),
+                RoleChangeResult.Failed("Role not found.", AuditReasonCode.NotFound, AdminMutationStatus.Conflict)),
             RoleRemovalStatus.SelfDemotionBlocked => (AuditReasonCode.SelfDemotion,
                 "You cannot remove your own SysAdmin role. Ask another administrator to do this if needed.",
                 RoleChangeResult.Failed(

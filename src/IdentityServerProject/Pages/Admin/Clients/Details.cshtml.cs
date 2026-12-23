@@ -1,4 +1,5 @@
 using IdentityServerProject.Services.Clients;
+using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -62,7 +63,7 @@ public sealed class DetailsModel(IClientOverviewService clientOverviewService) :
             await _clientOverviewService.DeleteClientAsync(ClientId.Create(id), cancellationToken);
         if (!result.Success)
         {
-            if (result.ErrorMessage == "Client not found.")
+            if (result.Status == AdminMutationStatus.NotFound)
                 return NotFound();
 
             DeleteBlockedMessage = result.ErrorMessage;

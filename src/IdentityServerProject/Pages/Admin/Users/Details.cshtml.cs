@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using IdentityServerProject.Services.Users;
+using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -7,8 +8,6 @@ namespace IdentityServerProject.Pages.Admin.Users;
 
 public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageModel
 {
-    private const string UserNotFoundMessage = "User not found.";
-    private const string RoleNotFoundMessage = "Role not found.";
     private const string DeleteConfirmationWord = "DELETE";
 
     private readonly IUserDetailsService _userDetailsService = userDetailsService;
@@ -64,7 +63,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
     public Task<IActionResult> OnPostResetTwoFactorAsync(CancellationToken cancellationToken) =>
         ExecuteUserMutationAsync(DetailsTab.Overview,
             () => _userDetailsService.ResetTwoFactorAsync(Context, cancellationToken),
-            r => (r.Success, r.ErrorMessage),
+            r => (r.Status, r.ErrorMessage),
             _ => StatusMessage = "Two-factor sign-in was turned off and the user was signed out.");
 
     public async Task<IActionResult> OnPostAddRoleAsync(string? role, CancellationToken cancellationToken)
@@ -78,7 +77,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         SubmittedRole = role;
         RoleChangeResult result = await _userDetailsService.AddRoleAsync(TargetUserId, role, cancellationToken);
         if (!result.Success)
-            return result.ErrorMessage is UserNotFoundMessage or RoleNotFoundMessage
+            return result.Status == AdminMutationStatus.NotFound
                 ? NotFound()
                 : await ShowFieldErrorAsync(DetailsTab.Roles, nameof(role), result.ErrorMessage, cancellationToken);
 
@@ -89,7 +88,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
     public Task<IActionResult> OnPostRemoveRoleAsync(string role, CancellationToken cancellationToken) =>
         ExecuteUserMutationAsync(DetailsTab.Roles,
             () => _userDetailsService.RemoveRoleAsync(TargetUserId, role, cancellationToken),
-            r => (r.Success, r.ErrorMessage),
+            r => (r.Status, r.ErrorMessage),
             _ => StatusMessage = $"Role '{role}' removed.");
 
     public async Task<IActionResult> OnPostAddClaimAsync(string? claimType, string? claimValue,
@@ -101,7 +100,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         SubmittedClaim = new UserClaim(claimType ?? string.Empty, claimValue ?? string.Empty);
         ClaimChangeResult result = await _userDetailsService.AddClaimAsync(TargetUserId, SubmittedClaim, cancellationToken);
         if (!result.Success)
-            return result.ErrorMessage == UserNotFoundMessage
+            return result.Status == AdminMutationStatus.NotFound
                 ? NotFound()
                 : await ShowFieldErrorAsync(
                     DetailsTab.Claims,
@@ -117,13 +116,13 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         CancellationToken cancellationToken) =>
         ExecuteUserMutationAsync(DetailsTab.Claims,
             () => _userDetailsService.RemoveClaimAsync(TargetUserId, new UserClaim(claimType, claimValue), cancellationToken),
-            r => (r.Success, r.ErrorMessage),
+            r => (r.Status, r.ErrorMessage),
             _ => StatusMessage = "Claim removed.");
 
     public Task<IActionResult> OnPostRevokeUserAccessAsync(CancellationToken cancellationToken) =>
         ExecuteUserMutationAsync(DetailsTab.Access,
             () => _userDetailsService.RevokeUserAccessAsync(Context, cancellationToken),
-            r => (r.Success, r.ErrorMessage),
+            r => (r.Status, r.ErrorMessage),
             r =>
             {
                 StatusMessage = r.RevokedGrantCount == 0
@@ -135,7 +134,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
     public Task<IActionResult> OnPostSuspendAsync(CancellationToken cancellationToken) =>
         ExecuteUserMutationAsync(DetailsTab.Danger,
             () => _userDetailsService.SuspendUserAsync(Context, cancellationToken),
-            r => (r.Success, r.ErrorMessage),
+            r => (r.Status, r.ErrorMessage),
             _ => StatusMessage = "User account has been suspended indefinitely.");
 
     public async Task<IActionResult> OnPostDeleteAsync(CancellationToken cancellationToken)
@@ -152,7 +151,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         UserActionResult result = await _userDetailsService.DeleteUserAsync(Context, cancellationToken);
         if (!result.Success)
         {
-            if (result.ErrorMessage == UserNotFoundMessage)
+            if (result.Status == AdminMutationStatus.NotFound)
                 return NotFound();
             ErrorMessage = result.ErrorMessage;
             return RedirectToUserTab(DetailsTab.Danger);
@@ -189,23 +188,21 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
     private async Task<IActionResult> ExecuteUserMutationAsync<TResult>(
         string tab,
         Func<Task<TResult>> action,
-        Func<TResult, (bool Success, string? ErrorMessage)> getOutcome,
+        Func<TResult, (AdminMutationStatus Status, string? ErrorMessage)> getOutcome,
         Action<TResult> onSuccess)
     {
         if (!HasUserId)
             return NotFound();
 
         TResult result = await action();
-        (bool success, string? errorMessage) = getOutcome(result);
-        if (!success)
-        {
-            if (errorMessage == UserNotFoundMessage)
-                return NotFound();
+        (AdminMutationStatus status, string? errorMessage) = getOutcome(result);
+        if (status == AdminMutationStatus.NotFound)
+            return NotFound();
 
-            ErrorMessage = errorMessage;
-        }
-        else
+        if (status == AdminMutationStatus.Succeeded)
             onSuccess(result);
+        else
+            ErrorMessage = errorMessage;
 
         return RedirectToUserTab(tab);
     }

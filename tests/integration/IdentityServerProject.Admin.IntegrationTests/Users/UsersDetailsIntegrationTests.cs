@@ -4,6 +4,7 @@ using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.Users;
+using IdentityServerProject.Services.Validation;
 using Moq;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Users;
@@ -524,7 +525,7 @@ public class UsersDetailsIntegrationTests(AdminPageFactory<IUserDetailsService> 
         mock.Setup(s =>
                 s.RevokeUserAccessAsync(It.Is<UserActionContext>(c => c.Target == UserId.Create("non-existent")),
                     It.IsAny<CancellationToken>()))
-            .ReturnsAsync(UserAccessRevokeResult.Failed("User not found."));
+            .ReturnsAsync(UserAccessRevokeResult.Failed("User not found.", AdminMutationStatus.NotFound));
 
         using HttpClient httpClient = CreateClient(mock.Object, false);
         (string token, string cookie) =

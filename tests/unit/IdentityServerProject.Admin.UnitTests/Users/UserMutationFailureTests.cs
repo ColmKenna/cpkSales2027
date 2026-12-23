@@ -1,5 +1,6 @@
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Users;
+using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
@@ -23,17 +24,18 @@ public sealed class UserMutationFailureTests
     }
 
     [Theory]
-    [InlineData(RoleRemovalStatus.UserNotFound, "User not found.")]
-    [InlineData(RoleRemovalStatus.RoleNotFound, "Role not found.")]
-    [InlineData(RoleRemovalStatus.SelfDemotionBlocked, "cannot remove your own")]
-    [InlineData(RoleRemovalStatus.LastProtectedMemberBlocked, "last SysAdmin")]
-    [InlineData(RoleRemovalStatus.ValidationFailed, "Store rejected role")]
-    public async Task Should_BeAudited_When_RemoveRoleWithDeniedOutcome(RoleRemovalStatus status, string message)
+    [InlineData(RoleRemovalStatus.UserNotFound, AdminMutationStatus.NotFound, "User not found.")]
+    [InlineData(RoleRemovalStatus.RoleNotFound, AdminMutationStatus.Conflict, "Role not found.")]
+    [InlineData(RoleRemovalStatus.SelfDemotionBlocked, AdminMutationStatus.Denied, "cannot remove your own")]
+    [InlineData(RoleRemovalStatus.LastProtectedMemberBlocked, AdminMutationStatus.Denied, "last SysAdmin")]
+    [InlineData(RoleRemovalStatus.ValidationFailed, AdminMutationStatus.ValidationFailed, "Store rejected role")]
+    public async Task Should_BeAudited_When_RemoveRoleWithDeniedOutcome(
+        RoleRemovalStatus status, AdminMutationStatus expectedStatus, string message)
     {
         _store.Setup(s => s.RemoveRoleAsync(Target, "SysAdmin", "SysAdmin", It.IsAny<UserId?>(), default))
             .ReturnsAsync(new RoleRemovalOutcome(status, "Alice", false, "Store rejected role"));
         var result = await _service.RemoveRoleAsync(Target, "SysAdmin");
-        Assert.False(result.Success);
+        Assert.Equal(expectedStatus, result.Status);
         Assert.Contains(message, result.ErrorMessage);
         VerifyAudit(AuditAction.RemoveRole, AuditOutcome.Denied);
     }
@@ -116,9 +118,10 @@ public sealed class UserMutationFailureTests
     }
 
     [Theory]
-    [InlineData(ClaimMutationStatus.AlreadyExists, "already assigned")]
-    [InlineData(ClaimMutationStatus.UserNotFound, "User not found.")]
-    public async Task Should_AuditDenied_When_AddClaimStoreDenies(ClaimMutationStatus status, string expectedMessage)
+    [InlineData(ClaimMutationStatus.AlreadyExists, AdminMutationStatus.Conflict, "already assigned")]
+    [InlineData(ClaimMutationStatus.UserNotFound, AdminMutationStatus.NotFound, "User not found.")]
+    public async Task Should_AuditDenied_When_AddClaimStoreDenies(
+        ClaimMutationStatus status, AdminMutationStatus expectedStatus, string expectedMessage)
     {
         var claim = new UserClaim("dept", "Sales");
         _store.Setup(s => s.AddClaimAsync(Target, claim, default))
@@ -126,7 +129,7 @@ public sealed class UserMutationFailureTests
 
         ClaimChangeResult result = await _service.AddClaimAsync(Target, claim);
 
-        Assert.False(result.Success);
+        Assert.Equal(expectedStatus, result.Status);
         Assert.Contains(expectedMessage, result.ErrorMessage);
         VerifyAudit(AuditAction.AddClaim, AuditOutcome.Denied);
     }
@@ -180,14 +183,14 @@ public sealed class UserMutationFailureTests
         };
         UserActionResult result = await execution;
 
-        Assert.False(result.Success);
         Assert.Equal(expectedMessage, result.ErrorMessage);
-        AuditReasonCode expectedReason = status switch
+        (AuditReasonCode expectedReason, AdminMutationStatus expectedStatus) = status switch
         {
-            UserActionStatus.UserNotFound => AuditReasonCode.NotFound,
-            UserActionStatus.SelfActionBlocked => AuditReasonCode.SelfAction,
-            _ => AuditReasonCode.ValidationFailed
+            UserActionStatus.UserNotFound => (AuditReasonCode.NotFound, AdminMutationStatus.NotFound),
+            UserActionStatus.SelfActionBlocked => (AuditReasonCode.SelfAction, AdminMutationStatus.Denied),
+            _ => (AuditReasonCode.ValidationFailed, AdminMutationStatus.ValidationFailed)
         };
+        Assert.Equal(expectedStatus, result.Status);
         _audit.Verify(a => a.WriteAsync(It.Is<AdminAuditEvent>(e =>
             e.Action == action && e.Outcome == AuditOutcome.Denied && e.ReasonCode == expectedReason &&
             e.TargetName == "Alice" && e.Details == expectedAuditDetails), It.IsAny<CancellationToken>()), Times.Once);

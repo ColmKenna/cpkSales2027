@@ -25,10 +25,10 @@ public sealed partial class UserDetailsService
 
         ClaimMutationOutcome outcome = await _store.AddClaimAsync(userId,
             new UserClaim(type, claimValue), cancellationToken);
-        if (MapAddClaimDenial(outcome) is (AuditReasonCode denialReason, string denialMessage))
+        if (MapAddClaimDenial(outcome) is (AuditReasonCode denialReason, AdminMutationStatus status, string denialMessage))
             return await _audit.AuditDeniedAsync(
                 AuditAction.AddClaim, denialReason, userId, outcome.TargetName,
-                denialMessage, ClaimChangeResult.Failed(denialMessage), cancellationToken);
+                denialMessage, ClaimChangeResult.Failed(denialMessage, status: status), cancellationToken);
 
         await _audit.AuditSucceededAsync(
             AuditAction.AddClaim, userId, outcome.TargetName,
@@ -67,15 +67,17 @@ public sealed partial class UserDetailsService
         return null;
     }
 
-    private static (AuditReasonCode ReasonCode, string Message)? MapAddClaimDenial(ClaimMutationOutcome outcome) =>
+    private static (AuditReasonCode ReasonCode, AdminMutationStatus Status, string Message)? MapAddClaimDenial(
+        ClaimMutationOutcome outcome) =>
         outcome.Status switch
         {
-            ClaimMutationStatus.AlreadyExists => (AuditReasonCode.ValidationFailed,
+            ClaimMutationStatus.AlreadyExists => (AuditReasonCode.ValidationFailed, AdminMutationStatus.Conflict,
                 "This exact claim is already assigned to the user."),
-            ClaimMutationStatus.UserNotFound => (AuditReasonCode.NotFound, "User not found."),
+            ClaimMutationStatus.UserNotFound => (AuditReasonCode.NotFound, AdminMutationStatus.NotFound,
+                "User not found."),
             // The caller's pattern match treats a null message as "not denied".
             ClaimMutationStatus.ValidationFailed => (AuditReasonCode.ValidationFailed,
-                outcome.ErrorMessage ?? "Validation failed."),
+                AdminMutationStatus.ValidationFailed, outcome.ErrorMessage ?? "Validation failed."),
             _ => null
         };
 
@@ -107,7 +109,7 @@ public sealed partial class UserDetailsService
             case ClaimMutationStatus.UserNotFound:
                 await _audit.AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.NotFound, userId, outcome.TargetName,
                     "User not found.", cancellationToken);
-                return ClaimChangeResult.Failed("User not found.");
+                return ClaimChangeResult.Failed("User not found.", status: AdminMutationStatus.NotFound);
 
             case ClaimMutationStatus.ValidationFailed:
                 await _audit.AuditDeniedAsync(AuditAction.RemoveClaim, AuditReasonCode.ValidationFailed, userId,

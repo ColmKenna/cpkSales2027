@@ -1,5 +1,6 @@
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Grants;
+using IdentityServerProject.Services.Validation;
 
 namespace IdentityServerProject.Services.Users;
 
@@ -138,17 +139,18 @@ public sealed partial class UserDetailsService
         CancellationToken cancellationToken)
     {
         string failureMessage = text.FailureMessage ?? outcome.ErrorMessage ?? string.Empty;
-        (AuditReasonCode reasonCode, string details, string message) = outcome.Status switch
+        (AuditReasonCode reasonCode, AdminMutationStatus status, string details, string message) = outcome.Status switch
         {
-            UserActionStatus.UserNotFound => (AuditReasonCode.NotFound, "User not found.", "User not found."),
+            UserActionStatus.UserNotFound =>
+                (AuditReasonCode.NotFound, AdminMutationStatus.NotFound, "User not found.", "User not found."),
             UserActionStatus.SelfActionBlocked =>
-                (AuditReasonCode.SelfAction, text.SelfActionDetails, text.SelfActionMessage),
-            _ => (AuditReasonCode.ValidationFailed, failureMessage, failureMessage)
+                (AuditReasonCode.SelfAction, AdminMutationStatus.Denied, text.SelfActionDetails, text.SelfActionMessage),
+            _ => (AuditReasonCode.ValidationFailed, AdminMutationStatus.ValidationFailed, failureMessage, failureMessage)
         };
 
         return _audit.AuditDeniedAsync(
             action, reasonCode, userId, outcome.TargetName,
-            details, UserActionResult.Failed(message), cancellationToken);
+            details, UserActionResult.Failed(message, status), cancellationToken);
     }
 
     /// <summary>
