@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Xml.Linq;
+using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -180,6 +182,57 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         Assert.Equal(skus.Order(StringComparer.Ordinal), listedSkus);
         Assert.Equal(created.AsEnumerable().Reverse(), listedOrders);
+    }
+
+    [Theory]
+    [InlineData("catalog", "IX_CatalogItems_Sku")]
+    [InlineData("own orders", "IX_Orders_CustomerSubjectId_CreatedAtUtc_Sequence")]
+    [InlineData("all orders", "IX_Orders_CreatedAtUtc_Sequence")]
+    public async Task Should_ReadEachPageFromOneIndex_When_ListsAreLarge(string list, string index)
+    {
+        await MigrateAsync();
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        await SeedLargeListsAsync(db);
+
+        Func<string?, Task<string?>> readPage = list == "catalog"
+            ? async cursor => (await new CatalogStore(db).ListAsync(CatalogStore.MaxPageLimit, cursor)).NextCursor
+            : async cursor => (await new OrderStore(db, TimeProvider.System).ListForUserAsync(
+                "customer-7", includeAll: list == "all orders", OrderStore.MaxPageLimit, cursor)).NextCursor;
+        await readPage(await readPage(null));
+
+        Assert.Equal(2, capture.Commands.Count);
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
+        {
+            long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
+            XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(_connectionString, sql, parameters);
+            string?[] indexes = plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan")
+                .Select(access => access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Index")?.Value)
+                .ToArray();
+
+            Assert.True(indexes is [string only] && only == $"[{index}]",
+                $"Expected only {index}, but {string.Join(" and ", indexes)} read {reads} pages for:\n{sql}");
+        }
+    }
+
+    private static async Task SeedLargeListsAsync(OrderingDbContext db)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice)
+            SELECT NEWID(), CONCAT('SKU-', FORMAT(value, '00000')), CONCAT('Item number ', value), 9.99
+            FROM GENERATE_SERIES(1, 5000);
+
+            INSERT INTO Orders (Id, CustomerSubjectId, CatalogItemId, ItemName, Quantity, UnitPrice, TotalPrice, CreatedAtUtc)
+            SELECT NEWID(), CONCAT('customer-', value % 20), NEWID(), CONCAT('Item number ', value), 2, 9.99, 19.98,
+                   DATEADD(SECOND, value, '2026-01-01')
+            FROM GENERATE_SERIES(1, 20000);
+
+            UPDATE STATISTICS CatalogItems WITH FULLSCAN;
+            UPDATE STATISTICS Orders WITH FULLSCAN;
+            """);
     }
 
     [Fact]

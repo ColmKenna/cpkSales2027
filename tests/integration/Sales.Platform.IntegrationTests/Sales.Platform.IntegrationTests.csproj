@@ -21,6 +21,8 @@
 
     <ItemGroup>
         <Using Include="Xunit" />
+        <Compile Include="..\IdentityServerProject.Admin.IntegrationTests\Infrastructure\ListQuerySqlCaptureInterceptor.cs" Link="Shared\ListQuerySqlCaptureInterceptor.cs" />
+        <Compile Include="..\IdentityServerProject.Admin.IntegrationTests\Infrastructure\SqlServerQueryDiagnostics.cs" Link="Shared\SqlServerQueryDiagnostics.cs" />
     </ItemGroup>
 
     <ItemGroup>

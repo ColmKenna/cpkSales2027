@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223134556_AddDirectoryGeography";
+    public override string LastMigrationId => "20261223200759_CoverListQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -50,8 +50,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("Sku")
+                var index = b.HasIndex("Sku")
                     .IsUnique();
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice" });
 
                 b.ToTable("CatalogItems");
             });
@@ -187,9 +189,13 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Id")
                     .IsUnique();
 
-                b.HasIndex("CreatedAtUtc", "Sequence");
+                var index = b.HasIndex("CreatedAtUtc", "Sequence");
 
-                b.HasIndex("CustomerSubjectId", "CreatedAtUtc", "Sequence");
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Id", "CustomerSubjectId", "CatalogItemId", "ItemName", "Quantity", "UnitPrice", "TotalPrice" });
+
+                var index0 = b.HasIndex("CustomerSubjectId", "CreatedAtUtc", "Sequence");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Id", "CatalogItemId", "ItemName", "Quantity", "UnitPrice", "TotalPrice" });
 
                 b.ToTable("Orders");
             });

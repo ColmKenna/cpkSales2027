@@ -53,7 +53,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogItem.MaxSkuLength));
             item.Property(i => i.Name).HasMaxLength(CatalogItem.MaxNameLength);
             item.Property(i => i.UnitPrice).HasPrecision(18, 2);
-            item.HasIndex(i => i.Sku).IsUnique();
+            item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice });
         });
 
         modelBuilder.Entity<Order>(order =>
@@ -69,9 +69,21 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 value => value.UtcDateTime,
                 value => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc)));
 
-            // One index for each list: a customer's own orders, and every order for administrators.
-            order.HasIndex(o => new { o.CustomerSubjectId, o.CreatedAtUtc, o.Sequence });
-            order.HasIndex(o => new { o.CreatedAtUtc, o.Sequence });
+            // One index for each list: a customer's own orders, and every order for administrators. Both
+            // include the other columns shown, because SQL Server otherwise reads the table for each page.
+            order.HasIndex(o => new { o.CustomerSubjectId, o.CreatedAtUtc, o.Sequence })
+                .IncludeProperties(o => new { o.Id, o.CatalogItemId, o.ItemName, o.Quantity, o.UnitPrice, o.TotalPrice });
+            order.HasIndex(o => new { o.CreatedAtUtc, o.Sequence })
+                .IncludeProperties(o => new
+                {
+                    o.Id,
+                    o.CustomerSubjectId,
+                    o.CatalogItemId,
+                    o.ItemName,
+                    o.Quantity,
+                    o.UnitPrice,
+                    o.TotalPrice
+                });
         });
     }
 
