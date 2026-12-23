@@ -99,13 +99,7 @@ public sealed partial class ClientDetailsService
 
         NormalizedClientAuthentication normalizedAuth = ClientAuthenticationValidator.ValidateAndNormalize(
             ClientAuthenticationValidationRequest.ForUpdate(
-                input.GrantTypes,
-                input.RedirectUris,
-                input.PostLogoutRedirectUris,
-                input.CorsOrigins,
-                input.FrontChannelLogoutUri,
-                input.BackChannelLogoutUri,
-                _backChannelLogoutPolicy),
+                input.GrantTypes, input.Endpoints, _backChannelLogoutPolicy),
             errors);
 
         return (input, normalizedAuth, errors);

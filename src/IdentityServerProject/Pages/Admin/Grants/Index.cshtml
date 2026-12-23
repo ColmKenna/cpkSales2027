@@ -93,24 +93,24 @@
     <partial name="_PaginationFooter" model='Model.Grants.ToPagination("persisted grants", Model.GetRouteValues())' />
 </div>
 
-<partial name="_ConfirmationModal" model='new ConfirmationModalModel(
-    "revoke-grant-modal",
-    "Revoke persisted grant",
-    "Revoke",
-    "Are you sure you want to revoke grant <strong id=\"revoke-grant-modal-key-text\"></strong> for client <strong id=\"revoke-grant-modal-client-text\"></strong> (User: <code id=\"revoke-grant-modal-subject-text\"></code>)? This session or token will be invalidated immediately.",
-    submitText: "Revoke",
-    submitId: "revoke-grant-modal-confirm",
-    hiddenInputName: "key",
-    hiddenInputId: "revoke-grant-modal-key-input",
-    hiddenInputValue: "",
-    bodyId: "revoke-grant-modal-message",
-    hiddenFields: new[]
-    {
-        new ModalHiddenField("PageNumber", Value: Model.Grants.PageNumber.ToString()),
-        new ModalHiddenField("SubjectId", Value: Model.SubjectId),
-        new ModalHiddenField("ClientId", Value: Model.ClientId),
-        new ModalHiddenField("TypeFilter", Value: Model.TypeFilter)
-    })' />
+<partial name="_ConfirmationModal" model='new ConfirmationModalModel
+{
+    DialogId = "revoke-grant-modal",
+    Title = "Revoke persisted grant",
+    Handler = "Revoke",
+    BodyHtml = "Are you sure you want to revoke grant <strong id=\"revoke-grant-modal-key-text\"></strong> for client <strong id=\"revoke-grant-modal-client-text\"></strong> (User: <code id=\"revoke-grant-modal-subject-text\"></code>)? This session or token will be invalidated immediately.",
+    SubmitText = "Revoke",
+    SubmitId = "revoke-grant-modal-confirm",
+    BodyId = "revoke-grant-modal-message",
+    HiddenFields =
+    [
+        new("key", "revoke-grant-modal-key-input", ""),
+        new("PageNumber", Value: Model.Grants.PageNumber.ToString()),
+        new("SubjectId", Value: Model.SubjectId),
+        new("ClientId", Value: Model.ClientId),
+        new("TypeFilter", Value: Model.TypeFilter)
+    ]
+}' />
 
 @section Scripts {
     <script src="~/js/grant-list.js" asp-append-version="true"></script>

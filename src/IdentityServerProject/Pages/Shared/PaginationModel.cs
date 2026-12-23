@@ -6,37 +6,15 @@ namespace IdentityServerProject.Pages.Shared;
 
 public sealed class PaginationModel
 {
-    public int CurrentCount { get; }
-    public int TotalCount { get; }
-    public int PageNumber { get; }
-    public int TotalPages { get; }
-    public bool HasPreviousPage { get; }
-    public bool HasNextPage { get; }
-    public string Noun { get; }
-    public string Page { get; }
-    public IDictionary<string, string?> RouteValues { get; }
-
-    public PaginationModel(
-        int currentCount,
-        int totalCount,
-        int pageNumber,
-        int totalPages,
-        bool hasPreviousPage,
-        bool hasNextPage,
-        string noun,
-        string page = "./Index",
-        IDictionary<string, string?>? routeValues = null)
-    {
-        CurrentCount = currentCount;
-        TotalCount = totalCount;
-        PageNumber = pageNumber;
-        TotalPages = totalPages;
-        HasPreviousPage = hasPreviousPage;
-        HasNextPage = hasNextPage;
-        Noun = noun;
-        Page = page;
-        RouteValues = routeValues ?? new Dictionary<string, string?>();
-    }
+    public required int CurrentCount { get; init; }
+    public required int TotalCount { get; init; }
+    public required int PageNumber { get; init; }
+    public required int TotalPages { get; init; }
+    public required bool HasPreviousPage { get; init; }
+    public required bool HasNextPage { get; init; }
+    public required string Noun { get; init; }
+    public string Page { get; init; } = "./Index";
+    public IDictionary<string, string?> RouteValues { get; init; } = new Dictionary<string, string?>();
 
     /// <summary>
     ///     Route values for the previous page link, or null when there is no previous page.
@@ -79,45 +57,28 @@ public sealed class PaginationModel
 
 public static class PaginationExtensions
 {
-    public static PaginationModel ToPagination<T>(
-        this ListResult<T> result,
-        string noun,
-        string? filter = null,
-        string page = "./Index")
+    public static PaginationModel ToPagination<T>(this ListResult<T> result, string noun, string? filter = null)
     {
         var routeValues = new Dictionary<string, string?>();
         if (!string.IsNullOrWhiteSpace(filter))
-        {
             routeValues["Filter"] = filter;
-        }
 
-        return new PaginationModel(
-            result.Items.Count,
-            result.TotalCount,
-            result.PageNumber,
-            result.TotalPages,
-            result.HasPreviousPage,
-            result.HasNextPage,
-            noun,
-            page,
-            routeValues);
+        return result.ToPagination(noun, routeValues);
     }
 
     public static PaginationModel ToPagination<T>(
         this ListResult<T> result,
         string noun,
-        IDictionary<string, string?> routeValues,
-        string page = "./Index")
-    {
-        return new PaginationModel(
-            result.Items.Count,
-            result.TotalCount,
-            result.PageNumber,
-            result.TotalPages,
-            result.HasPreviousPage,
-            result.HasNextPage,
-            noun,
-            page,
-            routeValues);
-    }
+        IDictionary<string, string?> routeValues) =>
+        new()
+        {
+            CurrentCount = result.Items.Count,
+            TotalCount = result.TotalCount,
+            PageNumber = result.PageNumber,
+            TotalPages = result.TotalPages,
+            HasPreviousPage = result.HasPreviousPage,
+            HasNextPage = result.HasNextPage,
+            Noun = noun,
+            RouteValues = routeValues
+        };
 }

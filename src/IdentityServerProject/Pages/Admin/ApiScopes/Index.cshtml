@@ -67,22 +67,22 @@
     <partial name="_PaginationFooter" model='Model.ApiScopes.ToPagination("scopes", Model.Filter)' />
 </div>
 
-<partial name="_ConfirmationModal" model='new ConfirmationModalModel(
-    "delete-scope-modal",
-    "Delete API scope",
-    "Delete",
-    "Are you sure you want to delete <strong id=\"delete-scope-modal-name-text\"></strong>? This cannot be undone.",
-    submitText: "Delete",
-    submitId: "delete-scope-modal-confirm",
-    hiddenInputName: "name",
-    hiddenInputId: "delete-scope-modal-name-input",
-    hiddenInputValue: "",
-    bodyId: "delete-scope-modal-message",
-    bodyState: "confirm",
-    hiddenFields: new[]
-    {
-        new ModalHiddenField("PageNumber", Value: Model.ApiScopes.PageNumber.ToString()),
-        new ModalHiddenField("Filter", Value: Model.Filter)
-    },
-    blockedBodyHtml: "<strong id=\"delete-scope-modal-blocked-name-text\"></strong> is currently assigned to <span id=\"delete-scope-modal-blocked-count\"></span> client(s) and cannot be deleted until those clients no longer reference it.",
-    blockedBodyId: "delete-scope-modal-blocked-message")' />
+<partial name="_ConfirmationModal" model='new ConfirmationModalModel
+{
+    DialogId = "delete-scope-modal",
+    Title = "Delete API scope",
+    Handler = "Delete",
+    BodyHtml = "Are you sure you want to delete <strong id=\"delete-scope-modal-name-text\"></strong>? This cannot be undone.",
+    SubmitText = "Delete",
+    SubmitId = "delete-scope-modal-confirm",
+    BodyId = "delete-scope-modal-message",
+    BodyState = "confirm",
+    BlockedBodyHtml = "<strong id=\"delete-scope-modal-blocked-name-text\"></strong> is currently assigned to <span id=\"delete-scope-modal-blocked-count\"></span> client(s) and cannot be deleted until those clients no longer reference it.",
+    BlockedBodyId = "delete-scope-modal-blocked-message",
+    HiddenFields =
+    [
+        new("name", "delete-scope-modal-name-input", ""),
+        new("PageNumber", Value: Model.ApiScopes.PageNumber.ToString()),
+        new("Filter", Value: Model.Filter)
+    ]
+}' />

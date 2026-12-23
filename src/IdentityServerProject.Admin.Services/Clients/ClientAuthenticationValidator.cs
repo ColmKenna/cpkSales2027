@@ -45,22 +45,18 @@ public sealed record ClientAuthenticationValidationRequest
 
     public static ClientAuthenticationValidationRequest ForUpdate(
         IEnumerable<string>? grantTypes,
-        IEnumerable<string>? redirectUris,
-        IEnumerable<string>? postLogoutRedirectUris,
-        IEnumerable<string>? corsOrigins,
-        string? frontChannelLogoutUri = null,
-        string? backChannelLogoutUri = null,
+        ClientEndpoints endpoints,
         BackChannelLogoutPolicy? backChannelLogoutPolicy = null) =>
         new()
         {
             GrantTypes = grantTypes,
-            RedirectUris = redirectUris,
-            PostLogoutRedirectUris = postLogoutRedirectUris,
-            CorsOrigins = corsOrigins,
+            RedirectUris = endpoints.RedirectUris,
+            PostLogoutRedirectUris = endpoints.PostLogoutRedirectUris,
+            CorsOrigins = endpoints.AllowedCorsOrigins,
             RequireGrantType = true,
             ValidateLogoutUris = true,
-            FrontChannelLogoutUri = frontChannelLogoutUri,
-            BackChannelLogoutUri = backChannelLogoutUri,
+            FrontChannelLogoutUri = endpoints.FrontChannelLogoutUri,
+            BackChannelLogoutUri = endpoints.BackChannelLogoutUri,
             BackChannelLogoutPolicy = backChannelLogoutPolicy
         };
 }

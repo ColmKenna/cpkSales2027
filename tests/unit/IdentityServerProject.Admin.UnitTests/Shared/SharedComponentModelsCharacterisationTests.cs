@@ -38,9 +38,15 @@ public class SharedComponentModelsCharacterisationTests
     }
 
     [Fact]
-    public void Should_UseDefaults_When_ConfirmationModalModelWithOnlyRequiredArguments()
+    public void Should_UseDefaults_When_ConfirmationModalModelWithOnlyRequiredValues()
     {
-        var model = new ConfirmationModalModel("dialog", "Delete", "Delete", "Body");
+        var model = new ConfirmationModalModel
+        {
+            DialogId = "dialog",
+            Title = "Delete",
+            Handler = "Delete",
+            BodyHtml = "Body"
+        };
 
         Assert.Equal("dialog", model.DialogId);
         Assert.Equal("Delete", model.Title);
@@ -56,39 +62,6 @@ public class SharedComponentModelsCharacterisationTests
         Assert.Null(model.BodyState);
         Assert.Null(model.BlockedBodyHtml);
         Assert.Null(model.BlockedBodyId);
-        Assert.Empty(model.HiddenFields);
-    }
-
-    [Fact]
-    public void Should_PutSingleFieldFirst_When_ConfirmationModalModelWithSingleFieldAndExtras()
-    {
-        var model = new ConfirmationModalModel(
-            "dialog", "Revoke", "Revoke", "Body",
-            hiddenInputName: "secretId",
-            hiddenInputId: "secret-id",
-            hiddenInputValue: "42",
-            hiddenFields: [new ModalHiddenField("PageNumber", Value: "2"), new ModalHiddenField("Filter")]);
-
-        Assert.Equal(
-            [
-                new ModalHiddenField("secretId", "secret-id", "42"),
-                new ModalHiddenField("PageNumber", null, "2"),
-                new ModalHiddenField("Filter")
-            ],
-            model.HiddenFields);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public void Should_IgnoreSingleFieldIdAndValue_When_ConfirmationModalModelWithoutSingleFieldName(string? name)
-    {
-        var model = new ConfirmationModalModel(
-            "dialog", "Revoke", "Revoke", "Body",
-            hiddenInputName: name,
-            hiddenInputId: "ignored",
-            hiddenInputValue: "ignored");
-
         Assert.Empty(model.HiddenFields);
     }
 

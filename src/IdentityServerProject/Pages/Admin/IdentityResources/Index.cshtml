@@ -72,25 +72,25 @@
     <partial name="_PaginationFooter" model='Model.IdentityResources.ToPagination("identity resources", Model.Filter)' />
 </div>
 
-<partial name="_ConfirmationModal" model='new ConfirmationModalModel(
-    "delete-resource-modal",
-    "Delete identity resource",
-    "Delete",
-    "Are you sure you want to delete <strong id=\"delete-resource-modal-name-text\"></strong>? This cannot be undone.",
-    submitText: "Delete",
-    submitId: "delete-resource-modal-confirm",
-    hiddenInputName: "name",
-    hiddenInputId: "delete-resource-modal-name-input",
-    hiddenInputValue: "",
-    bodyId: "delete-resource-modal-message",
-    bodyState: "confirm",
-    hiddenFields: new[]
-    {
-        new ModalHiddenField("PageNumber", Value: Model.IdentityResources.PageNumber.ToString()),
-        new ModalHiddenField("Filter", Value: Model.Filter)
-    },
-    blockedBodyHtml: "<strong id=\"delete-resource-modal-blocked-name-text\"></strong> is currently assigned to <span id=\"delete-resource-modal-blocked-count\"></span> client(s) or is a protected identity resource and cannot be deleted.",
-    blockedBodyId: "delete-resource-modal-blocked-message")' />
+<partial name="_ConfirmationModal" model='new ConfirmationModalModel
+{
+    DialogId = "delete-resource-modal",
+    Title = "Delete identity resource",
+    Handler = "Delete",
+    BodyHtml = "Are you sure you want to delete <strong id=\"delete-resource-modal-name-text\"></strong>? This cannot be undone.",
+    SubmitText = "Delete",
+    SubmitId = "delete-resource-modal-confirm",
+    BodyId = "delete-resource-modal-message",
+    BodyState = "confirm",
+    BlockedBodyHtml = "<strong id=\"delete-resource-modal-blocked-name-text\"></strong> is currently assigned to <span id=\"delete-resource-modal-blocked-count\"></span> client(s) or is a protected identity resource and cannot be deleted.",
+    BlockedBodyId = "delete-resource-modal-blocked-message",
+    HiddenFields =
+    [
+        new("name", "delete-resource-modal-name-input", ""),
+        new("PageNumber", Value: Model.IdentityResources.PageNumber.ToString()),
+        new("Filter", Value: Model.Filter)
+    ]
+}' />
 
 @section Scripts {
     <script src="~/js/identity-resource-list.js" asp-append-version="true"></script>

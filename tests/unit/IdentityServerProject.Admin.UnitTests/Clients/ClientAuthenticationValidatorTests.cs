@@ -12,12 +12,15 @@ public class ClientAuthenticationValidatorTests
 
         NormalizedClientAuthentication result = ClientAuthenticationValidator.ValidateAndNormalize(
             ClientAuthenticationValidationRequest.ForUpdate(
-                grantTypes: [" authorization_code ", "authorization_code", "  ", "client_credentials"],
-                redirectUris: [" https://example.com/cb ", "https://example.com/cb", ""],
-                postLogoutRedirectUris: [" https://example.com/out ", "https://example.com/out", "   "],
-                corsOrigins: [" https://EXAMPLE.com:443/ ", "https://example.com", "http://localhost:5173/"],
-                frontChannelLogoutUri: " https://example.com/front ",
-                backChannelLogoutUri: "   "),
+                [" authorization_code ", "authorization_code", "  ", "client_credentials"],
+                new ClientEndpoints
+                {
+                    RedirectUris = [" https://example.com/cb ", "https://example.com/cb", ""],
+                    PostLogoutRedirectUris = [" https://example.com/out ", "https://example.com/out", "   "],
+                    AllowedCorsOrigins = [" https://EXAMPLE.com:443/ ", "https://example.com", "http://localhost:5173/"],
+                    FrontChannelLogoutUri = " https://example.com/front ",
+                    BackChannelLogoutUri = "   "
+                }),
             errors);
 
         Assert.False(errors.HasErrors);
@@ -56,10 +59,8 @@ public class ClientAuthenticationValidatorTests
 
         ClientAuthenticationValidator.ValidateAndNormalize(
             ClientAuthenticationValidationRequest.ForUpdate(
-                grantTypes: ["   "],
-                redirectUris: [],
-                postLogoutRedirectUris: [],
-                corsOrigins: []),
+                ["   "],
+                new ClientEndpoints()),
             errors);
 
         Assert.True(errors.HasErrors);
@@ -101,13 +102,15 @@ public class ClientAuthenticationValidatorTests
 
         ClientAuthenticationValidator.ValidateAndNormalize(
             ClientAuthenticationValidationRequest.ForUpdate(
-                grantTypes: [new string('g', ValidationConstants.MaxGrantTypeLength + 1)],
-                redirectUris: ["https://example.com/" + new string('r', ValidationConstants.MaxClientRedirectUriLength)],
-                postLogoutRedirectUris:
-                ["https://example.com/" + new string('p', ValidationConstants.MaxClientPostLogoutRedirectUriLength)],
-                corsOrigins: ["https://example.com/" + new string('c', ValidationConstants.MaxClientCorsOriginLength)],
-                frontChannelLogoutUri: "https://example.com/" + new string('f', ValidationConstants.MaxLogoutUriLength),
-                backChannelLogoutUri: "javascript:alert(1)"),
+                [new string('g', ValidationConstants.MaxGrantTypeLength + 1)],
+                new ClientEndpoints
+                {
+                    RedirectUris = ["https://example.com/" + new string('r', ValidationConstants.MaxClientRedirectUriLength)],
+                    PostLogoutRedirectUris = ["https://example.com/" + new string('p', ValidationConstants.MaxClientPostLogoutRedirectUriLength)],
+                    AllowedCorsOrigins = ["https://example.com/" + new string('c', ValidationConstants.MaxClientCorsOriginLength)],
+                    FrontChannelLogoutUri = "https://example.com/" + new string('f', ValidationConstants.MaxLogoutUriLength),
+                    BackChannelLogoutUri = "javascript:alert(1)"
+                }),
             errors);
 
         Assert.Equal(6, errors.Count);
@@ -145,11 +148,12 @@ public class ClientAuthenticationValidatorTests
 
         ClientAuthenticationValidator.ValidateAndNormalize(
             ClientAuthenticationValidationRequest.ForUpdate(
-                grantTypes: ["authorization_code"],
-                redirectUris: ["https://client.example.com/callback"],
-                postLogoutRedirectUris: [],
-                corsOrigins: [],
-                backChannelLogoutUri: unsafeUri),
+                ["authorization_code"],
+                new ClientEndpoints
+                {
+                    RedirectUris = ["https://client.example.com/callback"],
+                    BackChannelLogoutUri = unsafeUri
+                }),
             errors);
 
         Assert.True(errors.HasErrors);
@@ -164,12 +168,13 @@ public class ClientAuthenticationValidatorTests
 
         NormalizedClientAuthentication result = ClientAuthenticationValidator.ValidateAndNormalize(
             ClientAuthenticationValidationRequest.ForUpdate(
-                grantTypes: ["authorization_code"],
-                redirectUris: ["https://localhost:7203/signin-oidc"],
-                postLogoutRedirectUris: [],
-                corsOrigins: [],
-                backChannelLogoutUri: " https://localhost:7203/backchannel-logout ",
-                backChannelLogoutPolicy: devPolicy),
+                ["authorization_code"],
+                new ClientEndpoints
+                {
+                    RedirectUris = ["https://localhost:7203/signin-oidc"],
+                    BackChannelLogoutUri = " https://localhost:7203/backchannel-logout "
+                },
+                devPolicy),
             errors);
 
         Assert.False(errors.HasErrors);

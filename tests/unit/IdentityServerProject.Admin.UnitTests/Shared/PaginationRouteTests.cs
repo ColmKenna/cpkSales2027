@@ -12,15 +12,17 @@ public class PaginationRouteTests
         int pageNumber = 2,
         int totalPages = 3,
         IDictionary<string, string?>? routeValues = null) =>
-        new(
-            currentCount: 10,
-            totalCount: 30,
-            pageNumber: pageNumber,
-            totalPages: totalPages,
-            hasPreviousPage: pageNumber > 1,
-            hasNextPage: pageNumber < totalPages,
-            noun: "clients",
-            routeValues: routeValues);
+        new()
+        {
+            CurrentCount = 10,
+            TotalCount = 30,
+            PageNumber = pageNumber,
+            TotalPages = totalPages,
+            HasPreviousPage = pageNumber > 1,
+            HasNextPage = pageNumber < totalPages,
+            Noun = "clients",
+            RouteValues = routeValues ?? new Dictionary<string, string?>()
+        };
 
     private static IQueryCollection Query(params (string Key, string Value)[] entries) =>
         new QueryCollection(entries.ToDictionary(e => e.Key, e => new Microsoft.Extensions.Primitives.StringValues(e.Value)));
