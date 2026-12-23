@@ -72,7 +72,7 @@ public class SalesWebTests
         using var http = Client(failure);
         var logger = new RecordingLogger<SalesPublicApiClient>();
 
-        await new SalesPublicApiClient(http, logger).GetCatalogPageAsync(cursor: "private-cursor");
+        await new SalesPublicApiClient(http, logger, NewCache()).GetCatalogPageAsync(cursor: "private-cursor");
 
         (LogLevel Level, string Message, Exception? Exception) entry = Assert.Single(logger.Entries);
         Assert.Equal(level, entry.Level);
@@ -91,7 +91,7 @@ public class SalesWebTests
         };
         var logger = new RecordingLogger<SalesPublicApiClient>();
 
-        Assert.False((await new SalesPublicApiClient(http, logger).GetCatalogPageAsync()).Succeeded);
+        Assert.False((await new SalesPublicApiClient(http, logger, NewCache()).GetCatalogPageAsync()).Succeeded);
 
         Assert.Empty(logger.Entries);
     }
@@ -262,10 +262,11 @@ public class SalesWebTests
     }
 
     [Fact]
-    public async Task Should_CacheApiInfoAcrossClientInstances_When_MemoryCacheIsProvided()
+    public async Task Should_CacheApiInfoAcrossClientInstances_When_CacheIsShared()
     {
         int requestCount = 0;
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var cache = new ApiInfoCache(memory);
         using var http = new HttpClient(new DelegateHandler(_ =>
         {
             Interlocked.Increment(ref requestCount);
@@ -288,7 +289,8 @@ public class SalesWebTests
     public async Task Should_RefreshCachedApiInfo_When_FiveMinuteTtlExpires()
     {
         var clock = new FakeSystemClock(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
-        using var cache = new MemoryCache(new MemoryCacheOptions { Clock = clock });
+        using var memory = new MemoryCache(new MemoryCacheOptions { Clock = clock });
+        var cache = new ApiInfoCache(memory);
         int requestCount = 0;
         using var http = new HttpClient(new DelegateHandler(_ =>
         {
@@ -306,7 +308,7 @@ public class SalesWebTests
         Assert.Equal(["Catalog", "Orders"], initial.Modules);
         Assert.Equal(1, Volatile.Read(ref requestCount));
 
-        clock.UtcNow = clock.UtcNow.Add(SalesPublicApiClient.ApiInfoCacheDuration - TimeSpan.FromSeconds(1));
+        clock.UtcNow = clock.UtcNow.Add(ApiInfoCache.Duration - TimeSpan.FromSeconds(1));
         ApiInfoDto? beforeExpiry = await client.GetApiInfoAsync(CancellationToken.None);
         Assert.Same(initial, beforeExpiry);
         Assert.Equal(1, Volatile.Read(ref requestCount));
@@ -323,12 +325,13 @@ public class SalesWebTests
     }
 
     [Fact]
-    public async Task Should_CoalesceConcurrentApiInfoMissesIntoSingleRequest_When_SharingMemoryCache()
+    public async Task Should_CoalesceConcurrentApiInfoMissesIntoSingleRequest_When_CacheIsShared()
     {
         int requestCount = 0;
         var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var cache = new ApiInfoCache(memory);
         using var http = new HttpClient(new AsyncDelegateHandler(async (_, cancellationToken) =>
         {
             Interlocked.Increment(ref requestCount);
@@ -363,7 +366,8 @@ public class SalesWebTests
     {
         int requestCount = 0;
         var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var cache = new ApiInfoCache(memory);
         using var http = new HttpClient(new AsyncDelegateHandler(async (_, cancellationToken) =>
         {
             Interlocked.Increment(ref requestCount);
@@ -387,7 +391,8 @@ public class SalesWebTests
     public async Task Should_KeepSharedApiInfoRequestForOthers_When_FirstCallerLeaves()
     {
         var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var cache = new ApiInfoCache(memory);
         using var http = new HttpClient(new AsyncDelegateHandler(async (_, cancellationToken) =>
         {
             await releaseResponse.Task.WaitAsync(cancellationToken);
@@ -416,7 +421,8 @@ public class SalesWebTests
     public async Task Should_NotCacheFailedOrNullApiInfoAndRecoverImmediately_When_ApiRecovers(string failure)
     {
         int requestCount = 0;
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var cache = new ApiInfoCache(memory);
         using var http = new HttpClient(new DelegateHandler(_ =>
         {
             if (Interlocked.Increment(ref requestCount) == 1)
@@ -453,11 +459,13 @@ public class SalesWebTests
     }
 
     [Fact]
-    public async Task Should_IsolateApiInfoCachePerMemoryCacheInstance_When_CachesAreDistinct()
+    public async Task Should_KeepApiInfoApart_When_CachesAreDistinct()
     {
         int requestCount = 0;
-        using var cacheA = new MemoryCache(new MemoryCacheOptions());
-        using var cacheB = new MemoryCache(new MemoryCacheOptions());
+        using var memoryA = new MemoryCache(new MemoryCacheOptions());
+        var cacheA = new ApiInfoCache(memoryA);
+        using var memoryB = new MemoryCache(new MemoryCacheOptions());
+        var cacheB = new ApiInfoCache(memoryB);
         using var http = new HttpClient(new DelegateHandler(_ =>
         {
             Interlocked.Increment(ref requestCount);
@@ -480,8 +488,10 @@ public class SalesWebTests
         Assert.Equal(2, Volatile.Read(ref requestCount));
     }
 
-    private static SalesPublicApiClient PublicClient(HttpClient http, IMemoryCache? cache = null) =>
-        new(http, NullLogger<SalesPublicApiClient>.Instance, cache);
+    private static SalesPublicApiClient PublicClient(HttpClient http, ApiInfoCache? cache = null) =>
+        new(http, NullLogger<SalesPublicApiClient>.Instance, cache ?? NewCache());
+
+    private static ApiInfoCache NewCache() => new(new MemoryCache(new MemoryCacheOptions()));
 
     private static SalesAuthorizedApiClient AuthorizedClient(HttpClient http) =>
         new(http, NullLogger<SalesAuthorizedApiClient>.Instance);

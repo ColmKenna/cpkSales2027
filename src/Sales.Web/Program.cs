@@ -9,6 +9,7 @@ builder.AddStaticAssetCompression();
 builder.AddOidcClientAuthentication("sales-web", "Sales.Web.Auth");
 
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ApiInfoCache>();
 
 builder.Services.AddHttpClient<SalesPublicApiClient>(client =>
 {

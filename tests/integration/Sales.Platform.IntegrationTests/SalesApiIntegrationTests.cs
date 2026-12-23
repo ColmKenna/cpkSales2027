@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Api;
@@ -439,7 +440,9 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
         await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
         using HttpClient httpClient = factory.CreateClient();
 
-        var apiClient = new SalesPublicApiClient(httpClient, NullLogger<SalesPublicApiClient>.Instance);
+        using var memory = new MemoryCache(new MemoryCacheOptions());
+        var apiClient = new SalesPublicApiClient(
+            httpClient, NullLogger<SalesPublicApiClient>.Instance, new ApiInfoCache(memory));
         ApiCallResult<CatalogPageDto> page1 = await apiClient.GetCatalogPageAsync(limit: 2, cancellationToken: CancellationToken.None);
         Assert.True(page1.Succeeded);
         Assert.Equal(2, page1.Value!.Items.Count);
