@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using IdentityServerProject.Data;
 using Microsoft.Data.SqlClient;
@@ -271,26 +272,13 @@ public sealed class DatabaseSchemaReadinessTests
     [InlineData("NormalizedFullName", "FullNameIndex")]
     public async Task Should_UseExpectedIndex_When_SqlServerWithNormalizedPrefixSearch(string column, string index)
     {
-        await using var connection = new SqlConnection(_factory.IdentityConnectionString);
-        await connection.OpenAsync();
-        await using var enable = new SqlCommand("SET SHOWPLAN_XML ON", connection);
-        await enable.ExecuteNonQueryAsync();
-        try
-        {
-            // Column names come exclusively from the fixed theory cases above.
-            await using var query = new SqlCommand(
-                $"SELECT [Id] FROM [dbo].[AspNetUsers] WHERE [{column}] IS NOT NULL AND [{column}] LIKE N'ADMIN%'", connection);
-            var xml = System.Xml.Linq.XDocument.Parse(Assert.IsType<string>(await query.ExecuteScalarAsync()));
-            System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-            Assert.Contains(xml.Descendants(ns + "IndexScan"), access =>
-                access.Element(ns + "SeekPredicates") != null &&
-                access.Element(ns + "Object")?.Attribute("Index")?.Value == $"[{index}]");
-        }
-        finally
-        {
-            await using var disable = new SqlCommand("SET SHOWPLAN_XML OFF", connection);
-            await disable.ExecuteNonQueryAsync();
-        }
+        // Column names come exclusively from the fixed theory cases above.
+        XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            _factory.IdentityConnectionString,
+            $"SELECT [Id] FROM [dbo].[AspNetUsers] WHERE [{column}] IS NOT NULL AND [{column}] LIKE N'ADMIN%'",
+            []);
+
+        Assert.True(plan.SeeksIndex(index), $"Expected a seek on {index}. Plan:\n{plan}");
     }
 
     [Fact]
@@ -345,51 +333,23 @@ public sealed class DatabaseSchemaReadinessTests
         string column,
         string index)
     {
-        await using var connection = new SqlConnection(_factory.ConfigurationConnectionString);
-        await connection.OpenAsync();
-        await using var enable = new SqlCommand("SET SHOWPLAN_XML ON", connection);
-        await enable.ExecuteNonQueryAsync();
-        try
-        {
-            // Table and column names come exclusively from the fixed theory cases above.
-            await using var query = new SqlCommand(
-                $"SELECT [Id] FROM [dbo].[{table}] WHERE [{column}] IS NOT NULL AND [{column}] LIKE N'PREFIX%'",
-                connection);
-            var xml = System.Xml.Linq.XDocument.Parse(Assert.IsType<string>(await query.ExecuteScalarAsync()));
-            System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-            Assert.Contains(xml.Descendants(ns + "IndexScan"), access =>
-                access.Element(ns + "SeekPredicates") != null &&
-                access.Element(ns + "Object")?.Attribute("Index")?.Value == $"[{index}]");
-        }
-        finally
-        {
-            await using var disable = new SqlCommand("SET SHOWPLAN_XML OFF", connection);
-            await disable.ExecuteNonQueryAsync();
-        }
+        // Table and column names come exclusively from the fixed theory cases above.
+        XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            _factory.ConfigurationConnectionString,
+            $"SELECT [Id] FROM [dbo].[{table}] WHERE [{column}] IS NOT NULL AND [{column}] LIKE N'PREFIX%'",
+            []);
+
+        Assert.True(plan.SeeksIndex(index), $"Expected a seek on {index}. Plan:\n{plan}");
     }
 
     [Fact]
     public async Task Should_UseRoleNameIndex_When_SqlServerWithNormalizedRolePrefixSearch()
     {
-        await using var connection = new SqlConnection(_factory.IdentityConnectionString);
-        await connection.OpenAsync();
-        await using var enable = new SqlCommand("SET SHOWPLAN_XML ON", connection);
-        await enable.ExecuteNonQueryAsync();
-        try
-        {
-            await using var query = new SqlCommand(
-                "SELECT [Id] FROM [dbo].[AspNetRoles] WHERE [NormalizedName] IS NOT NULL AND [NormalizedName] LIKE N'SYSADMIN%'",
-                connection);
-            var xml = System.Xml.Linq.XDocument.Parse(Assert.IsType<string>(await query.ExecuteScalarAsync()));
-            System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-            Assert.Contains(xml.Descendants(ns + "IndexScan"), access =>
-                access.Element(ns + "SeekPredicates") != null &&
-                access.Element(ns + "Object")?.Attribute("Index")?.Value == "[RoleNameIndex]");
-        }
-        finally
-        {
-            await using var disable = new SqlCommand("SET SHOWPLAN_XML OFF", connection);
-            await disable.ExecuteNonQueryAsync();
-        }
+        XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            _factory.IdentityConnectionString,
+            "SELECT [Id] FROM [dbo].[AspNetRoles] WHERE [NormalizedName] IS NOT NULL AND [NormalizedName] LIKE N'SYSADMIN%'",
+            []);
+
+        Assert.True(plan.SeeksIndex("RoleNameIndex"), $"Expected a seek on RoleNameIndex. Plan:\n{plan}");
     }
 }

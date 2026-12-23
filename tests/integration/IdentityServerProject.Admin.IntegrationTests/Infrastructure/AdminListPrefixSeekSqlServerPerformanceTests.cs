@@ -1,6 +1,5 @@
 using System.Data;
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
@@ -32,9 +31,6 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
 {
     private const string PreDisplayNameIndexMigrationId = "20261218220026_AddClientScopesScopeIndex";
     private const int SeedRowCount = 500;
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-    private static readonly Regex LogicalReadsRegex =
-        new(@"logical reads (\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly ITestOutputHelper _output = output;
 
@@ -376,7 +372,7 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
         var sw = Stopwatch.StartNew();
 
         foreach (string sql in new[] { countSql, pageSql })
-            totalReads += await MeasureLogicalReadsAsync(connectionString, sql, []);
+            totalReads += await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(connectionString, sql, []);
 
         sw.Stop();
         return new BenchmarkMeasurement(totalReads, sw.Elapsed.TotalMilliseconds, AllExpectedIndexesSeek: false, PlanSummary: string.Empty);
@@ -400,15 +396,12 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
         {
             (string literalSql, List<(string Name, object? Value)> remaining) =
                 ListQuerySqlCaptureInterceptor.InlineLikePatterns(sql, parameters, literalPrefix: "N");
-            totalReads += await MeasureLogicalReadsAsync(connectionString, literalSql, remaining);
+            totalReads += await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(connectionString, literalSql, remaining);
 
-            XDocument planXml = await GetShowPlanXmlAsync(connectionString, literalSql, remaining);
+            XDocument planXml = await SqlServerQueryDiagnostics.CapturePlanAsync(connectionString, literalSql, remaining);
             foreach (string expectedIndex in expectedSeekIndexes)
             {
-                bool seeksIndex = planXml.Descendants(ShowPlanNs + "IndexScan").Any(access =>
-                    access.Element(ShowPlanNs + "SeekPredicates") != null &&
-                    access.Element(ShowPlanNs + "Object")?.Attribute("Index")?.Value == $"[{expectedIndex}]");
-                if (!seeksIndex)
+                if (!planXml.SeeksIndex(expectedIndex))
                 {
                     allSeek = false;
                     planNotes.Add($"Missing seek on [{expectedIndex}] for SQL:\n{literalSql}\nPlan:\n{planXml}");
@@ -418,91 +411,6 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
 
         sw.Stop();
         return new BenchmarkMeasurement(totalReads, sw.Elapsed.TotalMilliseconds, allSeek, string.Join("\n", planNotes));
-    }
-
-    private static async Task<long> MeasureLogicalReadsAsync(
-        string connectionString,
-        string sql,
-        IReadOnlyList<(string Name, object? Value)> parameters)
-    {
-        var statsBuilder = new SqlConnectionStringBuilder(connectionString)
-        {
-            MultipleActiveResultSets = false
-        };
-
-        long logicalReads = 0;
-        await using var connection = new SqlConnection(statsBuilder.ConnectionString);
-        connection.InfoMessage += (_, args) =>
-        {
-            foreach (Match match in LogicalReadsRegex.Matches(args.Message))
-                logicalReads += long.Parse(match.Groups[1].Value);
-        };
-        await connection.OpenAsync();
-
-        await using (var ioOn = new SqlCommand("SET STATISTICS IO ON;", connection))
-            await ioOn.ExecuteNonQueryAsync();
-
-        await using (var cmd = new SqlCommand(sql, connection))
-        {
-            foreach ((string name, object? value) in parameters)
-                cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-
-            await using SqlDataReader reader = await cmd.ExecuteReaderAsync();
-            do
-            {
-                while (await reader.ReadAsync())
-                {
-                    // Drain rows so STATISTICS IO reports full execution cost.
-                }
-            } while (await reader.NextResultAsync());
-        }
-
-        await using (var ioOff = new SqlCommand("SET STATISTICS IO OFF;", connection))
-            await ioOff.ExecuteNonQueryAsync();
-
-        return logicalReads;
-    }
-
-    private static async Task<XDocument> GetShowPlanXmlAsync(
-        string connectionString,
-        string sql,
-        IReadOnlyList<(string Name, object? Value)> parameters)
-    {
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-
-        await using (var on = new SqlCommand("SET STATISTICS XML ON;", connection))
-            await on.ExecuteNonQueryAsync();
-
-        try
-        {
-            await using var cmd = new SqlCommand(sql, connection);
-            foreach ((string name, object? value) in parameters)
-                cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-
-            string? xml = null;
-            await using SqlDataReader reader = await cmd.ExecuteReaderAsync();
-            do
-            {
-                while (await reader.ReadAsync())
-                {
-                    if (reader.FieldCount == 1 && !reader.IsDBNull(0) &&
-                        reader.GetValue(0) is string candidate &&
-                        candidate.Contains("<ShowPlanXML", StringComparison.Ordinal))
-                    {
-                        xml = candidate;
-                    }
-                }
-            } while (await reader.NextResultAsync());
-
-            Assert.False(string.IsNullOrWhiteSpace(xml), $"Expected ShowPlanXML for SQL:\n{sql}");
-            return XDocument.Parse(xml!);
-        }
-        finally
-        {
-            await using (var off = new SqlCommand("SET STATISTICS XML OFF;", connection))
-                await off.ExecuteNonQueryAsync();
-        }
     }
 
     private sealed record BenchmarkMeasurement(

@@ -1,7 +1,5 @@
 using System.Data;
-using System.Data.Common;
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Options;
@@ -10,7 +8,6 @@ using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Grants;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,7 +24,6 @@ public sealed class GrantListSqlServerPerformanceTests(
     private const string CoveringIndexName = "IX_PersistedGrants_CreationTime_Covering";
     private const int PayloadLength = 65_536;
     private const int DefaultSeededRowCount = 500;
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
     private readonly Task02SqlServerFactory _factory = factory;
     private readonly ITestOutputHelper _output = output;
@@ -182,8 +178,7 @@ public sealed class GrantListSqlServerPerformanceTests(
         ServiceProvider operationalProvider,
         ServiceProvider configurationProvider)
     {
-        var capturedCommands = new List<CapturedSqlCommand>();
-        var interceptor = new SqlCaptureInterceptor(capturedCommands);
+        var capture = new ListQuerySqlCaptureInterceptor();
 
         await using var operationalConnection = new SqlConnection(operationalConnectionString);
         await operationalConnection.OpenAsync();
@@ -192,7 +187,7 @@ public sealed class GrantListSqlServerPerformanceTests(
             new DbContextOptionsBuilder<PersistedGrantDbContext>()
                 .UseApplicationServiceProvider(operationalProvider)
                 .UseSqlServer(operationalConnection)
-                .AddInterceptors(interceptor)
+                .AddInterceptors(capture)
                 .Options;
 
         DbContextOptions<ConfigurationDbContext> configurationOptions =
@@ -212,23 +207,17 @@ public sealed class GrantListSqlServerPerformanceTests(
             pagination: Pagination.From(1, 25));
         stopwatch.Stop();
 
-        CapturedSqlCommand pagedCommand = capturedCommands
-            .Last(c => c.CommandText.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
-
         long totalLogicalReads = 0;
-        long pageQueryLogicalReads = 0;
-        foreach (CapturedSqlCommand captured in capturedCommands)
-        {
-            long reads = await MeasureLogicalReadsAsync(operationalConnectionString, captured);
-            totalLogicalReads += reads;
-            if (ReferenceEquals(captured, pagedCommand))
-                pageQueryLogicalReads = reads;
-        }
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
+            totalLogicalReads += await MeasureReadsAsync(sql, parameters);
 
-        string showPlanXml = await CaptureShowPlanXmlAsync(operationalConnectionString, pagedCommand);
-        XDocument planDoc = XDocument.Parse(showPlanXml);
+        (string pageSql, IReadOnlyList<(string Name, object? Value)> pageParameters) = capture.Commands
+            .Last(c => c.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
+        long pageQueryLogicalReads = await MeasureReadsAsync(pageSql, pageParameters);
+        XDocument planDoc = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            operationalConnectionString, pageSql, pageParameters);
 
-        var relOps = planDoc.Descendants(ShowPlanNs + "RelOp").ToList();
+        var relOps = planDoc.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "RelOp").ToList();
         bool hasSort = relOps.Any(op =>
             string.Equals((string?)op.Attribute("PhysicalOp"), "Sort", StringComparison.OrdinalIgnoreCase)
             || string.Equals((string?)op.Attribute("LogicalOp"), "Sort", StringComparison.OrdinalIgnoreCase));
@@ -237,9 +226,9 @@ public sealed class GrantListSqlServerPerformanceTests(
             || string.Equals((string?)op.Attribute("LogicalOp"), "Key Lookup", StringComparison.OrdinalIgnoreCase)
             || string.Equals((string?)op.Attribute("PhysicalOp"), "RID Lookup", StringComparison.OrdinalIgnoreCase));
 
-        var indexScans = planDoc.Descendants(ShowPlanNs + "IndexScan").ToList();
+        var indexScans = planDoc.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan").ToList();
         XElement? coveringScan = indexScans.FirstOrDefault(scan =>
-            scan.Descendants(ShowPlanNs + "Object").Any(obj =>
+            scan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "Object").Any(obj =>
                 string.Equals((string?)obj.Attribute("Index"), $"[{CoveringIndexName}]",
                     StringComparison.OrdinalIgnoreCase)));
 
@@ -254,117 +243,15 @@ public sealed class GrantListSqlServerPerformanceTests(
             totalLogicalReads,
             pageQueryLogicalReads,
             stopwatch.Elapsed.TotalMilliseconds,
-            showPlanXml,
+            planDoc.ToString(),
             usesCoveringIndex,
             isCoveringIndexOrderedScan,
             hasSort,
             hasKeyLookup);
-    }
 
-    private static async Task<long> MeasureLogicalReadsAsync(
-        string connectionString,
-        CapturedSqlCommand captured)
-    {
-        var statsBuilder = new SqlConnectionStringBuilder(connectionString)
-        {
-            MultipleActiveResultSets = false
-        };
-
-        var infoMessages = new List<string>();
-        await using var connection = new SqlConnection(statsBuilder.ConnectionString);
-        connection.InfoMessage += (_, args) => infoMessages.Add(args.Message);
-        await connection.OpenAsync();
-
-        await using (var statsOn = new SqlCommand("SET STATISTICS IO, TIME ON;", connection))
-            await statsOn.ExecuteNonQueryAsync();
-
-        await using var queryCommand = new SqlCommand(captured.CommandText, connection);
-        foreach (CapturedSqlParameter parameter in captured.Parameters)
-            queryCommand.Parameters.AddWithValue(parameter.Name, parameter.Value ?? DBNull.Value);
-
-        await using SqlDataReader reader = await queryCommand.ExecuteReaderAsync();
-        do
-        {
-            while (await reader.ReadAsync())
-            {
-            }
-        } while (await reader.NextResultAsync());
-
-        return ParsePersistedGrantsLogicalReads(infoMessages).Sum();
-    }
-
-    private static async Task<string> CaptureShowPlanXmlAsync(
-        string connectionString,
-        CapturedSqlCommand captured)
-    {
-        var showPlanBuilder = new SqlConnectionStringBuilder(connectionString)
-        {
-            MultipleActiveResultSets = false
-        };
-
-        await using var connection = new SqlConnection(showPlanBuilder.ConnectionString);
-        await connection.OpenAsync();
-
-        var declarations = new List<string>();
-        foreach (CapturedSqlParameter parameter in captured.Parameters)
-        {
-            string name = parameter.Name.StartsWith('@') ? parameter.Name : $"@{parameter.Name}";
-            string declaration = parameter.Value switch
-            {
-                int i => $"DECLARE {name} int = {i};",
-                long l => $"DECLARE {name} bigint = {l};",
-                string s => $"DECLARE {name} nvarchar(4000) = N'{s.Replace("'", "''", StringComparison.Ordinal)}';",
-                null or DBNull => $"DECLARE {name} nvarchar(4000) = NULL;",
-                _ => throw new NotSupportedException(
-                    $"Unsupported parameter type {parameter.Value.GetType().Name} for SHOWPLAN_XML capture.")
-            };
-            declarations.Add(declaration);
-        }
-
-        string batchSql = declarations.Count > 0
-            ? $"{string.Join(Environment.NewLine, declarations)}{Environment.NewLine}{captured.CommandText}"
-            : captured.CommandText;
-
-        await using (var enableShowPlan = new SqlCommand("SET SHOWPLAN_XML ON;", connection))
-            await enableShowPlan.ExecuteNonQueryAsync();
-
-        try
-        {
-            await using var queryCommand = new SqlCommand(batchSql, connection);
-            await using SqlDataReader reader = await queryCommand.ExecuteReaderAsync();
-            do
-            {
-                while (await reader.ReadAsync())
-                {
-                    string? xml = reader.IsDBNull(0) ? null : Convert.ToString(reader.GetValue(0));
-                    if (!string.IsNullOrWhiteSpace(xml) && xml.Contains("<ShowPlanXML", StringComparison.Ordinal))
-                        return xml;
-                }
-            } while (await reader.NextResultAsync());
-
-            return string.Empty;
-        }
-        finally
-        {
-            await using var disableShowPlan = new SqlCommand("SET SHOWPLAN_XML OFF;", connection);
-            await disableShowPlan.ExecuteNonQueryAsync();
-        }
-    }
-
-    private static List<long> ParsePersistedGrantsLogicalReads(IEnumerable<string> messages)
-    {
-        var results = new List<long>();
-        foreach (string message in messages)
-        {
-            Match match = Regex.Match(
-                message,
-                @"Table 'PersistedGrants'\..*?logical reads (\d+)",
-                RegexOptions.IgnoreCase);
-            if (match.Success && long.TryParse(match.Groups[1].Value, out long reads))
-                results.Add(reads);
-        }
-
-        return results;
+        Task<long> MeasureReadsAsync(string sql, IReadOnlyList<(string Name, object? Value)> parameters) =>
+            SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+                operationalConnectionString, sql, parameters, "PersistedGrants");
     }
 
     private static ServiceProvider CreateStoreOptionsProvider<TOptions>(TOptions options)
@@ -374,10 +261,6 @@ public sealed class GrantListSqlServerPerformanceTests(
         services.AddSingleton(options);
         return services.BuildServiceProvider();
     }
-
-    private sealed record CapturedSqlParameter(string Name, object? Value);
-
-    private sealed record CapturedSqlCommand(string CommandText, IReadOnlyList<CapturedSqlParameter> Parameters);
 
     private sealed record MeasurementResult(
         ListResult<GrantListItem> Result,
@@ -389,37 +272,6 @@ public sealed class GrantListSqlServerPerformanceTests(
         bool IsCoveringIndexOrderedScan,
         bool HasSortOperator,
         bool HasKeyLookupOperator);
-
-    private sealed class SqlCaptureInterceptor(List<CapturedSqlCommand> commands) : DbCommandInterceptor
-    {
-        public override InterceptionResult<DbDataReader> ReaderExecuting(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result)
-        {
-            Capture(command);
-            return result;
-        }
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            Capture(command);
-            return ValueTask.FromResult(result);
-        }
-
-        private void Capture(DbCommand command)
-        {
-            var parameters = new List<CapturedSqlParameter>();
-            foreach (DbParameter parameter in command.Parameters)
-                parameters.Add(new CapturedSqlParameter(parameter.ParameterName, parameter.Value));
-
-            commands.Add(new CapturedSqlCommand(command.CommandText, parameters));
-        }
-    }
 
     private sealed class NoOpAuditWriter : IAuditWriter
     {

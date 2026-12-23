@@ -1,7 +1,5 @@
 using System.Data;
-using System.Data.Common;
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Options;
@@ -9,7 +7,6 @@ using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.Scopes;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,7 +21,6 @@ public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory f
     private const string ScopeIndexName = "IX_ClientScopes_Scope";
     private const int ClientCount = 200;
     private const int ScopesPerClient = 100;
-    private static readonly XNamespace ShowPlanNs = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
     private readonly ITestOutputHelper _output = output;
 
@@ -220,8 +216,7 @@ public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory f
         ServiceProvider configurationProvider,
         Func<ConfigurationDbContext, Task<ScopeUsageCounts>> executeAsync)
     {
-        var capturedCommands = new List<CapturedSqlCommand>();
-        var interceptor = new SqlCaptureInterceptor(capturedCommands);
+        var capture = new ListQuerySqlCaptureInterceptor();
 
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();
@@ -230,7 +225,7 @@ public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory f
             new DbContextOptionsBuilder<ConfigurationDbContext>()
                 .UseApplicationServiceProvider(configurationProvider)
                 .UseSqlServer(connection)
-                .AddInterceptors(interceptor)
+                .AddInterceptors(capture)
                 .Options;
 
         await using var db = new ConfigurationDbContext(options);
@@ -239,138 +234,22 @@ public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory f
         ScopeUsageCounts counts = await executeAsync(db);
         stopwatch.Stop();
 
-        CapturedSqlCommand captured = Assert.Single(capturedCommands);
-        long logicalReads = await MeasureLogicalReadsAsync(connectionString, captured);
-        string showPlanXml = await CaptureShowPlanXmlAsync(connectionString, captured);
-        XDocument planDoc = XDocument.Parse(showPlanXml);
+        (string sql, IReadOnlyList<(string Name, object? Value)> parameters) = Assert.Single(capture.Commands);
+        long logicalReads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+            connectionString, sql, parameters, "ClientScopes", "Clients");
+        XDocument planDoc = await SqlServerQueryDiagnostics.CapturePlanAsync(connectionString, sql, parameters);
 
-        bool seeksScopeIndex = planDoc.Descendants(ShowPlanNs + "RelOp").Any(op =>
-            string.Equals((string?)op.Attribute("PhysicalOp"), "Index Seek", StringComparison.OrdinalIgnoreCase)
-            && op.Descendants(ShowPlanNs + "Object").Any(obj =>
-                string.Equals((string?)obj.Attribute("Index"), $"[{ScopeIndexName}]",
-                    StringComparison.OrdinalIgnoreCase)));
-
-        bool touchesClientsTable = planDoc.Descendants(ShowPlanNs + "Object").Any(obj =>
+        bool touchesClientsTable = planDoc.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "Object").Any(obj =>
             string.Equals((string?)obj.Attribute("Table"), "[Clients]", StringComparison.OrdinalIgnoreCase));
 
         return new MeasurementResult(
             counts,
             logicalReads,
             stopwatch.Elapsed.TotalMilliseconds,
-            showPlanXml,
-            seeksScopeIndex,
+            planDoc.ToString(),
+            planDoc.SeeksIndex(ScopeIndexName),
             touchesClientsTable);
     }
-
-    private static async Task<long> MeasureLogicalReadsAsync(
-        string connectionString,
-        CapturedSqlCommand captured)
-    {
-        var statsBuilder = new SqlConnectionStringBuilder(connectionString)
-        {
-            MultipleActiveResultSets = false
-        };
-
-        var infoMessages = new List<string>();
-        await using var connection = new SqlConnection(statsBuilder.ConnectionString);
-        connection.InfoMessage += (_, args) => infoMessages.Add(args.Message);
-        await connection.OpenAsync();
-
-        await using (var statsOn = new SqlCommand("SET STATISTICS IO, TIME ON;", connection))
-            await statsOn.ExecuteNonQueryAsync();
-
-        await using var queryCommand = new SqlCommand(captured.CommandText, connection);
-        foreach (CapturedSqlParameter parameter in captured.Parameters)
-            queryCommand.Parameters.AddWithValue(parameter.Name, parameter.Value ?? DBNull.Value);
-
-        await using SqlDataReader reader = await queryCommand.ExecuteReaderAsync();
-        do
-        {
-            while (await reader.ReadAsync())
-            {
-            }
-        } while (await reader.NextResultAsync());
-
-        return ParseLogicalReads(infoMessages).Sum();
-    }
-
-    private static async Task<string> CaptureShowPlanXmlAsync(
-        string connectionString,
-        CapturedSqlCommand captured)
-    {
-        var showPlanBuilder = new SqlConnectionStringBuilder(connectionString)
-        {
-            MultipleActiveResultSets = false
-        };
-
-        await using var connection = new SqlConnection(showPlanBuilder.ConnectionString);
-        await connection.OpenAsync();
-
-        var declarations = new List<string>();
-        foreach (CapturedSqlParameter parameter in captured.Parameters)
-        {
-            string name = parameter.Name.StartsWith('@') ? parameter.Name : $"@{parameter.Name}";
-            string declaration = parameter.Value switch
-            {
-                int i => $"DECLARE {name} int = {i};",
-                long l => $"DECLARE {name} bigint = {l};",
-                string s => $"DECLARE {name} nvarchar(max) = N'{s.Replace("'", "''", StringComparison.Ordinal)}';",
-                null or DBNull => $"DECLARE {name} nvarchar(max) = NULL;",
-                _ => throw new NotSupportedException(
-                    $"Unsupported parameter type {parameter.Value.GetType().Name} for SHOWPLAN_XML capture.")
-            };
-            declarations.Add(declaration);
-        }
-
-        string batchSql = declarations.Count > 0
-            ? $"{string.Join(Environment.NewLine, declarations)}{Environment.NewLine}{captured.CommandText}"
-            : captured.CommandText;
-
-        await using (var enableShowPlan = new SqlCommand("SET SHOWPLAN_XML ON;", connection))
-            await enableShowPlan.ExecuteNonQueryAsync();
-
-        try
-        {
-            await using var queryCommand = new SqlCommand(batchSql, connection);
-            await using SqlDataReader reader = await queryCommand.ExecuteReaderAsync();
-            do
-            {
-                while (await reader.ReadAsync())
-                {
-                    string? xml = reader.IsDBNull(0) ? null : Convert.ToString(reader.GetValue(0));
-                    if (!string.IsNullOrWhiteSpace(xml) && xml.Contains("<ShowPlanXML", StringComparison.Ordinal))
-                        return xml;
-                }
-            } while (await reader.NextResultAsync());
-
-            return string.Empty;
-        }
-        finally
-        {
-            await using var disableShowPlan = new SqlCommand("SET SHOWPLAN_XML OFF;", connection);
-            await disableShowPlan.ExecuteNonQueryAsync();
-        }
-    }
-
-    private static List<long> ParseLogicalReads(IEnumerable<string> messages)
-    {
-        var results = new List<long>();
-        foreach (string message in messages)
-        {
-            Match match = Regex.Match(
-                message,
-                @"Table '(?:ClientScopes|Clients)'\..*?logical reads (\d+)",
-                RegexOptions.IgnoreCase);
-            if (match.Success && long.TryParse(match.Groups[1].Value, out long reads))
-                results.Add(reads);
-        }
-
-        return results;
-    }
-
-    private sealed record CapturedSqlParameter(string Name, object? Value);
-
-    private sealed record CapturedSqlCommand(string CommandText, IReadOnlyList<CapturedSqlParameter> Parameters);
 
     private sealed record MeasurementResult(
         ScopeUsageCounts Counts,
@@ -379,35 +258,4 @@ public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory f
         string ShowPlanXml,
         bool SeeksScopeIndex,
         bool TouchesClientsTable);
-
-    private sealed class SqlCaptureInterceptor(List<CapturedSqlCommand> commands) : DbCommandInterceptor
-    {
-        public override InterceptionResult<DbDataReader> ReaderExecuting(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result)
-        {
-            Capture(command);
-            return result;
-        }
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            Capture(command);
-            return ValueTask.FromResult(result);
-        }
-
-        private void Capture(DbCommand command)
-        {
-            var parameters = new List<CapturedSqlParameter>();
-            foreach (DbParameter parameter in command.Parameters)
-                parameters.Add(new CapturedSqlParameter(parameter.ParameterName, parameter.Value));
-
-            commands.Add(new CapturedSqlCommand(command.CommandText, parameters));
-        }
-    }
 }
