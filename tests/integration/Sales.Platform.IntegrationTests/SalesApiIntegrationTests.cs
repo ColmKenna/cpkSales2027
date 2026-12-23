@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Api;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Orders;
@@ -186,7 +187,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
         Assert.NotNull(items);
         Guid catalogItemId = items![0].Id;
 
-        var apiClient = new SalesAuthorizedApiClient(httpClient);
+        var apiClient = new SalesAuthorizedApiClient(httpClient, NullLogger<SalesAuthorizedApiClient>.Instance);
         for (int i = 0; i < 3; i++)
         {
             ApiCallResult<OrderDto> created = await apiClient.CreateOrderAsync(
@@ -438,7 +439,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
         await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
         using HttpClient httpClient = factory.CreateClient();
 
-        var apiClient = new SalesPublicApiClient(httpClient);
+        var apiClient = new SalesPublicApiClient(httpClient, NullLogger<SalesPublicApiClient>.Instance);
         ApiCallResult<CatalogPageDto> page1 = await apiClient.GetCatalogPageAsync(limit: 2, cancellationToken: CancellationToken.None);
         Assert.True(page1.Succeeded);
         Assert.Equal(2, page1.Value!.Items.Count);

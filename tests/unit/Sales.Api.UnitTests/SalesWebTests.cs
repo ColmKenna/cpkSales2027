@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Internal;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Web.Pages.Account;
 using Sales.Web.Pages.Staff.HeadOffice;
 using Sales.Web.Services;
@@ -38,11 +40,12 @@ public class SalesWebTests
     [InlineData("unreachable", "Sales.Api is currently unreachable.")]
     [InlineData("timeout", "Timed out contacting Sales.Api.")]
     [InlineData("status", "HTTP 503")]
+    [InlineData("malformed", "Sales.Api sent a response that could not be read.")]
     public async Task Should_ReturnUsefulErrorsWithoutData_When_ApiFailures(string failure, string message)
     {
         using var http = Client(failure);
-        var catalog = new SalesPublicApiClient(http);
-        var orders = new SalesAuthorizedApiClient(http);
+        var catalog = PublicClient(http);
+        var orders = AuthorizedClient(http);
         Assert.Null(await catalog.GetApiInfoAsync(default));
         var page = await catalog.GetCatalogPageAsync(cancellationToken: default);
         Assert.False(page.Succeeded);
@@ -59,12 +62,46 @@ public class SalesWebTests
         Assert.Contains(message, created.ErrorMessage);
     }
 
+    [Theory]
+    [InlineData("unreachable", LogLevel.Warning, "could not be reached")]
+    [InlineData("timeout", LogLevel.Warning, "did not answer")]
+    [InlineData("status", LogLevel.Warning, "HTTP 503")]
+    [InlineData("malformed", LogLevel.Error, "could not be read")]
+    public async Task Should_LogWhatWentWrongWithoutTheQuery_When_ApiFails(string failure, LogLevel level, string text)
+    {
+        using var http = Client(failure);
+        var logger = new RecordingLogger<SalesPublicApiClient>();
+
+        await new SalesPublicApiClient(http, logger).GetCatalogPageAsync(cursor: "private-cursor");
+
+        (LogLevel Level, string Message, Exception? Exception) entry = Assert.Single(logger.Entries);
+        Assert.Equal(level, entry.Level);
+        Assert.Contains(text, entry.Message);
+        Assert.Contains("GET /api/v1/catalog/items", entry.Message);
+        Assert.DoesNotContain("private-cursor", entry.Message);
+        Assert.Equal(failure == "status", entry.Exception is null);
+    }
+
+    [Fact]
+    public async Task Should_NotLog_When_ApiRefusesTheCaller()
+    {
+        using var http = new HttpClient(new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+        var logger = new RecordingLogger<SalesPublicApiClient>();
+
+        Assert.False((await new SalesPublicApiClient(http, logger).GetCatalogPageAsync()).Succeeded);
+
+        Assert.Empty(logger.Entries);
+    }
+
     [Fact]
     public async Task Should_ProduceEmptyListsAndNotConfirmAnOrder_When_NullPayload()
     {
         using var http = Client("null");
-        var orders = new SalesAuthorizedApiClient(http);
-        Assert.Empty((await new SalesPublicApiClient(http).GetCatalogPageAsync(cancellationToken: default)).Value!.Items);
+        var orders = AuthorizedClient(http);
+        Assert.Empty((await PublicClient(http).GetCatalogPageAsync(cancellationToken: default)).Value!.Items);
         Assert.Empty((await orders.GetOrdersAsync(CancellationToken.None)).Value!);
         var created = await orders.CreateOrderAsync(new CreateOrderDto(Guid.NewGuid(), 1), default);
         Assert.False(created.Succeeded);
@@ -92,7 +129,7 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var client = new SalesPublicApiClient(http);
+        var client = PublicClient(http);
         ApiCallResult<CatalogPageDto> result = await client.GetCatalogPageAsync(limit: 25, cursor: "cursor-token-1", CancellationToken.None);
 
         Assert.True(result.Succeeded);
@@ -122,7 +159,7 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var client = new SalesAuthorizedApiClient(http);
+        var client = AuthorizedClient(http);
         ApiCallResult<OrderPageDto> result = await client.GetOrdersPageAsync(limit: 25, cursor: "orders-cursor-1", CancellationToken.None);
 
         Assert.True(result.Succeeded);
@@ -149,7 +186,7 @@ public class SalesWebTests
         CultureInfo.CurrentCulture = culture;
         try
         {
-            var model = new GeographyModel(new SalesAuthorizedApiClient(http)) { RegionId = -5 };
+            var model = new GeographyModel(AuthorizedClient(http)) { RegionId = -5 };
 
             Assert.IsType<NotFoundResult>(await model.OnGetAsync(CancellationToken.None));
             Assert.Equal("/api/v1/staff/head-office/geography?regionId=-5", capturedUri);
@@ -170,8 +207,8 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var catalog = new SalesPublicApiClient(http);
-        var orders = new SalesAuthorizedApiClient(http);
+        var catalog = PublicClient(http);
+        var orders = AuthorizedClient(http);
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => catalog.GetCatalogPageAsync(limit: invalidLimit));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => orders.GetOrdersPageAsync(limit: invalidLimit));
@@ -193,8 +230,8 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var catalog = new SalesPublicApiClient(http);
-        var orders = new SalesAuthorizedApiClient(http);
+        var catalog = PublicClient(http);
+        var orders = AuthorizedClient(http);
 
         ApiCallResult<CatalogPageDto> catalogResult = await catalog.GetCatalogPageAsync(limit: 10, cursor: null, CancellationToken.None);
         ApiCallResult<OrderPageDto> ordersResult = await orders.GetOrdersPageAsync(limit: 10, cursor: null, CancellationToken.None);
@@ -216,8 +253,8 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var catalog = new SalesPublicApiClient(http);
-        var orders = new SalesAuthorizedApiClient(http);
+        var catalog = PublicClient(http);
+        var orders = AuthorizedClient(http);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => catalog.GetCatalogPageAsync(limit: 10, cursor: null, cts.Token));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => orders.GetOrdersPageAsync(limit: 10, cursor: null, cts.Token));
@@ -238,8 +275,8 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        ApiInfoDto? first = await new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None);
-        ApiInfoDto? second = await new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None);
+        ApiInfoDto? first = await PublicClient(http, cache).GetApiInfoAsync(CancellationToken.None);
+        ApiInfoDto? second = await PublicClient(http, cache).GetApiInfoAsync(CancellationToken.None);
 
         Assert.NotNull(first);
         Assert.Same(first, second);
@@ -262,7 +299,7 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var client = new SalesPublicApiClient(http, cache);
+        var client = PublicClient(http, cache);
 
         ApiInfoDto? initial = await client.GetApiInfoAsync(CancellationToken.None);
         Assert.NotNull(initial);
@@ -304,7 +341,7 @@ public class SalesWebTests
         };
 
         Task<ApiInfoDto?>[] calls = Enumerable.Range(0, 8)
-            .Select(_ => new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None))
+            .Select(_ => PublicClient(http, cache).GetApiInfoAsync(CancellationToken.None))
             .ToArray();
 
         await requestStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -338,7 +375,7 @@ public class SalesWebTests
         };
 
         Task<ApiInfoDto?>[] calls = Enumerable.Range(0, 8)
-            .Select(_ => new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None))
+            .Select(_ => PublicClient(http, cache).GetApiInfoAsync(CancellationToken.None))
             .ToArray();
         releaseResponse.SetResult();
 
@@ -360,8 +397,8 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
         using var leaving = new CancellationTokenSource();
-        Task<ApiInfoDto?> first = new SalesPublicApiClient(http, cache).GetApiInfoAsync(leaving.Token);
-        Task<ApiInfoDto?> second = new SalesPublicApiClient(http, cache).GetApiInfoAsync(CancellationToken.None);
+        Task<ApiInfoDto?> first = PublicClient(http, cache).GetApiInfoAsync(leaving.Token);
+        Task<ApiInfoDto?> second = PublicClient(http, cache).GetApiInfoAsync(CancellationToken.None);
 
         await leaving.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
@@ -400,7 +437,7 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        var client = new SalesPublicApiClient(http, cache);
+        var client = PublicClient(http, cache);
 
         Assert.Null(await client.GetApiInfoAsync(CancellationToken.None));
         Assert.Equal(1, Volatile.Read(ref requestCount));
@@ -430,10 +467,10 @@ public class SalesWebTests
             BaseAddress = new Uri("https://sales.test")
         };
 
-        ApiInfoDto? firstA = await new SalesPublicApiClient(http, cacheA).GetApiInfoAsync(CancellationToken.None);
-        ApiInfoDto? firstB = await new SalesPublicApiClient(http, cacheB).GetApiInfoAsync(CancellationToken.None);
-        ApiInfoDto? secondA = await new SalesPublicApiClient(http, cacheA).GetApiInfoAsync(CancellationToken.None);
-        ApiInfoDto? secondB = await new SalesPublicApiClient(http, cacheB).GetApiInfoAsync(CancellationToken.None);
+        ApiInfoDto? firstA = await PublicClient(http, cacheA).GetApiInfoAsync(CancellationToken.None);
+        ApiInfoDto? firstB = await PublicClient(http, cacheB).GetApiInfoAsync(CancellationToken.None);
+        ApiInfoDto? secondA = await PublicClient(http, cacheA).GetApiInfoAsync(CancellationToken.None);
+        ApiInfoDto? secondB = await PublicClient(http, cacheB).GetApiInfoAsync(CancellationToken.None);
 
         Assert.NotNull(firstA);
         Assert.NotNull(firstB);
@@ -442,6 +479,12 @@ public class SalesWebTests
         Assert.NotSame(firstA, firstB);
         Assert.Equal(2, Volatile.Read(ref requestCount));
     }
+
+    private static SalesPublicApiClient PublicClient(HttpClient http, IMemoryCache? cache = null) =>
+        new(http, NullLogger<SalesPublicApiClient>.Instance, cache);
+
+    private static SalesAuthorizedApiClient AuthorizedClient(HttpClient http) =>
+        new(http, NullLogger<SalesAuthorizedApiClient>.Instance);
 
     private static HttpResponseMessage ApiInfoResponse(string[] modules)
     {
@@ -488,6 +531,7 @@ public class SalesWebTests
                 "unreachable" => throw new HttpRequestException(),
                 "timeout" => throw new TaskCanceledException(),
                 "status" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+                "malformed" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{") }),
                 _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("null") })
             };
     }

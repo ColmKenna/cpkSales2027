@@ -29,7 +29,7 @@ internal sealed record StaffRoleResult
 /// <summary>
 ///     Asks the identity server which staff roles a user holds now, rather than when their token was issued.
 /// </summary>
-internal sealed class StaffRoleClient(HttpClient client)
+internal sealed class StaffRoleClient(HttpClient client, ILogger<StaffRoleClient> logger)
 {
     private sealed record Membership(string Sub, string[] Roles);
 
@@ -44,22 +44,30 @@ internal sealed class StaffRoleClient(HttpClient client)
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 return StaffRoleResult.Refused((int)response.StatusCode);
             if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning("The identity server answered a staff role check with HTTP {StatusCode}.",
+                    (int)response.StatusCode);
                 return StaffRoleResult.Unavailable;
+            }
 
             return ReadMembership(subject, await response.Content.ReadFromJsonAsync<Membership>(cancellationToken));
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or ExecutionRejectedException)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            logger.LogWarning(ex, "A staff role check with the identity server failed.");
             return StaffRoleResult.Unavailable;
         }
     }
 
-    private static StaffRoleResult ReadMembership(string subject, Membership? membership)
+    private StaffRoleResult ReadMembership(string subject, Membership? membership)
     {
         // A reply about anyone else must never grant access.
         if (membership?.Sub != subject || membership.Roles is null)
+        {
+            logger.LogError("The identity server answered a staff role check without the roles of the user asked about.");
             return StaffRoleResult.Unavailable;
+        }
 
         return StaffRoleResult.Confirmed(
             membership.Roles.Where(role => StaffRoles.All.Contains(role, StringComparer.Ordinal)).ToArray());
