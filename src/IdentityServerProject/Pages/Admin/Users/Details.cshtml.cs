@@ -23,6 +23,12 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
     /// </summary>
     public IReadOnlyList<string> UnassignedRoles { get; private set; } = [];
 
+    /// <summary>What was submitted, so a refused entry can be corrected instead of typed again.</summary>
+    public string? SubmittedRole { get; private set; }
+
+    /// <inheritdoc cref="SubmittedRole" />
+    public UserClaim SubmittedClaim { get; private set; }
+
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public string? ErrorMessage { get; set; }
     [TempData] public string? WarningMessage { get; set; }
@@ -36,19 +42,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
     private UserActionContext Context => new(TargetUserId, CurrentUser);
     private bool HasUserId => !string.IsNullOrWhiteSpace(Id);
 
-    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
-    {
-        if (!HasUserId)
-            return NotFound();
-
-        UserDetailsModel? user = await _userDetailsService.GetUserDetailsAsync(Context, cancellationToken);
-        if (user is null)
-            return NotFound();
-
-        Account = user;
-        UnassignedRoles = user.AllRoles.Except(user.AssignedRoles).ToList();
-        return Page();
-    }
+    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);
 
     public async Task<IActionResult> OnPostUnlockAsync(CancellationToken cancellationToken)
     {
@@ -73,12 +67,24 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
             r => (r.Success, r.ErrorMessage),
             _ => StatusMessage = "Two-factor sign-in was turned off and the user was signed out.");
 
-    public Task<IActionResult> OnPostAddRoleAsync(string role, CancellationToken cancellationToken) =>
-        ExecuteUserMutationAsync(DetailsTab.Roles,
-            () => _userDetailsService.AddRoleAsync(TargetUserId, role, cancellationToken),
-            r => (r.Success, r.ErrorMessage),
-            _ => StatusMessage = $"Role '{role}' added.",
-            e => e is UserNotFoundMessage or RoleNotFoundMessage);
+    public async Task<IActionResult> OnPostAddRoleAsync(string? role, CancellationToken cancellationToken)
+    {
+        if (!HasUserId)
+            return NotFound();
+
+        if (string.IsNullOrWhiteSpace(role))
+            return await ShowFieldErrorAsync(DetailsTab.Roles, nameof(role), "Select a role to assign.", cancellationToken);
+
+        SubmittedRole = role;
+        RoleChangeResult result = await _userDetailsService.AddRoleAsync(TargetUserId, role, cancellationToken);
+        if (!result.Success)
+            return result.ErrorMessage is UserNotFoundMessage or RoleNotFoundMessage
+                ? NotFound()
+                : await ShowFieldErrorAsync(DetailsTab.Roles, nameof(role), result.ErrorMessage, cancellationToken);
+
+        StatusMessage = $"Role '{role}' added.";
+        return RedirectToUserTab(DetailsTab.Roles);
+    }
 
     public Task<IActionResult> OnPostRemoveRoleAsync(string role, CancellationToken cancellationToken) =>
         ExecuteUserMutationAsync(DetailsTab.Roles,
@@ -86,12 +92,26 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
             r => (r.Success, r.ErrorMessage),
             _ => StatusMessage = $"Role '{role}' removed.");
 
-    public Task<IActionResult> OnPostAddClaimAsync(string claimType, string claimValue,
-        CancellationToken cancellationToken) =>
-        ExecuteUserMutationAsync(DetailsTab.Claims,
-            () => _userDetailsService.AddClaimAsync(TargetUserId, new UserClaim(claimType, claimValue), cancellationToken),
-            r => (r.Success, r.ErrorMessage),
-            _ => StatusMessage = "Claim added.");
+    public async Task<IActionResult> OnPostAddClaimAsync(string? claimType, string? claimValue,
+        CancellationToken cancellationToken)
+    {
+        if (!HasUserId)
+            return NotFound();
+
+        SubmittedClaim = new UserClaim(claimType ?? string.Empty, claimValue ?? string.Empty);
+        ClaimChangeResult result = await _userDetailsService.AddClaimAsync(TargetUserId, SubmittedClaim, cancellationToken);
+        if (!result.Success)
+            return result.ErrorMessage == UserNotFoundMessage
+                ? NotFound()
+                : await ShowFieldErrorAsync(
+                    DetailsTab.Claims,
+                    result.Field == nameof(UserClaim.Value) ? nameof(claimValue) : nameof(claimType),
+                    result.ErrorMessage,
+                    cancellationToken);
+
+        StatusMessage = "Claim added.";
+        return RedirectToUserTab(DetailsTab.Claims);
+    }
 
     public Task<IActionResult> OnPostRemoveClaimAsync(string claimType, string claimValue,
         CancellationToken cancellationToken) =>
@@ -142,12 +162,34 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         return RedirectToPage("./Index");
     }
 
+    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
+    {
+        if (!HasUserId)
+            return NotFound();
+
+        UserDetailsModel? user = await _userDetailsService.GetUserDetailsAsync(Context, cancellationToken);
+        if (user is null)
+            return NotFound();
+
+        Account = user;
+        UnassignedRoles = user.AllRoles.Except(user.AssignedRoles).ToList();
+        return Page();
+    }
+
+    /// <summary>Shows the page again with the message at the input, which a redirect would lose.</summary>
+    private Task<IActionResult> ShowFieldErrorAsync(
+        string tab, string field, string? message, CancellationToken cancellationToken)
+    {
+        Tab = tab;
+        ModelState.AddModelError(field, message ?? "This change could not be made.");
+        return ShowAsync(cancellationToken);
+    }
+
     private async Task<IActionResult> ExecuteUserMutationAsync<TResult>(
         string tab,
         Func<Task<TResult>> action,
         Func<TResult, (bool Success, string? ErrorMessage)> getOutcome,
-        Action<TResult> onSuccess,
-        Func<string?, bool>? isNotFound = null)
+        Action<TResult> onSuccess)
     {
         if (!HasUserId)
             return NotFound();
@@ -156,7 +198,7 @@ public sealed class DetailsModel(IUserDetailsService userDetailsService) : PageM
         (bool success, string? errorMessage) = getOutcome(result);
         if (!success)
         {
-            if (isNotFound?.Invoke(errorMessage) ?? errorMessage == UserNotFoundMessage)
+            if (errorMessage == UserNotFoundMessage)
                 return NotFound();
 
             ErrorMessage = errorMessage;

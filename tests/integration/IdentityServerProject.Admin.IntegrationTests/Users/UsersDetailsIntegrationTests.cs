@@ -147,30 +147,82 @@ public class UsersDetailsIntegrationTests(AdminPageFactory<IUserDetailsService> 
         Assert.Null(ordinaryRow.QuerySelector(".badge-reserved"));
     }
 
-    [Fact]
-    public async Task Should_ShowTheErrorOnTheClaimsTab_When_PostAddClaimWithRejectedByService()
+    [Theory]
+    [InlineData(null, "claimType", "claimValue")]
+    [InlineData(nameof(UserClaim.Type), "claimType", "claimValue")]
+    [InlineData(nameof(UserClaim.Value), "claimValue", "claimType")]
+    public async Task Should_ShowTheErrorAtTheInputAndKeepTheEntry_When_ClaimIsRefused(
+        string? field, string expectedInput, string otherInput)
     {
         using HttpClient httpClient = CreateClient(MockService(
-            claimResult: ClaimChangeResult.Failed("'role' is a reserved claim type and cannot be assigned here.")));
+            claimResult: ClaimChangeResult.Failed("That claim was refused.", field)));
 
-        (string token, string cookie) =
-            await ExtractAntiForgeryTokenAndCookieAsync(httpClient, "/Admin/Users/Details?id=test-user&tab=claims");
+        IDocument document = await PostToTabAsync(httpClient, "claims", "AddClaim",
+            ("claimType", "dept"), ("claimValue", "<Sales>"));
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/Admin/Users/Details?id=test-user&handler=AddClaim");
+        AssertFieldError(document, $"input#{expectedInput}Input", "That claim was refused.");
+        Assert.Null(document.QuerySelector($"input#{otherInput}Input")!.GetAttribute("aria-invalid"));
+        Assert.Equal("dept", document.QuerySelector("input#claimTypeInput")!.GetAttribute("value"));
+        Assert.Equal("<Sales>", document.QuerySelector("input#claimValueInput")!.GetAttribute("value"));
+        Assert.True(document.QuerySelector("ck-tab[data-tab='claims']")!.HasAttribute("active"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task Should_AskForARole_When_NoneIsSelected(string role)
+    {
+        using HttpClient httpClient = CreateClient(MockService());
+
+        IDocument document = await PostToTabAsync(httpClient, "roles", "AddRole", ("role", role));
+
+        AssertFieldError(document, "select[name='role']", "Select a role to assign.");
+        Assert.True(document.QuerySelector("ck-tab[data-tab='roles']")!.HasAttribute("active"));
+    }
+
+    [Fact]
+    public async Task Should_ShowTheErrorAtTheListAndKeepTheChoice_When_RoleIsRefused()
+    {
+        using HttpClient httpClient = CreateClient(MockService(
+            roleResult: RoleChangeResult.Failed("That role was refused.")));
+
+        IDocument document = await PostToTabAsync(httpClient, "roles", "AddRole", ("role", "Support"));
+
+        AssertFieldError(document, "select[name='role']", "That role was refused.");
+        Assert.Equal("Support", document.QuerySelector("select[name='role'] option[selected]")?.GetAttribute("value"));
+    }
+
+    /// <summary>Submits a form as the browser does, to the address that the form itself names.</summary>
+    private static async Task<IDocument> PostToTabAsync(
+        HttpClient httpClient, string tab, string handler, params (string Name, string Value)[] values)
+    {
+        string page = $"/Admin/Users/Details?id=test-user&tab={tab}";
+        (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(httpClient, page);
+        using HttpResponseMessage form = await httpClient.GetAsync(page);
+        string action = (await GetDocumentAsync(form)).QuerySelector($"form[action*='handler={handler}']")!.GetAttribute("action")!;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, action);
         request.Headers.Add("Cookie", cookie);
-        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["claimType"] = "role",
-            ["claimValue"] = "SysAdmin",
-            ["__RequestVerificationToken"] = token
-        });
+        request.Content = new FormUrlEncodedContent(values
+            .Append((Name: "__RequestVerificationToken", Value: token))
+            .Select(value => KeyValuePair.Create(value.Name, value.Value)));
 
         using HttpResponseMessage response = await httpClient.SendAsync(request);
-        IDocument document = await GetDocumentAsync(response);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        IElement? alert = document.QuerySelector(".alert-error");
-        Assert.NotNull(alert);
-        Assert.Contains("reserved claim type", alert!.TextContent);
+        // The tab script reads this when the user goes back, and falls back to the first tab without it.
+        Assert.Contains($"tab={tab}", action);
+        return await GetDocumentAsync(response);
+    }
+
+    /// <summary>The control is marked as wrong and names the message, and no second message repeats it.</summary>
+    private static void AssertFieldError(IDocument document, string selector, string expected)
+    {
+        IElement control = document.QuerySelector(selector)!;
+        Assert.Equal("true", control.GetAttribute("aria-invalid"));
+        string errorId = control.GetAttribute("aria-describedby")!.Split(' ')[^1];
+        Assert.Equal(expected, document.GetElementById(errorId)!.TextContent);
+        Assert.Null(document.QuerySelector(".alert-error"));
     }
 
     [Fact]

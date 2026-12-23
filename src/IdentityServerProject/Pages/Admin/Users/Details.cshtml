@@ -103,15 +103,17 @@
             }
 
             <h3 class="user-detail-subheading">Assign Role</h3>
-            <form method="post" asp-page-handler="AddRole" asp-route-id="@Model.Id" class="role-assignment-form">
-                <select name="role" class="form-control form-control-grow" aria-label="Select a role to assign">
+            <form method="post" asp-page-handler="AddRole" asp-route-id="@Model.Id" asp-route-tab="roles" class="role-assignment-form">
+                <select name="role" class="form-control form-control-grow" aria-label="Select a role to assign"
+                        asp-validation-error-id="role-error" required>
                     <option value="">-- Select a role --</option>
                     @foreach (var role in Model.UnassignedRoles)
                     {
-                        <option value="@role">@role</option>
+                        <option value="@role" selected="@(role == Model.SubmittedRole)">@role</option>
                     }
                 </select>
                 <button type="submit" class="btn-primary">Add</button>
+                @Html.ValidationMessage("role", null, new { id = "role-error" }, "span")
             </form>
         </div>
     </ck-tab>
@@ -148,18 +150,22 @@
             }
 
             <partial name="_RequiredFieldsLegend" />
-            <form method="post" asp-page-handler="AddClaim" asp-route-id="@Model.Id" class="claim-entry-form">
+            <form method="post" asp-page-handler="AddClaim" asp-route-id="@Model.Id" asp-route-tab="claims" class="claim-entry-form">
                 <div class="claim-entry-field">
                     <label for="claimTypeInput" class="form-label">Claim type <span class="required" aria-hidden="true">*</span></label>
                     <input type="text" id="claimTypeInput" name="claimType" class="form-control form-control-xs" placeholder="e.g. department"
-                           maxlength="@ValidationConstants.MaxClaimTypeLength" aria-describedby="claim-type-help" required aria-required="true"/>
+                           maxlength="@ValidationConstants.MaxClaimTypeLength" value="@Model.SubmittedClaim.Type"
+                           aria-describedby="claim-type-help" asp-validation-error-id="claim-type-error" required aria-required="true"/>
                 </div>
                 <div class="claim-entry-field">
                     <label for="claimValueInput" class="form-label">Claim value <span class="required" aria-hidden="true">*</span></label>
                     <input type="text" id="claimValueInput" name="claimValue" class="form-control form-control-xs" placeholder="e.g. engineering"
-                           maxlength="@ValidationConstants.MaxClaimValueLength" required aria-required="true"/>
+                           maxlength="@ValidationConstants.MaxClaimValueLength" value="@Model.SubmittedClaim.Value"
+                           asp-validation-error-id="claim-value-error" required aria-required="true"/>
                 </div>
                 <button type="submit" class="btn-primary btn-sm">Add Claim</button>
+                @Html.ValidationMessage("claimType", null, new { id = "claim-type-error" }, "span")
+                @Html.ValidationMessage("claimValue", null, new { id = "claim-value-error" }, "span")
             </form>
             <p class="text-muted user-detail-help" id="claim-type-help">
                 Identity and authorization claim types (<code>role</code>, <code>sub</code>, <code>amr</code>,

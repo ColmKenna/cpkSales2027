@@ -68,8 +68,11 @@ public sealed class ClaimChangeResult
 
     public static ClaimChangeResult Succeeded() => new() { Success = true };
 
-    public static ClaimChangeResult Failed(string errorMessage) =>
-        new() { Success = false, ErrorMessage = errorMessage };
+    /// <summary>The <see cref="UserClaim" /> property that needs correcting, or null when it is neither or both.</summary>
+    public string? Field { get; init; }
+
+    public static ClaimChangeResult Failed(string errorMessage, string? field = null) =>
+        new() { Success = false, ErrorMessage = errorMessage, Field = field };
 }
 
 public sealed class UserAccessRevokeResult

@@ -97,17 +97,19 @@ public sealed class UserMutationFailureTests
     }
 
     [Theory]
-    [InlineData("", "val", "Claim type is required.")]
-    [InlineData("dept", "   ", "Claim value is required.")]
-    [InlineData("role", "SysAdmin", "reserved claim type")]
+    [InlineData("", "val", "Claim type is required.", nameof(UserClaim.Type))]
+    [InlineData("dept", "   ", "Claim value is required.", nameof(UserClaim.Value))]
+    [InlineData("role", "SysAdmin", "reserved claim type", nameof(UserClaim.Type))]
     public async Task Should_AuditDeniedWithoutCallingStore_When_AddClaimInputInvalid(
         string claimType,
         string claimValue,
-        string expectedMessage)
+        string expectedMessage,
+        string expectedField)
     {
         ClaimChangeResult result = await _service.AddClaimAsync(Target, new UserClaim(claimType, claimValue));
 
         Assert.False(result.Success);
+        Assert.Equal(expectedField, result.Field);
         Assert.Contains(expectedMessage, result.ErrorMessage);
         VerifyAudit(AuditAction.AddClaim, AuditOutcome.Denied);
         _store.VerifyNoOtherCalls();

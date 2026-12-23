@@ -2467,6 +2467,17 @@ button.badge-reserved:focus-visible {
     gap: 4px;
 }
 
+/* A message takes its own row, so it does not push the inputs out of line. */
+.role-assignment-form .field-validation-error,
+.claim-entry-form .field-validation-error {
+    flex-basis: 100%;
+    margin-top: 0;
+}
+
+.claim-entry-form .field-validation-valid {
+    display: none;
+}
+
 .user-detail-help {
     margin-top: 10px;
     font-size: 0.85rem;

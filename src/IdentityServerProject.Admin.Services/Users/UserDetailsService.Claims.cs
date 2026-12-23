@@ -18,10 +18,10 @@ public sealed partial class UserDetailsService
         CancellationToken cancellationToken)
     {
         string type = ReservedClaimTypePolicy.Normalize(claimType);
-        if (ValidateAddClaimInput(type, claimValue) is (AuditReasonCode reasonCode, string validationMessage))
+        if (ValidateAddClaimInput(type, claimValue) is (AuditReasonCode reasonCode, string validationMessage, string field))
             return await _audit.AuditDeniedAsync(
                 AuditAction.AddClaim, reasonCode, userId, userId,
-                validationMessage, ClaimChangeResult.Failed(validationMessage), cancellationToken);
+                validationMessage, ClaimChangeResult.Failed(validationMessage, field), cancellationToken);
 
         ClaimMutationOutcome outcome = await _store.AddClaimAsync(userId,
             new UserClaim(type, claimValue), cancellationToken);
@@ -37,21 +37,23 @@ public sealed partial class UserDetailsService
         return ClaimChangeResult.Succeeded();
     }
 
-    private (AuditReasonCode ReasonCode, string Message)? ValidateAddClaimInput(string type, string claimValue)
+    private (AuditReasonCode ReasonCode, string Message, string Field)? ValidateAddClaimInput(string type, string claimValue)
     {
         if (type.Length == 0)
-            return (AuditReasonCode.ValidationFailed, "Claim type is required.");
+            return (AuditReasonCode.ValidationFailed, "Claim type is required.", nameof(UserClaim.Type));
 
         if (type.Length > ValidationConstants.MaxClaimTypeLength)
             return (AuditReasonCode.ValidationFailed,
-                $"Claim type cannot exceed {ValidationConstants.MaxClaimTypeLength} characters.");
+                $"Claim type cannot exceed {ValidationConstants.MaxClaimTypeLength} characters.",
+                nameof(UserClaim.Type));
 
         if (string.IsNullOrWhiteSpace(claimValue))
-            return (AuditReasonCode.ValidationFailed, "Claim value is required.");
+            return (AuditReasonCode.ValidationFailed, "Claim value is required.", nameof(UserClaim.Value));
 
         if (claimValue.Length > ValidationConstants.MaxClaimValueLength)
             return (AuditReasonCode.ValidationFailed,
-                $"Claim value cannot exceed {ValidationConstants.MaxClaimValueLength} characters.");
+                $"Claim value cannot exceed {ValidationConstants.MaxClaimValueLength} characters.",
+                nameof(UserClaim.Value));
 
         // Reserved-Claim Guard. A stored claim of a framework-owned type is copied onto the
         // signed-in principal verbatim, so allowing free-text types here would let an
@@ -60,7 +62,7 @@ public sealed partial class UserDetailsService
         if (_reservedClaimTypes.IsReserved(type))
             return (AuditReasonCode.ReservedClaimType,
                 $"'{type}' is a reserved claim type and cannot be assigned here. Roles are granted on the Roles tab; " +
-                "identity and security claims are issued by the framework.");
+                "identity and security claims are issued by the framework.", nameof(UserClaim.Type));
 
         return null;
     }

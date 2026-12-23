@@ -344,9 +344,7 @@ public class UsersDetailsPageModelTests
     }
 
     [Theory]
-    [InlineData("addRole", "roles", "Role error")]
     [InlineData("removeRole", "roles", "Cannot remove role")]
-    [InlineData("addClaim", "claims", "Reserved claim")]
     [InlineData("removeClaim", "claims", "Claim removal failed")]
     [InlineData("suspend", "danger", "Cannot suspend self")]
     [InlineData("delete", "danger", "Cannot delete self")]
@@ -354,12 +352,8 @@ public class UsersDetailsPageModelTests
         string handler, string expectedTab, string errorMessage)
     {
         var service = new Mock<IUserDetailsService>();
-        service.Setup(s => s.AddRoleAsync(It.IsAny<UserId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(RoleChangeResult.Failed(errorMessage));
         service.Setup(s => s.RemoveRoleAsync(It.IsAny<UserId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RoleChangeResult.Failed(errorMessage));
-        service.Setup(s => s.AddClaimAsync(It.IsAny<UserId>(), It.IsAny<UserClaim>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ClaimChangeResult.Failed(errorMessage));
         service.Setup(s => s.RemoveClaimAsync(It.IsAny<UserId>(), It.IsAny<UserClaim>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ClaimChangeResult.Failed(errorMessage));
         service.Setup(s => s.SuspendUserAsync(It.IsAny<UserActionContext>(), It.IsAny<CancellationToken>()))
@@ -373,9 +367,7 @@ public class UsersDetailsPageModelTests
 
         IActionResult result = handler switch
         {
-            "addRole" => await model.OnPostAddRoleAsync("Reader", CancellationToken.None),
             "removeRole" => await model.OnPostRemoveRoleAsync("Reader", CancellationToken.None),
-            "addClaim" => await model.OnPostAddClaimAsync("dept", "Sales", CancellationToken.None),
             "removeClaim" => await model.OnPostRemoveClaimAsync("dept", "Sales", CancellationToken.None),
             "suspend" => await model.OnPostSuspendAsync(CancellationToken.None),
             "delete" => await model.OnPostDeleteAsync(CancellationToken.None),
