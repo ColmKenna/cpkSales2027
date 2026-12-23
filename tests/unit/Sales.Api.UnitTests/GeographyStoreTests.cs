@@ -72,7 +72,7 @@ public sealed class GeographyStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Should_ReportDuplicateAndKeepNoPendingInsert_When_NameIsAddedAfterTheCheck()
+    public async Task Should_ReportDuplicateAndKeepNoPendingInsert_When_AnotherRequestAddsTheNameFirst()
     {
         var race = new BeforeSaveInterceptor(async () =>
         {

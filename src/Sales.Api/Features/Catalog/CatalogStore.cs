@@ -56,9 +56,6 @@ internal sealed class CatalogStore(OrderingDbContext db) : ICatalogItemLookup
         CancellationToken cancellationToken = default)
     {
         string normalizedSku = sku.Trim().ToUpperInvariant();
-        if (await SkuExistsAsync(normalizedSku, cancellationToken))
-            return CatalogCreateResult.DuplicateSku(normalizedSku);
-
         var item = new CatalogItem
         {
             Id = Guid.CreateVersion7(),
@@ -76,17 +73,14 @@ internal sealed class CatalogStore(OrderingDbContext db) : ICatalogItemLookup
         {
             db.Entry(item).State = EntityState.Detached;
 
-            // Another request can add the SKU after the check above. The unique index rejects this insert.
-            if (await SkuExistsAsync(normalizedSku, cancellationToken))
+            // The unique index refuses a duplicate. Any other failure is not the caller's to correct.
+            if (await db.CatalogItems.AnyAsync(existing => existing.Sku == normalizedSku, cancellationToken))
                 return CatalogCreateResult.DuplicateSku(normalizedSku);
             throw;
         }
 
         return CatalogCreateResult.Created(new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice));
     }
-
-    private Task<bool> SkuExistsAsync(string sku, CancellationToken cancellationToken) =>
-        db.CatalogItems.AnyAsync(item => item.Sku == sku, cancellationToken);
 
     internal static bool TryParseCursor(string? cursor, out CatalogCursor parsed)
     {

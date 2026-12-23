@@ -55,11 +55,6 @@ internal sealed class GeographyStore(OrderingDbContext db)
             return new AddPlaceResult(AddPlaceStatus.ParentNotFound);
 
         string normalizedName = name.ToUpperInvariant();
-        IQueryable<PlaceRow> sameName = ChildrenOf(regionId, countyId)
-            .Where(sibling => sibling.NormalizedName == normalizedName);
-        if (await sameName.AnyAsync(cancellationToken))
-            return new AddPlaceResult(AddPlaceStatus.DuplicateName);
-
         IPlace place = CreatePlace(name, normalizedName, regionId, countyId);
         EntityEntry entry = db.Add((object)place);
         try
@@ -70,8 +65,9 @@ internal sealed class GeographyStore(OrderingDbContext db)
         {
             entry.State = EntityState.Detached;
 
-            // Another request can add the name after the check above. A unique index rejects this insert.
-            if (await sameName.AnyAsync(cancellationToken))
+            // A unique index refuses a duplicate. Any other failure is not the caller's to correct.
+            if (await ChildrenOf(regionId, countyId)
+                    .AnyAsync(sibling => sibling.NormalizedName == normalizedName, cancellationToken))
                 return new AddPlaceResult(AddPlaceStatus.DuplicateName);
             throw;
         }

@@ -115,7 +115,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Should_ReportDuplicate_When_SkuIsInsertedAfterTheFirstCheck()
+    public async Task Should_ReportDuplicate_When_AnotherRequestInsertsTheSkuFirst()
     {
         await MigrateAsync();
         await using OrderingDbContext other = CreateContext();

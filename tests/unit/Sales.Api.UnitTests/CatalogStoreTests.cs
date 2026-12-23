@@ -66,6 +66,21 @@ public sealed class CatalogStoreTests : IAsyncLifetime
         Assert.Null(duplicate.Item);
     }
 
+    [Fact]
+    public async Task Should_QueryOnlyAfterARefusedInsert_When_AddingItems()
+    {
+        var commands = new CommandCounter();
+        await using OrderingDbContext db = _database.CreateContext(commands);
+        var store = new CatalogStore(db);
+
+        await store.TryAddAsync("SKU-900", "New Item", 9m);
+        Assert.Equal(1, commands.Count);
+
+        Assert.True((await store.TryAddAsync("SKU-900", "Again", 9m)).IsDuplicateSku);
+        Assert.Equal(3, commands.Count);
+        Assert.False(db.ChangeTracker.HasChanges());
+    }
+
     [Theory]
     [InlineData(1, 7)]
     [InlineData(3, 3)]
