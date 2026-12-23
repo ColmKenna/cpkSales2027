@@ -33,7 +33,7 @@ public sealed class IndexModel(
     public Task<IActionResult> OnPostNewRecoveryCodesAsync() => WithUserAsync(async user =>
     {
         if (!await VerifyCodeAsync(user))
-            return RedirectToPage();
+            return await ShowAsync(user);
 
         RecoveryCodes = [.. (await _userManager.GenerateNewTwoFactorRecoveryCodesAsync(
             user, EnableAuthenticatorModel.RecoveryCodeCount))!];
@@ -43,7 +43,7 @@ public sealed class IndexModel(
     public Task<IActionResult> OnPostDisableTwoFactorAsync(CancellationToken cancellationToken) => WithUserAsync(async user =>
     {
         if (!await VerifyCodeAsync(user))
-            return RedirectToPage();
+            return await ShowAsync(user);
 
         (await _userManager.SetTwoFactorEnabledAsync(user, false)).EnsureSucceeded();
         (await _userManager.ResetAuthenticatorKeyAsync(user)).EnsureSucceeded();
@@ -110,23 +110,29 @@ public sealed class IndexModel(
     ///     Asks for a code again before weakening the account, so an unattended browser is not enough.
     ///     Wrong codes count towards lockout, as they do at sign-in.
     /// </summary>
+    /// <returns>False when the code was refused. The reason is then shown next to the input.</returns>
     private async Task<bool> VerifyCodeAsync(ApplicationUser user)
     {
         if (!user.TwoFactorEnabled)
             return false;
 
-        if (await _userManager.IsLockedOutAsync(user))
+        if (string.IsNullOrWhiteSpace(Code))
         {
-            ErrorMessage = "Too many attempts. Wait a few minutes, then try again.";
+            ModelState.AddModelError(nameof(Code), "Enter a code.");
             return false;
         }
 
-        string input = Code ?? string.Empty;
-        bool isValid = TwoFactorCode.TryParseAuthenticatorCode(input, out string authenticatorCode)
+        if (await _userManager.IsLockedOutAsync(user))
+        {
+            ModelState.AddModelError(nameof(Code), "Too many attempts. Wait a few minutes, then try again.");
+            return false;
+        }
+
+        bool isValid = TwoFactorCode.TryParseAuthenticatorCode(Code, out string authenticatorCode)
             ? await _userManager.VerifyTwoFactorTokenAsync(
                 user, TokenOptions.DefaultAuthenticatorProvider, authenticatorCode)
             : (await _userManager.RedeemTwoFactorRecoveryCodeAsync(
-                user, TwoFactorCode.NormalizeRecoveryCode(input))).Succeeded;
+                user, TwoFactorCode.NormalizeRecoveryCode(Code))).Succeeded;
 
         if (isValid)
         {
@@ -135,7 +141,7 @@ public sealed class IndexModel(
         }
 
         await _userManager.AccessFailedAsync(user);
-        ErrorMessage = "That code did not work, so nothing was changed.";
+        ModelState.AddModelError(nameof(Code), "That code did not work, so nothing was changed.");
         return false;
     }
 

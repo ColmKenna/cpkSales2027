@@ -54,9 +54,10 @@ public sealed class TwoFactorModel(
 
         await events.RaiseAsync(
             new UserLoginFailureEvent(user.UserName, "invalid two-factor code"), HttpContext.RequestAborted);
-        ErrorMessage = result.IsLockedOut
-            ? "Too many attempts. Wait a few minutes, then start again."
-            : "That code did not work. Check it and try again.";
+        if (result.IsLockedOut)
+            ErrorMessage = "Too many attempts. Wait a few minutes, then start again.";
+        else
+            ModelState.AddModelError(nameof(Code), "That code did not work. Check it and try again.");
         return Page();
     }
 

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Claims;
+using AngleSharp.Dom;
 using IdentityServerProject.Data;
 using Microsoft.AspNetCore.Identity;
 
@@ -36,7 +37,7 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
         await otherSession.SignInAsync(Email, returnUrl: "/Account/Manage?from=client");
         Assert.StartsWith("/Account/TwoFactor", otherSession.Location);
         await otherSession.PressAsync("Sign in", ("Code", Totp.WrongCodeFor(key)));
-        Assert.Contains("That code did not work", otherSession.Text);
+        AssertCodeError("That code did not work", otherSession);
         string code = Totp.CodeFor(key);
         await otherSession.PressAsync("Sign in", ("Code", $"{code[..3]} {code[3..]}"));
         Assert.Equal("/Account/Manage?from=client", otherSession.Location);
@@ -82,8 +83,10 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
 
         await browser.OpenAsync("/Account/Manage");
         await browser.PressAsync("Turn off", ("Code", Totp.WrongCodeFor(key)));
-        Assert.Contains("nothing was changed", browser.Text);
+        AssertCodeError("nothing was changed", browser);
         Assert.True((await _site.FindAsync(Email))!.TwoFactorEnabled);
+        await browser.PressAsync("Get new recovery codes", ("Code", Totp.WrongCodeFor(key)));
+        AssertCodeError("nothing was changed", browser);
 
         await browser.PressAsync("Get new recovery codes", ("Code", Totp.CodeFor(key)));
         string[] newCodes = ReadRecoveryCodes(browser);
@@ -98,6 +101,23 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_AskForACodeWithoutCountingAnAttempt_When_ItIsBlank()
+    {
+        using Browser browser = _site.OpenBrowser();
+        await TurnOnTwoFactorAsync(browser);
+        await browser.OpenAsync("/Account/Manage");
+        Assert.Null(CodeInput(browser).GetAttribute("aria-invalid"));
+
+        await browser.PressAsync("Turn off", ("Code", " "));
+
+        AssertCodeError("Enter a code", browser);
+        Assert.Equal(0, (await _site.FindAsync(Email))!.AccessFailedCount);
+
+        await browser.OpenAsync("/Account/Manage");
+        Assert.DoesNotContain("Enter a code", browser.Text);
+    }
+
+    [Fact]
     public async Task Should_LockTheAccount_When_WrongCodesAreRepeated()
     {
         using Browser browser = _site.OpenBrowser();
@@ -108,7 +128,7 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
 
         await browser.PressAsync("Turn off", ("Code", Totp.CodeFor(key)));
 
-        Assert.Contains("Too many attempts", browser.Text);
+        AssertCodeError("Too many attempts", browser);
         Assert.True((await _site.FindAsync(Email))!.TwoFactorEnabled);
     }
 
@@ -308,6 +328,17 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
         new("email", email),
         new("email_verified", isVerified ? "true" : "false")
     ];
+
+    private static IElement CodeInput(Browser browser) => browser.Page.QuerySelector("input[name=Code]")!;
+
+    /// <summary>The input is marked as wrong and names the message, so a screen reader reads both together.</summary>
+    private static void AssertCodeError(string expected, Browser browser)
+    {
+        IElement input = CodeInput(browser);
+        Assert.Equal("true", input.GetAttribute("aria-invalid"));
+        Assert.Contains(expected, browser.Page.GetElementById(input.GetAttribute("aria-describedby")!)!.TextContent);
+        Assert.Empty(browser.Page.QuerySelectorAll(".auth-error"));
+    }
 
     private static async Task SignInExternallyAsync(Browser browser)
     {
