@@ -1,9 +1,14 @@
 using System.IO.Compression;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace Microsoft.Extensions.Hosting;
 
@@ -15,6 +20,7 @@ public static class StaticAssetExtensions
 {
     private const string ImmutableCacheControl = "public, max-age=31536000, immutable";
     private const string NoCacheControl = "no-cache";
+    private const CompressionLevel AssetCompressionLevel = CompressionLevel.Optimal;
 
     /// <summary>
     ///     Registers Brotli and Gzip response compression configured for static assets over HTTPS.
@@ -33,25 +39,21 @@ public static class StaticAssetExtensions
         });
 
         builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
-            options.Level = CompressionLevel.Optimal);
+            options.Level = AssetCompressionLevel);
 
         builder.Services.Configure<GzipCompressionProviderOptions>(options =>
-            options.Level = CompressionLevel.Optimal);
+            options.Level = AssetCompressionLevel);
 
         return builder;
     }
 
     /// <summary>
-    ///     Enables response compression strictly for static asset paths (<c>/css</c>, <c>/js</c>, <c>/lib</c>)
-    ///     and serves static files with immutable caching when a non-empty <c>v</c> query parameter is present.
+    ///     Serves static files with immutable caching when a non-empty <c>v</c> query parameter is present.
+    ///     Those under <c>/css</c>, <c>/js</c> and <c>/lib</c> are compressed.
     /// </summary>
     public static WebApplication UseCompressedStaticAssets(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
-
-        app.UseWhen(
-            static context => IsStaticAssetPath(context.Request.Path),
-            static branch => branch.UseResponseCompression());
 
         StaticFileOptions staticFileOptions = new()
         {
@@ -67,9 +69,58 @@ public static class StaticAssetExtensions
             }
         };
 
+        app.UseWhen(
+            static context => IsStaticAssetPath(context.Request.Path),
+            branch => branch.UsePrecompressedStaticFiles(staticFileOptions));
         app.UseStaticFiles(staticFileOptions);
 
         return app;
+    }
+
+    /// <summary>
+    ///     Answers requests for text files with a Brotli or Gzip copy, compressing each file only once.
+    ///     Requests that accept neither, and other files, continue to the next middleware. Requires
+    ///     <see cref="AddStaticAssetCompression{TBuilder}" />.
+    /// </summary>
+    public static IApplicationBuilder UsePrecompressedStaticFiles(
+        this IApplicationBuilder app,
+        StaticFileOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(options);
+
+        IServiceProvider services = app.ApplicationServices;
+        IResponseCompressionProvider negotiation = services.GetRequiredService<IResponseCompressionProvider>();
+        IFileProvider files = options.FileProvider ?? services.GetRequiredService<IWebHostEnvironment>().WebRootFileProvider;
+        IContentTypeProvider contentTypes = options.ContentTypeProvider ?? new FileExtensionContentTypeProvider();
+        var textTypes = services.GetRequiredService<IOptions<ResponseCompressionOptions>>().Value.MimeTypes
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Serve("br", static output => new BrotliStream(output, AssetCompressionLevel, leaveOpen: true));
+        Serve("gzip", static output => new GZipStream(output, AssetCompressionLevel, leaveOpen: true));
+        return app;
+
+        void Serve(string encoding, Func<Stream, Stream> createCompressor)
+        {
+            var compressedOptions = new StaticFileOptions
+            {
+                FileProvider = new CompressedFileProvider(files, IsText, createCompressor),
+                ContentTypeProvider = contentTypes,
+                OnPrepareResponse = context =>
+                {
+                    options.OnPrepareResponse(context);
+                    context.Context.Response.Headers.ContentEncoding = encoding;
+                    context.Context.Response.Headers.Append(HeaderNames.Vary, HeaderNames.AcceptEncoding);
+                }
+            };
+
+            app.UseWhen(
+                context => negotiation.GetCompressionProvider(context)?.EncodingName == encoding,
+                branch => branch.UseStaticFiles(compressedOptions));
+        }
+
+        bool IsText(string path) =>
+            contentTypes.TryGetContentType(path, out string? contentType) && textTypes.Contains(contentType);
     }
 
     private static bool IsStaticAssetPath(PathString path) =>

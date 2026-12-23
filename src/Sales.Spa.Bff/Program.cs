@@ -203,8 +203,11 @@ if (!app.Environment.IsDevelopment())
         context => !IsApiOrBffRequest(context.Request.Path),
         branch =>
         {
-            branch.UseResponseCompression();
             branch.UseDefaultFiles();
+            branch.UsePrecompressedStaticFiles(staticFileOptions);
+
+            // Covers client-side routes, which are answered with index.html further on.
+            branch.UseResponseCompression();
             branch.UseStaticFiles(staticFileOptions);
         });
 }
