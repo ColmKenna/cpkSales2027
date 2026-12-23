@@ -1,5 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-
 namespace IdentityServerProject.Services.Users;
 
 public sealed partial class UserDetailsService
@@ -13,9 +11,7 @@ public sealed partial class UserDetailsService
             return null;
 
         Task<UserAccountDetails?> accountTask = _store.FindUserDetailsAsync(userId, cancellationToken);
-        Task<int> persistedGrantCountTask = _persistedGrantDbContext.PersistedGrants
-            .AsNoTracking()
-            .CountAsync(g => g.SubjectId == userId.Value, cancellationToken);
+        Task<int> persistedGrantCountTask = _grants.CountAsync(userId, cancellationToken);
 
         await Task.WhenAll(accountTask, persistedGrantCountTask);
 

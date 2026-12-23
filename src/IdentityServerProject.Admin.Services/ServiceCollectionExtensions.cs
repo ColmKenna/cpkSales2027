@@ -49,6 +49,7 @@ public static class IdentityServerAdminServicesCollectionExtensions
         services.AddScoped<IClientTokenSettingsService>(sp => sp.GetRequiredService<ClientDetailsService>());
         services.AddScoped<IClientCreateService, ClientCreateService>();
         services.AddScoped<IGrantListService, GrantListService>();
+        services.AddScoped<UserGrantRevoker>();
         services.AddScoped<IIdentityResourceListService, IdentityResourceListService>();
         services.AddScoped<IIdentityResourceEditorService, IdentityResourceEditorService>();
         services.AddScoped<IUserListService, UserListService>();

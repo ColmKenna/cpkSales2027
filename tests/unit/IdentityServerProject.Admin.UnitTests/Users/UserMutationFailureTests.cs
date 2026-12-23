@@ -1,4 +1,3 @@
-using Duende.IdentityServer.Services;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Users;
 using Microsoft.AspNetCore.Http;
@@ -20,7 +19,7 @@ public sealed class UserMutationFailureTests
         // These failures must short-circuit before the grants database is accessed.
         _service = new UserDetailsService(_store.Object, null!,
             new ReservedClaimTypePolicy(Options.Create(new IdentityOptions())),
-            Mock.Of<IBackChannelLogoutService>(), _audit.Object, new HttpContextAccessor());
+            _audit.Object, new HttpContextAccessor());
     }
 
     [Theory]

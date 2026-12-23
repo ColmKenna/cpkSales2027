@@ -1,55 +1,55 @@
 using IdentityServerProject.Services.AuditLogs;
-using Microsoft.EntityFrameworkCore;
+using IdentityServerProject.Services.Grants;
 
 namespace IdentityServerProject.Services.Users;
 
 public sealed partial class UserDetailsService
 {
-    public Task<PasswordResetResult> ResetPasswordAsync(UserId userId, string newPassword,
-        CancellationToken cancellationToken = default) =>
-        _audit.ExecuteAuditedAsync(
+    public async Task<PasswordResetResult> ResetPasswordAsync(UserId userId, string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        PasswordResetAttempt attempt = await _audit.ExecuteAuditedAsync(
             AuditAction.ResetPassword,
             userId.Value,
             userId.Value,
-            () => ResetPasswordCoreAsync(userId, newPassword, cancellationToken),
+            () => ResetPasswordAndRevokeGrantsAsync(userId, newPassword, cancellationToken),
             cancellationToken);
+        if (attempt.RevokedGrants is null)
+            return PasswordResetResult.Failed(attempt.ErrorMessage!);
 
-    private async Task<PasswordResetResult> ResetPasswordCoreAsync(UserId userId, string newPassword,
-        CancellationToken cancellationToken)
+        bool clientsNotified =
+            await _grants.NotifyClientsAsync(attempt.RevokedGrants, attempt.TargetName, cancellationToken);
+        return PasswordResetResult.Succeeded(clientsNotified
+            ? null
+            : "Password was reset and access was revoked locally, but one or more clients could not be notified.");
+    }
+
+    private async Task<PasswordResetAttempt> ResetPasswordAndRevokeGrantsAsync(
+        UserId userId, string newPassword, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(newPassword))
-            return await _audit.AuditDeniedAsync(
-                AuditAction.ResetPassword, AuditReasonCode.ValidationFailed, userId, userId,
-                "Password is required.", PasswordResetResult.Failed("Password is required."), cancellationToken);
+            return await DenyAsync(AuditReasonCode.ValidationFailed, userId.Value, "Password is required.");
 
         UserActionOutcome outcome = await _store.ResetPasswordAsync(userId, newPassword, cancellationToken);
+        if (outcome.Status == UserActionStatus.UserNotFound)
+            return await DenyAsync(AuditReasonCode.NotFound, outcome.TargetName, "User not found.");
         if (outcome.Status != UserActionStatus.Succeeded)
-        {
-            (AuditReasonCode reasonCode, string message) = outcome.Status == UserActionStatus.UserNotFound
-                ? (AuditReasonCode.NotFound, "User not found.")
-                : (AuditReasonCode.ValidationFailed, outcome.ErrorMessage!);
-            return await _audit.AuditDeniedAsync(
-                AuditAction.ResetPassword, reasonCode, userId, outcome.TargetName,
-                message, PasswordResetResult.Failed(message), cancellationToken);
-        }
+            return await DenyAsync(AuditReasonCode.ValidationFailed, outcome.TargetName, outcome.ErrorMessage!);
 
         await _audit.AuditSucceededAsync(
             AuditAction.ResetPassword, userId, outcome.TargetName,
             "Password was reset by administrator", cancellationToken);
+        return new PasswordResetAttempt(
+            outcome.TargetName, await _grants.RevokeAsync([userId.Value], cancellationToken));
 
-        (_, List<string> clientIds) = await DeletePersistedGrantsAsync(userId, cancellationToken);
-
-        // External I/O is deliberately outside both database transactions. A failed client
-        // notification cannot roll back the committed password reset or grant deletion.
-        string? warningMessage = await SendBackChannelLogoutNotificationsAsync(
-            userId,
-            outcome.TargetName,
-            clientIds,
-            "Password was reset and access was revoked locally, but one or more clients could not be notified.",
-            cancellationToken);
-
-        return PasswordResetResult.Succeeded(warningMessage);
+        Task<PasswordResetAttempt> DenyAsync(AuditReasonCode reasonCode, string targetName, string message) =>
+            _audit.AuditDeniedAsync(
+                AuditAction.ResetPassword, reasonCode, userId, targetName, message,
+                new PasswordResetAttempt(targetName, RevokedGrants: null, message), cancellationToken);
     }
+
+    private sealed record PasswordResetAttempt(
+        string TargetName, RevokedUserGrants? RevokedGrants, string? ErrorMessage = null);
 
     public Task<UserActionResult> ResetTwoFactorAsync(UserActionContext context,
         CancellationToken cancellationToken = default)
@@ -149,14 +149,7 @@ public sealed partial class UserDetailsService
     {
         try
         {
-            await _persistedGrantDbContext.ExecuteInTransactionAsync(async (transaction, ct) =>
-            {
-                await _persistedGrantDbContext.PersistedGrants
-                    .Where(g => g.SubjectId == userId)
-                    .ExecuteDeleteAsync(ct);
-
-                await transaction.CommitAsync(ct);
-            }, cancellationToken: cancellationToken);
+            await _grants.DeleteAsync(userId, cancellationToken);
         }
         catch (Exception ex)
         {

@@ -7,6 +7,7 @@ using Duende.IdentityServer.EntityFramework.Options;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
 using IdentityServerProject.Services.AuditLogs;
+using IdentityServerProject.Services.Grants;
 using IdentityServerProject.Services.Roles;
 using IdentityServerProject.Services.Users;
 using IdentityServerProject.Services.Validation;
@@ -49,11 +50,7 @@ public class RoleServiceTests : IDisposable
             .AddSingleton(_backChannelLogoutMock.Object)
             .BuildServiceProvider();
 
-        _sut = new RoleService(
-            _storeMock.Object,
-            _persistedGrantDbContext,
-            _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            _auditWriterMock.Object);
+        _sut = CreateRoleService(_serviceProvider, _auditWriterMock.Object, BackChannelLogoutPolicy.Strict);
     }
 
     public void Dispose()
@@ -401,12 +398,7 @@ public class RoleServiceTests : IDisposable
             allowLoopback: false,
             maxConcurrency: maxConcurrency);
 
-        var sut = new RoleService(
-            _storeMock.Object,
-            _persistedGrantDbContext,
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            _auditWriterMock.Object,
-            policy);
+        var sut = CreateRoleService(provider, _auditWriterMock.Object, policy);
 
         AdminMutationResult result = await sut.DeleteRoleAsync(RoleId.Create("role-parallel"));
 
@@ -465,12 +457,7 @@ public class RoleServiceTests : IDisposable
             requireHttps: true,
             allowLoopback: false,
             maxConcurrency: concurrency);
-        var sut = new RoleService(
-            _storeMock.Object,
-            _persistedGrantDbContext,
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            _auditWriterMock.Object,
-            policy);
+        var sut = CreateRoleService(provider, _auditWriterMock.Object, policy);
 
         AdminMutationResult result = await sut.DeleteRoleAsync(roleId);
 
@@ -533,12 +520,7 @@ public class RoleServiceTests : IDisposable
             allowLoopback: false,
             maxConcurrency: maxConcurrency);
 
-        var sut = new RoleService(
-            _storeMock.Object,
-            _persistedGrantDbContext,
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            auditWriter,
-            policy);
+        var sut = CreateRoleService(provider, auditWriter, policy);
 
         AdminMutationResult result = await sut.DeleteRoleAsync(RoleId.Create("role-audit"));
 
@@ -641,6 +623,37 @@ public class RoleServiceTests : IDisposable
         Assert.Equal(["client-a", "client-b"], notified[batch1User.Value].Order().ToArray());
         Assert.Equal(["client-c"], notified[batch2User.Value].ToArray());
     }
+
+    [Fact]
+    public async Task Should_LeaveOneSucceededAudit_When_RequestIsCancelledDuringNotification()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _storeMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-1"), "SysAdmin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", new[] { UserId.Create("user-1") }));
+        _backChannelLogoutMock
+            .Setup(b => b.SendLogoutNotificationsAsync(It.IsAny<LogoutNotificationContext>(), It.IsAny<CancellationToken>()))
+            .Returns<LogoutNotificationContext, CancellationToken>(async (_, ct) =>
+            {
+                await cancellation.CancelAsync();
+                ct.ThrowIfCancellationRequested();
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _sut.DeleteRoleAsync(RoleId.Create("role-1"), cancellation.Token));
+
+        _auditWriterMock.Verify(a => a.WriteAsync(
+            It.Is<AdminAuditEvent>(e => e.Action == AuditAction.Delete && e.Outcome == AuditOutcome.Succeeded),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _auditWriterMock.VerifyNoOtherCalls();
+    }
+
+    private RoleService CreateRoleService(
+        IServiceProvider services, IAuditWriter auditWriter, BackChannelLogoutPolicy policy) =>
+        new(
+            _storeMock.Object,
+            new UserGrantRevoker(
+                _persistedGrantDbContext, services.GetRequiredService<IServiceScopeFactory>(), auditWriter, policy),
+            auditWriter);
 
     private static void UpdateMax(ref int target, int value)
     {
