@@ -40,33 +40,6 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         return user!;
     }
 
-    private async Task<AuditLogEntry> GetSingleAuditEntryAsync(string category, string action, string targetId)
-    {
-        AuditLogEntry? found = null;
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
-            found = db.AuditLogEntries.Single(e =>
-                e.Category == category && e.Action == action && e.TargetId == targetId);
-            await Task.CompletedTask;
-        });
-        return found!;
-    }
-
-    private async Task<AuditLogEntry> GetSingleAuditEntryByTargetNameAsync(string category, string action,
-        string targetName)
-    {
-        AuditLogEntry? found = null;
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
-            found = db.AuditLogEntries.Single(e =>
-                e.Category == category && e.Action == action && e.TargetName == targetName);
-            await Task.CompletedTask;
-        });
-        return found!;
-    }
-
     [Fact]
     public async Task CreateUserAsync_ValidInput_WritesSucceededAuditEvent()
     {
@@ -88,7 +61,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         });
 
         AuditLogEntry entry =
-            await GetSingleAuditEntryByTargetNameAsync(AuditCategory.User, AuditAction.Create, input.UserName);
+            await _factory.GetSingleAuditEntryByTargetNameAsync(AuditCategory.User, AuditAction.Create, input.UserName);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
         Assert.Equal(AuditReasonCode.Succeeded, entry.ReasonCode);
     }
@@ -125,7 +98,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         });
 
         AuditLogEntry entry =
-            await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Create, duplicateInput.UserName);
+            await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Create, duplicateInput.UserName);
         Assert.Equal(AuditOutcome.Denied, entry.Outcome);
     }
 
@@ -141,7 +114,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.Equal(UserUnlockStatus.NotFound, result.Status);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, missingId);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, missingId);
         Assert.Equal(AuditOutcome.Denied, entry.Outcome);
         Assert.Equal(AuditReasonCode.NotFound, entry.ReasonCode);
     }
@@ -159,7 +132,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.Equal(UserUnlockStatus.Succeeded, result.Status);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, user.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, user.Id);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
     }
 
@@ -175,7 +148,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.Equal(UserUnlockStatus.NotFound, result.Status);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, missingId);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, missingId);
         Assert.Equal(AuditOutcome.Denied, entry.Outcome);
         Assert.Equal(AuditReasonCode.NotFound, entry.ReasonCode);
     }
@@ -193,7 +166,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.Equal(UserUnlockStatus.Succeeded, result.Status);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, user.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, user.Id);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
         Assert.Equal(AuditReasonCode.Succeeded, entry.ReasonCode);
     }
@@ -238,7 +211,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.True(result.Success);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.RemoveRole, soleHolderId);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.RemoveRole, soleHolderId);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
         Assert.Equal(AuditReasonCode.Succeeded, entry.ReasonCode);
     }
@@ -273,7 +246,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.Equal(isSelf, stored.TwoFactorEnabled);
             Assert.Equal(isSelf, oldKey == await users.GetAuthenticatorKeyAsync(stored));
         });
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.ResetTwoFactor, user.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.ResetTwoFactor, user.Id);
         Assert.Equal(isSelf ? AuditOutcome.Denied : AuditOutcome.Succeeded, entry.Outcome);
         Assert.Equal(isSelf ? AuditReasonCode.SelfAction : AuditReasonCode.Succeeded, entry.ReasonCode);
     }
@@ -289,7 +262,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.Equal("User not found.", result.ErrorMessage);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.ResetTwoFactor, missingId);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.ResetTwoFactor, missingId);
         Assert.Equal(AuditReasonCode.NotFound, entry.ReasonCode);
     }
 
@@ -308,7 +281,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.False(result.Success);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.RevokeUserAccess, user.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.RevokeUserAccess, user.Id);
         Assert.Equal(AuditOutcome.Denied, entry.Outcome);
         Assert.Equal(AuditReasonCode.SelfAction, entry.ReasonCode);
     }
@@ -330,7 +303,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
         });
 
         AuditLogEntry entry =
-            await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.RevokeUserAccess, target.Id);
+            await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.RevokeUserAccess, target.Id);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
     }
 
@@ -346,7 +319,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             await service.UnlockUserAsync(UserId.Create(targetId));
         }));
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, targetId);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, targetId);
         Assert.Equal(AuditOutcome.Failed, entry.Outcome);
         Assert.Equal(AuditReasonCode.PersistenceFailure, entry.ReasonCode);
     }
@@ -363,7 +336,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             await service.UnlockUserAsync(UserId.Create(targetId));
         }));
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, targetId);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.Unlock, targetId);
         Assert.Equal(AuditOutcome.Failed, entry.Outcome);
         Assert.Equal(AuditReasonCode.PersistenceFailure, entry.ReasonCode);
     }
@@ -384,7 +357,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.True(result.Success);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.SuspendUser, target.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.SuspendUser, target.Id);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
         Assert.Equal(AuditReasonCode.Succeeded, entry.ReasonCode);
     }
@@ -403,7 +376,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.False(result.Success);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.SuspendUser, user.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.SuspendUser, user.Id);
         Assert.Equal(AuditOutcome.Denied, entry.Outcome);
         Assert.Equal(AuditReasonCode.SelfAction, entry.ReasonCode);
     }
@@ -423,7 +396,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.True(result.Success);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.DeleteUser, target.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.DeleteUser, target.Id);
         Assert.Equal(AuditOutcome.Succeeded, entry.Outcome);
         Assert.Equal(AuditReasonCode.Succeeded, entry.ReasonCode);
     }
@@ -442,7 +415,7 @@ public class UserAuditCoverageTests : IClassFixture<AdminWebFactory>
             Assert.False(result.Success);
         });
 
-        AuditLogEntry entry = await GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.DeleteUser, user.Id);
+        AuditLogEntry entry = await _factory.GetSingleAuditEntryAsync(AuditCategory.User, AuditAction.DeleteUser, user.Id);
         Assert.Equal(AuditOutcome.Denied, entry.Outcome);
         Assert.Equal(AuditReasonCode.SelfAction, entry.ReasonCode);
     }

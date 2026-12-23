@@ -34,18 +34,8 @@ public class IdentityResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
         });
     }
 
-    private async Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId)
-    {
-        AuditLogEntry? found = null;
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
-            found = db.AuditLogEntries.Single(e =>
-                e.Category == AuditCategory.IdentityResource && e.Action == action && e.TargetId == targetId);
-            await Task.CompletedTask;
-        });
-        return found!;
-    }
+    private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
+        _factory.GetSingleAuditEntryAsync(AuditCategory.IdentityResource, action, targetId);
 
     [Fact]
     public async Task DeleteIdentityResourceAsync_ProtectedName_WritesDeniedAuditEvent()

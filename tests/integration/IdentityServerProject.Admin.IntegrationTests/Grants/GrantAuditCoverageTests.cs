@@ -35,18 +35,8 @@ public class GrantAuditCoverageTests : IClassFixture<AdminWebFactory>
         };
     }
 
-    private async Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId)
-    {
-        AuditLogEntry? result = null;
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
-            result = db.AuditLogEntries.Single(e =>
-                e.Category == AuditCategory.Grant && e.Action == action && e.TargetId == targetId);
-            await Task.CompletedTask;
-        });
-        return result!;
-    }
+    private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
+        _factory.GetSingleAuditEntryAsync(AuditCategory.Grant, action, targetId);
 
     [Fact]
     public async Task RevokeGrantAsync_ExistingGrant_WritesSucceededAuditEvent()

@@ -34,18 +34,8 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
         });
     }
 
-    private async Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId)
-    {
-        AuditLogEntry? found = null;
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ApplicationDbContext db = sp.GetRequiredService<ApplicationDbContext>();
-            found = db.AuditLogEntries.Single(e =>
-                e.Category == AuditCategory.ApiScope && e.Action == action && e.TargetId == targetId);
-            await Task.CompletedTask;
-        });
-        return found!;
-    }
+    private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
+        _factory.GetSingleAuditEntryAsync(AuditCategory.ApiScope, action, targetId);
 
     [Fact]
     public async Task DeleteApiScopeAsync_ScopeNotFound_WritesDeniedAuditEvent()
