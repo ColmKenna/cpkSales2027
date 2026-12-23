@@ -212,15 +212,26 @@ public sealed class Browser(HttpClient client) : IDisposable
     }
 
     /// <summary>Posts values the page offers no form for, with the page's antiforgery token.</summary>
-    public Task PostAsync(string path, params (string Name, string Value)[] inputs)
+    public Task PostAsync(string path, params (string Name, string Value)[] inputs) =>
+        SendAsync(CreatePost(path, inputs));
+
+    /// <summary>Posts as <see cref="PostAsync" /> does, for a request that the site refuses.</summary>
+    public async Task<System.Net.HttpStatusCode> StatusOfPostAsync(string path, params (string Name, string Value)[] inputs)
+    {
+        using HttpRequestMessage request = CreatePost(path, inputs);
+        using HttpResponseMessage response = await client.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    private HttpRequestMessage CreatePost(string path, (string Name, string Value)[] inputs)
     {
         const string tokenName = "__RequestVerificationToken";
         string token = Page.QuerySelector<IHtmlInputElement>($"input[name={tokenName}]")!.Value;
-        return SendAsync(new HttpRequestMessage(HttpMethod.Post, path)
+        return new HttpRequestMessage(HttpMethod.Post, path)
         {
             Content = new FormUrlEncodedContent(inputs.Append((tokenName, token))
                 .Select(input => KeyValuePair.Create(input.Item1, input.Item2)))
-        });
+        };
     }
 
     public async Task SignInAsync(string email, string password = AccountSite.Password, string? returnUrl = "/Account/Manage")

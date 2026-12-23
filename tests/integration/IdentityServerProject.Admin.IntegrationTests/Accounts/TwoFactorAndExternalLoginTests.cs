@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using IdentityServerProject.Data;
 using Microsoft.AspNetCore.Identity;
@@ -283,6 +284,21 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
         await browser.SignInAsync(Email);
         await browser.PressAsync("Link Contoso");
         Assert.Contains("nothing was linked", browser.Text);
+    }
+
+    [Theory]
+    [InlineData("/Account/ExternalLogin")]
+    [InlineData("/Account/Manage?handler=LinkLogin")]
+    public async Task Should_RefuseTheRequest_When_ProviderIsNotOffered(string path)
+    {
+        using Browser browser = _site.OpenBrowser();
+        await browser.SignInAsync(Email);
+        await browser.OpenAsync("/Account/Manage");
+
+        // The cookie scheme exists, but is not a way to sign in from outside.
+        HttpStatusCode status = await browser.StatusOfPostAsync(path, ("provider", IdentityConstants.ExternalScheme));
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
     }
 
     private static Claim[] ExternalUser(string id, string email, bool isVerified) =>

@@ -34,6 +34,40 @@ internal static class AccountPageExtensions
         this SignInManager<ApplicationUser> signInManager) =>
         (await signInManager.GetExternalAuthenticationSchemesAsync()).ToList();
 
+    /// <summary>Sends the user to sign in with an outside provider, and then back to the callback address.</summary>
+    /// <param name="page">The page that the user started from.</param>
+    /// <param name="signInManager">Knows the offered providers.</param>
+    /// <param name="provider">The provider that the form posted. Refused when it is not offered.</param>
+    /// <param name="callbackUrl">Must call <see cref="TakeExternalLoginAsync" /> with the same user ID.</param>
+    /// <param name="userId">Set when linking, so the link cannot be completed in someone else's session.</param>
+    public static async Task<IActionResult> ChallengeExternalProviderAsync(
+        this PageModel page,
+        SignInManager<ApplicationUser> signInManager,
+        string? provider,
+        string? callbackUrl,
+        string? userId = null)
+    {
+        if (!(await signInManager.GetExternalProvidersAsync()).Any(scheme => scheme.Name == provider))
+            return page.BadRequest();
+
+        // Clears the result of an earlier attempt that was not finished.
+        await page.HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+
+        return page.Challenge(
+            signInManager.ConfigureExternalAuthenticationProperties(provider, callbackUrl, userId),
+            provider!);
+    }
+
+    /// <summary>Reads what the provider sent back, and clears it so it cannot be used again.</summary>
+    /// <returns>Null when the provider did not sign the user in, or the attempt was for another user.</returns>
+    public static async Task<ExternalLoginInfo?> TakeExternalLoginAsync(
+        this PageModel page, SignInManager<ApplicationUser> signInManager, string? userId = null)
+    {
+        ExternalLoginInfo? login = await signInManager.GetExternalLoginInfoAsync(userId);
+        await page.HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        return login;
+    }
+
     /// <summary>
     ///     Keeps the current browser signed in after a change that rotates the user's security stamp. Every
     ///     other session is signed out.

@@ -3,7 +3,6 @@ using Duende.IdentityServer.Events;
 using Duende.IdentityServer.Services;
 using IdentityServerProject.Configuration;
 using IdentityServerProject.Data;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -30,25 +29,15 @@ public sealed class ExternalLoginModel(
 
     public IActionResult OnGet() => RedirectToPage("./Login");
 
-    public async Task<IActionResult> OnPostAsync(string? provider, string? returnUrl)
-    {
-        if (!(await signInManager.GetExternalProvidersAsync()).Any(scheme => scheme.Name == provider))
-            return BadRequest();
-
-        // Clears the result of an earlier attempt that was not finished.
-        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-
-        AuthenticationProperties properties = signInManager.ConfigureExternalAuthenticationProperties(
-            provider, Url.Page("./ExternalLogin", "Callback", new { returnUrl }));
-        return Challenge(properties, provider!);
-    }
+    public Task<IActionResult> OnPostAsync(string? provider, string? returnUrl) =>
+        this.ChallengeExternalProviderAsync(
+            signInManager, provider, Url.Page("./ExternalLogin", "Callback", new { returnUrl }));
 
     public async Task<IActionResult> OnGetCallbackAsync(string? returnUrl)
     {
         ReturnUrl = returnUrl;
 
-        ExternalLoginInfo? login = await signInManager.GetExternalLoginInfoAsync();
-        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        ExternalLoginInfo? login = await this.TakeExternalLoginAsync(signInManager);
         if (login is null)
             return Refuse("The other service did not sign you in. Try again, or use your password.");
 

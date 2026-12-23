@@ -52,24 +52,13 @@ public sealed class IndexModel(
         return RedirectToPage();
     });
 
-    public Task<IActionResult> OnPostLinkLoginAsync(string? provider) => WithUserAsync(async user =>
-    {
-        if (!(await signInManager.GetExternalProvidersAsync()).Any(scheme => scheme.Name == provider))
-            return BadRequest();
-
-        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-
-        // The user id is checked on return, so a link cannot be completed in someone else's session.
-        AuthenticationProperties properties = signInManager.ConfigureExternalAuthenticationProperties(
-            provider, Url.Page("./Index", "LinkLoginCallback"), user.Id);
-        return Challenge(properties, provider!);
-    });
+    public Task<IActionResult> OnPostLinkLoginAsync(string? provider) => WithUserAsync(user =>
+        this.ChallengeExternalProviderAsync(
+            signInManager, provider, Url.Page("./Index", "LinkLoginCallback"), user.Id));
 
     public Task<IActionResult> OnGetLinkLoginCallbackAsync(CancellationToken cancellationToken) => WithUserAsync(async user =>
     {
-        ExternalLoginInfo? login = await signInManager.GetExternalLoginInfoAsync(user.Id);
-        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-
+        ExternalLoginInfo? login = await this.TakeExternalLoginAsync(signInManager, user.Id);
         if (login is null)
             ErrorMessage = "The other service did not sign you in, so nothing was linked.";
         else if (!(await _userManager.AddLoginAsync(user, login)).Succeeded)
