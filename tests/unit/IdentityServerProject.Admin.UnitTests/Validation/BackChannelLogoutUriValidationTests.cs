@@ -199,6 +199,22 @@ public class BackChannelLogoutUriValidationTests
     [InlineData("::", false)]
     [InlineData("ff02::1", false)]
     [InlineData("2001:0::1", false)]
+    [InlineData("0.0.0.1", false)]
+    [InlineData("169.254.169.254", false)]
+    [InlineData("224.0.0.1", false)]
+    [InlineData("239.255.255.255", false)]
+    [InlineData("240.0.0.0", false)]
+    [InlineData("255.255.255.255", false)]
+    [InlineData("127.255.255.255", true)]
+    [InlineData("::1", true)]
+    [InlineData("::1%3", false)] // a zone is not part of the loopback address
+    [InlineData("::ffff:169.254.169.254", false)]
+    [InlineData("::ffff:10.0.0.1", true)]
+    [InlineData("::169.254.169.254", false)]
+    [InlineData("64:ff9b::169.254.169.254", false)]
+    [InlineData("64:ff9b::10.0.0.1", true)]
+    [InlineData("2002:a9fe:a9fe::1", false)]
+    [InlineData("2002:0a00:0001::1", true)]
     public void Should_StillRejectProhibitedAddresses_When_AllowlistedHost(string address, bool allowed)
     {
         var policy = BackChannelLogoutPolicy.Create(false, new BackChannelLogoutOptions { AllowedHosts = ["client.test"] });
