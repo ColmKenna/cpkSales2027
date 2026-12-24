@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 
@@ -35,6 +36,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
+    public DbSet<Rep> Reps => Set<Rep>();
+    public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -98,6 +101,39 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasKey(l => new { l.LocationId, l.ContactId });
             link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Restrict);
             link.HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Rep>(rep =>
+        {
+            UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
+            rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
+        });
+
+        modelBuilder.Entity<TerritoryAssignment>(assignment =>
+        {
+            assignment.HasOne(a => a.Region).WithMany().HasForeignKey(a => a.RegionId).OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.County).WithMany().HasForeignKey(a => a.CountyId).OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.Town).WithMany().HasForeignKey(a => a.TownId).OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.Location).WithMany().HasForeignKey(a => a.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            assignment.HasOne(a => a.Rep).WithMany().HasForeignKey(a => a.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(assignment.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(assignment.Property(a => a.AssignedById).HasMaxLength(Order.MaxSubjectIdLength));
+            assignment.Property(a => a.AssignedAtUtc).HasConversion(UtcDateTime);
+
+            // Ending an assignment that another request has just ended fails instead of ending it twice.
+            assignment.Property(a => a.EndedAtUtc).HasConversion(UtcDateTime).IsConcurrencyToken();
+
+            // Each place has at most one current assignment.
+            assignment.HasIndex(a => a.RegionId).IsUnique().HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
+            assignment.HasIndex(a => a.CountyId).IsUnique().HasFilter("CountyId IS NOT NULL AND EndedAtUtc IS NULL");
+            assignment.HasIndex(a => a.TownId).IsUnique().HasFilter("TownId IS NOT NULL AND EndedAtUtc IS NULL");
+            assignment.HasIndex(a => a.LocationId).IsUnique()
+                .HasFilter("LocationId IS NOT NULL AND EndedAtUtc IS NULL");
+            assignment.ToTable(table => table.HasCheckConstraint(
+                "CK_TerritoryAssignments_OnePlace",
+                "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +
+                "(CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN LocationId IS NULL THEN 0 ELSE 1 END) = 1"));
         });
 
         modelBuilder.Entity<Category>(category =>

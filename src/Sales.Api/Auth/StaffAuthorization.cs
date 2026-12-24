@@ -27,6 +27,15 @@ internal static class StaffAuthorization
             return result.Roles.Contains(role, StringComparer.Ordinal) ? await next(invocation) : Results.Forbid();
         });
 
+    /// <summary>
+    ///     Lists the current reps on behalf of a caller in the <see cref="StaffRoles.Manager" /> role. Returns
+    ///     null when the identity server cannot say who they are.
+    /// </summary>
+    public static async Task<IReadOnlyList<StaffMember>?> ReadRepsAsync(HttpContext context, StaffRoleClient client) =>
+        await context.GetTokenAsync("access_token") is { Length: > 0 } accessToken
+            ? await client.GetMembersAsync(StaffRoles.Rep, accessToken, context.RequestAborted)
+            : null;
+
     private static async Task<StaffRoleResult> ReadCallerRolesAsync(HttpContext context, StaffRoleClient client)
     {
         // Access can be removed at any time, so no response that depends on it may be stored.

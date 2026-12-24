@@ -355,6 +355,7 @@ app.MapGet("/", (ClaimsPrincipal user) => Results.Redirect(
     .AllowAnonymous();
 
 app.MapGet("/api/me/roles", CurrentRoles.ReadAsync).RequireAuthorization("CurrentRoles");
+app.MapGet("/api/role-members", RoleMembers.ReadAsync).RequireAuthorization("CurrentRoles");
 app.MapRazorPages();
 app.MapDefaultEndpoints();
 
