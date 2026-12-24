@@ -517,7 +517,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         DraftOrderResult[] changes = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
         {
             await using OrderingDbContext own = CreateContext();
-            var orders = new DraftOrderStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System);
+            DraftOrderStore orders = StoreOn(own);
             return i % 2 == 0
                 ? await orders.SubmitAsync(location, "rep-a", draft, reviewed)
                 : await orders.SetLineAsync(location, "rep-a", draft, new OrderEntry(product.Id, 9));
@@ -529,17 +529,35 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(changes, change => Assert.Contains(
             change.Status, new[] { DraftOrderStatus.Done, DraftOrderStatus.Closed, DraftOrderStatus.Changed }));
 
+        // A cancelled order never takes an edit that arrives with the cancellation, and a deleted one is gone.
+        int pending = (await StoreOn(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(product.Id, 4)))
+            .OrderId!.Value;
+        await StoreOn(db).SubmitAsync(location, "rep-a", pending, reviewed);
+        DraftOrderResult[] endings = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return i % 2 == 0
+                ? await StoreOn(own).CancelAsync(location, "rep-a", pending)
+                : await StoreOn(own).SetLineAsync(
+                    location, "rep-a", pending, new OrderEntry(product.Id, 10 + i), LocationOrderState.Pending);
+        }));
+        Assert.All(endings.Where((_, i) => i % 2 == 0), ending => Assert.Equal(DraftOrderStatus.Done, ending.Status));
+        Assert.Equal(LocationOrderState.Cancelled,
+            (await db.LocationOrders.AsNoTracking().SingleAsync(order => order.Id == pending)).State);
+        int unwanted = (await StoreOn(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(product.Id, 4)))
+            .OrderId!.Value;
+        await StoreOn(db).RemoveLineAsync(location, "rep-a", unwanted, product.Id);
+        Assert.Equal(DraftOrderStatus.Done, (await StoreOn(db).DeleteAsync(location, "rep-a", unwanted)).Status);
+
         // Copies of the request that starts an order start one.
         Guid startId = Guid.NewGuid();
         DraftOrderResult[] starts = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
             await using OrderingDbContext own = CreateContext();
-            return await new DraftOrderStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System)
-                .StartAsync(location, "rep-a", startId, new OrderEntry(product.Id, 1));
+            return await StoreOn(own).StartAsync(location, "rep-a", startId, new OrderEntry(product.Id, 1));
         }));
         Assert.Equal(DraftOrderStatus.Done, Assert.Single(starts.Distinct()).Status);
-        Assert.NotNull((await new DraftOrderStore(db, CoverageOn(db), new RepProductStore(db), TimeProvider.System)
-            .ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
+        Assert.NotNull((await StoreOn(db).ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
 
         // The suggested list and the category filter use queries that only SQL Server can prove.
         db.LocationOrders.Add(new LocationOrder
@@ -569,6 +587,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             [new SuggestedProduct(product.Id, product.Sku, product.Name, true, 5, false, true)], suggested.Items);
         Assert.Equal(category, Assert.Single(await products.ReadCategoriesAsync("rep-a")).Id);
         Assert.Equal([product], (await products.SearchAsync("rep-a", "plasters", category)).Items);
+
+        static DraftOrderStore StoreOn(OrderingDbContext context) =>
+            new(context, CoverageOn(context), new RepProductStore(context), TimeProvider.System);
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);

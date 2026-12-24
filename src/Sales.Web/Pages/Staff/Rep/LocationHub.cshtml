@@ -62,10 +62,10 @@ else
                         {
                             <p>
                                 Order @order.Id: <strong>@order.State</strong>
-                                @if (order.IsDraft && Model.Hub.IsAssigned)
+                                @if ((activity.RepName is null ? order.DescribeAction(Model.Hub.IsAssigned) : null) is { } action)
                                 {
                                     <a asp-page="./OrderEntry" asp-route-locationId="@location.Id" asp-route-orderId="@order.Id"
-                                       asp-route-tab="review" aria-label="Continue Order @order.Id">Continue</a>
+                                       asp-route-tab="review" aria-label="@action Order @order.Id">@action</a>
                                 }
                             </p>
                         }

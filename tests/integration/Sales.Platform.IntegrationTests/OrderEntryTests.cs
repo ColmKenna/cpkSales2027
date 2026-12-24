@@ -73,13 +73,145 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal(LocationOrderState.Pending, submitted.State);
         Assert.Equal(1.25m, Assert.Single(submitted.Lines).UnitPrice);
         string hub = await ReadAsync(browser, $"/rep/locations/{location}");
-        Assert.Contains($"Order {order.Id} submitted. It is Pending until the next order cut-off.", hub);
+        Assert.Contains($"Order {order.Id} submitted. It is Pending until the next order cut-off, and you can edit or cancel it until then.", hub);
         Assert.Contains($"Order {order.Id}: <strong>Pending</strong>", hub);
         Assert.DoesNotContain("Continue", hub);
+    }
+
+    [Fact]
+    public async Task Should_EditAndCancelTheOrder_When_ItIsPending()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid[] products = await site.AddProductsAsync("Splint long", "Splint short");
+        using HttpClient api = site.Api(rep);
+        await StartAsync(api, location, products[0]);
+        int order = Assert.Single(await ReadOrdersAsync(location)).Id;
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{location}";
+        string page = $"{hub}/orders/{order}";
+        string draft = await ReadAsync(browser, $"{page}?tab=review");
+        await RedirectAsync(PostAsync(browser, $"{page}?handler=Submit&tab=review", draft, Reviewed(products[0], 1)));
+        await SetPriceAsync(products[0], 5m);
+        foreach (string home in new[] { "/rep/home", hub })
+            Assert.Matches($@"aria-label=""Edit Order {order}""[^>]*>Edit</a>", await ReadAsync(browser, home));
+
+        string review = await ReadAsync(browser, $"{page}?tab=review");
+        Assert.Contains("This Order is Pending.", review);
+        Assert.Matches(@"1 at .1\.00 each \(fixed price\)", review);
+        Assert.DoesNotContain("Submit Order</button>", review);
+        Assert.DoesNotContain("Cancel Order</button>", review);
+
+        // A page from before the order was submitted changes nothing.
+        (string, string)[] stale = [("WasPending", "false"), ("OrderQuantity", "50"), ("SeenPrice", "1.00")];
+        string set = $"{page}?handler=Set&tab=review&productId={products[0]}";
+        Assert.Equal(hub, await RedirectAsync(PostAsync(browser, set, draft, stale)));
+        Assert.Contains("Nothing was saved. It was submitted", await ReadAsync(browser, hub));
+
+        // The popover offers a product that is on the order at its fixed price, and others at today's.
+        string popover = await ReadAsync(browser, $"{page}?tab=review&productId={products[0]}");
+        Assert.Contains(@"name=""WasPending"" value=""true""", popover);
+        Assert.Matches(@"name=""SeenPrice"" value=""1(\.0+)?""", popover);
+        await RedirectAsync(PostAsync(browser, set, popover, ("WasPending", "true"), ("OrderQuantity", "3")));
+        string add = $"{page}?handler=Set&search=splint&productId={products[1]}";
+        await SetPriceAsync(products[1], 2m);
+        Assert.Contains("the price of the product changed", await PostPageAsync(
+            browser, add, popover, ("WasPending", "true"), ("SeenPrice", "1.00"), ("OrderQuantity", "4")));
+        await RedirectAsync(PostAsync(
+            browser, add, popover, ("WasPending", "true"), ("SeenPrice", "2.00"), ("OrderQuantity", "4")));
+        LocationOrder edited = Assert.Single(await ReadOrdersAsync(location));
+        Assert.Equal(LocationOrderState.Pending, edited.State);
+        Assert.Equal(new[] { (products[0], 3, 1m), (products[1], 4, 2m) }.ToHashSet(),
+            edited.Lines.Select(line => (line.ProductId, line.Quantity, line.UnitPrice!.Value)).ToHashSet());
+
+        // The last product cannot go, so the page offers to cancel the order.
+        await RedirectAsync(PostAsync(
+            browser, $"{page}?handler=Remove&tab=review&productId={products[1]}", review, ("WasPending", "true")));
+        string last = await PostPageAsync(
+            browser, $"{page}?handler=Remove&tab=review&productId={products[0]}", review, ("WasPending", "true"));
+        Assert.Contains("a submitted Order needs at least one", last);
+        Assert.Contains($"Cancel Order {order}?</h2>", last);
+        Assert.Contains("Keep Order</a>", last);
+
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{page}?handler=Cancel&tab=review", last)));
+        string cancelled = await ReadAsync(browser, hub);
+        Assert.Contains($"Order {order} cancelled.", cancelled);
+        Assert.Contains($"Order {order}: <strong>Cancelled</strong>", cancelled);
+        Assert.DoesNotContain("Edit</a>", cancelled);
 
         // Going back to it leads to the location, which says why.
-        Assert.Equal($"/rep/locations/{location}", await RedirectAsync(browser.GetAsync(review)));
-        Assert.Contains("You can no longer change an Order here", await ReadAsync(browser, $"/rep/locations/{location}"));
+        Assert.Equal(hub, await RedirectAsync(browser.GetAsync($"{page}?tab=review")));
+        Assert.Contains($"You can no longer change Order {order}", await ReadAsync(browser, hub));
+    }
+
+    [Fact]
+    public async Task Should_OfferToDeleteTheDraft_When_ItsLastProductIsRemoved()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Sling blue"));
+        using HttpClient api = site.Api(rep);
+        await StartAsync(api, location, product);
+        int order = Assert.Single(await ReadOrdersAsync(location)).Id;
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{location}";
+        string page = $"{hub}/orders/{order}";
+        string review = await ReadAsync(browser, $"{page}?tab=review");
+        Assert.DoesNotContain("Delete Order</button>", review);
+        Assert.Contains($"{page}?tab=review&confirm=true", review);
+        Assert.Contains("It has 1 product.", await ReadAsync(browser, $"{page}?tab=review&confirm=true"));
+
+        string empty = await ReadAsync(browser, await RedirectAsync(PostAsync(
+            browser, $"{page}?handler=Remove&tab=review&productId={product}", review, ("WasPending", "false"))));
+        Assert.Contains($"Delete Order {order}?</h2>", empty);
+        Assert.Contains("There are no products on this Order.", empty);
+        Assert.Contains("Add products</a>", empty);
+
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{page}?handler=Delete&tab=review", empty)));
+        Assert.Contains($"Order {order} deleted.", await ReadAsync(browser, hub));
+        Assert.Empty(await ReadOrdersAsync(location));
+    }
+
+    [Fact]
+    public async Task Should_OfferOnlyWhatTheRepCanDo_When_TheLocationIsSomeoneElses()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Crutch grey"));
+        using HttpClient api = site.Api(rep);
+        await StartAsync(api, location, product);
+        await StartAsync(api, location, product);
+        int[] orders = [.. (await ReadOrdersAsync(location)).Select(order => order.Id).Order()];
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(
+            $"/api/v1/staff/rep/locations/{location}/orders/{orders[1]}/submission",
+            new { lines = new[] { new { productId = product, quantity = 1, unitPrice = 1m } } }));
+        StaffSite.Account other = site.CreateAccount(["Field Salesperson"]);
+        await site.AssignAsync(location, other.Subject);
+        string hub = $"/rep/locations/{location}";
+
+        using HttpClient browser = site.Browser(rep);
+        string own = await ReadAsync(browser, hub);
+        Assert.Contains($@"aria-label=""Delete Order {orders[0]}""", own);
+        Assert.Contains($@"aria-label=""Edit Order {orders[1]}""", own);
+        string stranded = await ReadAsync(browser, $"{hub}/orders/{orders[0]}?tab=review");
+        Assert.Contains("you can only delete the Order", stranded);
+        Assert.Contains("Delete Order</button>", stranded);
+        Assert.DoesNotContain("Submit Order", stranded);
+        Assert.DoesNotContain("Order Pad", stranded);
+        Assert.Contains("</main>", stranded);
+
+        // The new owner sees the submitted order, and cannot change it.
+        using HttpClient reader = site.Browser(other);
+        string seen = await ReadAsync(reader, hub);
+        Assert.Contains($"Order {orders[1]}: <strong>Pending</strong>", seen);
+        Assert.DoesNotContain("Edit</a>", seen);
+        Assert.DoesNotContain($"Order {orders[0]}:", seen);
+        using HttpClient otherApi = site.Api(other);
+        string path = $"/api/v1/staff/rep/locations/{location}/orders";
+        await AssertStatusAsync(HttpStatusCode.NotFound, otherApi.PostAsync($"{path}/{orders[1]}/cancellation", null));
+        await AssertStatusAsync(HttpStatusCode.NotFound, otherApi.DeleteAsync($"{path}/{orders[0]}"));
+        await AssertStatusAsync(HttpStatusCode.Conflict, api.DeleteAsync($"{path}/{orders[1]}"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            api.DeleteAsync($"{path}/{orders[1]}/lines/{product}?state=Pending"));
     }
 
     [Fact]

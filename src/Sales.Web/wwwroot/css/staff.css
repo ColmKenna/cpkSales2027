@@ -343,6 +343,12 @@ h2 + .actions {
     font-size: 1.1rem;
 }
 
+.give-up {
+    border-top: 1px solid var(--border);
+    margin: 1rem 0 0;
+    padding-top: 1rem;
+}
+
 .products .source {
     color: var(--muted);
 }

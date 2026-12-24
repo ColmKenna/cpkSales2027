@@ -89,7 +89,6 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.Closed, await SubmitAsync(order, [new(_plasters, 7, 2m)]));
         Assert.Equal(DraftOrderStatus.Closed, await SetAsync(order, _plasters, 7));
         Assert.Equal(DraftOrderStatus.Closed, (await _store.RemoveLineAsync(_shop, Colm, order, _plasters)).Status);
-        Assert.Equal(DraftOrderStatus.Closed, (await _store.ReadAsync(_shop, Colm, order)).Status);
         Assert.Equal(6, Assert.Single((await ReadStoredAsync(order)).Lines).Quantity);
     }
 
@@ -180,6 +179,9 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         await AddSubmittedAsync(12);
         await AddSubmittedAsync(900);
 
+        // A cancelled order says nothing about what is usual.
+        await AddSubmittedAsync(900, LocationOrderState.Cancelled);
+
         // The middle of 10, 12 and 900. Twice that is still not a lot more.
         Assert.Equal(12, Assert.Single((await ReadAsync(order)).Lines).UsualQuantity);
         await SetAsync(order, _plasters, 24);
@@ -217,11 +219,123 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
             _shop, Aoife, order, new OrderEntry(_plasters, 1))).Status);
         Assert.Equal(DraftOrderStatus.Closed, (await _store.ReadAsync(_shop, Aoife, null)).Status);
 
+        // Once the location is someone else's, the draft can only be deleted.
         await AssignAsync(_shop, Aoife);
-        Assert.Equal(DraftOrderStatus.Closed, (await _store.ReadAsync(_shop, Colm, order)).Status);
+        Assert.False((await ReadAsync(order)).CanEdit);
+        Assert.Equal(DraftOrderStatus.Closed, await SetAsync(order, _plasters, 7));
         Assert.Equal(DraftOrderStatus.Closed, await SubmitAsync(order, [new(_plasters, 6, 2m)]));
         Assert.Equal(DraftOrderStatus.Closed, (await _store.StartAsync(
             _shop, Colm, Guid.NewGuid(), new OrderEntry(_plasters, 1))).Status);
+        Assert.Equal(DraftOrderStatus.NotFound, (await _store.DeleteAsync(_shop, Aoife, order)).Status);
+        Assert.Equal(DraftOrderStatus.Done, (await _store.DeleteAsync(_shop, Colm, order)).Status);
+    }
+
+    [Fact]
+    public async Task Should_DeleteTheOrder_When_ItIsADraft()
+    {
+        int order = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        await SetAsync(order, _gauze, 1);
+        await _store.RemoveLineAsync(_shop, Colm, order, _gauze);
+        Assert.Equal(DraftOrderStatus.Closed, (await _store.CancelAsync(_shop, Colm, order)).Status);
+
+        Assert.Equal(DraftOrderStatus.Done, (await _store.DeleteAsync(_shop, Colm, order)).Status);
+
+        Assert.Equal(0, await _db.LocationOrders.CountAsync());
+        Assert.Equal(0, await _db.LocationOrderLines.CountAsync());
+        Assert.Equal(0, await _db.RemovedOrderLines.CountAsync());
+        Assert.Equal(DraftOrderStatus.NotFound, (await _store.DeleteAsync(_shop, Colm, order)).Status);
+    }
+
+    [Fact]
+    public async Task Should_KeepFixedPrices_When_APendingOrderIsEdited()
+    {
+        int order = await SubmitPlastersAsync();
+        await SetPriceAsync(_plasters, 9m);
+
+        // A new product is taken only at the price that the rep saw.
+        Assert.Equal(DraftOrderStatus.Changed, await SetPendingAsync(order, _gauze, 1, null));
+        Assert.Equal(DraftOrderStatus.Changed, await SetPendingAsync(order, _gauze, 1, 3m));
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(order, _gauze, 1, 3.5m));
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(order, _plasters, 8, 9m));
+
+        await SetPriceAsync(_gauze, 9m);
+        DraftOrder read = await ReadAsync(order);
+        Assert.Equal((LocationOrderState.Pending, true), (read.State, read.CanEdit));
+        Assert.Equal([(_plasters, 8, 2m), (_gauze, 1, 3.5m)],
+            read.Lines.Select(line => (line.ProductId, line.Quantity, line.UnitPrice!.Value)));
+
+        // The order always keeps a product, and one that comes back does so at today's price.
+        Assert.Equal(DraftOrderStatus.Done, await RemovePendingAsync(order, _plasters));
+        Assert.Equal(DraftOrderStatus.Done, await RemovePendingAsync(order, _plasters));
+        Assert.Equal(DraftOrderStatus.LastLine, await RemovePendingAsync(order, _gauze));
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(order, _plasters, 1, 9m));
+        LocationOrder stored = await ReadStoredAsync(order);
+        Assert.Equal(LocationOrderState.Pending, stored.State);
+        Assert.Equal(new[] { (_plasters, 9m), (_gauze, 3.5m) }.ToHashSet(),
+            stored.Lines.Select(line => (line.ProductId, line.UnitPrice!.Value)).ToHashSet());
+    }
+
+    [Fact]
+    public async Task Should_LetOnlyTheCapturingRepChangeIt_When_ThePendingOrderIsAtSomeoneElsesLocation()
+    {
+        int order = await SubmitPlastersAsync();
+        await AssignAsync(_shop, Aoife);
+        await AddCallAsync(DateTimeOffset.UtcNow, Aoife, (_gauze, true));
+
+        Assert.Equal(DraftOrderStatus.NotFound, (await _store.ReadAsync(_shop, Aoife, order)).Status);
+        Assert.Equal(DraftOrderStatus.NotFound, (await _store.CancelAsync(_shop, Aoife, order)).Status);
+        Assert.Equal(DraftOrderStatus.NotFound, (await _store.SetLineAsync(
+            _shop, Aoife, order, new OrderEntry(_plasters, 1), LocationOrderState.Pending)).Status);
+
+        // The other rep's call is not Colm's to see.
+        Assert.Null((await ReadAsync(order)).Low);
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(order, _plasters, 7, null));
+        Assert.Equal(DraftOrderStatus.Done, (await _store.CancelAsync(_shop, Colm, order)).Status);
+    }
+
+    [Theory]
+    [InlineData("Accepted")]
+    [InlineData("Cancelled")]
+    public async Task Should_RefuseEveryChange_When_TheOrderIsClosed(string state)
+    {
+        int order = await SubmitPlastersAsync();
+        LocationOrderState closed = Enum.Parse<LocationOrderState>(state);
+        await SetStateAsync(order, closed);
+
+        Assert.Equal(DraftOrderStatus.Closed, (await _store.ReadAsync(_shop, Colm, order)).Status);
+        foreach (LocationOrderState seen in Enum.GetValues<LocationOrderState>())
+        {
+            Assert.Equal(DraftOrderStatus.Closed, (await _store.SetLineAsync(
+                _shop, Colm, order, new OrderEntry(_plasters, 9), seen, 2m)).Status);
+            Assert.Equal(DraftOrderStatus.Closed,
+                (await _store.RemoveLineAsync(_shop, Colm, order, _plasters, seen)).Status);
+        }
+
+        Assert.Equal(DraftOrderStatus.Closed, (await _store.DeleteAsync(_shop, Colm, order)).Status);
+
+        // Repeating what was done already is safe.
+        bool isCancelled = closed == LocationOrderState.Cancelled;
+        Assert.Equal(isCancelled ? DraftOrderStatus.Done : DraftOrderStatus.Closed,
+            (await _store.CancelAsync(_shop, Colm, order)).Status);
+        Assert.Equal(isCancelled ? DraftOrderStatus.Closed : DraftOrderStatus.Done,
+            await SubmitAsync(order, [new(_plasters, 6, 2m)]));
+        LocationOrder stored = await ReadStoredAsync(order);
+        Assert.Equal((closed, 6), (stored.State, Assert.Single(stored.Lines).Quantity));
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheEdit_When_TheOrderIsAcceptedMeanwhile()
+    {
+        int order = await SubmitPlastersAsync();
+        await using OrderingDbContext db = _database.CreateContext(
+            new BeforeSaveInterceptor(() => SetStateAsync(order, LocationOrderState.Accepted)));
+
+        DraftOrderResult result = await StoreOn(db).SetLineAsync(
+            _shop, Colm, order, new OrderEntry(_plasters, 9), LocationOrderState.Pending);
+
+        Assert.Equal(DraftOrderStatus.Closed, result.Status);
+        LocationOrder stored = await ReadStoredAsync(order);
+        Assert.Equal((LocationOrderState.Accepted, 6), (stored.State, Assert.Single(stored.Lines).Quantity));
     }
 
     [Fact]
@@ -258,6 +372,23 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private async Task<DraftOrderStatus> SetAsync(int order, Guid product, int quantity) =>
         (await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(product, quantity))).Status;
 
+    private async Task<int> SubmitPlastersAsync()
+    {
+        int order = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_plasters, 6, 2m)]));
+        return order;
+    }
+
+    private async Task<DraftOrderStatus> SetPendingAsync(int order, Guid product, int quantity, decimal? seenPrice) =>
+        (await _store.SetLineAsync(
+            _shop, Colm, order, new OrderEntry(product, quantity), LocationOrderState.Pending, seenPrice)).Status;
+
+    private async Task<DraftOrderStatus> RemovePendingAsync(int order, Guid product) =>
+        (await _store.RemoveLineAsync(_shop, Colm, order, product, LocationOrderState.Pending)).Status;
+
+    private Task SetStateAsync(int order, LocationOrderState state) => _db.LocationOrders.Where(o => o.Id == order)
+        .ExecuteUpdateAsync(o => o.SetProperty(x => x.State, state).SetProperty(x => x.Revision, x => x.Revision + 1));
+
     private async Task<DraftOrderStatus> SubmitAsync(int order, ReviewedLine[] lines) =>
         (await _store.SubmitAsync(_shop, Colm, order, lines)).Status;
 
@@ -269,11 +400,14 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private Task SetPriceAsync(Guid product, decimal price) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.UnitPrice, price));
 
-    private async Task<int> AddCallAsync(DateTimeOffset at, params (Guid Product, bool IsLow)[] stock)
+    private Task<int> AddCallAsync(DateTimeOffset at, params (Guid Product, bool IsLow)[] stock) =>
+        AddCallAsync(at, Colm, stock);
+
+    private async Task<int> AddCallAsync(DateTimeOffset at, string repId, params (Guid Product, bool IsLow)[] stock)
     {
         var call = new Call
         {
-            SubmissionId = Guid.NewGuid(), LocationId = _shop, RepId = Colm, Channel = CallChannel.InPerson,
+            SubmissionId = Guid.NewGuid(), LocationId = _shop, RepId = repId, Channel = CallChannel.InPerson,
             CapturedAtUtc = at,
             StockLines = [.. stock.Select(s => new CallStockLine { ProductId = s.Product, Count = 1, IsLow = s.IsLow })]
         };
@@ -282,11 +416,11 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         return call.Id;
     }
 
-    private async Task AddSubmittedAsync(int quantity)
+    private async Task AddSubmittedAsync(int quantity, LocationOrderState state = LocationOrderState.Pending)
     {
         _db.LocationOrders.Add(new LocationOrder
         {
-            LocationId = _shop, RepId = Colm, State = LocationOrderState.Pending, CapturedAtUtc = DateTimeOffset.UtcNow,
+            LocationId = _shop, RepId = Colm, State = state, CapturedAtUtc = DateTimeOffset.UtcNow,
             Lines = [new LocationOrderLine { ProductId = _plasters, Quantity = quantity }]
         });
         await _db.SaveChangesAsync();

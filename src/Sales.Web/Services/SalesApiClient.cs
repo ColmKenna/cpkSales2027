@@ -104,10 +104,17 @@ public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, Re
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
 
-/// <param name="State">Draft, Pending or Accepted.</param>
+/// <param name="State">Draft, Pending, Accepted or Cancelled.</param>
 public sealed record RecordedOrderDto(int Id, string State)
 {
-    public bool IsDraft => State == "Draft";
+    /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
+    /// <param name="isAssigned">Whether the location is the rep's now. A draft elsewhere can only be deleted.</param>
+    public string? DescribeAction(bool isAssigned) => State switch
+    {
+        "Draft" => isAssigned ? "Continue" : "Delete",
+        "Pending" => "Edit",
+        _ => null
+    };
 }
 
 /// <param name="Channel">InPerson or Phone for a call. Null for an order that was not taken on a call today.</param>
@@ -187,16 +194,30 @@ public sealed record SaveCallDto(
 public sealed record SavedCallDto(int Id, string Channel);
 
 /// <param name="Product">Null when the signed-in rep may no longer see it.</param>
+/// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
 /// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
-public sealed record DraftOrderLineDto(Guid ProductId, RepProductDto? Product, int Quantity, int? UsualQuantity);
+public sealed record DraftOrderLineDto(
+    Guid ProductId, RepProductDto? Product, int Quantity, decimal? UnitPrice, int? UsualQuantity);
 
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
 public sealed record LowProductDto(RepProductDto Product, int? Count, bool WasRemoved);
 public sealed record LowProductsDto(DateTimeOffset CalledAt, LowProductDto[] Items);
 
 /// <param name="Id">Null when the order has not been started.</param>
+/// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
+/// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one, marked low. Null without a call.</param>
-public sealed record DraftOrderDto(int? Id, LocationDto Location, DraftOrderLineDto[] Lines, LowProductsDto? Low);
+public sealed record DraftOrderDto(
+    int? Id, string State, bool CanEdit, LocationDto Location, DraftOrderLineDto[] Lines, LowProductsDto? Low)
+{
+    public bool IsPending => State == "Pending";
+}
+
+/// <summary>An order as a page showed it. The change is refused if the order has been submitted or closed since.</summary>
+internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
+{
+    public string State => IsPending ? "Pending" : "Draft";
+}
 
 public sealed record ReviewedLineDto(Guid ProductId, int Quantity, decimal UnitPrice);
 public sealed record ChangedOrderDto(int Id);
@@ -490,7 +511,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
-    /// <summary>Reads the signed-in rep's draft, or what a new order starts from when there is no order id.</summary>
+    /// <summary>Reads the signed-in rep's draft or pending order, or what a new order starts from when there is no order id.</summary>
     internal Task<ApiCallResult<DraftOrderDto>> GetDraftOrderAsync(
         int locationId, int? orderId, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<DraftOrderDto>(
@@ -508,21 +529,38 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
-    /// <summary>Puts a product on a draft, or changes how many of it are ordered.</summary>
+    /// <summary>Puts a product on an order, or changes how many of it are ordered.</summary>
+    /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
-        int locationId, int orderId, Guid productId, int quantity, CancellationToken cancellationToken) =>
+        SeenOrder order, Guid productId, int quantity, decimal? seenPrice, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<ChangedOrderDto>(
-            new HttpRequestMessage(HttpMethod.Put, $"{RepOrderPath(locationId, orderId)}/lines/{productId}")
+            new HttpRequestMessage(
+                HttpMethod.Put, $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}")
             {
-                Content = JsonContent.Create(new { quantity })
+                Content = JsonContent.Create(new { quantity, state = order.State, unitPrice = seenPrice })
             },
             cancellationToken);
 
     internal Task<ApiCallResult<ChangedOrderDto>> RemoveOrderLineAsync(
-        int locationId, int orderId, Guid productId, CancellationToken cancellationToken) =>
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<ChangedOrderDto>(
-            new HttpRequestMessage(HttpMethod.Delete, $"{RepOrderPath(locationId, orderId)}/lines/{productId}"),
+            new HttpRequestMessage(
+                HttpMethod.Delete,
+                $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}?state={order.State}"),
             cancellationToken);
+
+    /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> CancelOrderAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ChangedOrderDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{RepOrderPath(locationId, orderId)}/cancellation"),
+            cancellationToken);
+
+    /// <summary>Deletes a draft for good. One that is gone already is not found.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> DeleteOrderAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ChangedOrderDto>(
+            new HttpRequestMessage(HttpMethod.Delete, RepOrderPath(locationId, orderId)), cancellationToken);
 
     /// <summary>Submits a draft if it is still what the rep reviewed. Submitting it again is safe.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> SubmitOrderAsync(
