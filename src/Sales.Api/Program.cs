@@ -117,6 +117,7 @@ headOffice.MapContactEndpoints();
 headOffice.MapCategoryEndpoints();
 headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();
+headOffice.MapHeadOfficeOrderEndpoints();
 RouteGroupBuilder manager = staff.MapGroup("/manager").RequireStaffRole(StaffRoles.Manager);
 manager.MapRestrictionPermissionEndpoints();
 manager.MapCoverageEndpoints();

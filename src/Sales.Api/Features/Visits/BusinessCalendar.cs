@@ -8,10 +8,13 @@ internal sealed class BusinessCalendar(TimeProvider timeProvider)
     public DateOnly Today => DateOnly.FromDateTime(ToLocal(timeProvider.GetUtcNow()).DateTime);
 
     /// <summary>The first moment of a day. A day lasts 23 or 25 hours when the clocks change.</summary>
-    public static DateTimeOffset StartOf(DateOnly day)
+    public static DateTimeOffset StartOf(DateOnly day) => At(day, TimeOnly.MinValue);
+
+    /// <summary>The moment when the reps' clocks show a time on a day.</summary>
+    public static DateTimeOffset At(DateOnly day, TimeOnly time)
     {
-        DateTime midnight = day.ToDateTime(TimeOnly.MinValue);
-        return new DateTimeOffset(midnight, Zone.GetUtcOffset(midnight)).ToUniversalTime();
+        DateTime local = day.ToDateTime(time);
+        return new DateTimeOffset(local, Zone.GetUtcOffset(local)).ToUniversalTime();
     }
 
     /// <summary>The same moment with the offset that the reps' clocks have then.</summary>

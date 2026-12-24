@@ -44,7 +44,7 @@
         : !Model.Order.CanEdit
         ? "This Order is a Draft. The Location is no longer assigned to you, so you can only delete the Order."
         : isPending
-        ? "This Order is Pending. You can change or cancel it until the next order cut-off. Every change is saved at once, and the Order stays submitted."
+        ? $"This Order is Pending. You can change or cancel it until the order cut-off on {Model.Order.CutOffText}. Every change is saved at once, and the Order stays submitted."
         : "This Order is a Draft. Every change is saved at once, and nothing is sent until you submit it.")</p>
 @if (Model.ErrorMessage is not null)
 {
@@ -224,7 +224,7 @@ else if (!isEmpty || !isConfirming)
             }
             @if (!isBlocked && !isPending)
             {
-                <p>Submitting fixes these prices. The Order is then Pending, and you can edit or cancel it until the next order cut-off.</p>
+                <p>Submitting fixes these prices. The Order is then Pending, and you can edit or cancel it until the next order cut-off, on @Model.Order.CutOffText.</p>
                 <form method="post" asp-page="./OrderEntry" asp-page-handler="Submit" asp-all-route-data="Model.Here()">
                     @for (int i = 0; i < Model.Order.Lines.Length; i++)
                     {

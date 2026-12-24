@@ -5,6 +5,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
@@ -376,6 +377,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         db,
         new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System),
         new RepProductStore(db),
+        TestCutOff.FarAway(),
         TimeProvider.System);
 
     private async Task<int> StartAsync(Guid submission, Guid product, int quantity)

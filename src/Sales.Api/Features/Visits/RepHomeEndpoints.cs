@@ -8,6 +8,11 @@ internal static class RepHomeEndpoints
     public static IServiceCollection AddVisitsFeature(this IServiceCollection services)
     {
         services.AddSingleton<BusinessCalendar>();
+        services.AddOptions<OrderCutOffOptions>().BindConfiguration(OrderCutOffOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<OrderCutOff>();
+        services.AddScoped<OrderAcceptanceStore>();
+        services.AddHostedService<OrderAcceptanceService>();
+        services.AddScoped<HeadOfficeOrderStore>();
         services.AddScoped<RepHomeStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<RepProductStore>();

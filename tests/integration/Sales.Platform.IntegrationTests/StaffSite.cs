@@ -39,6 +39,7 @@ public sealed class StaffSite : IAsyncLifetime
         _api = new WebApplicationFactory<SalesApiEntryPoint>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development").UseSqliteOrderingDatabase();
+            builder.UseSetting("OrderCutOff:Time", TestCutOff.FarAwayTime());
             builder.ConfigureTestServices(services =>
             {
                 services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

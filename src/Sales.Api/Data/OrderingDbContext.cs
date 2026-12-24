@@ -173,6 +173,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.Property(o => o.CapturedAtUtc).HasConversion(UtcDateTime);
             order.HasIndex(o => new { o.RepId, o.CapturedAtUtc });
             order.Property(o => o.SubmittedAtUtc).HasConversion(UtcDateTime);
+            order.Property(o => o.AcceptedAtUtc).HasConversion(UtcDateTime);
+
+            // Finds the orders that are due at the cut-off, and lists each state for Head Office.
+            order.HasIndex(o => new { o.State, o.SubmittedAtUtc });
             order.Property(o => o.Revision).IsConcurrencyToken();
             order.HasIndex(o => new { o.RepId, o.SubmissionId }).IsUnique().HasFilter("SubmissionId IS NOT NULL");
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);

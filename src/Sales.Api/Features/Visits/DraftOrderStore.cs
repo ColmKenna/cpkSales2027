@@ -26,7 +26,8 @@ internal sealed record LowProducts(DateTimeOffset CalledAt, bool HasFollowUps, I
 ///     What a rep needs to build an order, or to change one that is pending. Id is null when the order has not been
 ///     started. CanEdit is false for a draft at a location that is no longer the rep's, which they can only delete.
 ///     Low comes from the call that the order was taken on, or else from the location's latest call with the calls
-///     that it is linked to, and is null when there is none.
+///     that it is linked to, and is null when there is none. CutOffAt is when a pending order is accepted, or the
+///     next cut-off for one that is not submitted, in the reps' local time.
 /// </summary>
 internal sealed record DraftOrder(
     int? Id,
@@ -34,7 +35,8 @@ internal sealed record DraftOrder(
     bool CanEdit,
     LocationSummary Location,
     IReadOnlyList<DraftOrderLine> Lines,
-    LowProducts? Low);
+    LowProducts? Low,
+    DateTimeOffset CutOffAt);
 
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
 internal sealed record ReviewedLine(Guid ProductId, int Quantity, decimal UnitPrice);
@@ -73,7 +75,11 @@ internal readonly record struct DraftOrderResult(DraftOrderStatus Status, int? O
 ///     someone else, because nobody else can change it.
 /// </summary>
 internal sealed class DraftOrderStore(
-    OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
+    OrderingDbContext db,
+    CoverageStore coverage,
+    RepProductStore products,
+    OrderCutOff cutOff,
+    TimeProvider timeProvider)
 {
     /// <summary>How many of a location's submitted orders decide what it usually orders.</summary>
     public const int UsualOrders = 20;
@@ -93,7 +99,7 @@ internal sealed class DraftOrderStore(
                     o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
             if (order is null)
                 return (DraftOrderStatus.NotFound, null);
-            if (!IsOpen(order.State))
+            if (!IsOpen(order))
                 return (DraftOrderStatus.Closed, null);
         }
 
@@ -182,7 +188,8 @@ internal sealed class DraftOrderStore(
                                 visible[line.ProductId], line.Count, removed.Contains(line.ProductId)))
                             .OrderBy(low => low.Product.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
-                    ])));
+                    ]),
+            BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow()))));
     }
 
     /// <summary>
@@ -347,8 +354,9 @@ internal sealed class DraftOrderStore(
             return Task.FromResult(DraftOrderStatus.Done);
         }, cancellationToken, needsOwnership: false);
 
-    private static bool IsOpen(LocationOrderState state) =>
-        state is LocationOrderState.Draft or LocationOrderState.Pending;
+    // An order stops being open at its cut-off, even if it takes a moment longer to be marked as accepted.
+    private bool IsOpen(LocationOrder order) =>
+        order.State is LocationOrderState.Draft or LocationOrderState.Pending && !cutOff.HasPassedFor(order);
 
     /// <summary>
     ///     Applies a change to an order of the rep's, and saves it unless the change refuses. It starts again from
@@ -376,7 +384,7 @@ internal sealed class DraftOrderStore(
                     o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
             if (order is null)
                 return new DraftOrderResult(DraftOrderStatus.NotFound);
-            if (order.State != state || !IsOpen(state))
+            if (order.State != state || !IsOpen(order))
                 return isDoneAlready?.Invoke(order) == true
                     ? new DraftOrderResult(DraftOrderStatus.Done, orderId)
                     : new DraftOrderResult(DraftOrderStatus.Closed);

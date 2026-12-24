@@ -47,7 +47,8 @@ internal sealed record OrderCall(int Id, CallChannel Channel);
 
 /// <summary>
 ///     A submitted order and its state now. RepName is who took it, or null when the reader did. Call is null when
-///     it was taken without one. The times are in the reps' local time.
+///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. The times are
+///     in the reps' local time.
 /// </summary>
 internal sealed record SavedOrderRecord(
     int Id,
@@ -55,6 +56,8 @@ internal sealed record SavedOrderRecord(
     LocationOrderState State,
     DateTimeOffset TakenAt,
     DateTimeOffset? SubmittedAt,
+    DateTimeOffset? AcceptedAt,
+    DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCall? Call,
     IReadOnlyList<SavedOrderLine> Lines);
@@ -63,7 +66,8 @@ internal sealed record SavedOrderRecord(
 ///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
 ///     other reps while they own the location, which is what the location's page lists.
 /// </summary>
-internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore coverage, RepProductStore products)
+internal sealed class SavedRecordStore(
+    OrderingDbContext db, CoverageStore coverage, RepProductStore products, OrderCutOff cutOff)
 {
     /// <summary>Reads a call, or returns null when the rep may not see it.</summary>
     public async Task<SavedCallRecord?> ReadCallAsync(
@@ -144,6 +148,7 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
                 o.State,
                 o.CapturedAtUtc,
                 o.SubmittedAtUtc,
+                o.AcceptedAtUtc,
                 o.RepId,
                 RepName = o.Rep.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
@@ -161,6 +166,10 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
             order.State,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             order.SubmittedAtUtc is { } submittedAt ? BusinessCalendar.ToLocal(submittedAt) : null,
+            order.AcceptedAtUtc is { } acceptedAt ? BusinessCalendar.ToLocal(acceptedAt) : null,
+            order is { State: LocationOrderState.Pending, SubmittedAtUtc: { } pendingSince }
+                ? BusinessCalendar.ToLocal(cutOff.NextAfter(pendingSince))
+                : null,
             order.RepId == repId ? null : order.RepName,
             order.Call,
             [

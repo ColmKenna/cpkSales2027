@@ -52,6 +52,12 @@ internal sealed class LocationOrder
     public DateTimeOffset? SubmittedAtUtc { get; set; }
 
     /// <summary>
+    ///     When the order was accepted, which is soon after its cut-off unless the application was stopped then. Null
+    ///     until it is.
+    /// </summary>
+    public DateTimeOffset? AcceptedAtUtc { get; set; }
+
+    /// <summary>
     ///     Goes up with every change. Two requests that change the order at once cannot both save, so an order is
     ///     never submitted with a line that the rep did not review.
     /// </summary>

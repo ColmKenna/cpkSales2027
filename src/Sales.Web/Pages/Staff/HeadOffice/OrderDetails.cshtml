@@ -1,0 +1,62 @@
+@page "/head-office/orders/{orderId:int}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.OrderDetailsModel
+@{
+    HeadOfficeOrderDetailsDto order = Model.Order;
+    LocationDto location = order.Location;
+    ViewData["Title"] = $"Order {order.Id} for {location.Name}";
+}
+
+@functions {
+    private void WriteTime(DateTimeOffset at)
+    {
+        <time datetime="@at.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@at.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Orders" asp-route-state="@order.State">@order.State Orders</a>
+    <span aria-current="page">Order @order.Id</span>
+</nav>
+<h1>Order @order.Id</h1>
+<section class="card">
+    <h2>@order.State</h2>
+    <p>@HeadOfficeOrderDetailsDto.DescribeState(order.State)</p>
+    <dl class="summary">
+        <dt>Location</dt>
+        <dd>
+            <a asp-page="./LocationDetails" asp-route-customerId="@order.Customer.Id" asp-route-locationId="@location.Id">@location.Name</a>,
+            @location.Town.Name, @location.Town.County
+        </dd>
+        <dt>Customer</dt>
+        <dd><a asp-page="./CustomerDetails" asp-route-customerId="@order.Customer.Id">@order.Customer.Name</a></dd>
+        <dt>Taken</dt>
+        <dd>@{ WriteTime(order.TakenAt); } by @order.RepName</dd>
+        <dt>Submitted</dt>
+        <dd>@{ WriteTime(order.SubmittedAt); }</dd>
+        @if (order.CutOffAt is { } cutOffAt)
+        {
+            <dt>Order cut-off</dt>
+            <dd>@{ WriteTime(cutOffAt); }</dd>
+        }
+        @if (order.AcceptedAt is { } acceptedAt)
+        {
+            <dt>Accepted</dt>
+            <dd>@{ WriteTime(acceptedAt); }</dd>
+        }
+    </dl>
+</section>
+<section class="card">
+    <h2>Products</h2>
+    <ul class="products" role="list">
+        @foreach (SavedOrderLineDto line in order.Lines)
+        {
+            <li>
+                <div><strong>@line.Product!.Name</strong> @line.Product.Sku</div>
+                <span>@line.Quantity at @line.UnitPrice.ToString("C") each: <strong>@line.Total.ToString("C")</strong></span>
+            </li>
+        }
+    </ul>
+    <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+</section>
