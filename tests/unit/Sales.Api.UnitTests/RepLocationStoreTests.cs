@@ -1,0 +1,265 @@
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.UnitTests;
+
+public sealed class RepLocationStoreTests : IAsyncLifetime
+{
+    private const string Colm = "rep-colm";
+    private const string Aoife = "rep-aoife";
+    private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
+
+    private readonly Clock _clock = new() { Now = Morning };
+    private OrderingTestDatabase _database = null!;
+    private OrderingDbContext _db = null!;
+    private RepLocationStore _store = null!;
+    private CoverageStore _coverage = null!;
+    private PlaceKey _leinster;
+    private PlaceKey _wicklow;
+    private PlaceKey _rathdrum;
+    private PlaceKey _arklow;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await OrderingTestDatabase.CreateAsync();
+        _db = _database.CreateContext();
+        var geography = new GeographyStore(_db);
+        _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
+        _store = new RepLocationStore(_db, _coverage);
+        _leinster = new PlaceKey(CoverageLevel.Region, (await geography.AddAsync("Leinster", null, null)).Place!.Id);
+        _wicklow = new PlaceKey(
+            CoverageLevel.County, (await geography.AddAsync("Wicklow", _leinster.Id, null)).Place!.Id);
+        _rathdrum = await AddTownAsync("Rathdrum");
+        _arklow = await AddTownAsync("Arklow");
+        await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
+        await new RepStore(_db).SaveAsync(new StaffMember(Aoife, "Aoife", null));
+
+        async Task<PlaceKey> AddTownAsync(string name) =>
+            new(CoverageLevel.Town, (await geography.AddAsync(name, _leinster.Id, _wicklow.Id)).Place!.Id);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_FindOnlyWhatTheRepOwns_When_AssignmentsOverlap()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        await AddLocationAsync(customer, "Arklow shop", _arklow);
+        await AddLocationAsync(customer, "Rathdrum shop", _rathdrum);
+        PlaceKey own = await AddLocationAsync(customer, "Own shop", _rathdrum);
+        Assert.Empty(await SearchAsync(Colm, null));
+
+        await AssignAsync(_leinster, Colm);
+        Assert.Equal(["Arklow shop", "Own shop", "Rathdrum shop"], await SearchAsync(Colm, null));
+        await AssignAsync(_wicklow, Aoife);
+        Assert.Empty(await SearchAsync(Colm, null));
+        await AssignAsync(_rathdrum, Colm);
+        await AssignAsync(own, Aoife);
+
+        Assert.Equal(["Rathdrum shop"], await SearchAsync(Colm, null));
+        Assert.Equal(["Arklow shop", "Own shop"], await SearchAsync(Aoife, null));
+    }
+
+    [Theory]
+    [InlineData("murphy")]
+    [InlineData("  MURPHY'S  ")]
+    [InlineData("murphy’s")]
+    [InlineData("rathdrum pharm")]
+    [InlineData("health murphy")]
+    public async Task Should_FindTheLocation_When_EveryWordIsInItsNameTownOrCustomer(string search)
+    {
+        await AddLocationAsync(await AddCustomerAsync("Health Group"), "Murphy's Pharmacy", _rathdrum);
+        await AddLocationAsync(await AddCustomerAsync("Byrne"), "Byrne Pharmacy", _arklow);
+        await AssignAsync(_wicklow, Colm);
+
+        Assert.Equal(["Murphy's Pharmacy"], await SearchAsync(Colm, search));
+    }
+
+    [Theory]
+    [InlineData("murphy arklow")]
+    [InlineData("%")]
+    [InlineData("_")]
+    public async Task Should_FindNothing_When_AWordIsMissing(string search)
+    {
+        int customer = await AddCustomerAsync("Health Group");
+        await AddLocationAsync(customer, "Murphy's Pharmacy", _rathdrum);
+        await AssignAsync(_wicklow, Colm);
+
+        Assert.Empty(await SearchAsync(Colm, search));
+    }
+
+    [Fact]
+    public async Task Should_ListEachLocationOnce_When_ThereAreSeveralPages()
+    {
+        const int count = CursorPagination.DefaultPageLimit + 1;
+        for (int i = 0; i < count; i++)
+        {
+            // The same name everywhere, so that the town and the id decide the order.
+            int customer = await AddCustomerAsync($"Customer {i}");
+            await AddLocationAsync(customer, "Pharmacy", i % 2 == 0 ? _rathdrum : _arklow);
+        }
+
+        await AssignAsync(_wicklow, Colm);
+
+        RepLocationMatches first = (await _store.SearchAsync(Colm, "pharmacy", null))!;
+        RepLocationMatches second = (await _store.SearchAsync(Colm, "pharmacy", first.Next))!;
+
+        Assert.Null(second.Next);
+        RepLocationMatch[] all = [.. first.Items, .. second.Items];
+        Assert.Equal(count, all.DistinctBy(match => match.Id).Count());
+        Assert.Equal(all.OrderBy(match => match.Town).ThenBy(match => match.Id), all);
+        Assert.Null(await _store.SearchAsync(Colm, null, int.MaxValue));
+    }
+
+    [Fact]
+    public async Task Should_ShowWhoItIsAndWhatHappened_When_TheRepOwnsTheLocation()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        PlaceKey shop = await AddLocationAsync(customer, "Murphy's Rathdrum", _rathdrum);
+        await AssignAsync(_wicklow, Colm);
+        Assert.Null((await _store.FindAsync(shop.Id, Colm))!.MainContact);
+        await new ContactStore(_db).AddAsync(customer, shop.Id, "Mary Walsh");
+        Call visit = await AddCallAsync(shop, Aoife, Morning);
+        LocationOrder accepted = await AddOrderAsync(shop, Aoife, Morning, LocationOrderState.Accepted, visit.Id);
+        await AddOrderAsync(shop, Aoife, Morning, LocationOrderState.Draft, visit.Id);
+        await AddOrderAsync(shop, Aoife, Morning.AddHours(1), LocationOrderState.Draft);
+        LocationOrder own = await AddOrderAsync(shop, Colm, Morning.AddHours(2), LocationOrderState.Draft);
+
+        RepLocation hub = (await _store.FindAsync(shop.Id, Colm))!;
+
+        Assert.True(hub.IsAssigned);
+        Assert.Equal(
+            ("Murphy's Rathdrum", "Murphy Group", "Mary Walsh"),
+            (hub.Location.Name, hub.Customer, hub.MainContact));
+        Assert.Equal(("Rathdrum", "Wicklow", "Leinster"),
+            (hub.Location.Town.Name, hub.Location.Town.County, hub.Location.Town.Region));
+
+        // Latest first, in Irish summer time, without the drafts that Aoife is still writing.
+        Assert.Equal(
+            [("12:00", null, null), ("10:00", "Aoife", CallChannel.InPerson)],
+            hub.Recent.Select(activity => ($"{activity.At:HH:mm}", activity.RepName, activity.Channel)));
+        Assert.Equal([new RecordedOrder(own.Id, LocationOrderState.Draft)], hub.Recent[0].Orders);
+        Assert.Equal([new RecordedOrder(accepted.Id, LocationOrderState.Accepted)], hub.Recent[1].Orders);
+    }
+
+    [Fact]
+    public async Task Should_ShowOnlyTheLatest_When_MuchWasRecorded()
+    {
+        PlaceKey shop = await AddLocationAsync(await AddCustomerAsync("Murphy Group"), "Shop", _rathdrum);
+        await AssignAsync(shop, Colm);
+        for (int i = 0; i < RepLocationStore.RecentLimit; i++)
+        {
+            await AddCallAsync(shop, Colm, Morning.AddDays(2 * i));
+            await AddOrderAsync(shop, Colm, Morning.AddDays((2 * i) + 1), LocationOrderState.Accepted);
+        }
+
+        RepLocation hub = (await _store.FindAsync(shop.Id, Colm))!;
+
+        Assert.Equal(
+            Enumerable.Range(0, RepLocationStore.RecentLimit).Select(i => Morning.AddDays(19 - i)),
+            hub.Recent.Select(activity => activity.At));
+    }
+
+    [Fact]
+    public async Task Should_KeepOnlyTheRepsOwnRecord_When_TheLocationIsReassigned()
+    {
+        PlaceKey shop = await AddLocationAsync(await AddCustomerAsync("Murphy Group"), "Shop", _rathdrum);
+        await AssignAsync(_wicklow, Colm);
+        LocationOrder own = await AddOrderAsync(shop, Colm, Morning, LocationOrderState.Pending);
+        await AddCallAsync(shop, Aoife, Morning.AddHours(1));
+
+        await AssignAsync(_rathdrum, Aoife);
+
+        RepLocation hub = (await _store.FindAsync(shop.Id, Colm))!;
+        Assert.False(hub.IsAssigned);
+        Assert.Equal(own.Id, Assert.Single(Assert.Single(hub.Recent).Orders).Id);
+        Assert.Empty(await SearchAsync(Colm, null));
+    }
+
+    [Fact]
+    public async Task Should_NotOpenTheLocation_When_TheRepNeverHadIt()
+    {
+        PlaceKey shop = await AddLocationAsync(await AddCustomerAsync("Murphy Group"), "Shop", _rathdrum);
+        await AssignAsync(_rathdrum, Aoife);
+
+        // The town was Aoife's before Colm got the county, so the shop was never his.
+        await AssignAsync(_wicklow, Colm);
+
+        Assert.Null(await _store.FindAsync(shop.Id, Colm));
+        Assert.Null(await _store.FindAsync(int.MaxValue, Colm));
+
+        await AddCallAsync(shop, Colm, Morning);
+        Assert.False((await _store.FindAsync(shop.Id, Colm))!.IsAssigned);
+    }
+
+    [Fact]
+    public async Task Should_RememberTheFormerOwner_When_TheirAssignmentWasReplaced()
+    {
+        PlaceKey shop = await AddLocationAsync(await AddCustomerAsync("Murphy Group"), "Shop", _rathdrum);
+        await AssignAsync(shop, Colm);
+        await AssignAsync(shop, Aoife);
+
+        Assert.Equal(RepOwnership.Former, await _coverage.ReadOwnershipAsync(shop.Id, Colm));
+        Assert.Equal(RepOwnership.Current, await _coverage.ReadOwnershipAsync(shop.Id, Aoife));
+        Assert.Equal(RepOwnership.Never, await _coverage.ReadOwnershipAsync(shop.Id, "someone else"));
+    }
+
+    private async Task<string[]> SearchAsync(string repId, string? search) =>
+        [.. (await _store.SearchAsync(repId, search, null))!.Items.Select(match => match.Name)];
+
+    private async Task<int> AddCustomerAsync(string name) => (await new CustomerStore(_db).AddAsync(name))!.Id;
+
+    private async Task<PlaceKey> AddLocationAsync(int customer, string name, PlaceKey town) => new(
+        CoverageLevel.Location,
+        (await new CustomerStore(_db).AddLocationAsync(customer, name, town.Id)).Location!.Id);
+
+    // Each assignment is a day after the one before.
+    private async Task AssignAsync(PlaceKey place, string repId)
+    {
+        _clock.Now = _clock.Now.AddDays(1);
+        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            place,
+            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
+            "manager",
+            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+    }
+
+    private async Task<Call> AddCallAsync(PlaceKey location, string repId, DateTimeOffset at)
+    {
+        var call = new Call
+        {
+            LocationId = location.Id, RepId = repId, Channel = CallChannel.InPerson, CapturedAtUtc = at
+        };
+        _db.Calls.Add(call);
+        await _db.SaveChangesAsync();
+        return call;
+    }
+
+    private async Task<LocationOrder> AddOrderAsync(
+        PlaceKey location, string repId, DateTimeOffset at, LocationOrderState state, int? callId = null)
+    {
+        var order = new LocationOrder
+        {
+            LocationId = location.Id, RepId = repId, CallId = callId, State = state, CapturedAtUtc = at
+        };
+        _db.LocationOrders.Add(order);
+        await _db.SaveChangesAsync();
+        return order;
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

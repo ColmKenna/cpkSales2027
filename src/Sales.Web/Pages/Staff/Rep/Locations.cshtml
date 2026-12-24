@@ -1,0 +1,57 @@
+@page "/rep/locations"
+@model Sales.Web.Pages.Staff.Rep.LocationsModel
+@{
+    ViewData["Title"] = "Find a Location";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <span aria-current="page">Find a Location</span>
+</nav>
+<h1>Find a Location</h1>
+<section class="card">
+    <form method="get" role="search" class="form-row" id="location-search">
+        <div class="field">
+            <label asp-for="Search">Location, town or customer</label>
+            <input asp-for="Search" name="search" type="search" maxlength="@CustomerDirectory.MaxNameLength"
+                   autocomplete="off" />
+        </div>
+        <button class="btn btn-primary" type="submit">Search</button>
+    </form>
+    <p id="location-summary" role="status">@Model.Summary</p>
+    <div id="location-results">
+        @if (Model.Matches.Items.Length == 0)
+        {
+            <p>Only Locations that are assigned to you can be searched.</p>
+        }
+        else
+        {
+            <ul class="found" role="list">
+                @foreach (RepLocationMatchDto match in Model.Matches.Items)
+                {
+                    <li>
+                        <a asp-page="./LocationHub" asp-route-locationId="@match.Id">
+                            <strong>@match.Name</strong>
+                            @match.Town, @match.Customer
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+        @if (Model.After is not null || Model.Matches.Next is not null)
+        {
+            <nav class="pagination" aria-label="Location pages">
+                @if (Model.After is not null)
+                {
+                    <a asp-page="./Locations" asp-route-search="@Model.Search">First page</a>
+                }
+                @if (Model.Matches.Next is not null)
+                {
+                    <a asp-page="./Locations" asp-route-search="@Model.Search"
+                       asp-route-after="@Model.Matches.Next">Next page</a>
+                }
+            </nav>
+        }
+    </div>
+</section>
+<script src="~/js/location-search.js" asp-append-version="true" defer></script>
