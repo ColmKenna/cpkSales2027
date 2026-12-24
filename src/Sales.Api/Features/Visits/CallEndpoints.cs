@@ -8,9 +8,13 @@ internal static class CallEndpoints
 {
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
-        int? FollowUpOf);
+        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf);
 
-    private sealed record CorrectCall(int Revision, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock);
+    private sealed record CompetitorNoteRequest(
+        string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
+
+    private sealed record CorrectCall(
+        int Revision, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, CompetitorNoteText[]? CompetitorNotes);
 
     private sealed record SavedCall(int Id, CallChannel Channel);
 
@@ -28,13 +32,23 @@ internal static class CallEndpoints
     private static async Task<IResult> SaveAsync(
         int locationId, SaveCall request, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken)
     {
+        if (request.CompetitorNotes?.Any(note => note is null) == true)
+            return Refuse(nameof(SaveCall.CompetitorNotes), "Leave out empty notes.");
+
         var submission = new CallSubmission(
             request.SubmissionId,
             request.Channel,
             CleanNotes(request.PitchNotes),
             request.Stock ?? [],
             request.Order ?? [],
-            request.FollowUpOf);
+            request.FollowUpOf)
+        {
+            CompetitorNotes =
+            [
+                .. (request.CompetitorNotes ?? []).Select(note => new CompetitorNoteEntry(
+                    CleanNotes(note.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
+            ]
+        };
         if (FindProblem(submission) is { } problem)
             return Refuse(problem.Field, problem.Message);
 
@@ -59,19 +73,31 @@ internal static class CallEndpoints
         CallCorrectionStore store,
         CancellationToken cancellationToken)
     {
-        // Leaving a product out removes it, so leaving out the whole list must not look like that.
+        // Leaving a product or a note out removes it, so leaving out the whole list must not look like that.
         string? notes = CleanNotes(request.PitchNotes);
         (string Field, string Message)? problem = request.Stock is null
             ? (nameof(CorrectCall.Stock), "Give the products that stay on the call.")
-            : FindProblem(request.Channel, notes, request.Stock) ?? FindPhoneProblem(request.Channel, request.Stock);
+            : request.CompetitorNotes is null || request.CompetitorNotes.Any(note => note is null)
+                ? (nameof(CorrectCall.CompetitorNotes), "Give the competitor notes that stay on the call.")
+                : FindProblem(request.Channel, notes, request.Stock) ?? FindPhoneProblem(request.Channel, request.Stock);
         if (problem is not null)
             return Refuse(problem.Value.Field, problem.Value.Message);
+
+        CompetitorNoteText[] competitorNotes =
+            [.. request.CompetitorNotes!.Select(note => note with { Text = CleanNotes(note.Text) ?? "" })];
+        if (competitorNotes.DistinctBy(note => note.Number).Count() != competitorNotes.Length)
+            return Refuse(nameof(CorrectCall.CompetitorNotes), "Give each note once.");
+        if (competitorNotes.Select(note => FindTextProblem(note.Text)).FirstOrDefault(p => p is not null) is { } wrong)
+            return Refuse(nameof(CorrectCall.CompetitorNotes), wrong);
 
         CorrectCallStatus status = await store.CorrectAsync(
             locationId,
             user.FindFirstValue("sub")!,
             callId,
-            new CallCorrection(request.Revision, request.Channel, notes, request.Stock!),
+            new CallCorrection(request.Revision, request.Channel, notes, request.Stock!)
+            {
+                CompetitorNotes = competitorNotes
+            },
             cancellationToken);
         return status switch
         {
@@ -111,11 +137,38 @@ internal static class CallEndpoints
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
 
-        if (call.PitchNotes is null && call.Stock.All(IsBlank))
+        if (call.CompetitorNotes.Count > CallLimits.MaxCompetitorNotes)
+            return (nameof(SaveCall.CompetitorNotes), $"Enter up to {CallLimits.MaxCompetitorNotes} competitor notes.");
+        if (call.CompetitorNotes.Select(FindProblem).FirstOrDefault(p => p is not null) is { } noteProblem)
+            return (nameof(SaveCall.CompetitorNotes), noteProblem);
+
+        if (call.PitchNotes is null && call.CompetitorNotes.Count == 0 && call.Stock.All(IsBlank))
             return (nameof(SaveCall.PitchNotes), "Record at least one thing from the call.");
 
         return FindPhoneProblem(call.Channel, call.Stock);
     }
+
+    private static string? FindProblem(CompetitorNoteEntry note)
+    {
+        if (FindTextProblem(note.Text) is { } problem)
+            return problem;
+        if (!Enum.IsDefined(note.Link))
+            return "Choose None, Products or Category.";
+        if (note.Link == CompetitorNoteLink.Products
+                ? note.ProductIds.Count is 0 or > CallLimits.MaxCompetitorNoteProducts
+                : note.ProductIds.Count > 0)
+            return $"Give 1 to {CallLimits.MaxCompetitorNoteProducts} products for a note about products, and none for another.";
+        if (note.ProductIds.Distinct().Count() != note.ProductIds.Count)
+            return "Enter each product once in a note.";
+        return note.Link == CompetitorNoteLink.Category == note.CategoryId is null
+            ? "Give a category for a note about a category, and none for another."
+            : null;
+    }
+
+    private static string? FindTextProblem(string text) =>
+        text.Length is 0 or > CallLimits.MaxCompetitorNoteLength
+            ? $"Enter each competitor note in up to {CallLimits.MaxCompetitorNoteLength} characters."
+            : null;
 
     /// <summary>Checks what a new call and a correction have in common.</summary>
     private static (string Field, string Message)? FindProblem(

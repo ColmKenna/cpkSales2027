@@ -1,0 +1,54 @@
+@model Sales.Web.Pages.Staff.Rep.RecordCallModel
+@functions {
+    private async Task WriteProductsAsync(RepProductDto[] products)
+    {
+        int note = Model.Picker!.Note;
+        <ul class="products" role="list">
+            @foreach (RepProductDto product in products)
+            {
+                <li>
+                    <div><strong>@product.Name</strong> @product.Sku</div>
+                    @if (Model.CompetitorNotes[note].ProductIds.Contains(product.Id))
+                    {
+                        <span>On this note</span>
+                    }
+                    else
+                    {
+                        <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="AddNoteProduct"
+                                asp-route-locationId="@Model.LocationId" asp-route-note="@note" asp-route-productId="@product.Id"
+                                asp-fragment="note-@note" aria-label="Add @product.Name">Add</button>
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+@{
+    NoteProductPicker picker = Model.Picker!;
+}
+<h2 id="note-products-title">Products for note @(picker.Note + 1)</h2>
+@if (picker.Problem is not null)
+{
+    <p class="field-validation-error" role="alert">@picker.Problem</p>
+}
+@if (picker.OnCall.Length > 0)
+{
+    <h3>On this Call</h3>
+    await WriteProductsAsync(picker.OnCall);
+}
+<h3>All products</h3>
+<div class="form-row">
+    <div class="field">
+        <label asp-for="NoteProductSearch">Product name or code</label>
+        <input asp-for="NoteProductSearch" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" autofocus />
+    </div>
+    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="PickProducts"
+            asp-route-locationId="@Model.LocationId" asp-route-note="@picker.Note" asp-fragment="note-@picker.Note">Search</button>
+</div>
+@if (picker.Found is { } found)
+{
+    <p role="status">@(found.Items.Length == 0 ? $"No products match '{Model.NoteProductSearch}'"
+        : found.HasMore ? $"Showing the first {found.Items.Length} products. Type more to narrow them down."
+        : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
+    await WriteProductsAsync(found.Items);
+}

@@ -16,6 +16,17 @@ internal sealed record SavedStockLine(
     Guid ProductId, SavedProduct? Product, decimal? Count, UnitOfMeasure Unit, bool IsLow);
 
 /// <summary>
+///     A competitor note on a saved call. Products has a null for each one that the reader may not see. CategoryPath
+///     is from the top of the tree down, and null when Link is not a category or the reader may not see it.
+/// </summary>
+internal sealed record SavedCompetitorNote(
+    int Number,
+    string Text,
+    CompetitorNoteLink Link,
+    IReadOnlyList<SavedProduct?> Products,
+    IReadOnlyList<string>? CategoryPath);
+
+/// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
 ///     reps' local time.
 /// </summary>
@@ -38,6 +49,7 @@ internal sealed record SavedCallRecord(
     string? RepName,
     string? PitchNotes,
     IReadOnlyList<SavedStockLine> Stock,
+    IReadOnlyList<SavedCompetitorNote> CompetitorNotes,
     IReadOnlyList<RecordedOrder> Orders,
     bool IsFollowUp,
     LinkedCall? Original,
@@ -99,8 +111,17 @@ internal sealed class SavedRecordStore(
                 RepName = c.Rep.Name,
                 c.PitchNotes,
                 c.FollowUpOfId,
-                Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList()
+                Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList(),
+                Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new
+                {
+                    note.Number,
+                    note.Text,
+                    note.Link,
+                    ProductIds = note.Products.Select(product => product.ProductId).ToList(),
+                    note.CategoryId
+                }).ToList()
             })
+            .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
         if (call is null)
             return null;
@@ -123,8 +144,12 @@ internal sealed class SavedRecordStore(
             .. linked.Select(c => new LinkedCall(
                 c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
         ];
-        Dictionary<Guid, SavedProduct> visible =
-            await ReadProductsAsync(repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
+        Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
+            repId,
+            [.. call.Stock.Select(line => line.ProductId).Union(call.Notes.SelectMany(note => note.ProductIds))],
+            cancellationToken);
+        IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await products.ReadCategoryPathsAsync(
+            repId, [.. call.Notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
 
         // What the rep found out comes before what nobody checked.
         return new SavedCallRecord(
@@ -142,6 +167,14 @@ internal sealed class SavedRecordStore(
                             line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.Unit, line.IsLow)),
                         line => line.Product)
                     .OrderBy(line => line is { Count: null, IsLow: false })
+            ],
+            [
+                .. call.Notes.Select(note => new SavedCompetitorNote(
+                    note.Number,
+                    note.Text,
+                    note.Link,
+                    [.. InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
+                    note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
             ],
             orders,
             call.FollowUpOfId is not null,

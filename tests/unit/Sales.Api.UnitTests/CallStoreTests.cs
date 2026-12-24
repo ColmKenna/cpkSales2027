@@ -111,8 +111,11 @@ public sealed class CallStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_RefuseToLoseAChange_When_TheSubmissionIdWasUsedForSomethingElse()
     {
-        CallSubmission call = PhoneCall();
-        await SaveAsync(call);
+        var note = new CompetitorNoteEntry("Cheaper", CompetitorNoteLink.Products, [_plasters], null);
+        var other = new CompetitorNoteEntry("New stand", CompetitorNoteLink.None, [], null);
+        CallSubmission call = PhoneCall() with { CompetitorNotes = [note, other] };
+        SaveCallResult first = await SaveAsync(call);
+        Assert.Equal(first, await SaveAsync(call));
 
         CallSubmission[] changed =
         [
@@ -120,7 +123,11 @@ public sealed class CallStoreTests : IAsyncLifetime
             call with { Channel = CallChannel.InPerson },
             call with { Stock = [] },
             call with { Stock = [new StockEntry(_plasters, 1, true)] },
-            call with { Order = [new OrderEntry(_plasters, 1)] }
+            call with { Order = [new OrderEntry(_plasters, 1)] },
+            call with { CompetitorNotes = [] },
+            call with { CompetitorNotes = [note with { Text = "Changed" }, other] },
+            call with { CompetitorNotes = [note with { ProductIds = [_codeine] }, other] },
+            call with { CompetitorNotes = [other, note] }
         ];
         foreach (CallSubmission submission in changed)
             Assert.Equal(SaveCallStatus.SavedDifferently, (await SaveAsync(submission)).Status);
@@ -196,6 +203,11 @@ public sealed class CallStoreTests : IAsyncLifetime
         Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(PhoneCall(Guid.NewGuid()))).Status);
         CallSubmission ordering = PhoneCall() with { Order = [new OrderEntry(_codeine, 1)] };
         Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(ordering)).Status);
+        CallSubmission noted = PhoneCall() with
+        {
+            CompetitorNotes = [new CompetitorNoteEntry("Cheaper", CompetitorNoteLink.Products, [_codeine], null)]
+        };
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(noted)).Status);
         Assert.Equal(0, await _db.Calls.CountAsync());
 
         await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
@@ -279,6 +291,37 @@ public sealed class CallStoreTests : IAsyncLifetime
             (await products.ReadCategoriesAsync(Colm)).Select(category => string.Join(" > ", category.Path));
         async Task<IEnumerable<Guid>> BrowseAsync(int category) =>
             (await products.SearchAsync(Colm, null, category)).Items.Select(item => item.Id);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheCategoryOnRecords_When_ItIsArchivedButNotWhenItIsRestricted()
+    {
+        var categories = new CategoryStore(_db);
+        int health = (await categories.AddAsync("Health", null)).Category!.Id;
+        int controlled = (await categories.AddAsync("Controlled", health)).Category!.Id;
+        int empty = (await categories.AddAsync("Empty", controlled)).Category!.Id;
+        int old = (await categories.AddAsync("Old", health)).Category!.Id;
+        await _db.Categories.Where(category => category.Id == old)
+            .ExecuteUpdateAsync(category => category.SetProperty(c => c.IsArchived, true));
+        await _db.CatalogItems.Where(item => item.Id == _plasters)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, health));
+        await _db.CatalogItems.Where(item => item.Id == _codeine)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, controlled));
+        var products = new RepProductStore(_db);
+
+        // An empty category beneath a restricted one would give its name away in the path.
+        IReadOnlyDictionary<int, IReadOnlyList<string>> paths =
+            await products.ReadCategoryPathsAsync(Colm, [health, controlled, empty, old]);
+        Assert.Equal([health, old], paths.Keys.Order());
+        Assert.Equal(["Health", "Old"], paths[old]);
+        CallSubmission archived = PhoneCall() with
+        {
+            CompetitorNotes = [new CompetitorNoteEntry("New stand", CompetitorNoteLink.Category, [], old)]
+        };
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(archived)).Status);
+
+        await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
+        Assert.Equal(4, (await products.ReadCategoryPathsAsync(Colm, [health, controlled, empty, old])).Count);
     }
 
     private CallSubmission PhoneCall(Guid? product = null) =>

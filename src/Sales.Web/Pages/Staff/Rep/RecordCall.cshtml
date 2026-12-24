@@ -77,6 +77,24 @@
                     </ul>
                 </dd>
             }
+            @if (Model.CompetitorNotes.Count > 0)
+            {
+                <dt>Competitor Notes</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (RecordCallModel.CompetitorNote note in Model.CompetitorNotes)
+                        {
+                            <li>
+                                <div class="typed">@note.Text?.Trim()</div>
+                                @if (Model.DescribeLink(note) is { } link)
+                                {
+                                    <p class="source">@link</p>
+                                }
+                            </li>
+                        }
+                    </ul>
+                </dd>
+            }
             @if (Model.Order.Count > 0)
             {
                 <dt>Draft Order</dt>
@@ -107,6 +125,16 @@
             <input type="hidden" asp-for="Stock[i].Count" />
             <input type="hidden" asp-for="Stock[i].Unit" />
         }
+        @for (int i = 0; i < Model.CompetitorNotes.Count; i++)
+        {
+            <input type="hidden" asp-for="CompetitorNotes[i].Text" />
+            <input type="hidden" asp-for="CompetitorNotes[i].Link" />
+            <input type="hidden" asp-for="CompetitorNotes[i].CategoryId" />
+            @foreach (Guid productId in Model.CompetitorNotes[i].ProductIds)
+            {
+                <input type="hidden" name="@RecordCallModel.NoteField(i, nameof(RecordCallModel.CompetitorNote.ProductIds))" value="@productId" />
+            }
+        }
         <div class="actions">
             <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
@@ -118,11 +146,16 @@ else
 {
     <form method="post" class="call-form" asp-route-locationId="@location.Id">
         @* Enter in a text box uses the first button, which must not save the Call or remove a product. While the
-           popover is open, it adds what the rep typed there. *@
+           popover is open, it adds or searches for what the rep typed there. *@
         @if (Model.Ordering is { } entering)
         {
             <button type="submit" hidden formnovalidate asp-page-handler="SetOrder" asp-route-locationId="@location.Id"
                     asp-route-productId="@entering.Id" asp-fragment="order-@entering.Id"></button>
+        }
+        @if (Model.Picker is { } searching)
+        {
+            <button type="submit" hidden formnovalidate asp-page-handler="PickProducts" asp-route-locationId="@location.Id"
+                    asp-route-note="@searching.Note" asp-fragment="note-@searching.Note"></button>
         }
         <button type="submit" hidden formnovalidate asp-page-handler="Edit" asp-route-locationId="@location.Id"
                 asp-fragment="stock"></button>
@@ -294,6 +327,7 @@ else
                 </ul>
             }
         </section>
+        <partial name="_CompetitorNotes" model="Model" />
         @if (Model.Order.Count > 0)
         {
             <section class="card stock" id="draft-order">
@@ -350,17 +384,28 @@ else
                 Model.OrderQuantity);
             @* While the popover is open, its box has the id that the product's button has otherwise. A browser that
                follows the address to that id is then in the right place, whether or not the quantity was accepted. *@
-            <dialog open class="quantity" id="quantity-popover" aria-labelledby="quantity-title">
+            <dialog open class="popover" id="popover" aria-labelledby="quantity-title">
                 <partial name="_QuantityPopover" model="popover" />
                 <div class="actions">
                     <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="SetOrder"
                             asp-route-locationId="@location.Id" asp-route-productId="@ordering.Id"
                             asp-fragment="order-@ordering.Id">@(isOnOrder ? "Change quantity" : "Add to order")</button>
-                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit" id="quantity-cancel"
+                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit" id="popover-close"
                             asp-route-locationId="@location.Id" asp-fragment="order-@ordering.Id">Cancel</button>
                 </div>
             </dialog>
-            <script src="~/js/quantity-popover.js" asp-append-version="true" defer></script>
+            <script src="~/js/popover.js" asp-append-version="true" defer></script>
+        }
+        @if (Model.Picker is { } picker)
+        {
+            <dialog open class="popover" id="popover" aria-labelledby="note-products-title">
+                <partial name="_NoteProducts" model="Model" />
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="Edit" id="popover-close"
+                            asp-route-locationId="@location.Id" asp-fragment="note-@picker.Note">Done</button>
+                </div>
+            </dialog>
+            <script src="~/js/popover.js" asp-append-version="true" defer></script>
         }
         <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
         <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned || Model.IsSavedAlready)">Save Call</button>

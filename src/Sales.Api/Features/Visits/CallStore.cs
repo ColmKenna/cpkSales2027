@@ -13,6 +13,19 @@ internal sealed record StockEntry(
 internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
 /// <summary>
+///     A competitor note on a submitted call. ProductIds has products only when Link says so, and the same goes for
+///     CategoryId.
+/// </summary>
+internal sealed record CompetitorNoteEntry(
+    string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId)
+{
+    /// <summary>Whether a saved note says the same.</summary>
+    public bool IsSavedAs(CompetitorNote note) =>
+        (Text, Link, CategoryId) == (note.Text, note.Link, note.CategoryId) &&
+        note.Products.Select(product => product.ProductId).ToHashSet().SetEquals(ProductIds);
+}
+
+/// <summary>
 ///     A call as the rep submits it, already checked by <see cref="CallEndpoints" />. Order is empty when the
 ///     location ordered nothing. FollowUpOf is the call that it adds to, if any.
 /// </summary>
@@ -22,7 +35,11 @@ internal sealed record CallSubmission(
     string? PitchNotes,
     IReadOnlyList<StockEntry> Stock,
     IReadOnlyList<OrderEntry> Order,
-    int? FollowUpOf = null);
+    int? FollowUpOf = null)
+{
+    /// <summary>In the order that the rep wrote them.</summary>
+    public IReadOnlyList<CompetitorNoteEntry> CompetitorNotes { get; init; } = [];
+}
 
 internal enum SaveCallStatus
 {
@@ -37,7 +54,7 @@ internal enum SaveCallStatus
     /// <summary>The submission id was used already, for a call that recorded something else.</summary>
     SavedDifferently,
 
-    /// <summary>A product does not exist, or the rep may not see it now.</summary>
+    /// <summary>A product or a category does not exist, or the rep may not see it now.</summary>
     ProductUnavailable
 }
 
@@ -70,8 +87,13 @@ internal sealed class CallStore(
             return new SaveCallResult(SaveCallStatus.OriginalNotFound);
 
         Guid[] productIds =
-            [.. submission.Stock.Select(line => line.ProductId).Union(submission.Order.Select(line => line.ProductId))];
-        if ((await products.ReadAsync(repId, productIds, cancellationToken)).Count != productIds.Length)
+        [
+            .. submission.Stock.Select(line => line.ProductId)
+                .Union(submission.Order.Select(line => line.ProductId))
+                .Union(submission.CompetitorNotes.SelectMany(note => note.ProductIds))
+        ];
+        if ((await products.ReadAsync(repId, productIds, cancellationToken)).Count != productIds.Length ||
+            !await CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
 
         DateTimeOffset now = timeProvider.GetUtcNow();
@@ -112,6 +134,17 @@ internal sealed class CallStore(
                     ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow, Unit = line.Unit
                 })
             ],
+            CompetitorNotes =
+            [
+                .. submission.CompetitorNotes.Select((note, index) => new CompetitorNote
+                {
+                    Number = index + 1,
+                    Text = note.Text,
+                    Link = note.Link,
+                    Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
+                    CategoryId = note.CategoryId
+                })
+            ],
             Orders = orders
         };
 
@@ -125,6 +158,14 @@ internal sealed class CallStore(
         return added ? new SaveCallResult(SaveCallStatus.Saved, call.Id) : other!.Value;
     }
 
+    private async Task<bool> CanSeeCategoriesAsync(
+        string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
+    {
+        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        return categoryIds.Length == 0 ||
+            !categoryIds.Except((await products.ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
+    }
+
     private async Task<SaveCallResult?> FindSavedAsync(
         int locationId,
         string repId,
@@ -134,6 +175,7 @@ internal sealed class CallStore(
     {
         Call? call = await db.Calls.AsNoTracking()
             .Include(c => c.StockLines)
+            .Include(c => c.CompetitorNotes).ThenInclude(note => note.Products)
             .Include(c => c.Orders).ThenInclude(order => order.Lines)
             .AsSplitQuery()
             .SingleOrDefaultAsync(
@@ -147,6 +189,9 @@ internal sealed class CallStore(
             call.PitchNotes == submission.PitchNotes &&
             call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
                 .ToHashSet().SetEquals(submission.Stock) &&
+            call.CompetitorNotes.Count == submission.CompetitorNotes.Count &&
+            call.CompetitorNotes.OrderBy(note => note.Number).Zip(submission.CompetitorNotes)
+                .All(pair => pair.Second.IsSavedAs(pair.First)) &&
             call.Orders.SelectMany(order => order.Lines)
                 .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))
                 .ToHashSet().SetEquals(submission.Order);

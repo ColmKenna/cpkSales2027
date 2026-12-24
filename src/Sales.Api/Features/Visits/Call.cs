@@ -50,6 +50,8 @@ internal sealed class Call
 
     public ICollection<CallStockLine> StockLines { get; init; } = [];
 
+    public ICollection<CompetitorNote> CompetitorNotes { get; init; } = [];
+
     /// <summary>What the location ordered on the call. A call is saved with one draft at most.</summary>
     public ICollection<LocationOrder> Orders { get; init; } = [];
 }

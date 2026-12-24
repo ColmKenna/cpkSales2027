@@ -100,6 +100,33 @@
             </ul>
         </section>
     }
+    @if (Model.CompetitorNotes.Count > 0)
+    {
+        <section class="card">
+            <h2>Competitor Notes</h2>
+            <p>What a note is linked to cannot be changed. To link it to something else, remove it and record it again on a follow-up Call.</p>
+            <ul class="products" role="list">
+                @for (int i = 0; i < Model.CompetitorNotes.Count; i++)
+                {
+                    <li>
+                        <div class="note">
+                            <input type="hidden" asp-for="CompetitorNotes[i].Number" />
+                            <div class="field">
+                                <label asp-for="CompetitorNotes[i].Text">Note @(i + 1)</label>
+                                <textarea asp-for="CompetitorNotes[i].Text" rows="3" maxlength="@CallLimits.MaxCompetitorNoteLength"
+                                          aria-describedby="note-error-@i" aria-invalid="@Invalid(EditCallModel.NoteField(i))"></textarea>
+                                <span id="note-error-@i" asp-validation-for="CompetitorNotes[i].Text"></span>
+                            </div>
+                            <partial name="_CompetitorNoteLink" model="Model.FindSaved(Model.CompetitorNotes[i])!" />
+                        </div>
+                        <div class="stock-line">
+                            <label><input asp-for="CompetitorNotes[i].Remove" class="remove" aria-label="Remove note @(i + 1)" /> Remove</label>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
     @if (call.Orders.Length > 0)
     {
         <p>The Order from this Call does not change.</p>

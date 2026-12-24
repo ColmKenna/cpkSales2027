@@ -5,6 +5,15 @@ internal static class CallLimits
 {
     public const int MaxPitchNotesLength = 2000;
 
+    public const int MaxCompetitorNotes = 10;
+    public const int MaxCompetitorNoteLength = 1000;
+
+    /// <summary>
+    ///     How many products one Competitor Note can be linked to. A page reads those of every note at once, so all
+    ///     the notes together must not have more than <see cref="MaxProducts" />.
+    /// </summary>
+    public const int MaxCompetitorNoteProducts = 10;
+
     /// <summary>How many different products a Call can have, counting those on its stock list and on its Order.</summary>
     public const int MaxProducts = 100;
 

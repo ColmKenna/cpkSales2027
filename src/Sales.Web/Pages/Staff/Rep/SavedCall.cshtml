@@ -86,6 +86,27 @@
     }
 </section>
 <section class="card">
+    <h2>Competitor Notes</h2>
+    @if (call.CompetitorNotes.Length == 0)
+    {
+        <p>No competitor notes were recorded.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @foreach (SavedCompetitorNoteDto note in call.CompetitorNotes)
+            {
+                <li>
+                    <div>
+                        <div class="typed">@note.Text</div>
+                        <partial name="_CompetitorNoteLink" model="note" />
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+<section class="card">
     <h2>Order</h2>
     @if (call.Orders.Length == 0)
     {

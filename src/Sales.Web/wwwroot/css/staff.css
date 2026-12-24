@@ -308,7 +308,9 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
 }
 
 /* The script opens it as a modal. Without the script it still floats above the page. */
-.quantity {
+.popover {
+    overflow-y: auto;
+    max-height: calc(100% - 2rem);
     position: fixed;
     inset: 0;
     z-index: 1;
@@ -322,18 +324,57 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     box-shadow: 0 1rem 3rem rgb(19 47 52 / 35%);
 }
 
-.quantity::backdrop {
+.popover::backdrop {
     background: rgb(19 47 52 / 45%);
 }
 
-.quantity h2 {
+.popover h2 {
     margin: 0;
     font-size: 1.25rem;
     overflow-wrap: anywhere;
 }
 
-.quantity .actions {
+.popover .actions {
     margin-top: 1.25rem;
+}
+
+/* A competitor note, with what it is linked to. */
+.note {
+    display: grid;
+    justify-items: start;
+    gap: .75rem;
+    flex: 1 1 20rem;
+}
+
+.note > .field, .note > .products, .note > .alert {
+    width: 100%;
+    margin: 0;
+}
+
+.note > p {
+    margin: 0;
+}
+
+.card > .note {
+    border-top: 1px solid var(--border);
+    margin-bottom: 1.25rem;
+    padding-top: 1rem;
+}
+
+.note .alert .actions {
+    margin-top: .75rem;
+}
+
+.note-link {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}
+
+.note-link [aria-pressed="true"] {
+    background: var(--accent);
+    color: #ffffff;
 }
 
 /* Building an order. */

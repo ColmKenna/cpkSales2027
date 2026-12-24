@@ -70,6 +70,13 @@ public sealed class RestrictedProductTests(StaffSite site) : IClassFixture<Staff
         foreach (string page in pages)
             Assert.DoesNotContain("Codeine", await ReadAsync(browser, page));
 
+        string form = await ReadAsync(browser, $"{hub}/calls/new");
+        Assert.DoesNotContain("Codeine", await PostPageAsync(browser, $"{hub}/calls/new?handler=PickProducts&note=0", form,
+            ("SubmissionId", Guid.NewGuid().ToString()), ("CompetitorNotes[0].Link", "Products"),
+            ("CompetitorNotes[0].ProductIds", $"{product}"), ("NoteProductSearch", "linctus"),
+            ("Stock[0].ProductId", $"{product}"), ("Stock[0].Count", "2")));
+        Assert.Contains("Products: Unavailable product", await ReadAsync(browser, $"{hub}/calls/{call}"));
+
         string flagged = await ReadAsync(browser, $"{hub}/orders/{draft}?tab=review");
         Assert.Contains("No longer available to you", flagged);
         Assert.DoesNotContain("Submit Order</button>", flagged);
@@ -117,7 +124,8 @@ public sealed class RestrictedProductTests(StaffSite site) : IClassFixture<Staff
             submissionId = Guid.NewGuid(),
             channel = "InPerson",
             pitchNotes = "Spring range",
-            stock = new[] { new { productId = product, count = 2, isLow = true } }
+            stock = new[] { new { productId = product, count = 2, isLow = true } },
+            competitorNotes = new[] { new { text = "Own brand", link = "Products", productIds = new[] { product } } }
         });
 
     private async Task<int> StartOrderAsync(HttpClient api, int location, Guid product)
