@@ -16,7 +16,7 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
     [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(CatalogLimits.MaxNameLength)]
     public string Name { get; set; } = string.Empty;
 
-    [BindProperty, Required(ErrorMessage = "Enter a base price."), Display(Name = "Base price")]
+    [BindProperty, Required(ErrorMessage = "Enter a base price."), Price, Display(Name = "Base price")]
     public decimal? BasePrice { get; set; }
 
     /// <summary>Shown on the category's page, which reads the same entry.</summary>
@@ -29,9 +29,6 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
-        if (BasePrice is { } price && !CatalogLimits.IsPrice(price))
-            ModelState.AddModelError(nameof(BasePrice),
-                $"Enter a price above zero and up to {CatalogLimits.MaxUnitPrice:N0}, with at most two decimal places.");
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 

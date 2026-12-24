@@ -56,6 +56,7 @@ builder.Services.AddHostedService<OrderingDatabaseInitializer>();
 
 builder.Services.AddCatalogFeature();
 builder.Services.AddCategoryFeature();
+builder.Services.AddProductFeature();
 builder.Services.AddGeographyFeature();
 builder.Services.AddCustomerFeature();
 builder.Services.AddContactFeature();
@@ -108,6 +109,7 @@ headOffice.MapGeographyEndpoints();
 headOffice.MapCustomerEndpoints();
 headOffice.MapContactEndpoints();
 headOffice.MapCategoryEndpoints();
+headOffice.MapProductEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

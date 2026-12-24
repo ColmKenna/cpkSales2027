@@ -15,7 +15,7 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     {
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
-        _store = new CatalogStore(_db);
+        _store = new CatalogStore(_db, TimeProvider.System);
     }
 
     public async ValueTask DisposeAsync()
@@ -53,7 +53,7 @@ public sealed class CatalogStoreTests : IAsyncLifetime
         Assert.Equal("New Item", created.Item.Name);
 
         await using OrderingDbContext otherContext = _database.CreateContext();
-        Assert.Equal(created.Item, await new CatalogStore(otherContext).FindByIdAsync(created.Item.Id));
+        Assert.Equal(created.Item, await new CatalogStore(otherContext, TimeProvider.System).FindByIdAsync(created.Item.Id));
     }
 
     [Fact]
@@ -87,13 +87,14 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     {
         var commands = new CommandCounter();
         await using OrderingDbContext db = _database.CreateContext(commands);
-        var store = new CatalogStore(db);
+        var store = new CatalogStore(db, TimeProvider.System);
 
+        // The item and its first price. SQLite sends them separately, and SQL Server together.
         await store.TryAddAsync("SKU-900", "New Item", 9m);
-        Assert.Equal(1, commands.Count);
+        Assert.Equal(2, commands.Count);
 
         Assert.True((await store.TryAddAsync("SKU-900", "Again", 9m)).IsDuplicateSku);
-        Assert.Equal(3, commands.Count);
+        Assert.Equal(4, commands.Count);
         Assert.False(db.ChangeTracker.HasChanges());
     }
 

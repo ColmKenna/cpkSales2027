@@ -34,7 +34,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.DoesNotContain("Kids <span>", html);
         Assert.Contains(">In Skincare</h2>", html);
         Assert.Equal(12, ProductSku().Count(html));
-        Assert.Contains(">SKIN-001</td>", html);
+        Assert.Contains(">SKIN-001</a></td>", html);
         Assert.DoesNotContain("SUN-001", html);
         Assert.Contains(@"<a href=""/head-office/categories"">Categories</a>", html);
         Assert.Matches(@"<a href=""/head-office/categories/\d+"">Health</a>", html);
@@ -160,7 +160,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
     [GeneratedRegex(@"<form method=""post""[^>]*action=""(/head-office/categories[^""]*)""")]
     private static partial Regex AddForm();
 
-    [GeneratedRegex(@"<td class=""cell-wrap"">([A-Z]+-\d{3})</td>")]
+    [GeneratedRegex(@"<td class=""cell-wrap""><a href=""[^""]+"">([A-Z]+-\d{3})</a></td>")]
     private static partial Regex ProductSku();
 
     [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]

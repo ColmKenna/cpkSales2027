@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
@@ -17,7 +18,13 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     // same collation so that their sort order matches the catalog cursor.
     private const string CaseSensitiveCollation = "Latin1_General_100_BIN2";
 
+    // The database keeps the time without an offset, and it is always UTC.
+    private static readonly ValueConverter<DateTimeOffset, DateTime> UtcDateTime = new(
+        value => value.UtcDateTime,
+        value => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc)));
+
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
+    public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -108,10 +115,18 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogLimits.MaxSkuLength));
             item.Property(i => i.Name).HasMaxLength(CatalogLimits.MaxNameLength);
-            item.Property(i => i.UnitPrice).HasPrecision(18, 2);
+            item.Property(i => i.UnitPrice).HasPrecision(18, 2).IsConcurrencyToken();
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice });
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
             item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new { i.Name, i.UnitPrice });
+        });
+
+        modelBuilder.Entity<BasePrice>(price =>
+        {
+            price.Property(p => p.Price).HasPrecision(18, 2);
+            price.Property(p => p.EffectiveFromUtc).HasConversion(UtcDateTime);
+            price.HasOne<CatalogItem>().WithMany(i => i.BasePrices).HasForeignKey(p => p.CatalogItemId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Order>(order =>
@@ -123,9 +138,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.Property(o => o.ItemName).HasMaxLength(CatalogLimits.MaxNameLength);
             order.Property(o => o.UnitPrice).HasPrecision(18, 2);
             order.Property(o => o.TotalPrice).HasPrecision(18, 2);
-            order.Property(o => o.CreatedAtUtc).HasConversion(
-                value => value.UtcDateTime,
-                value => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc)));
+            order.Property(o => o.CreatedAtUtc).HasConversion(UtcDateTime);
 
             // One index for each list: a customer's own orders, and every order for administrators. Both
             // include the other columns shown, because SQL Server otherwise reads the table for each page.

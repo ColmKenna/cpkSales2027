@@ -30,7 +30,7 @@ public sealed partial class ProductTests(StaffSite site) : IClassFixture<StaffSi
         string html = await ReadAsync(browser, categoryPage);
         Assert.Contains("Added SPF30 Sun Lotion 200ml (SUN-200).", html);
         Assert.Contains("<p>1 product beneath · 1 here</p>", html);
-        foreach (string cell in new[] { ">SUN-200</td>", ">SPF30 Sun Lotion 200ml</td>", $">{12m:C}</td>" })
+        foreach (string cell in new[] { ">SUN-200</a></td>", ">SPF30 Sun Lotion 200ml</td>", $">{12m:C}</td>" })
             Assert.Contains(cell, html);
 
         using HttpClient anyone = site.Api();

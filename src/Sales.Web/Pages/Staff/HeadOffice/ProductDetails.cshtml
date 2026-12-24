@@ -1,0 +1,50 @@
+@page "/head-office/products/{productId:guid}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
+@{
+    CatalogItemDto product = Model.Product.Item;
+    ViewData["Title"] = product.Name;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Categories" asp-route-categoryId="">Categories</a>
+    @foreach (CategoryLinkDto category in Model.Product.CategoryPath)
+    {
+        <a asp-page="./Categories" asp-route-categoryId="@category.Id">@category.Name</a>
+    }
+    <span aria-current="page">@product.Name</span>
+</nav>
+<h1>@product.Name</h1>
+<p>@product.Sku · Base price @product.UnitPrice.ToString("C") without tax</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Change the base price</h2>
+    <p>New orders use the new price as soon as you save it. Orders already placed keep the price they had.</p>
+    <form method="post" class="form-row" asp-route-productId="@Model.ProductId">
+        <input type="hidden" name="@nameof(Model.ReplacesPrice)" value="@product.UnitPrice" />
+        <div class="field">
+            <label asp-for="BasePrice">New base price without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
+            <input asp-for="BasePrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
+                   aria-describedby="price-error" aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="price-error" asp-validation-for="BasePrice"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Change price</button>
+    </form>
+</section>
+<section class="card">
+    <h2 id="prices-heading">Price history</h2>
+    <partial name="_DataTable" model='new DataTableModel(
+        "Base prices, newest first",
+        ["Base price", "From (UTC)"],
+        Model.Product.Prices
+            .Select(price => (IReadOnlyList<string>)[
+                price.Price.ToString("C"),
+                price.EffectiveFromUtc?.ToString("u") ?? "Not recorded"
+            ])
+            .ToArray(),
+        AriaLabelledBy: "prices-heading")' />
+</section>

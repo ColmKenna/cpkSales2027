@@ -72,7 +72,7 @@ internal sealed class CategoryStore(OrderingDbContext db)
         string? next = CursorPagination.TrimLookahead(products, PageLimit) ? products[^1].Sku : null;
 
         return new CategoryPage(
-            [.. tree.PathTo(category).Select(node => new CategoryLink(node.Id, node.Name))],
+            LinksTo(tree, category),
             tree.CountBeneath(category),
             category.ProductsHere,
             subcategories,
@@ -90,6 +90,14 @@ internal sealed class CategoryStore(OrderingDbContext db)
             .ToList();
         bool hasMore = CursorPagination.TrimLookahead(matches, PageLimit);
         return new CategoryMatches(matches, hasMore);
+    }
+
+    /// <summary>The categories from the top of the tree down to this one, or none when it does not exist.</summary>
+    public async Task<IReadOnlyList<CategoryLink>> FindPathAsync(
+        int categoryId, CancellationToken cancellationToken = default)
+    {
+        CategoryTree tree = await LoadTreeAsync(cancellationToken);
+        return tree.Find(categoryId) is { } category ? LinksTo(tree, category) : [];
     }
 
     public Task<bool> ExistsAsync(int categoryId, CancellationToken cancellationToken = default) =>
@@ -113,6 +121,9 @@ internal sealed class CategoryStore(OrderingDbContext db)
             ? new AddCategoryResult(AddCategoryStatus.Added, new CategoryLink(category.Id, category.Name))
             : new AddCategoryResult(AddCategoryStatus.DuplicateName);
     }
+
+    private static CategoryLink[] LinksTo(CategoryTree tree, CategoryNode category) =>
+        [.. tree.PathTo(category).Select(node => new CategoryLink(node.Id, node.Name))];
 
     private async Task<CategoryTree> LoadTreeAsync(CancellationToken cancellationToken) =>
         new(await db.Categories.AsNoTracking()

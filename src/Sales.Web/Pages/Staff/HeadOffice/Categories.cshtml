@@ -109,7 +109,10 @@
                     .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
                     .ToArray(),
                 AriaLabelledBy: "products-heading",
-                WrapColumnIndexes: new HashSet<int> { 0, 1 })' />
+                WrapColumnIndexes: new HashSet<int> { 0, 1 },
+                RowLinks: Model.Category.Products
+                    .Select(item => Url.Page("./ProductDetails", new { productId = item.Id }))
+                    .ToArray())' />
         }
         @if (Model.After is not null || Model.Category.Next is not null)
         {

@@ -125,9 +125,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await using OrderingDbContext other = CreateContext();
         await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
             .UseSqlServer(_connectionString)
-            .AddInterceptors(new BeforeSaveInterceptor(() => new CatalogStore(other).TryAddAsync("SKU-RACE", "Winner", 1m)))
+            .AddInterceptors(new BeforeSaveInterceptor(() => new CatalogStore(other, TimeProvider.System).TryAddAsync("SKU-RACE", "Winner", 1m)))
             .Options);
-        var store = new CatalogStore(db);
+        var store = new CatalogStore(db, TimeProvider.System);
 
         CatalogCreateResult result = await store.TryAddAsync("SKU-RACE", "Loser", 2m);
 
@@ -154,7 +154,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
-        var catalog = new CatalogStore(db);
+        var catalog = new CatalogStore(db, TimeProvider.System);
         // Punctuation and digits sort differently under SQL Server's default collation.
         string[] skus = ["A-1", "A1", "A_1", "AB", "A-B", "10", "9"];
         foreach (string sku in skus)
@@ -256,6 +256,48 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepHistoryInStepWithThePrice_When_ChangesRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        const int rivalCount = 8;
+
+        ChangeBasePriceResult[] results = await Task.WhenAll(Enumerable.Range(1, rivalCount).Select(async rival =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new ProductStore(own, TimeProvider.System)
+                .ChangeBasePriceAsync(product, 12m + rival, replacesPrice: 12m);
+        }));
+
+        ChangeBasePriceResult winner = Assert.Single(results, result => result.Status == ChangeBasePriceStatus.Changed);
+        Assert.Equal(
+            rivalCount - 1, results.Count(result => result.Status == ChangeBasePriceStatus.CurrentPriceChanged));
+        ProductRecord saved = (await new ProductStore(db, TimeProvider.System).FindAsync(product))!;
+        Assert.Equal(winner.Item, saved.Item);
+        Assert.Equal([winner.Item!.UnitPrice, 12m], saved.Prices.Select(entry => entry.Price));
+    }
+
+    [Fact]
+    public async Task Should_StartEachHistoryWithTheCurrentPrice_When_ProductsPredateIt()
+    {
+        await using OrderingDbContext db = CreateContext();
+        await db.Database.MigrateAsync("AddCategories");
+        var product = Guid.NewGuid();
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice) VALUES ({product}, 'OLD-1', 'Existing', 12.00)");
+
+        await db.Database.MigrateAsync();
+
+        var products = new ProductStore(db, new FixedTimeProvider());
+        Assert.Equal([new BasePriceEntry(12m, null)], (await products.FindAsync(product))!.Prices);
+        await products.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
+        Assert.Equal(
+            [new BasePriceEntry(12.50m, new FixedTimeProvider().GetUtcNow()), new BasePriceEntry(12m, null)],
+            (await products.FindAsync(product))!.Prices);
+    }
+
+    [Fact]
     public async Task Should_KeepCategoryNamesUniqueAndCountEveryLevel_When_TreeHasSeveralLevels()
     {
         await MigrateAsync();
@@ -312,7 +354,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await SeedLargeListsAsync(db);
 
         Func<string?, Task<string?>> readPage = list == "catalog"
-            ? async cursor => (await new CatalogStore(db).ListAsync(CatalogStore.MaxPageLimit, cursor)).NextCursor
+            ? async cursor => (await new CatalogStore(db, TimeProvider.System).ListAsync(CatalogStore.MaxPageLimit, cursor)).NextCursor
             : async cursor => (await new OrderStore(db, TimeProvider.System).ListForUserAsync(
                 "customer-7", includeAll: list == "all orders", OrderStore.MaxPageLimit, cursor)).NextCursor;
         await readPage(await readPage(null));

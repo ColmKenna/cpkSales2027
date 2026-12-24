@@ -17,9 +17,9 @@ internal static class SampleCatalog
             return;
 
         db.CatalogItems.AddRange(
-            new CatalogItem { Id = StarterPackId, Sku = "SKU-100", Name = "Sales Starter Pack", UnitPrice = 49.00m },
-            new CatalogItem { Id = ProLicenseId, Sku = "SKU-200", Name = "Sales Pro Seat", UnitPrice = 149.00m },
-            new CatalogItem { Id = EnterpriseSupportId, Sku = "SKU-300", Name = "Enterprise Support Add-On", UnitPrice = 499.00m });
+            CatalogItem.Create(StarterPackId, "SKU-100", "Sales Starter Pack", 49.00m),
+            CatalogItem.Create(ProLicenseId, "SKU-200", "Sales Pro Seat", 149.00m),
+            CatalogItem.Create(EnterpriseSupportId, "SKU-300", "Enterprise Support Add-On", 499.00m));
         await db.SaveChangesAsync(cancellationToken);
     }
 }

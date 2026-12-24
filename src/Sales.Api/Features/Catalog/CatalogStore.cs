@@ -7,7 +7,7 @@ namespace Sales.Api.Features.Catalog;
 /// <summary>
 ///     Reads and adds catalog items. Sibling features read them through <see cref="ICatalogItemLookup" />.
 /// </summary>
-internal sealed class CatalogStore(OrderingDbContext db) : ICatalogItemLookup
+internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvider) : ICatalogItemLookup
 {
     public const int DefaultPageLimit = CursorPagination.DefaultPageLimit;
     public const int MaxPageLimit = CursorPagination.MaxPageLimit;
@@ -57,31 +57,16 @@ internal sealed class CatalogStore(OrderingDbContext db) : ICatalogItemLookup
         CancellationToken cancellationToken = default)
     {
         string normalizedSku = sku.Trim().ToUpperInvariant();
-        var item = new CatalogItem
-        {
-            Id = Guid.CreateVersion7(),
-            Sku = normalizedSku,
-            Name = name.Trim(),
-            UnitPrice = unitPrice,
-            CategoryId = categoryId
-        };
-        db.CatalogItems.Add(item);
+        var item = CatalogItem.Create(
+            Guid.CreateVersion7(), normalizedSku, name.Trim(), unitPrice, categoryId, timeProvider.GetUtcNow());
+        bool added = await db.TryInsertAsync(
+            item,
+            () => db.CatalogItems.AnyAsync(existing => existing.Sku == normalizedSku, cancellationToken),
+            cancellationToken);
 
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException)
-        {
-            db.Entry(item).State = EntityState.Detached;
-
-            // The unique index refuses a duplicate. Any other failure is not the caller's to correct.
-            if (await db.CatalogItems.AnyAsync(existing => existing.Sku == normalizedSku, cancellationToken))
-                return CatalogCreateResult.DuplicateSku(normalizedSku);
-            throw;
-        }
-
-        return CatalogCreateResult.Created(new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice));
+        return added
+            ? CatalogCreateResult.Created(new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice))
+            : CatalogCreateResult.DuplicateSku(normalizedSku);
     }
 
     internal static bool TryParseCursor(string? cursor, out CatalogCursor parsed)

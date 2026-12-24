@@ -56,6 +56,8 @@ public sealed record CategoryPageDto(
     SubcategoryDto[] Subcategories,
     CatalogItemDto[] Products,
     string? Next);
+public sealed record BasePriceDto(decimal Price, DateTimeOffset? EffectiveFromUtc);
+public sealed record ProductDetailsDto(CatalogItemDto Item, CategoryLinkDto[] CategoryPath, BasePriceDto[] Prices);
 public sealed record CategoryMatchDto(int Id, string[] Path);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -96,6 +98,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string GeographyPath = "/api/v1/staff/head-office/geography";
     private const string CustomersPath = "/api/v1/staff/head-office/customers";
     private const string CategoriesPath = "/api/v1/staff/head-office/categories";
+    private const string ProductsPath = "/api/v1/staff/head-office/products";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -216,6 +219,20 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/products")
             {
                 Content = JsonContent.Create(new { sku, name, unitPrice })
+            },
+            cancellationToken);
+
+    internal Task<ApiCallResult<ProductDetailsDto>> GetProductAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductDetailsDto>(
+            new HttpRequestMessage(HttpMethod.Get, $"{ProductsPath}/{productId}"), cancellationToken);
+
+    internal Task<ApiCallResult<CatalogItemDto>> ChangeBasePriceAsync(
+        Guid productId, decimal price, decimal replacesPrice, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CatalogItemDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/base-price")
+            {
+                Content = JsonContent.Create(new { price, replacesPrice })
             },
             cancellationToken);
 
