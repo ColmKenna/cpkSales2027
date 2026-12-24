@@ -24,6 +24,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Town> Towns => Set<Town>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Location> Locations => Set<Location>();
+    public DbSet<Contact> Contacts => Set<Contact>();
+    public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -66,8 +68,27 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             location.HasOne(l => l.Customer).WithMany().HasForeignKey(l => l.CustomerId)
                 .OnDelete(DeleteBehavior.Restrict);
             location.HasOne(l => l.Town).WithMany().HasForeignKey(l => l.TownId).OnDelete(DeleteBehavior.Restrict);
+            location.HasOne(l => l.MainContact).WithMany().HasForeignKey(l => l.MainContactId)
+                .OnDelete(DeleteBehavior.Restrict);
             location.HasIndex(l => new { l.CustomerId, l.NormalizedName, l.TownId }).IsUnique()
                 .IncludeProperties(l => l.Name);
+        });
+
+        modelBuilder.Entity<Contact>(contact =>
+        {
+            contact.Property(c => c.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            UseCaseSensitiveCollation(
+                contact.Property(c => c.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
+            contact.HasOne(c => c.Customer).WithMany().HasForeignKey(c => c.CustomerId)
+                .OnDelete(DeleteBehavior.Restrict);
+            contact.HasIndex(c => new { c.CustomerId, c.NormalizedName }).IsUnique().IncludeProperties(c => c.Name);
+        });
+
+        modelBuilder.Entity<LocationContact>(link =>
+        {
+            link.HasKey(l => new { l.LocationId, l.ContactId });
+            link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Restrict);
+            link.HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CatalogItem>(item =>

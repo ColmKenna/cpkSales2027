@@ -74,7 +74,7 @@ h1 {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a {
+.path, .path a, .pagination a, .card p a, .table a, .places div a {
     color: var(--accent);
     overflow-wrap: anywhere;
 }

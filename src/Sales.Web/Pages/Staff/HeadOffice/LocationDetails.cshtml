@@ -1,0 +1,101 @@
+@page "/head-office/customers/{customerId:int}/locations/{locationId:int}"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.LocationDetailsModel
+@{
+    LocationDto location = Model.Details.Location;
+    ViewData["Title"] = $"{location.Name}, {location.Town.Name}";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Customers">Customers</a>
+    <a asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId">@Model.Details.Customer.Name</a>
+    <span aria-current="page">@location.Name</span>
+</nav>
+<h1>@location.Name</h1>
+<p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model is { NewMain: { } newMain, MainContact: { } replaced })
+{
+    <section class="card" aria-labelledby="replace-heading">
+        <h2 id="replace-heading">Replace @replaced.Name as main contact?</h2>
+        <p>@newMain.Name will be the main contact here. @replaced.Name stays a contact of this location.</p>
+        <form method="post" class="actions" asp-page-handler="ReplaceMain">
+            <input type="hidden" name="@nameof(Model.NewMainId)" value="@newMain.Id" />
+            <input type="hidden" name="@nameof(Model.ReplacesId)" value="@replaced.Id" />
+            <button class="btn btn-primary" type="submit">Replace main contact</button>
+            <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+               asp-route-locationId="@Model.LocationId">Keep @replaced.Name</a>
+        </form>
+    </section>
+}
+<section class="card">
+    <h2>Contacts</h2>
+    @if (Model.Details.Contacts.Length == 0)
+    {
+        <p>No contacts yet. The first one becomes the main contact.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (ContactDto contact in Model.Details.Contacts)
+            {
+                <li>
+                    <div>
+                        @contact.Name
+                        @if (contact.Id == Model.Details.MainContactId)
+                        {
+                            <strong>Main contact</strong>
+                        }
+                        else
+                        {
+                            <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                               asp-route-locationId="@Model.LocationId"
+                               asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+<section class="card">
+    <h2>Add a contact</h2>
+    @if (Model.Details.OtherContacts.Length > 0)
+    {
+        <p>Link someone who is already a contact at @Model.Details.Customer.Name, or add a new person.</p>
+        <form method="post" class="form-row" asp-page-handler="Link">
+            <div class="field">
+                <label asp-for="ContactId">Existing contact</label>
+                <select asp-for="ContactId" required aria-describedby="contact-error"
+                        aria-invalid="@InvalidField(nameof(Model.ContactId))">
+                    <option value="">Choose a contact</option>
+                    @foreach (ContactDto contact in Model.Details.OtherContacts)
+                    {
+                        <option value="@contact.Id">@contact.Name</option>
+                    }
+                </select>
+                <span id="contact-error" asp-validation-for="ContactId"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Link contact</button>
+        </form>
+    }
+    <form method="post" class="form-row" asp-page-handler="Add">
+        <div class="field">
+            <label asp-for="Name">New contact name</label>
+            <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="name-error"
+                   aria-invalid="@InvalidField(nameof(Model.Name))" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add contact</button>
+    </form>
+</section>

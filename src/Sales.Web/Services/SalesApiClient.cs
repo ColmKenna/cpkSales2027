@@ -43,6 +43,10 @@ public sealed record CustomerListDto(CustomerDto[] Items, string? Next);
 public sealed record LocationDto(int Id, string Name, TownDto Town);
 public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);
 
+public sealed record ContactDto(int Id, string Name);
+public sealed record LocationDetailsDto(
+    CustomerDto Customer, LocationDto Location, int? MainContactId, ContactDto[] Contacts, ContactDto[] OtherContacts);
+
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
 {
@@ -152,8 +156,41 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
+    internal Task<ApiCallResult<LocationDetailsDto>> GetLocationAsync(
+        int customerId, int locationId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<LocationDetailsDto>(
+            new HttpRequestMessage(HttpMethod.Get, LocationPath(customerId, locationId)), cancellationToken);
+
+    internal Task<ApiCallResult<ContactDto>> AddContactAsync(
+        int customerId, int locationId, string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ContactDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{LocationPath(customerId, locationId)}/contacts")
+            {
+                Content = JsonContent.Create(new { name })
+            },
+            cancellationToken);
+
+    internal Task<ApiCallResult<ContactDto>> LinkContactAsync(
+        int customerId, int locationId, int contactId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ContactDto>(
+            new HttpRequestMessage(HttpMethod.Put, string.Create(
+                CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}")),
+            cancellationToken);
+
+    internal Task<ApiCallResult<ContactDto>> ReplaceMainContactAsync(
+        int customerId, int locationId, int contactId, int replacesContactId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ContactDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{LocationPath(customerId, locationId)}/main-contact")
+            {
+                Content = JsonContent.Create(new { contactId, replacesContactId })
+            },
+            cancellationToken);
+
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");
+
+    private static string LocationPath(int customerId, int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{CustomerPath(customerId)}/locations/{locationId}");
 
     public Task<ApiCallResult<IReadOnlyList<OrderDto>>> GetOrdersAsync(CancellationToken cancellationToken) =>
         GetOrdersAsync(DefaultOrdersPageLimit, cursor: null, cancellationToken);

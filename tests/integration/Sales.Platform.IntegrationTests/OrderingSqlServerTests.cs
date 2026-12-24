@@ -220,6 +220,41 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Empty((await geography.FindTownsAsync("%")).Items);
     }
 
+    [Fact]
+    public async Task Should_ReplaceMainContactOnce_When_RequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
+        var contacts = new ContactStore(db);
+        int main = (await contacts.AddAsync(customer, location, "Mary Walsh")).Contact!.Id;
+        Assert.Equal(AddContactStatus.DuplicateName, (await contacts.AddAsync(customer, location, "MARY WALSH")).Status);
+        const int rivalCount = 8;
+        List<int> rivals = [];
+        for (int i = 0; i < rivalCount; i++)
+            rivals.Add((await contacts.AddAsync(customer, location, $"Rival {i}")).Contact!.Id);
+
+        ReplaceMainContactResult[] results = await Task.WhenAll(rivals.Select(async rival =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new ContactStore(own).ReplaceMainAsync(customer, location, rival, main);
+        }));
+
+        ReplaceMainContactResult winner = Assert.Single(
+            results, result => result.Status == ReplaceMainContactStatus.Replaced);
+        Assert.Equal(
+            rivalCount - 1, results.Count(result => result.Status == ReplaceMainContactStatus.MainContactChanged));
+        LocationDetails saved = (await contacts.FindLocationAsync(customer, location))!;
+        Assert.Equal(winner.Contact!.Id, saved.MainContactId);
+        Assert.Equal(rivalCount + 1, saved.Contacts.Count);
+    }
+
     [Theory]
     [InlineData("catalog", "IX_CatalogItems_Sku")]
     [InlineData("own orders", "IX_Orders_CustomerSubjectId_CreatedAtUtc_Sequence")]

@@ -21,4 +21,9 @@ internal sealed class Location
     public Town Town { get; init; } = null!;
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
+
+    /// <summary>One of the location's contacts, or null while it has none.</summary>
+    public int? MainContactId { get; init; }
+
+    public Contact? MainContact { get; set; }
 }

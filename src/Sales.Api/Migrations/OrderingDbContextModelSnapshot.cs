@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223235709_AddCustomerDirectory";
+    public override string LastMigrationId => "20261224104119_AddContacts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -56,6 +56,38 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice" });
 
                 b.ToTable("CatalogItems");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Contact", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                var index = b.HasIndex("CustomerId", "NormalizedName")
+                    .IsUnique();
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
+
+                b.ToTable("Contacts");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
@@ -128,6 +160,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("CustomerId")
                     .HasColumnType("int");
 
+                b.Property<int?>("MainContactId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -144,6 +179,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("MainContactId");
+
                 b.HasIndex("TownId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
@@ -152,6 +189,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
                 b.ToTable("Locations");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationContact", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId", "ContactId");
+
+                b.HasIndex("ContactId");
+
+                b.ToTable("LocationContacts");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
@@ -266,6 +318,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Orders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.Contact", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Region", "Region")
@@ -285,6 +348,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.Contact", "MainContact")
+                    .WithMany()
+                    .HasForeignKey("MainContactId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
                     .HasForeignKey("TownId")
@@ -293,7 +361,28 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Navigation("Customer");
 
+                b.Navigation("MainContact");
+
                 b.Navigation("Town");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationContact", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "Contact")
+                    .WithMany()
+                    .HasForeignKey("ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Contact");
+
+                b.Navigation("Location");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Town", b =>

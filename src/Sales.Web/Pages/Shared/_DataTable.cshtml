@@ -16,13 +16,21 @@
             </tr>
         </thead>
         <tbody>
-            @foreach (IReadOnlyList<string> row in Model.Rows)
+            @for (int rowIndex = 0; rowIndex < Model.Rows.Count; rowIndex++)
             {
+                IReadOnlyList<string> row = Model.Rows[rowIndex];
                 <tr>
                     @for (int i = 0; i < row.Count; i++)
                     {
-                        bool wrap = Model.WrapColumnIndexes?.Contains(i) == true;
-                        <td class="@(wrap ? "cell-wrap" : null)">@row[i]</td>
+                        string? cssClass = Model.WrapColumnIndexes?.Contains(i) == true ? "cell-wrap" : null;
+                        if (i == 0 && Model.RowLinks?[rowIndex] is { } link)
+                        {
+                            <td class="@cssClass"><a href="@link">@row[i]</a></td>
+                        }
+                        else
+                        {
+                            <td class="@cssClass">@row[i]</td>
+                        }
                     }
                 </tr>
             }

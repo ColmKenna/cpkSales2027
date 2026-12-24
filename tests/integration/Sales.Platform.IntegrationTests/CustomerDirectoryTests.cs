@@ -39,7 +39,8 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         Assert.Equal(customerPage, added.Headers.Location!.OriginalString);
         string saved = await ReadAsync(browser, customerPage);
         Assert.Contains("Added Murphy's Pharmacy in Rathdrum, Wicklow.", saved);
-        foreach (string cell in new[] { "Murphy's Pharmacy", "Rathdrum", "Wicklow", "Leinster" })
+        Assert.Contains(">Murphy's Pharmacy</a></td>", saved);
+        foreach (string cell in new[] { "Rathdrum", "Wicklow", "Leinster" })
             Assert.Contains($@"<td class=""cell-wrap"">{cell}</td>", saved);
         Assert.Contains($@"href=""{customerPage}""", await browser.GetStringAsync("/head-office/customers"));
 
@@ -83,6 +84,112 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     }
 
     [Fact]
+    public async Task Should_ReplaceMainContactOnlyAfterConfirming_When_FollowingHeadOfficeForms()
+    {
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Walsh Group", "Walsh's");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = LocationPage(customerId, locationIds[0]);
+        Assert.Contains($@"<a href=""{page}"">Walsh's</a>", await ReadAsync(browser, $"/head-office/customers/{customerId}"));
+        string empty = await ReadAsync(browser, page);
+        Assert.Contains("No contacts yet.", empty);
+        Assert.DoesNotContain("Existing contact", empty);
+
+        string mary = await AddContactAsync(browser, page, " Mary Walsh ");
+        Assert.Contains("Added Mary Walsh.", mary);
+        Assert.Equal("Mary Walsh", MainContactIn(mary));
+        string both = await AddContactAsync(browser, page, "John Byrne");
+        Assert.Equal("Mary Walsh", MainContactIn(both));
+
+        string question = await ReadAsync(browser, MakeMainLink(both, "John Byrne"));
+        Assert.Contains("Replace Mary Walsh as main contact?", question);
+        Assert.Contains($@"href=""{page}"">Keep Mary Walsh</a>", question);
+        Assert.Equal("Mary Walsh", MainContactIn(await ReadAsync(browser, page)));
+
+        using HttpResponseMessage confirmed = await ConfirmReplacementAsync(browser, question);
+        Assert.Equal(HttpStatusCode.Redirect, confirmed.StatusCode);
+        Assert.Equal(page, confirmed.Headers.Location!.OriginalString);
+        string replaced = await ReadAsync(browser, page);
+        Assert.Contains("John Byrne is now the main contact.", replaced);
+        Assert.Equal("John Byrne", MainContactIn(replaced));
+        Assert.NotEmpty(MakeMainLink(replaced, "Mary Walsh"));
+        Assert.DoesNotContain("as main contact?", replaced);
+    }
+
+    [Fact]
+    public async Task Should_AskAgainAboutTheNewMainContact_When_SomeoneElseReplacedThePersonFirst()
+    {
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Race Group", "Race Shop");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = LocationPage(customerId, locationIds[0]);
+        await AddContactAsync(browser, page, "Mary Walsh");
+        await AddContactAsync(browser, page, "John Byrne");
+        string contacts = await AddContactAsync(browser, page, "Aoife Nolan");
+        string john = await ReadAsync(browser, MakeMainLink(contacts, "John Byrne"));
+        string aoife = await ReadAsync(browser, MakeMainLink(contacts, "Aoife Nolan"));
+        using HttpResponseMessage first = await ConfirmReplacementAsync(browser, aoife);
+        Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+
+        using HttpResponseMessage late = await ConfirmReplacementAsync(browser, john);
+        string asked = await late.Content.ReadAsStringAsync();
+
+        Assert.Contains("Someone else has just changed the main contact", asked);
+        Assert.Contains("Replace Aoife Nolan as main contact?", asked);
+        Assert.Equal("Aoife Nolan", MainContactIn(asked));
+        using HttpResponseMessage second = await ConfirmReplacementAsync(browser, asked);
+        Assert.Equal(HttpStatusCode.Redirect, second.StatusCode);
+        Assert.Equal("John Byrne", MainContactIn(await ReadAsync(browser, page)));
+    }
+
+    [Fact]
+    public async Task Should_ShowOneContactAtThreeLocations_When_LinkedFromEachPage()
+    {
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Linked Group", "North", "South", "West");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        await AddContactAsync(browser, LocationPage(customerId, locationIds[0]), "Mary Walsh");
+
+        foreach (int locationId in locationIds.Skip(1))
+        {
+            string page = LocationPage(customerId, locationId);
+            string html = await browser.GetStringAsync(page);
+            using HttpResponseMessage linked = await PostAsync(
+                browser, FormAction(html, "Link"), html, ("ContactId", OptionValue(html, "Mary Walsh")));
+            Assert.Equal(HttpStatusCode.Redirect, linked.StatusCode);
+            Assert.Contains("Linked Mary Walsh.", await browser.GetStringAsync(page));
+        }
+
+        foreach (int locationId in locationIds)
+        {
+            string html = await browser.GetStringAsync(LocationPage(customerId, locationId));
+            Assert.Equal("Mary Walsh", MainContactIn(html));
+            Assert.DoesNotContain("Existing contact", html);
+        }
+    }
+
+    [Fact]
+    public async Task Should_KeepInputAndExplain_When_ContactIsNotChosenOrNameIsTaken()
+    {
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Careful Group", "First", "Second");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        await AddContactAsync(browser, LocationPage(customerId, locationIds[0]), "Mary Walsh");
+        string page = LocationPage(customerId, locationIds[1]);
+        string html = await browser.GetStringAsync(page);
+        string add = FormAction(html, "Add");
+
+        using HttpResponseMessage blank = await PostAsync(browser, add, html, ("Name", " "));
+        using HttpResponseMessage taken = await PostAsync(browser, add, html, ("Name", "MARY WALSH"));
+        using HttpResponseMessage nobody = await PostAsync(browser, FormAction(html, "Link"), html, ("ContactId", ""));
+        using HttpResponseMessage noAnswer = await PostAsync(browser, $"{page}?handler=ReplaceMain", html);
+
+        Assert.Contains("Enter a name.", await blank.Content.ReadAsStringAsync());
+        string takenHtml = await taken.Content.ReadAsStringAsync();
+        Assert.Contains("already has a contact with this name.", takenHtml);
+        Assert.Contains(@"value=""MARY WALSH""", takenHtml);
+        Assert.Contains("Choose a contact.</span>", await nobody.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, noAnswer.StatusCode);
+        Assert.Contains("No contacts yet.", await browser.GetStringAsync(page));
+    }
+
+    [Fact]
     public async Task Should_PointToGeography_When_NoTownMatches()
     {
         using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
@@ -104,19 +211,26 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     public async Task Should_ReturnAndSaveNothing_When_CallerIsNotHeadOffice(string role)
     {
         string secret = $"Hidden {Guid.NewGuid():N}";
-        int customerId = await AddCustomerAsync(secret);
+        (int customerId, int[] locationIds) = await AddLocationsAsync(secret, "Hidden Shop");
+        string locationPath = $"{Customers}/{customerId}/locations/{locationIds[0]}";
         StaffSite.Account user = site.CreateAccount([role]);
         using HttpClient browser = site.Browser(user);
         using HttpClient api = site.Api(user);
 
-        foreach (string page in new[] { "/head-office/customers", $"/head-office/customers/{customerId}" })
+        string[] pages =
+        [
+            "/head-office/customers",
+            $"/head-office/customers/{customerId}",
+            LocationPage(customerId, locationIds[0])
+        ];
+        foreach (string page in pages)
         {
             using HttpResponseMessage response = await browser.GetAsync(page);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             Assert.DoesNotContain(secret, await response.Content.ReadAsStringAsync());
         }
 
-        foreach (string path in new[] { Customers, $"{Customers}/{customerId}", $"{Towns}?startsWith=a" })
+        foreach (string path in new[] { Customers, $"{Customers}/{customerId}", locationPath, $"{Towns}?startsWith=a" })
         {
             using HttpResponseMessage response = await api.GetAsync(path);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -128,16 +242,23 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
             $"{Customers}/{customerId}/locations", new { name = refusedName, townId = 1 });
         Assert.Equal(HttpStatusCode.Forbidden, customer.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, location.StatusCode);
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PostAsJsonAsync($"{locationPath}/contacts", new { name = refusedName }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.PutAsync($"{locationPath}/contacts/1", null));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PutAsJsonAsync($"{locationPath}/main-contact", new { contactId = 1, replacesContactId = 2 }));
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
         Assert.False(await db.Customers.AnyAsync(c => c.Name == refusedName));
         Assert.False(await db.Locations.AnyAsync(l => l.Name == refusedName));
+        Assert.False(await db.Contacts.AnyAsync(c => c.Name == refusedName));
     }
 
     [Fact]
     public async Task Should_RefuseInvalidRequests_When_CallingTheApiDirectly()
     {
-        int customerId = await AddCustomerAsync("Direct Group");
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Direct Group", "Direct Shop");
+        string locationPath = $"{Customers}/{customerId}/locations/{locationIds[0]}";
         using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
         string tooLong = new('a', CustomerDirectory.MaxNameLength + 1);
 
@@ -151,6 +272,15 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Customers}?after={tooLong}"));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Customers}/{customerId}?after=999999"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync(Towns));
+
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Customers}/999999/locations/{locationIds[0]}"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            api.PostAsJsonAsync($"{locationPath}/contacts", new { name = tooLong }));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PostAsJsonAsync($"{Customers}/{customerId}/locations/999999/contacts", new { name = "Mary" }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PutAsync($"{locationPath}/contacts/999999", null));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PutAsJsonAsync($"{locationPath}/main-contact", new { contactId = 999999, replacesContactId = 1 }));
     }
 
     [Fact]
@@ -198,6 +328,18 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     [GeneratedRegex(@"<option[^>]*value=""(\d+)""[^>]*>([^<]*)</option>")]
     private static partial Regex TownOption();
 
+    [GeneratedRegex(@"<div>\s*([^<]*?)\s*<strong>Main contact</strong>")]
+    private static partial Regex MainContact();
+
+    [GeneratedRegex(@"<a href=""([^""]+)"">Make main contact<span class=""sr-only"">: ([^<]*)</span></a>")]
+    private static partial Regex MakeMain();
+
+    [GeneratedRegex(@"<input type=""hidden"" name=""(NewMainId|ReplacesId)"" value=""(\d+)"" />")]
+    private static partial Regex ReplacementField();
+
+    [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]*handler=(\w+))""")]
+    private static partial Regex HandlerForm();
+
     [GeneratedRegex(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""")]
     private static partial Regex AntiforgeryToken();
 
@@ -210,6 +352,36 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
 
     private static string OptionValue(string html, string text) =>
         Assert.Single(TownOption().Matches(html), option => option.Groups[2].Value == text).Groups[1].Value;
+
+    private static string LocationPage(int customerId, int locationId) =>
+        $"/head-office/customers/{customerId}/locations/{locationId}";
+
+    private static string FormAction(string html, string handler) =>
+        Assert.Single(HandlerForm().Matches(html), form => form.Groups[2].Value == handler).Groups[1].Value;
+
+    /// <summary>The one contact that the page marks as the main one.</summary>
+    private static string MainContactIn(string html) => Assert.Single(MainContact().Matches(html)).Groups[1].Value;
+
+    private static string MakeMainLink(string html, string contact) =>
+        Assert.Single(MakeMain().Matches(html), link => link.Groups[2].Value == contact).Groups[1].Value;
+
+    /// <summary>Answers yes with the form and the values that the page shows.</summary>
+    private static Task<HttpResponseMessage> ConfirmReplacementAsync(HttpClient browser, string html)
+    {
+        (string, string)[] fields =
+            [.. ReplacementField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))];
+        Assert.Equal(2, fields.Length);
+        return PostAsync(browser, FormAction(html, "ReplaceMain"), html, fields);
+    }
+
+    /// <summary>Adds a contact through the form and returns the page that follows.</summary>
+    private static async Task<string> AddContactAsync(HttpClient browser, string page, string name)
+    {
+        string html = await browser.GetStringAsync(page);
+        using HttpResponseMessage added = await PostAsync(browser, FormAction(html, "Add"), html, ("Name", name));
+        Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+        return await ReadAsync(browser, added.Headers.Location!.OriginalString);
+    }
 
     // Apostrophes are encoded in the page, so compare what the reader sees.
     private static async Task<string> ReadAsync(HttpClient browser, string path) =>
@@ -237,6 +409,21 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         CustomerSummary? customer = await scope.ServiceProvider.GetRequiredService<CustomerStore>().AddAsync(name);
         return customer!.Id;
+    }
+
+    /// <summary>Adds a customer with these locations, all in a town and region of its own.</summary>
+    private async Task<(int CustomerId, int[] LocationIds)> AddLocationsAsync(string customer, params string[] names)
+    {
+        int customerId = await AddCustomerAsync(customer);
+        await AddTownsAsync($"{customer} region", $"{customer} town", "County");
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var geography = scope.ServiceProvider.GetRequiredService<GeographyStore>();
+        int townId = Assert.Single((await geography.FindTownsAsync($"{customer} town")).Items).Id;
+        var customers = scope.ServiceProvider.GetRequiredService<CustomerStore>();
+        List<int> locationIds = [];
+        foreach (string name in names)
+            locationIds.Add((await customers.AddLocationAsync(customerId, name, townId)).Location!.Id);
+        return (customerId, [.. locationIds]);
     }
 
     /// <summary>Adds a town with the same name to each county.</summary>

@@ -1,0 +1,20 @@
+namespace Sales.Api.Features.Directory;
+
+/// <summary>A person at a customer, who can be a contact for several of its locations.</summary>
+internal sealed class Contact
+{
+    public int Id { get; init; }
+    public required int CustomerId { get; init; }
+    public Customer Customer { get; init; } = null!;
+    public required string Name { get; init; }
+    public required string NormalizedName { get; init; }
+}
+
+/// <summary>Links a contact to one of the locations of the contact's own customer.</summary>
+internal sealed class LocationContact
+{
+    public int LocationId { get; init; }
+    public required Location Location { get; init; }
+    public int ContactId { get; init; }
+    public required Contact Contact { get; init; }
+}

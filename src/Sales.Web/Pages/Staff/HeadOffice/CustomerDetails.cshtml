@@ -74,6 +74,7 @@
     }
     else
     {
+        <p>Open a location to manage its contacts.</p>
         <partial name="_DataTable" model='new DataTableModel(
             "Locations",
             ["Location", "Town", "County", "Region"],
@@ -86,7 +87,11 @@
                 ])
                 .ToArray(),
             AriaLabelledBy: "locations-heading",
-            WrapColumnIndexes: new HashSet<int> { 0, 1, 2, 3 })' />
+            WrapColumnIndexes: new HashSet<int> { 0, 1, 2, 3 },
+            RowLinks: Model.Details.Locations
+                .Select(location => Url.Page(
+                    "./LocationDetails", new { customerId = Model.CustomerId, locationId = location.Id }))
+                .ToArray())' />
     }
     @if (Model.After is not null || Model.Details.Next is not null)
     {

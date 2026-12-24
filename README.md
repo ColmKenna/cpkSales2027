@@ -212,7 +212,9 @@ For staff with several roles, the first matching row opens and the header links 
 
 **CD-001** is available under **Worklist → Manage customers**. Add a customer, which opens its page. Search for a town by the start of its name, choose it, and name the location. A customer's name must be unique, and a location's name must be unique within its customer and town. Development applies the `AddCustomerDirectory` migration on startup.
 
-The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **CD-003A**, adding contacts to locations.
+**CD-003A** is available by opening a location from its customer's page. Add a new contact, or link someone who is already a contact at the same customer. A location's first contact becomes its main contact, and replacing them asks for confirmation. A contact's name must be unique within its customer. Development applies the `AddContacts` migration on startup.
+
+The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **PM-005A**, browsing the category tree.
 <!-- samples:end -->
 
 ---
