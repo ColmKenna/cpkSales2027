@@ -1,0 +1,86 @@
+@page "/head-office/ranges/build/{rangeId:int?}"
+@using Sales.Web.Pages.Staff.HeadOffice
+@model Sales.Web.Pages.Staff.HeadOffice.BuildRangeModel
+@{
+    bool isNew = Model.RangeId is null;
+    string title = isNew ? "Create a Range" : $"Add products to {Model.RangeName}";
+    bool hasNameError = ViewData.ModelState["Name"]?.Errors.Count > 0;
+    bool noneTicked = ViewData.ModelState["ProductIds"]?.Errors.Count > 0;
+    ViewData["Title"] = title;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Ranges">Ranges</a>
+    @if (!isNew)
+    {
+        <a asp-page="./RangeDetails" asp-route-rangeId="@Model.RangeId">@Model.RangeName</a>
+    }
+    <span aria-current="page">@(isNew ? title : "Add products")</span>
+</nav>
+<h1>@title</h1>
+<p>Filter the catalogue, untick the exceptions, and save. Nothing changes until you save.</p>
+@* One form, so that the name and the ticks are all there whichever button is chosen. Filter comes first, so Enter filters. *@
+<form method="post" asp-page="./BuildRange" asp-route-rangeId="@Model.RangeId">
+    <section class="card">
+        <h2>1. @(isNew ? "Name the Range and filter products" : "Filter products")</h2>
+        @if (isNew)
+        {
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Name">Range name</label>
+                    <input asp-for="Name" maxlength="@CatalogLimits.MaxRangeNameLength" aria-describedby="name-error"
+                           aria-invalid="@(hasNameError ? "true" : null)" autofocus="@hasNameError" />
+                    <span id="name-error" asp-validation-for="Name"></span>
+                </div>
+            </div>
+        }
+        <partial name="_ProductFilterFields" model="new ProductFilterFields(Model.Search, Model.BrandId, Model.SupplierId, Model.CategoryId, Model.Choices)" />
+        <div class="actions">
+            <button class="btn btn-secondary" type="submit" asp-page-handler="Filter">Filter products</button>
+        </div>
+        <span asp-validation-for="Search"></span>
+    </section>
+    @if (Model.Found is { } found)
+    {
+        <input type="hidden" name="Shown.Search" value="@Model.Shown.Search" />
+        <input type="hidden" name="Shown.BrandId" value="@Model.Shown.BrandId" />
+        <input type="hidden" name="Shown.SupplierId" value="@Model.Shown.SupplierId" />
+        <input type="hidden" name="Shown.CategoryId" value="@Model.Shown.CategoryId" />
+        <section class="card">
+            <h2>2. Review and save</h2>
+            <p role="status">
+                @(found.Matching == 0
+                    ? isNew ? "No product matches. Try fewer words, or leave out one of your choices."
+                        : "No product matches that is not in the Range already."
+                    : found.Next is null ? $"{ProductCount.Describe(found.Matching)} found."
+                    : $"{found.Matching} products found. The first {found.Items.Length} are listed, which is the most you can add at once. Add the rest afterwards.")
+            </p>
+            @if (found.Items.Length > 0)
+            {
+                <fieldset class="choices" aria-describedby="products-error">
+                    <legend>Products to put in the Range</legend>
+                    <p>Untick any that should stay out. Filtering again replaces this list and ticks everything on it.</p>
+                    <div class="options review">
+                        @foreach (ProductMatchDto match in found.Items)
+                        {
+                            <label><input type="checkbox" name="ProductIds" value="@match.Item.Id" checked="@Model.ProductIds.Contains(match.Item.Id)" /> @match.Item.Sku @match.Item.Name</label>
+                        }
+                    </div>
+                    <span id="products-error" asp-validation-for="ProductIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@(noneTicked && !hasNameError)"></span>
+                </fieldset>
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit" asp-page-handler="Save">@(isNew ? "Create Range with ticked products" : "Add ticked products")</button>
+                    @if (isNew)
+                    {
+                        <a class="btn btn-secondary" asp-page="./Ranges">Cancel</a>
+                    }
+                    else
+                    {
+                        <a class="btn btn-secondary" asp-page="./RangeDetails" asp-route-rangeId="@Model.RangeId">Cancel</a>
+                    }
+                </div>
+            }
+        </section>
+    }
+</form>

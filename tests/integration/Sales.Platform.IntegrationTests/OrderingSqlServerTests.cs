@@ -649,6 +649,49 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepRangeNamesAndProductsUnique_When_RequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        List<Guid> products = [];
+        for (int i = 0; i < 6; i++)
+            products.Add((await catalog.TryAddAsync($"SUN-{i}", $"Lotion {i}", 1m)).Item!.Id);
+
+        CreateRangeResult[] created = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new ProductRangeStore(own).CreateAsync(
+                i % 2 == 0 ? "Summer 2027" : "SUMMER 2027", new HashSet<Guid> { products[0] });
+        }));
+        RangeSummary range = Assert.Single(created, result => result.Status == ChangeRangeStatus.Done).Range!;
+        Assert.Equal(5, created.Count(result => result.Status == ChangeRangeStatus.DuplicateName));
+
+        AddToRangeResult[] added = await Task.WhenAll(Enumerable.Range(1, 5).Select(async i =>
+        {
+            // The application's own context retries too, which the store relies on when changes block each other.
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new ProductRangeStore(own).AddProductsAsync(range.Id, products.Take(i + 1).ToHashSet());
+        }));
+        Assert.Equal(5, added.Sum(result => result.Range!.Added));
+        var ranges = new ProductRangeStore(db);
+        Assert.Equal([range with { ProductCount = 6 }], await ranges.ListAsync());
+
+        CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
+        Assert.Equal(6, (await new ProductSearchStore(db).SearchAsync(
+            new ProductSearch(InRangeId: range.Id), null, tree)).Matching);
+        var repProducts = new RepProductStore(db);
+        Assert.Equal([new RepRange(range.Id, range.Name)], await repProducts.ReadRangesAsync("rep-a"));
+        Assert.Equal(6, (await repProducts.SearchAsync("rep-a", "lotion", rangeId: range.Id)).Items.Count);
+
+        // An archived range gives its name back.
+        await db.ProductRanges.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
+        Assert.Equal(ChangeRangeStatus.Done, (await ranges.CreateAsync(range.Name, products.ToHashSet())).Status);
+    }
+
+    [Fact]
     public async Task Should_SaveNothing_When_AChosenEntryIsDeletedAfterItWasChecked()
     {
         await MigrateAsync();

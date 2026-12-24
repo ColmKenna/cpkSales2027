@@ -4,7 +4,7 @@ using Sales.Api.Data;
 
 namespace Sales.Api.Features.Catalog;
 
-/// <summary>Whether a product can be ordered now. Until products can be in ranges or retired, all of them are active.</summary>
+/// <summary>Whether a product can be ordered now. Until ranges can be archived or products retired, all of them are active.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ProductAvailability>))]
 internal enum ProductAvailability
 {
@@ -16,12 +16,16 @@ internal enum ProductAvailability
 /// <param name="BrandId">The product's primary brand or one of its alternative brands.</param>
 /// <param name="CategoryId">The category that the product is in or beneath.</param>
 /// <param name="IncludeUnavailable">Whether to find unavailable products and those in archived categories too.</param>
+/// <param name="InRangeId">The range that the product is in.</param>
+/// <param name="NotInRangeId">A range that the product is not in.</param>
 internal sealed record ProductSearch(
     string? Text = null,
     int? BrandId = null,
     int? SupplierId = null,
     int? CategoryId = null,
-    bool IncludeUnavailable = false);
+    bool IncludeUnavailable = false,
+    int? InRangeId = null,
+    int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
 internal sealed record ProductMatch(
@@ -43,8 +47,13 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
 
     /// <summary>Lists the matching products in the order of their SKUs.</summary>
     /// <param name="tree">The whole category tree, to look beneath a category and to name each product's own.</param>
+    /// <param name="limit">The most products to list.</param>
     public async Task<ProductMatches> SearchAsync(
-        ProductSearch search, string? afterSku, CategoryTree tree, CancellationToken cancellationToken = default)
+        ProductSearch search,
+        string? afterSku,
+        CategoryTree tree,
+        int limit = PageLimit,
+        CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> matching = Matching(search, tree);
         int count = await matching.CountAsync(cancellationToken);
@@ -53,7 +62,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
 
         var rows = await matching
             .OrderBy(item => item.Sku)
-            .Take(PageLimit + 1)
+            .Take(limit + 1)
             .Select(item => new
             {
                 Item = new CatalogItemSummary(
@@ -62,7 +71,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
                 PrimaryBrand = item.PrimaryBrand == null ? null : item.PrimaryBrand.Name
             })
             .ToListAsync(cancellationToken);
-        string? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Item.Sku : null;
+        string? next = CursorPagination.TrimLookahead(rows, limit) ? rows[^1].Item.Sku : null;
         return new ProductMatches(
             count,
             [
@@ -92,6 +101,13 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
                 : [];
             products = products.Where(item => categoryIds.Contains(item.CategoryId));
         }
+
+        if (search.InRangeId is { } inRangeId)
+            products = products.Where(item =>
+                db.RangeProducts.Any(link => link.RangeId == inRangeId && link.ProductId == item.Id));
+        if (search.NotInRangeId is { } notInRangeId)
+            products = products.Where(item =>
+                !db.RangeProducts.Any(link => link.RangeId == notInRangeId && link.ProductId == item.Id));
 
         return search.IncludeUnavailable
             ? products

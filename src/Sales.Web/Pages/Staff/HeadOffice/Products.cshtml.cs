@@ -1,7 +1,5 @@
 using System.ComponentModel.DataAnnotations;
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Rendering;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
@@ -40,7 +38,7 @@ public sealed class ProductsModel(SalesAuthorizedApiClient api) : StaffDataPageM
             return BadRequest();
 
         ApiCallResult<FoundProductsDto> result = await ReadAccessAsync(api.SearchProductsAsync(
-            new ProductSearchDto(Search, BrandId, SupplierId, CategoryId, IncludeUnavailable), After, cancellationToken));
+            new ProductSearchDto(Search, BrandId, SupplierId, CategoryId, IncludeUnavailable), After, null, cancellationToken));
         if (result.Value is not { } found)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -55,13 +53,4 @@ public sealed class ProductsModel(SalesAuthorizedApiClient api) : StaffDataPageM
     {
         Search, BrandId, SupplierId, CategoryId, IncludeUnavailable = IncludeUnavailable ? "true" : null, After = after
     });
-
-    internal static IEnumerable<SelectListItem> Options(ProductListItemDto[] entries) =>
-        entries.Select(entry => Option(entry.Id, entry.Name, entry.IsArchived));
-
-    internal static IEnumerable<SelectListItem> Options(CategoryMatchDto[] categories) =>
-        categories.Select(category => Option(category.Id, string.Join(" > ", category.Path), category.IsArchived));
-
-    private static SelectListItem Option(int id, string name, bool isArchived) =>
-        new(isArchived ? $"{name} (archived)" : name, id.ToString(CultureInfo.InvariantCulture));
 }

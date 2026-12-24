@@ -405,7 +405,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!string.IsNullOrWhiteSpace(NoteProductSearch))
         {
             ApiCallResult<RepProductMatchesDto> result = await api.FindRepProductsAsync(
-                NoteProductSearch, null, 1, cancellationToken);
+                NoteProductSearch, null, null, 1, cancellationToken);
             if (result.Value is null)
                 return StaffAccessFilter.Failure(result.StatusCode);
             found = result.Value;
@@ -573,7 +573,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
         {
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                ProductSearch, ProductCategoryId, ProductPages, cancellationToken);
+                ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;

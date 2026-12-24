@@ -38,6 +38,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     [BindProperty(SupportsGet = true)] public string? Search { get; set; }
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
 
+    /// <summary>The Range that the order pad is narrowed to.</summary>
+    [BindProperty(SupportsGet = true)] public int? RangeId { get; set; }
+
     /// <summary>How many pages of the products found are shown.</summary>
     [BindProperty(SupportsGet = true)]
     public int Pages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
@@ -73,6 +76,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     public string? ErrorMessage { get; private set; }
     public DraftOrderDto Order { get; private set; } = null!;
     public RepCategoryDto[] Categories { get; private set; } = [];
+    public RepRangeDto[] Ranges { get; private set; } = [];
 
     /// <summary>What the order pad lists, or null on the other tabs.</summary>
     public RepProductMatchesDto? Found { get; private set; }
@@ -210,6 +214,8 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             values["search"] = Search;
         if (CategoryId is { } categoryId)
             values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
+        if (RangeId is { } rangeId)
+            values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
         if ((pages ?? Pages) is > 1 and var shown)
             values["pages"] = shown.ToString(CultureInfo.InvariantCulture);
         if (productId is { } id)
@@ -323,11 +329,17 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (Tab == PadTab)
         {
             ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
+            ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                Search, CategoryId, Pages, cancellationToken);
-            if (categories.Value is null || found.Value is null)
-                return StaffAccessFilter.Failure(categories.Value is null ? categories.StatusCode : found.StatusCode);
+                Search, CategoryId, RangeId, Pages, cancellationToken);
+            if (categories.Value is null)
+                return StaffAccessFilter.Failure(categories.StatusCode);
+            if (ranges.Value is null)
+                return StaffAccessFilter.Failure(ranges.StatusCode);
+            if (found.Value is null)
+                return StaffAccessFilter.Failure(found.StatusCode);
             Categories = categories.Value;
+            Ranges = ranges.Value;
             Found = found.Value;
         }
 

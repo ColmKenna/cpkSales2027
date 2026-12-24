@@ -1,0 +1,59 @@
+@page "/head-office/ranges/{rangeId:int}"
+@model Sales.Web.Pages.Staff.HeadOffice.RangeDetailsModel
+@{
+    RangeDto range = Model.Details.Range;
+    ProductMatchesDto products = Model.Details.Products;
+    ViewData["Title"] = range.Name;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Ranges">Ranges</a>
+    <span aria-current="page">@range.Name</span>
+</nav>
+<h1>@range.Name</h1>
+<p>This Range is Active, so every rep can choose it on the Order Pad.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2 id="products-heading">Products in this Range</h2>
+    <p>@ProductCount.Describe(range.ProductCount)</p>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="@range.Id">Add products</a>
+    </div>
+    @if (products.Items.Length > 0)
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Products in this Range",
+            ["Code", "Name", "Category", "Primary brand", "Availability"],
+            products.Items
+                .Select(match => (IReadOnlyList<string>)[
+                    match.Item.Sku,
+                    match.Item.Name,
+                    match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath),
+                    match.PrimaryBrand ?? "None",
+                    match.Availability
+                ])
+                .ToArray(),
+            AriaLabelledBy: "products-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1, 2, 3 },
+            RowLinks: products.Items
+                .Select(match => Url.Page("./ProductDetails", new { productId = match.Item.Id }))
+                .ToArray())' />
+    }
+    @if (Model.After is not null || products.Next is not null)
+    {
+        <nav class="pagination" aria-label="Product pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./RangeDetails" asp-route-rangeId="@range.Id">First page</a>
+            }
+            @if (products.Next is not null)
+            {
+                <a asp-page="./RangeDetails" asp-route-rangeId="@range.Id" asp-route-after="@products.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>

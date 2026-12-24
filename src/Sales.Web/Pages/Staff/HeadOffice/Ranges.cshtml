@@ -1,0 +1,34 @@
+@page "/head-office/ranges"
+@model Sales.Web.Pages.Staff.HeadOffice.RangesModel
+@{
+    ViewData["Title"] = "Ranges";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Ranges</span>
+</nav>
+<h1>Ranges</h1>
+<p>A Range groups products that are sold together, such as a season's catalogue. Every rep can look at each active Range
+    on the Order Pad.</p>
+<section class="card">
+    <h2>Active Ranges</h2>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="">Create a Range</a>
+    </div>
+    @if (Model.Ranges.Length == 0)
+    {
+        <p>No Ranges yet.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (RangeDto range in Model.Ranges)
+            {
+                <li>
+                    <a asp-page="./RangeDetails" asp-route-rangeId="@range.Id">@range.Name <span>@ProductCount.Describe(range.ProductCount)</span></a>
+                </li>
+            }
+        </ul>
+    }
+</section>

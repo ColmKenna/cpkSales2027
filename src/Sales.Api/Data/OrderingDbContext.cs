@@ -35,6 +35,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<ProductAttributeLink> ProductAttributeLinks => Set<ProductAttributeLink>();
     public DbSet<AlternativeBrand> AlternativeBrands => Set<AlternativeBrand>();
+    public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
+    public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -281,6 +283,21 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasKey(l => new { l.ProductId, l.BrandId });
             link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
             link.HasOne<Brand>().WithMany().HasForeignKey(l => l.BrandId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ProductRange>(range =>
+        {
+            range.Property(r => r.Name).HasMaxLength(CatalogLimits.MaxRangeNameLength);
+            UseCaseSensitiveCollation(
+                range.Property(r => r.NormalizedName).HasMaxLength(CatalogLimits.MaxRangeNameLength));
+            range.HasIndex(r => r.NormalizedName).IsUnique().HasFilter("IsArchived = 0");
+            range.HasMany(r => r.Products).WithOne().HasForeignKey(l => l.RangeId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RangeProduct>(link =>
+        {
+            link.HasKey(l => new { l.RangeId, l.ProductId });
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<RestrictionPermission>(permission =>
