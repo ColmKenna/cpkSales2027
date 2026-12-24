@@ -144,6 +144,42 @@ h2 + .actions {
     margin-bottom: 1.25rem;
 }
 
+/* What a rep recorded in a day: the time, then what happened at which location. */
+.day {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.day li {
+    border-top: 1px solid var(--border);
+    padding: .9rem .25rem;
+    display: flex;
+    gap: 1.25rem;
+}
+
+.day time {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.day div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.day h3, .day p {
+    margin: 0;
+}
+
+.day h3 {
+    font-size: 1rem;
+}
+
+.day p {
+    margin-top: .25rem;
+}
+
 @media (max-width: 46rem) {
     .places li > div {
         flex-wrap: wrap;
