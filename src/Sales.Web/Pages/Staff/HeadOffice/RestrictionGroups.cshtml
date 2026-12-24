@@ -47,7 +47,7 @@
         <h2 id="confirm-heading">Archive @used.Name?</h2>
         <p>@Usage(used). Products already in it stay in it, but you can't choose it for others while it is
             archived.</p>
-        <p>Reps' permissions for this group are kept but become inactive. They stay inactive if you un-archive the group
+        <p>Reps' permissions for this group are kept but become inactive, so its products are hidden from every rep. They stay inactive if you un-archive the group
             later, until a manager grants them again.</p>
         <form method="post" class="actions" asp-page-handler="Archive" asp-route-confirmId="">
             <input type="hidden" name="groupId" value="@used.Id" />

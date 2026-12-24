@@ -258,6 +258,7 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
         string review = await ReadAsync(browser, $"/rep/locations/{location}/orders/{order}?tab=review");
 
         Assert.Contains("No longer available to you", review);
+        Assert.Contains("Quantity: 1", review);
         Assert.DoesNotContain("Hidden balm", review);
         Assert.DoesNotContain("Submit Order</button>", review);
         Assert.Contains("The Order was not submitted. Something on this page is no longer available to you.",

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224164525_AddFollowUpCalls";
+    public override string LastMigrationId => "20261224165926_CoverPublicCatalogQuery";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -87,7 +87,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 var index = b.HasIndex("Sku")
                     .IsUnique();
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "RestrictionGroupId" });
 
                 var index0 = b.HasIndex("CategoryId", "Sku");
 

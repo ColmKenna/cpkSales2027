@@ -117,6 +117,25 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_LeaveOutRestrictedItems_When_AnyoneReadsTheCatalog()
+    {
+        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        var products = new ProductStore(_db, TimeProvider.System);
+        Guid item = (await _store.ListAsync(limit: null)).Items.Single(i => i.Sku == "SKU-200").Id;
+
+        await products.SetRestrictionGroupAsync(item, group.Id);
+        Assert.Equal(
+            ["SKU-100", "SKU-300"],
+            (await ReadPagesAsync(1)).SelectMany(page => page.Items).Select(i => i.Sku));
+        Assert.Null(await _store.FindByIdAsync(item));
+
+        await products.SetRestrictionGroupAsync(item, null);
+        Assert.NotNull(await _store.FindByIdAsync(item));
+    }
+
+    [Fact]
     public async Task Should_NotRepeatOrSkipItems_When_ItemsAreAddedBetweenPages()
     {
         CatalogPage first = await _store.ListAsync(limit: 2);

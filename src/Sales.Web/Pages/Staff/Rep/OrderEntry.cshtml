@@ -186,6 +186,10 @@ else if (!isEmpty || !isConfirming)
                             {
                                 <div class="source">@line.Quantity at @price.ToString("C") each (@priceKind): <strong>@((line.Quantity * price).ToString("C"))</strong></div>
                             }
+                            else
+                            {
+                                <div class="source">Quantity: @line.Quantity</div>
+                            }
                             @if (line.Product is null)
                             {
                                 <div class="field-validation-error">No longer available to you@(isPending ? ". It stays on the Order unless you remove it." : "")</div>

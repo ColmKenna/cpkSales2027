@@ -54,7 +54,7 @@ public sealed class RestrictionGroupTests(StaffSite site) : IClassFixture<StaffS
         string text = Regex.Replace(WebUtility.HtmlDecode(question), @"\s+", " ");
         Assert.Contains($"Archive {group.Name}?", text);
         Assert.Contains("Used by 1 product.", text);
-        Assert.Contains("Reps' permissions for this group are kept but become inactive.", text);
+        Assert.Contains("Reps' permissions for this group are kept but become inactive, so its products are hidden from every rep.", text);
         Assert.Contains("They stay inactive if you un-archive the group later, until a manager grants them again.", text);
         Assert.False((await FindGroupAsync(group.Id))!.IsArchived);
 

@@ -1,13 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
 /// <summary>
 ///     A restriction group, and whether one rep's permission for it is active. IsActive is null when the rep has
-///     no permission, and never true for an archived group.
+///     no permission, and never true for an archived group. DraftLines counts the lines on the rep's draft orders
+///     that hold a product in the group.
 /// </summary>
-internal sealed record GroupPermission(int Id, string Name, bool IsArchived, bool? IsActive);
+internal sealed record GroupPermission(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines = 0);
 
 internal enum GrantPermissionStatus
 {
@@ -49,12 +51,16 @@ internal sealed class RestrictionPermissionStore(OrderingDbContext db)
                 IsActive = db.RestrictionPermissions
                     .Where(p => p.RepId == repId && p.RestrictionGroupId == g.Id)
                     .Select(p => (bool?)p.IsActive)
-                    .SingleOrDefault()
+                    .SingleOrDefault(),
+                DraftLines = db.LocationOrders
+                    .Where(order => order.RepId == repId && order.State == LocationOrderState.Draft)
+                    .SelectMany(order => order.Lines)
+                    .Count(line => line.Product.RestrictionGroupId == g.Id)
             })
             .Where(g => !g.IsArchived || g.IsActive != null)
             .ToListAsync(cancellationToken);
         return groups.ConvertAll(g => new GroupPermission(
-            g.Id, g.Name, g.IsArchived, g.IsArchived ? false : g.IsActive));
+            g.Id, g.Name, g.IsArchived, g.IsArchived ? false : g.IsActive, g.DraftLines));
     }
 
     /// <summary>

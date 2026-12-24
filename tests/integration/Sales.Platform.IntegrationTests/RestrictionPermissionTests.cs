@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Features.Catalog;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -23,7 +24,6 @@ public sealed class RestrictionPermissionTests(StaffSite site) : IClassFixture<S
         Assert.DoesNotContain(group.Name, list);
 
         string html = await browser.GetStringAsync(page);
-        Assert.Contains("hidden only while a rep records a Call", html);
         using HttpResponseMessage granted = await PostAsync(
             browser, $"{page}?handler=Grant", html, ("groupId", $"{group.Id}"));
         Assert.Equal(page, granted.Headers.Location!.OriginalString);
@@ -33,7 +33,7 @@ public sealed class RestrictionPermissionTests(StaffSite site) : IClassFixture<S
         string question = await ReadAsync(browser, $"{page}?removeId={group.Id}");
         Assert.Contains($"Remove permission for {group.Name}?", question);
         Assert.Contains(
-            $"Colm Walsh will lose {group.Name} immediately. Orders already submitted are unaffected.", question);
+            $"Colm Walsh will lose {group.Name} immediately. Submitted Pending orders are unaffected.", Regex.Replace(question, @"\s+", " "));
         Assert.Contains($"{group.Name} · Active", question);
 
         using HttpResponseMessage removed = await PostAsync(
