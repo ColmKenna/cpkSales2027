@@ -105,11 +105,18 @@ public sealed record PermissionChangeDto(string Rep, string Group);
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
-public sealed record ProductListItemDto(int Id, string Name);
+public sealed record ProductListItemDto(int Id, string Name, bool IsArchived);
+
+/// <summary>An entry of a product list, with how many products have it.</summary>
+public sealed record ProductListSummaryDto(int Id, string Name, bool IsArchived, int ProductCount)
+{
+    public bool IsUsed => ProductCount > 0;
+}
+
 public sealed record ProductClassificationDto(
     int? ProfileId, int[] AttributeIds, int? PrimaryBrandId, int[] AlternativeBrandIds, int? SupplierId);
 
-/// <summary>Every entry that a product's classification can use.</summary>
+/// <summary>The entries that a product's classification can use: every active one, and the product's own.</summary>
 public sealed record ClassificationChoicesDto(
     ProductListItemDto[] Profiles,
     ProductListItemDto[] Attributes,
@@ -751,8 +758,8 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     /// <summary>
-    ///     Replaces a product's profile, attributes, brands and supplier. The answer is a conflict when one of them is
-    ///     no longer in its list.
+    ///     Replaces a product's profile, attributes, brands and supplier. The answer is a conflict when one of them has
+    ///     been archived or deleted.
     /// </summary>
     internal Task<ApiCallResult<ProductClassificationDto>> SetClassificationAsync(
         Guid productId, ProductClassificationDto classification, CancellationToken cancellationToken) =>
@@ -764,16 +771,31 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     /// <param name="list">The list's name in the address: brands, suppliers, profiles or attributes.</param>
-    internal Task<ApiCallResult<ProductListItemDto[]>> GetProductListAsync(
+    internal Task<ApiCallResult<ProductListSummaryDto[]>> GetProductListAsync(
         string list, CancellationToken cancellationToken) =>
-        _sender.SendForValueAsync<ProductListItemDto[]>(
+        _sender.SendForValueAsync<ProductListSummaryDto[]>(
             new HttpRequestMessage(HttpMethod.Get, $"{ProductListsPath}/{list}"), cancellationToken);
 
-    internal Task<ApiCallResult<ProductListItemDto>> AddToProductListAsync(
+    internal Task<ApiCallResult<ProductListSummaryDto>> AddToProductListAsync(
         string list, string name, CancellationToken cancellationToken) =>
-        _sender.SendForValueAsync<ProductListItemDto>(
+        _sender.SendForValueAsync<ProductListSummaryDto>(
             new HttpRequestMessage(HttpMethod.Post, $"{ProductListsPath}/{list}") { Content = JsonContent.Create(new { name }) },
             cancellationToken);
+
+    internal Task<ApiCallResult<ProductListSummaryDto>> SetListEntryArchivedAsync(
+        string list, int entryId, bool isArchived, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductListSummaryDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{ListEntryPath(list, entryId)}/archived")
+            {
+                Content = JsonContent.Create(new { isArchived })
+            },
+            cancellationToken);
+
+    /// <summary>The answer is a conflict when a product has the entry.</summary>
+    internal Task<ApiCallResult<ProductListSummaryDto>> DeleteListEntryAsync(
+        string list, int entryId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductListSummaryDto>(
+            new HttpRequestMessage(HttpMethod.Delete, ListEntryPath(list, entryId)), cancellationToken);
 
     internal Task<ApiCallResult<RestrictionGroupDto[]>> GetRestrictionGroupsAsync(CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<RestrictionGroupDto[]>(
@@ -1161,6 +1183,9 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
 
     private static string RestrictionGroupPath(int groupId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RestrictionGroupsPath}/{groupId}");
+
+    private static string ListEntryPath(string list, int entryId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{ProductListsPath}/{list}/{entryId}");
 
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 

@@ -23,31 +23,130 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
     {
         using HttpClient browser = HeadOffice();
         Assert.Contains($@"href=""{Lists}""", await browser.GetStringAsync("/head-office/worklist"));
-        string page = $"{Lists}/{list}", name = $"Entry {Guid.NewGuid():N}";
+        string page = $"{Lists}/{list}", add = $"{page}?handler=Add", name = $"Entry {Guid.NewGuid():N}";
         string html = await browser.GetStringAsync(page);
-        Assert.Contains($@"action=""{page}""", html);
+        Assert.Contains($@"action=""{add}""", html);
 
-        using HttpResponseMessage added = await PostAsync(browser, page, html, ("Name", $" {name} "));
+        using HttpResponseMessage added = await PostAsync(browser, add, html, ("Name", $" {name} "));
         Assert.Equal(page, added.Headers.Location!.OriginalString);
         string after = await ReadAsync(browser, page);
         Assert.Contains($"Added {name}.", after);
-        Assert.Contains($"<span>{name}</span>", after);
+        Assert.Contains($"<span>{name} · Not used</span>", after);
 
         Assert.Contains($"Another {singular} already has this name.",
-            await PostPageAsync(browser, page, html, ("Name", name.ToUpperInvariant())));
-        Assert.Contains("Enter a name.", await PostPageAsync(browser, page, html, ("Name", " ")));
+            await PostPageAsync(browser, add, html, ("Name", name.ToUpperInvariant())));
+        Assert.Contains("Enter a name.", await PostPageAsync(browser, add, html, ("Name", " ")));
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Lists}/colours"));
+    }
+
+    [Theory]
+    [InlineData("brands", "brand", ProductListKind.Brands)]
+    [InlineData("suppliers", "supplier", ProductListKind.Suppliers)]
+    [InlineData("profiles", "profile", ProductListKind.Profiles)]
+    [InlineData("attributes", "attribute", ProductListKind.Attributes)]
+    internal async Task Should_DeleteTheUnusedAndArchiveTheUsed_When_HeadOfficeConfirms(
+        string list, string singular, ProductListKind kind)
+    {
+        ProductListSummary used = await AddEntryAsync(kind), unused = await AddEntryAsync(kind);
+        for (int i = 0; i < 14; i++)
+            await ClassifyAsync(await AddProductAsync(), With(kind, used.Id));
+        using HttpClient browser = HeadOffice();
+        string page = $"{Lists}/{list}";
+
+        string html = await ReadAsync(browser, page);
+        Assert.Contains($"{used.Name} · Used by 14 products", html);
+        Assert.Contains($"{unused.Name} · Not used", html);
+        Assert.Equal("Archive", ActionFor(html, used));
+        Assert.Equal("Delete", ActionFor(html, unused));
+
+        string question = await ReadAsync(browser, $"{page}?confirmId={unused.Id}");
+        Assert.Contains($"Delete {unused.Name}?", question);
+        Assert.Contains($"Delete {singular}</button>", question);
+        Assert.NotNull(await FindEntryAsync(kind, unused.Id));
+        using HttpResponseMessage deleted = await AnswerAsync(browser, page, question, "Delete", unused);
+        Assert.Equal(page, deleted.Headers.Location!.OriginalString);
+        Assert.Contains($"Deleted {unused.Name}.", await ReadAsync(browser, page));
+        Assert.Null(await FindEntryAsync(kind, unused.Id));
+
+        question = await ReadAsync(browser, $"{page}?confirmId={used.Id}");
+        Assert.Contains($"Archive {used.Name}?", question);
+        Assert.Contains("Used by 14 products.", question);
+        Assert.False((await FindEntryAsync(kind, used.Id))!.IsArchived);
+        using HttpResponseMessage archived = await AnswerAsync(browser, page, question, "Archive", used);
+        Assert.Equal(page, archived.Headers.Location!.OriginalString);
+        html = await ReadAsync(browser, page);
+        Assert.Contains($"Archived {used.Name}.", html);
+        Assert.DoesNotContain($"confirmId={used.Id}\"", html);
+        Assert.Equal(new ProductListSummary(used.Id, used.Name, true, 14), await FindEntryAsync(kind, used.Id));
+
+        using HttpResponseMessage restored = await AnswerAsync(browser, page, html, "Unarchive", used);
+        Assert.Equal(page, restored.Headers.Location!.OriginalString);
+        Assert.Contains($"{used.Name} is active again.", await ReadAsync(browser, page));
+        Assert.False((await FindEntryAsync(kind, used.Id))!.IsArchived);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheEntryAndExplain_When_AProductStartedUsingItAfterTheQuestion()
+    {
+        ProductListSummary brand = await AddEntryAsync(ProductListKind.Brands);
+        using HttpClient browser = HeadOffice();
+        string page = $"{Lists}/brands";
+        string question = await browser.GetStringAsync($"{page}?confirmId={brand.Id}");
+        await ClassifyAsync(await AddProductAsync(), With(ProductListKind.Brands, brand.Id));
+
+        string refusal = await PostPageAsync(browser, $"{page}?handler=Delete", question, ("entryId", $"{brand.Id}"));
+
+        Assert.Contains("A product has just started using this brand, so it was not deleted.", refusal);
+        Assert.Contains($"{brand.Name} · Used by 1 product<", refusal);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, browser.GetAsync($"{page}?confirmId=wrong"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            PostAsync(browser, $"{page}?handler=Archive", question, ("entryId", "wrong")));
+    }
+
+    [Theory]
+    [InlineData(ProductListKind.Brands)]
+    [InlineData(ProductListKind.Suppliers)]
+    [InlineData(ProductListKind.Profiles)]
+    [InlineData(ProductListKind.Attributes)]
+    internal async Task Should_OfferAnArchivedEntryOnlyToTheProductThatHasIt(ProductListKind kind)
+    {
+        ProductListSummary entry = await AddEntryAsync(kind);
+        Guid owner = await AddProductAsync(), other = await AddProductAsync();
+        await ClassifyAsync(owner, With(kind, entry.Id));
+        using HttpClient browser = HeadOffice();
+        string otherPage = $"/head-office/products/{other}";
+        string before = await browser.GetStringAsync(otherPage);
+        Assert.Contains(entry.Name, before);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<ProductListStore>().SetArchivedAsync(kind, entry.Id, true);
+
+        AssertChosen(await ReadAsync(browser, $"/head-office/products/{owner}"), entry with { Name = $@"{entry.Name} \(archived\)" });
+        Assert.DoesNotContain(entry.Name, await browser.GetStringAsync(otherPage));
+
+        // The page was open before the entry was archived.
+        string field = kind switch
+        {
+            ProductListKind.Brands => "PrimaryBrandId",
+            ProductListKind.Suppliers => "SupplierId",
+            ProductListKind.Profiles => "ProfileId",
+            _ => "AttributeIds"
+        };
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{otherPage}?handler=Classification", before, ($"Classification.{field}", $"{entry.Id}")));
+        Assert.Contains("Something you chose has just been archived or deleted, so nothing was saved.",
+            await ReadAsync(browser, otherPage));
+        Assert.Equivalent(new ProductClassification(null, [], null, [], null), await FindAsync(other), strict: true);
     }
 
     [Fact]
     public async Task Should_BlockAnAlternativeBrand_Until_APrimaryBrandIsChosen()
     {
-        ProductListItem sunCo = await AddEntryAsync(ProductListKind.Brands);
-        ProductListItem oldCo = await AddEntryAsync(ProductListKind.Brands);
-        ProductListItem supplier = await AddEntryAsync(ProductListKind.Suppliers);
-        ProductListItem profile = await AddEntryAsync(ProductListKind.Profiles);
-        ProductListItem vegan = await AddEntryAsync(ProductListKind.Attributes);
-        ProductListItem refill = await AddEntryAsync(ProductListKind.Attributes);
+        ProductListSummary sunCo = await AddEntryAsync(ProductListKind.Brands);
+        ProductListSummary oldCo = await AddEntryAsync(ProductListKind.Brands);
+        ProductListSummary supplier = await AddEntryAsync(ProductListKind.Suppliers);
+        ProductListSummary profile = await AddEntryAsync(ProductListKind.Profiles);
+        ProductListSummary vegan = await AddEntryAsync(ProductListKind.Attributes);
+        ProductListSummary refill = await AddEntryAsync(ProductListKind.Attributes);
         Guid product = await AddProductAsync();
         using HttpClient browser = HeadOffice();
         string page = $"/head-office/products/{product}", save = $"{page}?handler=Classification";
@@ -115,7 +214,7 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
     [Fact]
     public async Task Should_RefuseInvalidRequests_When_CallingTheApiDirectly()
     {
-        ProductListItem brand = await AddEntryAsync(ProductListKind.Brands);
+        ProductListSummary brand = await AddEntryAsync(ProductListKind.Brands);
         Guid product = await AddProductAsync();
         using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
         string tooLong = new('a', CatalogLimits.MaxListEntryNameLength + 1);
@@ -125,6 +224,11 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
         await AssertStatusAsync(HttpStatusCode.BadRequest, SaveAsync(api, product, new { alternativeBrandIds = new[] { brand.Id } }));
         await AssertStatusAsync(HttpStatusCode.Conflict, SaveAsync(api, product, new { primaryBrandId = 999999 }));
         await AssertStatusAsync(HttpStatusCode.NotFound, SaveAsync(api, Guid.NewGuid(), new { primaryBrandId = brand.Id }));
+
+        await AssertStatusAsync(HttpStatusCode.OK, SaveAsync(api, product, new { primaryBrandId = brand.Id }));
+        await AssertStatusAsync(HttpStatusCode.Conflict, api.DeleteAsync($"{ListsApi}/brands/{brand.Id}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.DeleteAsync($"{ListsApi}/brands/999999"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, ArchiveAsync(api, 999999));
 
         // A repeated id counts once.
         int attribute = (await AddEntryAsync(ProductListKind.Attributes)).Id;
@@ -138,7 +242,7 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
     [InlineData("SysAdmin")]
     public async Task Should_ReturnAndSaveNothing_When_CallerIsNotHeadOffice(string role)
     {
-        ProductListItem brand = await AddEntryAsync(ProductListKind.Brands);
+        ProductListSummary brand = await AddEntryAsync(ProductListKind.Brands);
         Guid product = await AddProductAsync();
         StaffSite.Account user = site.CreateAccount([role]);
         using HttpClient browser = site.Browser(user);
@@ -147,14 +251,17 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
         await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync($"{Lists}/brands"));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync($"{ListsApi}/brands"));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync($"{ListsApi}/brands", new { name = "Refused" }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, ArchiveAsync(api, brand.Id));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.DeleteAsync($"{ListsApi}/brands/{brand.Id}"));
         await AssertStatusAsync(HttpStatusCode.Forbidden, SaveAsync(api, product, new { primaryBrandId = brand.Id }));
+        Assert.Equal(brand, await FindEntryAsync(ProductListKind.Brands, brand.Id));
         Assert.Null((await FindAsync(product)).PrimaryBrandId);
     }
 
     private HttpClient HeadOffice() => site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
 
     // A chosen entry is either a selected option or a ticked box.
-    private static void AssertChosen(string html, params ProductListItem[] entries) => Assert.All(entries, entry =>
+    private static void AssertChosen(string html, params ProductListSummary[] entries) => Assert.All(entries, entry =>
         Assert.Matches(
             $@"<option (value=""{entry.Id}"" selected=""selected""|selected=""selected"" value=""{entry.Id}"")>{entry.Name}<" +
             $@"|value=""{entry.Id}"" checked=""checked"" /> {entry.Name}<",
@@ -163,7 +270,41 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
     private static Task<HttpResponseMessage> SaveAsync(HttpClient api, Guid product, object classification) =>
         api.PutAsJsonAsync($"/api/v1/staff/head-office/products/{product}/classification", classification);
 
-    private async Task<ProductListItem> AddEntryAsync(ProductListKind kind)
+    private static string ActionFor(string html, ProductListSummary entry) =>
+        Assert.Single(Regex.Matches(html, $@"confirmId={entry.Id}"">(\w+)<")).Groups[1].Value;
+
+    private static Task<HttpResponseMessage> AnswerAsync(
+        HttpClient browser, string page, string html, string handler, ProductListSummary entry)
+    {
+        Assert.Matches($@"action=""{page}\?handler={handler}""[^>]*>\s*<input type=""hidden"" name=""entryId"" value=""{entry.Id}""", html);
+        return PostAsync(browser, $"{page}?handler={handler}", html, ("entryId", $"{entry.Id}"));
+    }
+
+    private static Task<HttpResponseMessage> ArchiveAsync(HttpClient api, int brand) =>
+        api.PutAsJsonAsync($"{ListsApi}/brands/{brand}/archived", new { isArchived = true });
+
+    private static ProductClassification With(ProductListKind kind, int entry) => new(
+        kind == ProductListKind.Profiles ? entry : null,
+        kind == ProductListKind.Attributes ? [entry] : [],
+        kind == ProductListKind.Brands ? entry : null,
+        [],
+        kind == ProductListKind.Suppliers ? entry : null);
+
+    private async Task ClassifyAsync(Guid product, ProductClassification classification)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        Assert.Equal(SetClassificationStatus.Set, await scope.ServiceProvider
+            .GetRequiredService<ProductClassificationStore>().SetAsync(product, classification));
+    }
+
+    private async Task<ProductListSummary?> FindEntryAsync(ProductListKind kind, int id)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<ProductListStore>().SummarizeAsync(kind))
+            .SingleOrDefault(entry => entry.Id == id);
+    }
+
+    private async Task<ProductListSummary> AddEntryAsync(ProductListKind kind)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         return (await scope.ServiceProvider.GetRequiredService<ProductListStore>()

@@ -9,12 +9,16 @@ internal enum ProductListKind
     Attributes
 }
 
-/// <summary>What the lists have in common. Each list has its own table, so a supplier's id is never taken for a brand's.</summary>
+/// <summary>
+///     What the lists have in common. Each list has its own table, so a supplier's id is never taken for a brand's.
+///     Products keep an archived entry that they have, but it can't be chosen for others.
+/// </summary>
 internal abstract class ProductListEntry
 {
     public int Id { get; init; }
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
+    public bool IsArchived { get; init; }
 }
 
 internal sealed class Brand : ProductListEntry;

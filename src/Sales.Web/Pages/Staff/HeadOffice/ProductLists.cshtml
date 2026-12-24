@@ -3,6 +3,14 @@
 @{
     ProductList current = Model.Current;
     ViewData["Title"] = current.Title;
+    ProductListSummaryDto[] active = [.. Model.Items.Where(item => !item.IsArchived)];
+    ProductListSummaryDto[] archived = [.. Model.Items.Where(item => item.IsArchived)];
+    string Usage(ProductListSummaryDto item) => item.ProductCount switch
+    {
+        0 => "Not used",
+        1 => "Used by 1 product",
+        var products => $"Used by {products} products"
+    };
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -22,9 +30,38 @@
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.ToDelete is { } unused)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Delete @unused.Name?</h2>
+        <p>No product uses it. You can't undo this.</p>
+        <form method="post" class="actions" asp-page-handler="Delete" asp-route-list="@current.Path">
+            <input type="hidden" name="entryId" value="@unused.Id" />
+            <button class="btn btn-primary" type="submit">Delete @current.Singular</button>
+            <a class="btn btn-secondary" asp-page="./ProductLists" asp-route-list="@current.Path">Keep @unused.Name</a>
+        </form>
+    </section>
+}
+@if (Model.ToArchive is { } used)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Archive @used.Name?</h2>
+        <p>@Usage(used). Products that already have it keep it, but you can't choose it for others while it is
+            archived. You can un-archive it later.</p>
+        <form method="post" class="actions" asp-page-handler="Archive" asp-route-list="@current.Path">
+            <input type="hidden" name="entryId" value="@used.Id" />
+            <button class="btn btn-primary" type="submit">Archive @current.Singular</button>
+            <a class="btn btn-secondary" asp-page="./ProductLists" asp-route-list="@current.Path">Keep @used.Name active</a>
+        </form>
+    </section>
+}
 <section class="card">
     <h2>Add to this list</h2>
-    <form method="post" class="form-row" asp-route-list="@current.Path">
+    <form method="post" class="form-row" asp-page-handler="Add" asp-route-list="@current.Path">
         <div class="field">
             <label asp-for="Name">New @current.Singular name</label>
             <input asp-for="Name" required maxlength="@CatalogLimits.MaxListEntryNameLength"
@@ -36,17 +73,48 @@
 </section>
 <section class="card">
     <h2>In this list</h2>
-    @if (Model.Items.Length == 0)
+    @if (active.Length == 0)
     {
-        <p>Nothing yet.</p>
+        <p>@(archived.Length == 0 ? "Nothing yet." : "Everything in this list is archived.")</p>
     }
     else
     {
         <ul class="places">
-            @foreach (ProductListItemDto item in Model.Items)
+            @foreach (ProductListSummaryDto item in active)
             {
-                <li><div><span>@item.Name</span></div></li>
+                <li>
+                    <div>
+                        <span>@item.Name · @Usage(item)</span>
+                        <a asp-page="./ProductLists" asp-route-list="@current.Path"
+                           asp-route-confirmId="@item.Id">@(item.IsUsed ? "Archive" : "Delete")<span class="sr-only">: @item.Name</span></a>
+                    </div>
+                </li>
             }
         </ul>
     }
 </section>
+@if (archived.Length > 0)
+{
+    <section class="card">
+        <h2>Archived</h2>
+        <ul class="places">
+            @foreach (ProductListSummaryDto item in archived)
+            {
+                <li>
+                    <div>
+                        <span>@item.Name · @Usage(item)</span>
+                        <form method="post" class="actions" asp-page-handler="Unarchive" asp-route-list="@current.Path">
+                            <input type="hidden" name="entryId" value="@item.Id" />
+                            @if (!item.IsUsed)
+                            {
+                                <a class="btn btn-secondary" asp-page="./ProductLists" asp-route-list="@current.Path"
+                                   asp-route-confirmId="@item.Id">Delete<span class="sr-only">: @item.Name</span></a>
+                            }
+                            <button class="btn btn-secondary" type="submit">Un-archive<span class="sr-only">: @item.Name</span></button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}

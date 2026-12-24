@@ -9,7 +9,11 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 /// <param name="Singular">One entry, as in "New brand name".</param>
 public sealed record ProductList(string Path, string Title, string Singular, string Description);
 
-/// <summary>The brands, suppliers, profiles and attributes that products can have, one list at a time.</summary>
+/// <summary>
+///     The brands, suppliers, profiles and attributes that products can have, one list at a time. An entry that no
+///     product has can be deleted, and one in use can only be archived. Both take two steps: choosing an entry opens
+///     this page with a question about it, and only the answer changes anything.
+/// </summary>
 public sealed class ProductListsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
     public static IReadOnlyList<ProductList> All { get; } =
@@ -26,18 +30,35 @@ public sealed class ProductListsModel(SalesAuthorizedApiClient api) : StaffDataP
     /// <summary>The path of the list to show, or null for the first one.</summary>
     [BindProperty(SupportsGet = true)] public string? List { get; set; }
 
+    /// <summary>The entry to ask about.</summary>
+    [BindProperty(SupportsGet = true)] public int? ConfirmId { get; set; }
+
+    // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CatalogLimits.MaxListEntryNameLength)] public string? Name { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
 
+    public string? ErrorMessage { get; private set; }
+
     public ProductList Current { get; private set; } = All[0];
 
-    public ProductListItemDto[] Items { get; private set; } = [];
+    public ProductListSummaryDto[] Items { get; private set; } = [];
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
-        ChooseList() ? LoadAsync(cancellationToken) : Task.FromResult<IActionResult>(NotFound());
+    /// <summary>The unused entry to ask about deleting, if one was chosen.</summary>
+    public ProductListSummaryDto? ToDelete => Array.Find(Items, item => item.Id == ConfirmId && !item.IsUsed);
 
-    public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
+    /// <summary>The entry in use to ask about archiving, if one was chosen.</summary>
+    public ProductListSummaryDto? ToArchive =>
+        Array.Find(Items, item => item.Id == ConfirmId && item is { IsUsed: true, IsArchived: false });
+
+    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
+    {
+        if (!ChooseList())
+            return NotFound();
+        return ModelState.IsValid ? await LoadAsync(cancellationToken) : BadRequest();
+    }
+
+    public async Task<IActionResult> OnPostAddAsync(CancellationToken cancellationToken)
     {
         if (!ChooseList())
             return NotFound();
@@ -46,18 +67,61 @@ public sealed class ProductListsModel(SalesAuthorizedApiClient api) : StaffDataP
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
-        ApiCallResult<ProductListItemDto> result = await ReadAccessAsync(
+        ApiCallResult<ProductListSummaryDto> result = await ReadAccessAsync(
             api.AddToProductListAsync(Current.Path, Name!, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ModelState.AddModelError(nameof(Name), $"Another {Current.Singular} already has this name.");
+            ModelState.AddModelError(nameof(Name), $"Another {Current.Singular} already has this name. It may be archived.");
             return await LoadAsync(cancellationToken);
         }
 
-        if (result.Value is not { } added)
+        return Finish(result, entry => $"Added {entry.Name}.");
+    }
+
+    public async Task<IActionResult> OnPostDeleteAsync(int entryId, CancellationToken cancellationToken)
+    {
+        if (!ChooseList())
+            return NotFound();
+        if (!ModelState.IsValid)
+            return BadRequest();
+
+        ApiCallResult<ProductListSummaryDto> result = await ReadAccessAsync(
+            api.DeleteListEntryAsync(Current.Path, entryId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = $"A product has just started using this {Current.Singular}, so it was not deleted.";
+            return await LoadAsync(cancellationToken);
+        }
+
+        return Finish(result, entry => $"Deleted {entry.Name}.");
+    }
+
+    public Task<IActionResult> OnPostArchiveAsync(int entryId, CancellationToken cancellationToken) =>
+        SetArchivedAsync(entryId, true, entry => $"Archived {entry.Name}.", cancellationToken);
+
+    public Task<IActionResult> OnPostUnarchiveAsync(int entryId, CancellationToken cancellationToken) =>
+        SetArchivedAsync(entryId, false, entry => $"{entry.Name} is active again.", cancellationToken);
+
+    private async Task<IActionResult> SetArchivedAsync(
+        int entryId, bool isArchived, Func<ProductListSummaryDto, string> describe, CancellationToken cancellationToken)
+    {
+        if (!ChooseList())
+            return NotFound();
+        if (!ModelState.IsValid)
+            return BadRequest();
+
+        return Finish(
+            await ReadAccessAsync(api.SetListEntryArchivedAsync(Current.Path, entryId, isArchived, cancellationToken)),
+            describe);
+    }
+
+    private IActionResult Finish(
+        ApiCallResult<ProductListSummaryDto> result, Func<ProductListSummaryDto, string> describe)
+    {
+        if (result.Value is not { } entry)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"Added {added.Name}.";
+        StatusMessage = describe(entry);
         return RedirectToPage(new { List = Current.Path });
     }
 
@@ -74,7 +138,7 @@ public sealed class ProductListsModel(SalesAuthorizedApiClient api) : StaffDataP
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<ProductListItemDto[]> result = await ReadAccessAsync(
+        ApiCallResult<ProductListSummaryDto[]> result = await ReadAccessAsync(
             api.GetProductListAsync(Current.Path, cancellationToken));
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
