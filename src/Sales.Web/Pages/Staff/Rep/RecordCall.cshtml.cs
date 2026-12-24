@@ -49,6 +49,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     public string? ErrorMessage { get; private set; }
 
+    /// <summary>Whether this form's call was saved before with other content, so that it can never be saved again.</summary>
+    public bool IsSavedAlready { get; private set; }
+
     /// <summary>Whether the page shows the summary of an in-person call instead of the form.</summary>
     public bool IsReview { get; private set; }
 
@@ -111,8 +114,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 // Showing the page again says that the location is no longer the rep's.
                 break;
             case HttpStatusCode.Conflict:
-                ErrorMessage = "This Call was saved already, and what you changed since was not. " +
-                    "Record another Call for anything new.";
+                IsSavedAlready = true;
+                ErrorMessage = "This Call was saved already, and what you changed since was not.";
                 break;
             case HttpStatusCode.UnprocessableEntity:
                 ErrorMessage = "The Call is not saved yet. Remove the products that are no longer available to you.";

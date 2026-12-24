@@ -60,6 +60,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             browser, page, summary, [call[0], call[1], ("PitchNotes", "Edited"), ("confirmed", "true")]);
         Assert.Contains("This Call was saved already", changed);
         Assert.Contains("Edited", changed);
+        Assert.Contains($@"<a href=""{page}"">Record another Call</a>", changed);
+        Assert.Matches(@"<button[^>]*disabled[^>]*>Save Call</button>", changed);
     }
 
     [Fact]

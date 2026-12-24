@@ -25,7 +25,13 @@
 }
 @if (Model.ErrorMessage is not null)
 {
-    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+    <div class="alert alert-error" role="alert">
+        @Model.ErrorMessage
+        @if (Model.IsSavedAlready)
+        {
+            <a asp-page="./RecordCall" asp-route-locationId="@location.Id">Record another Call</a>
+        }
+    </div>
 }
 @if (Model.IsReview)
 {
@@ -153,6 +159,6 @@ else
             }
         </section>
         <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
-        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned)">Save Call</button>
+        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned || Model.IsSavedAlready)">Save Call</button>
     </form>
 }
