@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Sales.Api.Data;
 
 namespace Sales.Api.Features.Catalog;
@@ -46,9 +48,42 @@ internal readonly record struct RenameCategoryResult(RenameCategoryStatus Status
 /// <summary>How many products went to the destination.</summary>
 internal sealed record MovedProducts(int Count, CategoryLink Destination);
 
+/// <summary>What stands in the way of moving a category, or that nothing does.</summary>
+internal enum CategoryMoveStatus
+{
+    Allowed,
+    AlreadyThere,
+    InsideItself,
+    DuplicateName
+}
+
+/// <summary>Everything that moves along with a category, at every level beneath it.</summary>
+internal sealed record CategoryMoveImpact(int Subcategories, int Products);
+
 /// <summary>
-///     Browses, searches, adds and renames product categories, and moves products between them. A name is unique among the categories that share a
-///     parent, ignoring case, so the same name can appear in different branches.
+///     What moving a category would do. Both paths run from the top of the tree. Path ends with the category
+///     itself, and Destination with its new parent, so it is empty for the top of the tree.
+/// </summary>
+internal sealed record CategoryMovePreview(
+    IReadOnlyList<CategoryLink> Path,
+    IReadOnlyList<CategoryLink> Destination,
+    CategoryMoveStatus Status,
+    CategoryMoveImpact Impact);
+
+internal enum MoveCategoryStatus
+{
+    Moved,
+    NotFound,
+    Refused
+}
+
+/// <param name="Move">What was moved, and from where to where. Null unless it was.</param>
+internal readonly record struct MoveCategoryResult(MoveCategoryStatus Status, CategoryMovePreview? Move = null);
+
+/// <summary>
+///     Browses, searches, adds, renames and moves product categories, and moves products between them. A name is
+///     unique among the categories that share a parent, ignoring case, so the same name can appear in different
+///     branches.
 /// </summary>
 internal sealed class CategoryStore(OrderingDbContext db)
 {
@@ -162,6 +197,56 @@ internal sealed class CategoryStore(OrderingDbContext db)
     }
 
     /// <summary>
+    ///     Says what moving a category under another parent would do, or to the top of the tree when the parent is
+    ///     null. Returns null when either category does not exist.
+    /// </summary>
+    public async Task<CategoryMovePreview?> PreviewMoveAsync(
+        int categoryId, int? parentId, CancellationToken cancellationToken = default)
+    {
+        CategoryTree tree = await LoadTreeAsync(cancellationToken);
+        CategoryNode? parent = parentId is { } id ? tree.Find(id) : null;
+        if (tree.Find(categoryId) is not { } category || (parentId is not null && parent is null))
+            return null;
+
+        return new CategoryMovePreview(
+            LinksTo(tree, category),
+            parent is null ? [] : LinksTo(tree, parent),
+            CheckMove(tree, category, parent),
+            new CategoryMoveImpact(tree.WithDescendants(category).Count() - 1, tree.CountBeneath(category)));
+    }
+
+    /// <summary>
+    ///     Moves a category, with everything beneath it, under another parent or to the top of the tree. Refuses
+    ///     when the move is not allowed, or when it would no longer move exactly what was expected.
+    /// </summary>
+    public Task<MoveCategoryResult> MoveAsync(
+        int categoryId, int? parentId, CategoryMoveImpact expected, CancellationToken cancellationToken = default)
+    {
+        // A connection that retries does not allow a transaction outside its own strategy.
+        IExecutionStrategy strategy = db.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(
+            async cancellation =>
+            {
+                // Nobody else can change the tree between the check and the move. Otherwise two moves at the same
+                // moment could put two categories inside each other, out of reach of the rest of the tree.
+                await using IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellation);
+                CategoryMovePreview? preview = await PreviewMoveAsync(categoryId, parentId, cancellation);
+                if (preview is null)
+                    return new MoveCategoryResult(MoveCategoryStatus.NotFound);
+                if (preview.Status != CategoryMoveStatus.Allowed || preview.Impact != expected)
+                    return new MoveCategoryResult(MoveCategoryStatus.Refused);
+
+                await db.Categories
+                    .Where(c => c.Id == categoryId)
+                    .ExecuteUpdateAsync(c => c.SetProperty(x => x.ParentId, parentId), cancellation);
+                await transaction.CommitAsync(cancellation);
+                return new MoveCategoryResult(MoveCategoryStatus.Moved, preview);
+            },
+            cancellationToken);
+    }
+
+    /// <summary>
     ///     Moves products from one category to another. A product that is not directly in the first category, such
     ///     as one that somebody else has just moved, stays where it is. Returns null when there is no such
     ///     destination.
@@ -180,6 +265,17 @@ internal sealed class CategoryStore(OrderingDbContext db)
             .Where(item => item.CategoryId == fromId && productIds.Contains(item.Id))
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, toId), cancellationToken);
         return new MovedProducts(count, destination);
+    }
+
+    private static CategoryMoveStatus CheckMove(CategoryTree tree, CategoryNode category, CategoryNode? parent)
+    {
+        if (category.ParentId == parent?.Id)
+            return CategoryMoveStatus.AlreadyThere;
+        if (parent is not null && tree.IsWithin(parent, category))
+            return CategoryMoveStatus.InsideItself;
+        return tree.ChildrenOf(parent?.Id).Any(child => child.NormalizedName == category.NormalizedName)
+            ? CategoryMoveStatus.DuplicateName
+            : CategoryMoveStatus.Allowed;
     }
 
     private static CategoryLink[] LinksTo(CategoryTree tree, CategoryNode category) =>

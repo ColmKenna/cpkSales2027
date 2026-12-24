@@ -185,6 +185,92 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
     }
 
     [Fact]
+    public async Task Should_ShowWhatMovesBeforeMovingIt_When_ADestinationIsChosen()
+    {
+        int suncare = await AddPathAsync("Moving", "Beachwear");
+        foreach (string child in new[] { "Adults", "Babies", "Aftersun" })
+            await AddPathAsync("Moving", "Beachwear", child);
+        int sprays = await AddPathAsync("Moving", "Beachwear", "Adults", "Sprays");
+        int seasonal = await AddPathAsync("Moving", "Seasonal lines");
+        await AddProductsAsync(suncare, "BEACH", 100);
+        await AddProductsAsync(sprays, "SPRAY", 80);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
+        string page = $"{Page}/{suncare}/move";
+        Assert.Contains($@"href=""{page}"">Choose where to move it</a>", await ReadAsync(browser, $"{Page}/{suncare}"));
+
+        string start = await ReadAsync(browser, page);
+        Assert.Contains("Now at: <strong>Moving > Beachwear</strong>", start);
+        Assert.DoesNotContain("move</strong> with it", start);
+        string found = await ReadAsync(browser, $"{page}?search=seasonal lines");
+        string choice = DestinationLink(found, "Moving > Seasonal lines");
+        string preview = await ReadAsync(browser, choice);
+        Assert.Contains("Move Beachwear to Seasonal lines?", preview);
+        Assert.Contains("<strong>4 subcategories and 180 products move</strong> with it", preview);
+        Assert.Contains("Its new place is Moving > Seasonal lines > Beachwear", preview);
+        Assert.Contains("Moving > Beachwear > Adults > Sprays", await ReadAsync(browser, $"{Page}?search=sprays"));
+
+        // The page counted 180 products, so it does not move 181.
+        await AddProductsAsync(sprays, "LATE", 1);
+        (string, string)[] fields =
+            [("DestinationId", $"{seasonal}"), ("Subcategories", "4"), ("Products", "180")];
+        string stale = await PostPageAsync(browser, page, preview, fields);
+        Assert.Contains("so nothing was moved", stale);
+        Assert.Contains("4 subcategories and 181 products move", stale);
+        Assert.Contains(@"name=""Products"" value=""181""", stale);
+
+        fields[2] = ("Products", "181");
+        using HttpResponseMessage moved = await PostAsync(browser, page, stale, fields);
+        Assert.Equal($"{Page}/{suncare}", moved.Headers.Location!.OriginalString);
+        string after = await ReadAsync(browser, moved.Headers.Location.OriginalString);
+        Assert.Contains("Moved Beachwear to Seasonal lines.", after);
+        Assert.Contains($@"<a href=""{Page}/{seasonal}"">Seasonal lines</a>", after);
+        Assert.Contains("Moving > Seasonal lines > Beachwear > Adults > Sprays", await ReadAsync(browser, $"{Page}?search=sprays"));
+        Assert.Contains(@"[""Moving"",""Seasonal lines"",""Beachwear"",""Adults"",""Sprays""]",
+            await rep.GetStringAsync("/api/v1/staff/rep/products/categories"));
+
+        string top = await ReadAsync(browser, $"{page}?toTop=true");
+        Assert.Contains("Move Beachwear to the top level?", top);
+        using HttpResponseMessage toTop = await PostAsync(
+            browser, page, top, ("ToTop", "true"), ("Subcategories", "4"), ("Products", "181"));
+        Assert.Contains("Moved Beachwear to the top level.", await ReadAsync(browser, toTop.Headers.Location!.OriginalString));
+        Assert.DoesNotContain("move it to the", await ReadAsync(browser, page));
+    }
+
+    [Fact]
+    public async Task Should_ExplainAndOfferNoMove_When_TheDestinationIsNotAllowed()
+    {
+        int outer = await AddPathAsync("Fixed", "Outer");
+        int inner = await AddPathAsync("Fixed", "Outer", "Middle", "Inner");
+        int parent = await AddPathAsync("Fixed");
+        int other = await AddPathAsync("Fixed twin");
+        await AddPathAsync("Fixed twin", "OUTER");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = $"{Page}/{outer}/move";
+
+        string inside = await ReadAsync(browser, $"{page}?destinationId={inner}");
+        string itself = await ReadAsync(browser, $"{page}?destinationId={outer}");
+        string already = await ReadAsync(browser, $"{page}?destinationId={parent}");
+        string duplicate = await ReadAsync(browser, $"{page}?destinationId={other}");
+
+        Assert.Contains("Inner is inside Outer, so it would move too. Choose a category outside Outer.", inside);
+        Assert.Contains("A category can't move into itself.", itself);
+        Assert.Contains("Outer is already in Fixed", already);
+        Assert.Contains("There is already a category called Outer in Fixed twin.", duplicate);
+        Assert.All([inside, itself, already, duplicate], html => Assert.DoesNotContain(@"name=""Subcategories""", html));
+
+        // A form that is sent anyway moves nothing.
+        string forced = await PostPageAsync(
+            browser, page, inside, ("DestinationId", $"{inner}"), ("Subcategories", "2"), ("Products", "0"));
+        Assert.Contains("so nothing was moved", forced);
+        Assert.Contains("Fixed > Outer > Middle > Inner", await ReadAsync(browser, $"{Page}?search=inner"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, page, inside, ("Products", "0")));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, browser.GetAsync($"{page}?destinationId=wrong"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{page}?destinationId=999999"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/999999/move"));
+    }
+
+    [Fact]
     public async Task Should_KeepTheCategoryAndShowTheRest_When_FollowingProductPages()
     {
         int category = await AddPathAsync("Paged");
@@ -213,15 +299,17 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = site.Browser(user);
         using HttpClient api = site.Api(user);
 
-        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}?search=Hidden" })
+        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}/{category}/move", $"{Page}?search=Hidden" })
         {
             using HttpResponseMessage response = await browser.GetAsync(path);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
             Assert.DoesNotContain(secret, await response.Content.ReadAsStringAsync());
         }
 
-        foreach (string path in new[] { Categories, $"{Categories}/{category}", $"{Categories}/search?name=Hidden" })
+        string move = $"{Categories}/{category}/move";
+        foreach (string path in new[] { Categories, $"{Categories}/{category}", move, $"{Categories}/search?name=Hidden" })
             await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(path));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(move, new { subcategories = 0, products = 0 }));
         string refusedName = $"Refused {Guid.NewGuid():N}";
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(Categories, new { name = refusedName }));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
@@ -281,6 +369,12 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
 
     private static string CategoryLink(string html, string name) =>
         Assert.Single(ChildLink().Matches(html), link => link.Groups[2].Value == name).Groups[1].Value;
+
+    private static string DestinationLink(string html, string path) =>
+        Assert.Single(PlainLink().Matches(html), link => link.Groups[2].Value == path).Groups[1].Value;
+
+    [GeneratedRegex(@"<li><a href=""([^""]+)"">(.*?)</a></li>")]
+    private static partial Regex PlainLink();
 
     private static string FormAction(string html) => Assert.Single(AddForm().Matches(html)).Groups[1].Value;
 

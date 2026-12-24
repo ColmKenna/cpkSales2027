@@ -434,6 +434,43 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepEveryCategoryInTheTree_When_MovesHappenAtTheSameMoment()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var categories = new CategoryStore(db);
+        int left = await AddAsync("Left", null), right = await AddAsync("Right", null);
+
+        // Each move is allowed alone, but both together would put the two categories inside each other.
+        for (int round = 0; round < 10; round++)
+        {
+            MoveCategoryResult[] crossed = await Task.WhenAll(MoveAsync(left, right), MoveAsync(right, left));
+            Assert.Single(crossed, result => result.Status == MoveCategoryStatus.Moved);
+            Assert.Single(crossed, result => result.Status == MoveCategoryStatus.Refused);
+            int inner = (await categories.FindPathAsync(left)).Count == 2 ? left : right;
+            Assert.Equal(MoveCategoryStatus.Moved, (await MoveAsync(inner, null)).Status);
+        }
+
+        // Two categories with one name cannot both reach the same parent.
+        int leftSprays = await AddAsync("Sprays", left), rightSprays = await AddAsync("SPRAYS", right);
+        MoveCategoryResult[] named = await Task.WhenAll(MoveAsync(leftSprays, null), MoveAsync(rightSprays, null));
+        Assert.Single(named, result => result.Status == MoveCategoryStatus.Moved);
+        Assert.Single(named, result => result.Status == MoveCategoryStatus.Refused);
+
+        async Task<int> AddAsync(string name, int? parentId) =>
+            (await categories.AddAsync(name, parentId)).Category!.Id;
+
+        // The application retries this way when the database picks one of two requests to give up.
+        async Task<MoveCategoryResult> MoveAsync(int id, int? parentId)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new CategoryStore(own).MoveAsync(id, parentId, new CategoryMoveImpact(0, 0));
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepUsedRestrictionGroups_When_DeletingAndArchiving()
     {
         await MigrateAsync();
