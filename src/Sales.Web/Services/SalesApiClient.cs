@@ -129,16 +129,19 @@ public sealed record RecordedActivityDto(
     string Town,
     int? CallId,
     string? Channel,
+    bool IsFollowUp,
     RecordedOrderDto[] Orders)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
-    public string? CallText => DescribeCall(Channel);
+    public string? CallText => DescribeCall(Channel, IsFollowUp);
 
-    internal static string? DescribeCall(string? channel) => channel switch
+    internal static string? DescribeCall(string? channel, bool isFollowUp = false) => (channel, isFollowUp) switch
     {
-        null => null,
-        "InPerson" => "In-person Call",
-        _ => $"{channel} Call"
+        (null, _) => null,
+        ("InPerson", false) => "In-person Call",
+        ("InPerson", true) => "Follow-up in-person Call",
+        (_, false) => $"{channel} Call",
+        _ => $"Follow-up {channel.ToLowerInvariant()} Call"
     };
 }
 
@@ -149,10 +152,10 @@ public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Nex
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
 public sealed record LocationActivityDto(
-    DateTimeOffset At, string? RepName, int? CallId, string? Channel, RecordedOrderDto[] Orders)
+    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
-    public string? CallText => RecordedActivityDto.DescribeCall(Channel);
+    public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
 }
 
 /// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
@@ -187,13 +190,24 @@ public sealed record SuggestedProductDto(
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 
+/// <summary>Another call that a call is linked to.</summary>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, string? RepName);
+
+/// <param name="Original">The call that the follow-up adds to.</param>
+/// <param name="NotChecked">What nobody has checked on that call or its follow-ups.</param>
+public sealed record FollowUpStartDto(LinkedCallDto Original, SuggestedProductDto[] NotChecked);
+
 public sealed record StockEntryDto(Guid ProductId, int? Count, bool IsLow);
 public sealed record OrderEntryDto(Guid ProductId, int Quantity);
 
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
+/// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 public sealed record SaveCallDto(
-    Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order);
+    Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
+    int? FollowUpOf);
 
 public sealed record SavedCallDto(int Id, string Channel);
 
@@ -210,12 +224,14 @@ public sealed record DraftOrderLineDto(
 
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
 public sealed record LowProductDto(RepProductDto Product, int? Count, bool WasRemoved);
-public sealed record LowProductsDto(DateTimeOffset CalledAt, LowProductDto[] Items);
+
+/// <param name="HasFollowUps">Whether it also has what follow-ups to the call found.</param>
+public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, LowProductDto[] Items);
 
 /// <param name="Id">Null when the order has not been started.</param>
 /// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
 /// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
-/// <param name="Low">What the order's call, or else the location's latest one, marked low. Null without a call.</param>
+/// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
 public sealed record DraftOrderDto(
     int? Id, string State, bool CanEdit, LocationDto Location, DraftOrderLineDto[] Lines, LowProductsDto? Low)
 {
@@ -244,6 +260,8 @@ public sealed record SavedStockLineDto(Guid ProductId, SavedProductDto? Product,
 /// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+/// <param name="Original">The call that a follow-up adds to. Null when it is not a follow-up, or the rep may not see it.</param>
+/// <param name="FollowUps">The calls that add to this one, earliest first.</param>
 public sealed record SavedCallRecordDto(
     int Id,
     int Revision,
@@ -254,9 +272,13 @@ public sealed record SavedCallRecordDto(
     string? RepName,
     string? PitchNotes,
     SavedStockLineDto[] Stock,
-    RecordedOrderDto[] Orders)
+    RecordedOrderDto[] Orders,
+    bool IsFollowUp,
+    LinkedCallDto? Original,
+    LinkedCallDto[] FollowUps)
 {
-    public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
+    public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
+
     /// <summary>Only the rep who recorded a Call can correct it.</summary>
     public bool CanEdit => RepName is null;
 
@@ -693,6 +715,14 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
         _sender.SendForValueAsync<SuggestedStockDto>(
             new HttpRequestMessage(HttpMethod.Get, string.Create(
                 CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/suggested-stock")),
+            cancellationToken);
+
+    /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
+    internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
+        int locationId, int callId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<FollowUpStartDto>(
+            new HttpRequestMessage(HttpMethod.Get, string.Create(
+                CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}/follow-up")),
             cancellationToken);
 
     /// <summary>

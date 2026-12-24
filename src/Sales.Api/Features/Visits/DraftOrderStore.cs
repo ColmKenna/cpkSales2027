@@ -16,14 +16,17 @@ internal sealed record DraftOrderLine(
 /// <summary>A product that was marked low. WasRemoved says that the rep took it off this order.</summary>
 internal sealed record LowProduct(RepProduct Product, int? Count, bool WasRemoved);
 
-/// <summary>The low products of one call. CalledAt is in the reps' local time.</summary>
-internal sealed record LowProducts(DateTimeOffset CalledAt, IReadOnlyList<LowProduct> Items);
+/// <summary>
+///     The low products of one call, or of a call and its follow-ups together. CalledAt is when the call was made, in
+///     the reps' local time.
+/// </summary>
+internal sealed record LowProducts(DateTimeOffset CalledAt, bool HasFollowUps, IReadOnlyList<LowProduct> Items);
 
 /// <summary>
 ///     What a rep needs to build an order, or to change one that is pending. Id is null when the order has not been
 ///     started. CanEdit is false for a draft at a location that is no longer the rep's, which they can only delete.
-///     Low comes from the call that the order was taken on, or else from the location's latest call, and is null
-///     when there is none.
+///     Low comes from the call that the order was taken on, or else from the location's latest call with the calls
+///     that it is linked to, and is null when there is none.
 /// </summary>
 internal sealed record DraftOrder(
     int? Id,
@@ -112,11 +115,30 @@ internal sealed class DraftOrderStore(
             .Select(c => new
             {
                 c.CapturedAtUtc,
-                Low = c.StockLines.Where(line => line.IsLow).Select(line => new { line.ProductId, line.Count }).ToList()
+                OriginalId = c.FollowUpOfId ?? c.Id,
+                Stock = c.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow)).ToList()
             })
             .FirstOrDefaultAsync(cancellationToken);
+
+        // A follow-up only says what was added, so on its own it would hide what was low on the first call.
+        var lowCalls = call is null ? [] : new[] { call }.ToList();
+        if (callId is null && call is not null)
+            lowCalls = await db.Calls.AsNoTracking()
+                .Where(c => (c.Id == call.OriginalId || c.FollowUpOfId == call.OriginalId) &&
+                    (isAssigned || c.RepId == repId))
+                .OrderBy(c => c.CapturedAtUtc)
+                .ThenBy(c => c.Id)
+                .Select(c => new
+                {
+                    c.CapturedAtUtc,
+                    OriginalId = c.FollowUpOfId ?? c.Id,
+                    Stock = c.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow)).ToList()
+                })
+                .ToListAsync(cancellationToken);
+        StockEntry[] lowStock =
+            [.. StockReadings.Combine(lowCalls.SelectMany(c => c.Stock)).Values.Where(line => line.IsLow)];
         LocationOrderLine[] lines = [.. order?.Lines ?? []];
-        Guid[] productIds = [.. lines.Select(line => line.ProductId).Union(call?.Low.Select(line => line.ProductId) ?? [])];
+        Guid[] productIds = [.. lines.Select(line => line.ProductId).Union(lowStock.Select(line => line.ProductId))];
         Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);
         Dictionary<Guid, int> usual = isAssigned
@@ -148,12 +170,13 @@ internal sealed class DraftOrderStore(
                     .OrderBy(line => line.Product?.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Product?.Sku, StringComparer.Ordinal)
             ],
-            call is null
+            lowCalls.Count == 0
                 ? null
                 : new LowProducts(
-                    BusinessCalendar.ToLocal(call.CapturedAtUtc),
+                    BusinessCalendar.ToLocal(lowCalls[0].CapturedAtUtc),
+                    lowCalls.Count > 1,
                     [
-                        .. call.Low
+                        .. lowStock
                             .Where(line => visible.ContainsKey(line.ProductId))
                             .Select(line => new LowProduct(
                                 visible[line.ProductId], line.Count, removed.Contains(line.ProductId)))

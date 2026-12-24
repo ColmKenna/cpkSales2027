@@ -12,9 +12,17 @@ internal sealed record SavedProduct(string Sku, string Name);
 internal sealed record SavedStockLine(Guid ProductId, SavedProduct? Product, int? Count, bool IsLow);
 
 /// <summary>
+///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
+///     reps' local time.
+/// </summary>
+internal sealed record LinkedCall(int Id, CallChannel Channel, DateTimeOffset At, string? RepName);
+
+/// <summary>
 ///     A call as it was saved or last corrected, with the orders taken on it and their states now. A correction
 ///     says which Revision it is for. RepName is who recorded it, or null when the reader did, who alone can
 ///     correct it. IsAssigned says whether the location is the reader's now. At is in the reps' local time.
+///     Original is the call that a follow-up adds to, or null when the reader may not see it. FollowUps are the ones
+///     that add to this call, earliest first.
 /// </summary>
 internal sealed record SavedCallRecord(
     int Id,
@@ -26,7 +34,10 @@ internal sealed record SavedCallRecord(
     string? RepName,
     string? PitchNotes,
     IReadOnlyList<SavedStockLine> Stock,
-    IReadOnlyList<RecordedOrder> Orders);
+    IReadOnlyList<RecordedOrder> Orders,
+    bool IsFollowUp,
+    LinkedCall? Original,
+    IReadOnlyList<LinkedCall> FollowUps);
 
 /// <summary>A line on a submitted order at its fixed price. Product is null when the reader may not see it.</summary>
 internal sealed record SavedOrderLine(SavedProduct? Product, int Quantity, decimal UnitPrice);
@@ -69,6 +80,7 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
                 c.RepId,
                 RepName = c.Rep.Name,
                 c.PitchNotes,
+                c.FollowUpOfId,
                 Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.IsLow }).ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -82,6 +94,17 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
             .OrderBy(order => order.Id)
             .Select(order => new RecordedOrder(order.Id, order.State))
             .ToListAsync(cancellationToken);
+        var linked = await db.Calls.AsNoTracking()
+            .Where(c => (c.Id == call.FollowUpOfId || c.FollowUpOfId == callId) && (isAssigned || c.RepId == repId))
+            .OrderBy(c => c.CapturedAtUtc)
+            .ThenBy(c => c.Id)
+            .Select(c => new { c.Id, c.Channel, c.CapturedAtUtc, c.RepId, RepName = c.Rep.Name })
+            .ToListAsync(cancellationToken);
+        LinkedCall[] links =
+        [
+            .. linked.Select(c => new LinkedCall(
+                c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
+        ];
         Dictionary<Guid, SavedProduct> visible =
             await ReadProductsAsync(repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
 
@@ -102,7 +125,10 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
                         line => line.Product)
                     .OrderBy(line => line is { Count: null, IsLow: false })
             ],
-            orders);
+            orders,
+            call.FollowUpOfId is not null,
+            Array.Find(links, link => link.Id == call.FollowUpOfId),
+            [.. links.Where(link => link.Id != call.FollowUpOfId)]);
     }
 
     /// <summary>Reads a submitted order, or returns null when it is a draft or the rep may not see it.</summary>

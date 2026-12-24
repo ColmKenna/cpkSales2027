@@ -31,6 +31,14 @@ internal sealed class Call
     public required CallChannel Channel { get; set; }
     public required DateTimeOffset CapturedAtUtc { get; init; }
 
+    /// <summary>
+    ///     The call that this one adds to, or null when it stands alone. It is never a follow-up itself: following
+    ///     up a follow-up adds to the first call, so that the first call has everything that was added to it.
+    /// </summary>
+    public int? FollowUpOfId { get; init; }
+
+    public Call? FollowUpOf { get; init; }
+
     /// <summary>What the rep pitched, or null when they pitched nothing.</summary>
     public string? PitchNotes { get; set; }
 

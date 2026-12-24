@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224163217_AddCallRevision";
+    public override string LastMigrationId => "20261224164525_AddFollowUpCalls";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -537,6 +537,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Channel")
                     .HasColumnType("int");
 
+                b.Property<int?>("FollowUpOfId")
+                    .HasColumnType("int");
+
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
@@ -558,6 +561,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uniqueidentifier");
 
                 b.HasKey("Id");
+
+                b.HasIndex("FollowUpOfId");
 
                 b.HasIndex("LocationId");
 
@@ -852,6 +857,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
+                b.HasOne("Sales.Api.Features.Visits.Call", "FollowUpOf")
+                    .WithMany()
+                    .HasForeignKey("FollowUpOfId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")
                     .WithMany()
                     .HasForeignKey("LocationId")
@@ -863,6 +873,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("FollowUpOf");
 
                 b.Navigation("Location");
 

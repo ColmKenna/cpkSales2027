@@ -146,6 +146,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<Call>(call =>
         {
             call.HasOne(c => c.Location).WithMany().HasForeignKey(c => c.LocationId).OnDelete(DeleteBehavior.Restrict);
+            call.HasOne(c => c.FollowUpOf).WithMany().HasForeignKey(c => c.FollowUpOfId)
+                .OnDelete(DeleteBehavior.Restrict);
             call.HasOne(c => c.Rep).WithMany().HasForeignKey(c => c.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(call.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             call.Property(c => c.CapturedAtUtc).HasConversion(UtcDateTime);

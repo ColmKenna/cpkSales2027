@@ -598,6 +598,22 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(category, Assert.Single(await products.ReadCategoriesAsync("rep-a")).Id);
         Assert.Equal([product], (await products.SearchAsync("rep-a", "plasters", category)).Items);
 
+        // What a follow-up counts is the current reading, and the first call keeps what it said.
+        var visit = new CallSubmission(
+            Guid.NewGuid(), CallChannel.InPerson, "Visit", [new StockEntry(product.Id, null, false)], []);
+        var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db), TimeProvider.System);
+        int visited = (await calls.SaveAsync(location, "rep-a", visit)).CallId!.Value;
+        var suggestions = new StockSuggestionStore(db, CoverageOn(db), new RepProductStore(db));
+        Assert.Single((await suggestions.ReadFollowUpAsync(location, "rep-a", visited))!.NotChecked);
+        int added = (await calls.SaveAsync(location, "rep-a", new CallSubmission(
+            Guid.NewGuid(), CallChannel.Phone, null, [new StockEntry(product.Id, 3, true)], [], visited))).CallId!.Value;
+        Assert.Empty((await suggestions.ReadFollowUpAsync(location, "rep-a", added))!.NotChecked);
+        Assert.Equal(3, Assert.Single((await suggestions.ReadAsync(location, "rep-a"))!.Items).LastCount);
+        Assert.Equal(3, Assert.Single((await StoreOn(db).ReadAsync(location, "rep-a", null)).Order!.Low!.Items).Count);
+        SavedCallRecord followedUp = (await records.ReadCallAsync(location, "rep-a", visited))!;
+        Assert.Null(Assert.Single(followedUp.Stock).Count);
+        Assert.Equal(added, Assert.Single(followedUp.FollowUps).Id);
+
         // One of several different corrections is saved whole, and the others are told.
         CorrectCallStatus[] corrections = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
         {

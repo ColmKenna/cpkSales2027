@@ -132,6 +132,41 @@ public sealed class CallStoreTests : IAsyncLifetime
         Assert.Equal(SaveCallStatus.Saved, (await _store.SaveAsync(_shop.Id, Aoife, call)).Status);
     }
 
+    [Fact]
+    public async Task Should_LinkToTheFirstCall_When_AFollowUpIsSaved()
+    {
+        int original = (await SaveAsync(PhoneCall())).CallId!.Value;
+        await AssignAsync(_shop, Aoife);
+        CallSubmission first = PhoneCall() with { Channel = CallChannel.InPerson, FollowUpOf = original };
+        SaveCallResult saved = await _store.SaveAsync(_shop.Id, Aoife, first);
+        SaveCallResult second = await _store.SaveAsync(
+            _shop.Id, Aoife, PhoneCall() with { FollowUpOf = saved.CallId });
+
+        Assert.Equal((SaveCallStatus.Saved, SaveCallStatus.Saved), (saved.Status, second.Status));
+        Call[] calls = await _db.Calls.AsNoTracking().OrderBy(call => call.Id).ToArrayAsync();
+        Assert.Equal([null, original, original], calls.Select(call => call.FollowUpOfId));
+        Assert.Equal((CallChannel.InPerson, Aoife), (calls[1].Channel, calls[1].RepId));
+        Assert.True(calls[1].CapturedAtUtc > calls[0].CapturedAtUtc);
+
+        // Sending it again finds it, but the same call without the link is another one.
+        Assert.Equal(saved, await _store.SaveAsync(_shop.Id, Aoife, first));
+        Assert.Equal(
+            SaveCallStatus.SavedDifferently,
+            (await _store.SaveAsync(_shop.Id, Aoife, first with { FollowUpOf = null })).Status);
+        Assert.Equal(3, await _db.Calls.CountAsync());
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheFollowUp_When_TheCallWasMadeElsewhere()
+    {
+        int elsewhere = (await _store.SaveAsync(_otherShop.Id, Colm, PhoneCall())).CallId!.Value;
+
+        Assert.Equal(
+            SaveCallStatus.OriginalNotFound, (await SaveAsync(PhoneCall() with { FollowUpOf = elsewhere })).Status);
+        Assert.Equal(SaveCallStatus.OriginalNotFound, (await SaveAsync(PhoneCall() with { FollowUpOf = -1 })).Status);
+        Assert.Equal(1, await _db.Calls.CountAsync());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

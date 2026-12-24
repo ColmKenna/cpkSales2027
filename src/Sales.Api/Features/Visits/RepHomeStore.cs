@@ -8,7 +8,7 @@ internal sealed record RecordedOrder(int Id, LocationOrderState State);
 
 /// <summary>
 ///     A call with the orders taken on it, or one order that was not taken on a call today, which has no
-///     CallId or Channel. At is in the reps' local time.
+///     CallId or Channel. IsFollowUp says whether the call adds to an earlier one. At is in the reps' local time.
 /// </summary>
 internal sealed record RecordedActivity(
     DateTimeOffset At,
@@ -18,6 +18,7 @@ internal sealed record RecordedActivity(
     string Town,
     int? CallId,
     CallChannel? Channel,
+    bool IsFollowUp,
     IReadOnlyList<RecordedOrder> Orders);
 
 /// <summary>What a rep has recorded on a day, earliest first.</summary>
@@ -43,6 +44,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 call.Id,
                 call.CapturedAtUtc,
                 call.Channel,
+                IsFollowUp = call.FollowUpOfId != null,
                 call.LocationId,
                 Location = call.Location.Name,
                 Customer = call.Location.Customer.Name,
@@ -79,6 +81,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 call.Town,
                 call.Id,
                 call.Channel,
+                call.IsFollowUp,
                 [.. ordersByCall[call.Id]]));
         IEnumerable<RecordedActivity> onTheirOwn = orders
             .Where(order => order.CallId is not { } callId || !callIds.Contains(callId))
@@ -90,6 +93,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 order.Town,
                 null,
                 null,
+                false,
                 [new RecordedOrder(order.Id, order.State)]));
 
         return new RepDay(today, [.. onCalls.Concat(onTheirOwn).OrderBy(activity => activity.At)]);

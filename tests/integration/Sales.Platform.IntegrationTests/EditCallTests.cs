@@ -22,7 +22,7 @@ public sealed class EditCallTests(StaffSite site) : IClassFixture<StaffSite>
 
         string form = await ReadAsync(browser, $"{page}/edit");
         Assert.Contains("Showed the spring range</textarea>", form);
-        Assert.Contains("record another Call", form);
+        Assert.Contains($@"/calls/new?followUpOf={page.Split('/')[^1]}"">record a follow-up Call</a>", form);
         Assert.Contains(@"aria-label=""Count: Edited gauze""", form);
         Assert.Contains(@"aria-label=""Remove: Edited wipes""", form);
 
@@ -116,10 +116,10 @@ public sealed class EditCallTests(StaffSite site) : IClassFixture<StaffSite>
         using HttpClient anonymous = site.Api();
         await AssertStatusAsync(HttpStatusCode.Unauthorized, anonymous.PutAsJsonAsync(endpoint, correction));
 
-        // The rep who recorded it still can, but is not sent to record another Call there.
+        // The rep who recorded it still can, but is not sent to record a follow-up there.
         using HttpClient browser = site.Browser(rep);
         string form = await ReadAsync(browser, $"{page}/edit");
-        Assert.DoesNotContain("record another Call", form);
+        Assert.DoesNotContain("follow-up Call", form);
         using HttpClient api = site.Api(rep);
         await AssertStatusAsync(HttpStatusCode.MethodNotAllowed, api.DeleteAsync(endpoint));
         await AssertStatusAsync(HttpStatusCode.OK, api.PutAsJsonAsync(endpoint, correction));

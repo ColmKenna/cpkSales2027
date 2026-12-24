@@ -12,10 +12,15 @@ internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items,
 
 /// <summary>
 ///     A call with the orders taken on it, or one order taken without a call, which has no CallId or Channel. RepName is
-///     who recorded it, or null when the reader did. At is in the reps' local time.
+///     who recorded it, or null when the reader did. IsFollowUp says whether the call adds to an earlier one. At is in the reps' local time.
 /// </summary>
 internal sealed record LocationActivity(
-    DateTimeOffset At, string? RepName, int? CallId, CallChannel? Channel, IReadOnlyList<RecordedOrder> Orders);
+    DateTimeOffset At,
+    string? RepName,
+    int? CallId,
+    CallChannel? Channel,
+    bool IsFollowUp,
+    IReadOnlyList<RecordedOrder> Orders);
 
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
@@ -112,7 +117,15 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
             .OrderByDescending(call => call.CapturedAtUtc)
             .ThenByDescending(call => call.Id)
             .Take(RecentLimit)
-            .Select(call => new { call.Id, call.CapturedAtUtc, call.Channel, call.RepId, RepName = call.Rep.Name })
+            .Select(call => new
+            {
+                call.Id,
+                call.CapturedAtUtc,
+                call.Channel,
+                IsFollowUp = call.FollowUpOfId != null,
+                call.RepId,
+                RepName = call.Rep.Name
+            })
             .ToListAsync(cancellationToken);
 
         // A draft is still being written, so only the rep who is writing it sees it.
@@ -143,12 +156,14 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                     call.RepId == repId ? null : call.RepName,
                     call.Id,
                     call.Channel,
+                    call.IsFollowUp,
                     [.. ordersByCall[call.Id]]))
                 .Concat(onTheirOwn.Select(order => new LocationActivity(
                     BusinessCalendar.ToLocal(order.CapturedAtUtc),
                     order.RepId == repId ? null : order.RepName,
                     null,
                     null,
+                    false,
                     [new RecordedOrder(order.Id, order.State)])))
                 .OrderByDescending(activity => activity.At)
                 .Take(RecentLimit)

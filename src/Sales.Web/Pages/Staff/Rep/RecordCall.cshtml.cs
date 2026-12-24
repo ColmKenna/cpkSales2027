@@ -7,7 +7,8 @@ namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>
 ///     Records a call at one location. Nothing is stored until the call is saved: every button sends the whole
-///     form, and the page shows it again. An in-person call is saved only after the rep has seen its summary.
+///     form, and the page shows it again. An in-person call is saved only after the rep has seen its summary. A
+///     follow-up is recorded the same way, but starts from what is still not checked on the call that it adds to.
 /// </summary>
 public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -30,8 +31,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         public string? Count { get; set; }
 
         /// <summary>
-        ///     Whether the page put it on the call for the rep to count. A phone call leaves out the ones that the
-        ///     rep said nothing about.
+        ///     Whether the page put it on the call for the rep to count. A phone call and a follow-up leave out the
+        ///     ones that the rep said nothing about.
         /// </summary>
         public bool IsSuggested { get; set; }
 
@@ -49,6 +50,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
+
+    /// <summary>The call that this one adds to, or null when it stands alone.</summary>
+    [BindProperty(SupportsGet = true)] public int? FollowUpOf { get; set; }
 
     /// <summary>Stays the same however often the form is sent, so that the call is recorded once.</summary>
     [BindProperty] public Guid SubmissionId { get; set; }
@@ -92,6 +96,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     public RepLocationDto Hub { get; private set; } = null!;
 
+    /// <summary>The call that this one adds to. It is also null when the location is no longer the rep's.</summary>
+    public LinkedCallDto? Original { get; private set; }
+
     /// <summary>When the location last had a stock check, or null when it never did.</summary>
     public DateTimeOffset? LastCheckedAt { get; private set; }
 
@@ -108,6 +115,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
+        if (!ModelState.IsValid)
+            return NotFound();
+
         SubmissionId = Guid.CreateVersion7();
         IActionResult page = await ShowAsync(cancellationToken);
 
@@ -142,11 +152,12 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 Channel!,
                 PitchNotes,
                 [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow))],
-                [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Quantity))]),
+                [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Quantity))],
+                FollowUpOf),
             cancellationToken));
         if (result.Value is { } saved)
         {
-            StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel)} saved." +
+            StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel, FollowUpOf is not null)} saved." +
                 (Order.Count > 0 ? " Its Order is a Draft." : null);
             return RedirectToPage("./LocationHub", new { LocationId });
         }
@@ -255,8 +266,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
     /// <summary>The lines that saving the call would keep.</summary>
-    private IEnumerable<StockLine> Recorded =>
-        Channel == Phone ? Stock.Where(line => !line.IsOnlySuggested) : Stock;
+    internal IEnumerable<StockLine> Recorded =>
+        Channel == Phone || FollowUpOf is not null ? Stock.Where(line => !line.IsOnlySuggested) : Stock;
 
     private void Validate()
     {
@@ -301,17 +312,22 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
 
-        if (!IsReview && Hub.IsAssigned)
+        if (FollowUpOf is { } followUpOf && Hub.IsAssigned)
+        {
+            ApiCallResult<FollowUpStartDto> start = await api.GetFollowUpStartAsync(
+                LocationId, followUpOf, cancellationToken);
+            if (start.Value is null)
+                return StaffAccessFilter.Failure(start.StatusCode);
+            Original = start.Value.Original;
+            SuggestOnNewForm(start.Value.NotChecked);
+        }
+        else if (!IsReview && Hub.IsAssigned)
         {
             ApiCallResult<SuggestedStockDto> suggested = await api.GetSuggestedStockAsync(LocationId, cancellationToken);
             if (suggested.Value is null)
                 return StaffAccessFilter.Failure(suggested.StatusCode);
             LastCheckedAt = suggested.Value.LastCheckedAt;
-            Suggested = suggested.Value.Items.ToDictionary(product => product.Id);
-
-            // Only a new form starts with the list. After that, the form says what the rep has kept.
-            if (HttpMethods.IsGet(Request.Method))
-                Stock = [.. suggested.Value.Items.Select(p => new StockLine { ProductId = p.Id, IsSuggested = true })];
+            SuggestOnNewForm(suggested.Value.Items);
         }
 
         if (ProductIds.Any())
@@ -351,5 +367,14 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         return Page();
+    }
+
+    private void SuggestOnNewForm(SuggestedProductDto[] products)
+    {
+        Suggested = products.ToDictionary(product => product.Id);
+
+        // Only a new form starts with the list. After that, the form says what the rep has kept.
+        if (HttpMethods.IsGet(Request.Method))
+            Stock = [.. products.Select(product => new StockLine { ProductId = product.Id, IsSuggested = true })];
     }
 }

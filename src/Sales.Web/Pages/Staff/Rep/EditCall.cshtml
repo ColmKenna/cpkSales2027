@@ -27,7 +27,7 @@
     Correct or remove what you recorded. You cannot add to a saved Call.
     @if (call.IsAssigned)
     {
-        <text>If you forgot something, <a asp-page="./RecordCall" asp-route-locationId="@location.Id">record another Call</a>. Follow-up Calls that link to this one are not available yet.</text>
+        <text>If you forgot something, <a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@call.Id">record a follow-up Call</a>.</text>
     }
 </p>
 <form method="post" class="call-form" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">
