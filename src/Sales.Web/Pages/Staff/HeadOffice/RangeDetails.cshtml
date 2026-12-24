@@ -26,23 +26,39 @@
     </div>
     @if (products.Items.Length > 0)
     {
-        <partial name="_DataTable" model='new DataTableModel(
-            "Products in this Range",
-            ["Code", "Name", "Category", "Primary brand", "Availability"],
-            products.Items
-                .Select(match => (IReadOnlyList<string>)[
-                    match.Item.Sku,
-                    match.Item.Name,
-                    match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath),
-                    match.PrimaryBrand ?? "None",
-                    match.Availability
-                ])
-                .ToArray(),
-            AriaLabelledBy: "products-heading",
-            WrapColumnIndexes: new HashSet<int> { 0, 1, 2, 3 },
-            RowLinks: products.Items
-                .Select(match => Url.Page("./ProductDetails", new { productId = match.Item.Id }))
-                .ToArray())' />
+        <p>A product that is in no other active Range becomes Unavailable when you remove it. You are asked first.</p>
+        <div class="table-scroll" role="region" aria-labelledby="products-heading" tabindex="0">
+            <table class="table">
+                <caption class="sr-only">Products in this Range</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Code</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Category</th>
+                        <th scope="col">Primary brand</th>
+                        <th scope="col">Availability</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (ProductMatchDto match in products.Items)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./ProductDetails" asp-route-productId="@match.Item.Id">@match.Item.Sku</a></td>
+                            <td class="cell-wrap">@match.Item.Name</td>
+                            <td class="cell-wrap">@(match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath))</td>
+                            <td class="cell-wrap">@(match.PrimaryBrand ?? "None")</td>
+                            <td>@match.Availability</td>
+                            <td class="cell-action">
+                                <form method="post" asp-page="./RemoveFromRange" asp-route-rangeId="@range.Id" asp-route-productId="@match.Item.Id">
+                                    <button class="btn btn-secondary" type="submit">Remove<span class="sr-only">: @match.Item.Name</span></button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     }
     @if (Model.After is not null || products.Next is not null)
     {

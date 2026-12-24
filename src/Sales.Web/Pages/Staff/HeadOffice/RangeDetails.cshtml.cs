@@ -13,7 +13,7 @@ public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataP
     [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxSkuLength)]
     public string? After { get; set; }
 
-    /// <summary>Set by the pages that create or copy a Range and add products to it.</summary>
+    /// <summary>Set by the pages that create or copy a Range, and that add products to it or remove them.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
     public RangeDetailsDto Details { get; private set; } = null!;

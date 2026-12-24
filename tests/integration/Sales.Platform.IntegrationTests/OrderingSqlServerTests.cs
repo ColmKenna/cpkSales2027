@@ -703,6 +703,40 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_LeaveTheProductInOneRange_When_ItIsRemovedFromEachAtOnceWithoutConsent()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var ranges = new ProductRangeStore(db);
+        List<int> ids = [];
+        for (int i = 0; i < 4; i++)
+            ids.Add((await ranges.CreateAsync($"Range {i}", new HashSet<Guid> { product })).Range!.Id);
+
+        RemoveFromRangeResult[] removed = await Task.WhenAll(ids.Select(async id =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new ProductRangeStore(own).RemoveProductAsync(id, product, allowUnavailable: false);
+        }));
+
+        Assert.Equal(3, removed.Count(result => result.Range is { WasRemoved: true, IsUnavailable: false }));
+        Assert.Single(removed, result => result.Status == ChangeRangeStatus.WouldBecomeUnavailable);
+        int last = Assert.Single(await db.RangeProducts.ToListAsync()).RangeId;
+        var store = new ProductStore(db, TimeProvider.System);
+        Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
+
+        Assert.True((await ranges.RemoveProductAsync(last, product, allowUnavailable: true)).Range!.IsUnavailable);
+        Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
+        var repProducts = new RepProductStore(db);
+        Assert.False(Assert.Single((await repProducts.SearchAsync("rep-a", "spf30")).Items).IsOrderable);
+        Assert.Empty((await repProducts.SearchAsync("rep-a", null, orderableOnly: true)).Items);
+        CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
+        Assert.Equal(0, (await new ProductSearchStore(db).SearchAsync(new ProductSearch("spf30"), null, tree)).Matching);
+    }
+
+    [Fact]
     public async Task Should_SaveNothing_When_AChosenEntryIsDeletedAfterItWasChecked()
     {
         await MigrateAsync();
@@ -1102,6 +1136,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .Select(access => access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Index")?.Value)
                 .ToArray();
 
+            // Whether an item can be ordered depends on its ranges, which are looked up one item at a time.
+            if (list == "catalog")
+            {
+                indexes = [.. indexes.Where(used => used is not ("[IX_RangeProducts_ProductId]" or "[PK_ProductRanges]"))];
+                Assert.InRange(reads, 1, 1000);
+            }
+
             Assert.True(indexes is [string only] && only == $"[{index}]",
                 $"Expected only {index}, but {string.Join(" and ", indexes)} read {reads} pages for:\n{sql}");
         }
@@ -1119,7 +1160,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                    DATEADD(SECOND, value, '2026-01-01')
             FROM GENERATE_SERIES(1, 20000);
 
+            INSERT INTO ProductRanges (Name, NormalizedName, IsArchived)
+            SELECT CONCAT('Range ', value), CONCAT('RANGE ', value), IIF(value % 2 = 0, 1, 0) FROM GENERATE_SERIES(1, 4);
+
+            INSERT INTO RangeProducts (RangeId, ProductId)
+            SELECT r.Id, i.Id FROM ProductRanges r CROSS JOIN CatalogItems i WHERE i.Sku LIKE '%[0-6]';
+
             UPDATE STATISTICS CatalogItems WITH FULLSCAN;
+            UPDATE STATISTICS RangeProducts WITH FULLSCAN;
             UPDATE STATISTICS Orders WITH FULLSCAN;
             """);
     }

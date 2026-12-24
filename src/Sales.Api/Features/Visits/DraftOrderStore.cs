@@ -67,7 +67,10 @@ internal enum DraftOrderStatus
     /// </summary>
     Closed,
 
-    /// <summary>A product does not exist, or the rep may not see it now.</summary>
+    /// <summary>
+    ///     A product does not exist, or the rep may not see it now. Also when more is ordered of a product that is not
+    ///     on sale now.
+    /// </summary>
     ProductUnavailable,
 
     /// <summary>The order has as many products as it can hold.</summary>
@@ -233,7 +236,7 @@ internal sealed class DraftOrderStore(
         if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
             return new DraftOrderResult(DraftOrderStatus.Closed);
         RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
-        if (product is null)
+        if (product is not { IsOrderable: true })
             return new DraftOrderResult(DraftOrderStatus.ProductUnavailable);
         if (CheckQuantity(line, product.Measure) is { } refusal)
             return new DraftOrderResult(refusal);
@@ -269,7 +272,8 @@ internal sealed class DraftOrderStore(
 
     /// <summary>
     ///     Puts a product on an order, or changes how much of it is ordered. On a submitted order, a product that is
-    ///     there already keeps its price and its unit, and a new one gets today's.
+    ///     there already keeps its price and its unit, and a new one gets today's. A product that can no longer be ordered
+    ///     keeps the line that it has, which can only go down.
     /// </summary>
     /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
     /// <param name="seenPrice">The price that the rep saw. A submitted order takes a new product only at that price.</param>
@@ -289,6 +293,10 @@ internal sealed class DraftOrderStore(
 
             bool isSubmitted = state == LocationOrderState.Pending;
             LocationOrderLine? line = order.Lines.SingleOrDefault(l => l.ProductId == entry.ProductId);
+            if (!product.IsOrderable &&
+                (line is null || entry.Unit != line.Unit || entry.Quantity > line.Quantity))
+                return DraftOrderStatus.ProductUnavailable;
+
             ProductMeasure measure = isSubmitted && line is not null ? MeasureOf(line, product) : product.Measure;
             if (CheckQuantity(entry, measure) is { } refusal)
                 return refusal;
@@ -339,7 +347,8 @@ internal sealed class DraftOrderStore(
         }, cancellationToken);
 
     /// <summary>
-    ///     Submits a draft and fixes its prices and units, provided that it still is what the rep reviewed. Submitting the
+    ///     Submits a draft and fixes its prices and units, provided that it still is what the rep reviewed. A product
+    ///     that has become unavailable since it was added goes through, because it was on sale then. Submitting the
     ///     same order again succeeds without changing it.
     /// </summary>
     public Task<DraftOrderResult> SubmitAsync(

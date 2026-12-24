@@ -319,7 +319,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.Property(i => i.QuantityStep).HasPrecision(9, Quantities.MaxDecimals);
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new
             {
-                i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId
+                i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId, i.HasLeftRange
             });
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
             item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new

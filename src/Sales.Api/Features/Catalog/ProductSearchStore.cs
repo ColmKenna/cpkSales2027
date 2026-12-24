@@ -1,15 +1,7 @@
-using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 
 namespace Sales.Api.Features.Catalog;
-
-/// <summary>Whether a product can be ordered now. Until ranges can be archived or products retired, all of them are active.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<ProductAvailability>))]
-internal enum ProductAvailability
-{
-    Active
-}
 
 /// <summary>What to find products by. A product must match every part that is given.</summary>
 /// <param name="Text">Words that the product's name and code together contain.</param>
@@ -60,6 +52,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
         if (!string.IsNullOrEmpty(afterSku))
             matching = matching.Where(item => string.Compare(item.Sku, afterSku) > 0);
 
+        IQueryable<CatalogItem> orderable = db.OrderableItems();
         var rows = await matching
             .OrderBy(item => item.Sku)
             .Take(limit + 1)
@@ -68,7 +61,10 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
                 Item = new CatalogItemSummary(
                     item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
                 item.CategoryId,
-                PrimaryBrand = item.PrimaryBrand == null ? null : item.PrimaryBrand.Name
+                PrimaryBrand = item.PrimaryBrand == null ? null : item.PrimaryBrand.Name,
+                Availability = orderable.Any(other => other.Id == item.Id)
+                    ? ProductAvailability.Active
+                    : ProductAvailability.Unavailable
             })
             .ToListAsync(cancellationToken);
         string? next = CursorPagination.TrimLookahead(rows, limit) ? rows[^1].Item.Sku : null;
@@ -81,7 +77,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
                         ? [.. tree.PathTo(category).Select(node => node.Name)]
                         : [],
                     row.PrimaryBrand,
-                    ProductAvailability.Active))
+                    row.Availability))
             ],
             next);
     }
@@ -109,8 +105,11 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
             products = products.Where(item =>
                 !db.RangeProducts.Any(link => link.RangeId == notInRangeId && link.ProductId == item.Id));
 
-        return search.IncludeUnavailable
-            ? products
-            : products.Where(item => item.Category == null || !item.Category.IsArchived);
+        if (search.IncludeUnavailable)
+            return products;
+
+        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        return products.Where(item => (item.Category == null || !item.Category.IsArchived) &&
+            orderable.Any(other => other.Id == item.Id));
     }
 }

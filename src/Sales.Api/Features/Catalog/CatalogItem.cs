@@ -30,6 +30,12 @@ internal sealed class CatalogItem
 
     public RestrictionGroup? RestrictionGroup { get; init; }
 
+    /// <summary>
+    ///     Whether the product was ever taken out of a range. It tells one that has left its last range, which cannot
+    ///     be ordered, from one that was never in any, which can.
+    /// </summary>
+    public bool HasLeftRange { get; init; }
+
     public int? ProfileId { get; init; }
     public ProductProfile? Profile { get; init; }
 

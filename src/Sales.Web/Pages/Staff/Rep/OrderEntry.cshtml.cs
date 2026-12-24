@@ -78,7 +78,10 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     public RepCategoryDto[] Categories { get; private set; } = [];
     public RepRangeDto[] Ranges { get; private set; } = [];
 
-    /// <summary>What the order pad lists, or null on the other tabs.</summary>
+    /// <summary>
+    ///     What the order pad lists, or null on the other tabs. Only a search by name or code finds products that cannot
+    ///     be ordered now, so that the rep learns why.
+    /// </summary>
     public RepProductMatchesDto? Found { get; private set; }
 
     /// <summary>The open popover, or null when it is closed.</summary>
@@ -126,7 +129,13 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
             ErrorMessage = "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
                 "Check them now, then add it again.";
-        return await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
+
+        IActionResult failure = await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
+        if (failure is PageResult && result.StatusCode == HttpStatusCode.UnprocessableEntity &&
+            FindLine(productId)?.Product is { IsOrderable: false } product)
+            ErrorMessage = $"Nothing was saved. {product.Name} is {RepProductDto.UnavailableReason}, " +
+                "so you can lower its quantity but not raise it.";
+        return failure;
     }
 
     public async Task<IActionResult> OnPostRemoveAsync(CancellationToken cancellationToken)
@@ -331,7 +340,12 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
             ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                Search, CategoryId, RangeId, Pages, cancellationToken);
+                Search,
+                CategoryId,
+                RangeId,
+                Pages,
+                cancellationToken,
+                orderableOnly: string.IsNullOrWhiteSpace(Search));
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)
@@ -350,8 +364,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             RepProductDto? product = line?.Product ?? low?.Product ??
                 Array.Find(Found?.Items ?? [], item => item.Id == productId);
 
-            // A product that is not on this tab has no popover, for example after its permission was removed.
-            if (product is not null)
+            // A product that is not on this tab has no popover, for example after its permission was removed. Neither
+            // has one that can no longer be ordered, unless it is on the order already.
+            if (product is not null && (line is not null || product.IsOrderable))
                 Popover = new QuantityPopover(
                     line?.UnitPrice is { } price ? product with { UnitPrice = price } : product,
                     low?.StockText,

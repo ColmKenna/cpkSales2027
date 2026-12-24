@@ -16,6 +16,7 @@ internal sealed record ProductRecord(
     CatalogItemSummary Item,
     int? CategoryId,
     int? RestrictionGroupId,
+    ProductAvailability Availability,
     IReadOnlyList<BasePriceEntry> Prices,
     IReadOnlyList<ScheduledPrice> ScheduledPrices);
 
@@ -48,6 +49,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
     {
+        IQueryable<CatalogItem> orderable = db.OrderableItems();
         var product = await db.CatalogItems.AsNoTracking()
             .Where(item => item.Id == productId)
             .Select(item => new
@@ -55,7 +57,10 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 Item = new CatalogItemSummary(
                     item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
                 item.CategoryId,
-                item.RestrictionGroupId
+                item.RestrictionGroupId,
+                Availability = orderable.Any(other => other.Id == item.Id)
+                    ? ProductAvailability.Active
+                    : ProductAvailability.Unavailable
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (product is null)
@@ -72,6 +77,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             product.Item,
             product.CategoryId,
             product.RestrictionGroupId,
+            product.Availability,
             [
                 .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
                     price.Price,

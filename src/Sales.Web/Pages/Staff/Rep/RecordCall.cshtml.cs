@@ -222,6 +222,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 break;
             case HttpStatusCode.UnprocessableEntity:
                 ErrorMessage = "The Call is not saved yet. Remove the products that are no longer available to you." +
+                    (Order.Count > 0 ? " Remove what can no longer be ordered from the Draft Order too." : null) +
                     (CompetitorNotes.Any(note => note.CategoryId is not null)
                         ? " Check the category of your competitor notes too."
                         : null);
@@ -547,9 +548,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 line.Unit = Products.GetValueOrDefault(line.ProductId)?.Measure.Unit ?? line.Unit;
         }
 
-        // A product that the rep may no longer see has no popover. Its line says why.
-        if (orderingId is { } id)
-            Ordering = Products.GetValueOrDefault(id);
+        // A product that the rep may no longer see or order has no popover. Its line says why.
+        if (orderingId is { } id && Products.GetValueOrDefault(id) is { IsOrderable: true } orderable)
+            Ordering = orderable;
 
         if (!IsReview || CompetitorNotes.Any(note => note.CategoryId is not null))
         {

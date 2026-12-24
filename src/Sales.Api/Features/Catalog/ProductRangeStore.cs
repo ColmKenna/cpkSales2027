@@ -11,20 +11,29 @@ internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
 /// <summary>How many of the products were not in the range before.</summary>
 internal sealed record AddedToRange(int Id, string Name, int Added);
 
+/// <param name="WasRemoved">False when the product was not in the range.</param>
+/// <param name="IsUnavailable">Whether removing it left the product in no active range.</param>
+internal sealed record RemovedFromRange(int Id, string Name, bool WasRemoved, bool IsUnavailable);
+
 internal enum ChangeRangeStatus
 {
     Done,
     NotFound,
     DuplicateName,
-    UnknownProduct
+    UnknownProduct,
+
+    /// <summary>The product is in no other active range, and the caller has not accepted that it becomes unavailable.</summary>
+    WouldBecomeUnavailable
 }
 
 internal readonly record struct CreateRangeResult(ChangeRangeStatus Status, RangeSummary? Range = null);
 
 internal readonly record struct AddToRangeResult(ChangeRangeStatus Status, AddedToRange? Range = null);
 
+internal readonly record struct RemoveFromRangeResult(ChangeRangeStatus Status, RemovedFromRange? Range = null);
+
 /// <summary>
-///     Lists, creates and copies ranges, and adds products to them. A name is unique, ignoring case, among active
+///     Lists, creates and copies ranges, and adds products to them or removes them. A name is unique, ignoring case, among active
 ///     ranges.
 /// </summary>
 internal sealed class ProductRangeStore(OrderingDbContext db)
@@ -119,6 +128,41 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
                 await db.SaveChangesAsync(cancellation);
                 return new AddToRangeResult(
                     ChangeRangeStatus.Done, new AddedToRange(range.Id, range.Name, added.Length));
+            },
+            cancellationToken);
+
+    /// <summary>
+    ///     Takes a product out of an active range. A product that is then in no active range can no longer be ordered,
+    ///     so nothing changes unless the caller allows that. Orders that have the product keep it.
+    /// </summary>
+    /// <param name="allowUnavailable">Whether the product may become unavailable.</param>
+    public Task<RemoveFromRangeResult> RemoveProductAsync(
+        int rangeId, Guid productId, bool allowUnavailable, CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(
+            async cancellation =>
+            {
+                ProductRange? range = await db.ProductRanges.AsNoTracking()
+                    .SingleOrDefaultAsync(r => r.Id == rangeId && !r.IsArchived, cancellation);
+                if (range is null)
+                    return new RemoveFromRangeResult(ChangeRangeStatus.NotFound);
+
+                IQueryable<RangeProduct> link = db.RangeProducts
+                    .Where(l => l.RangeId == rangeId && l.ProductId == productId);
+                if (!await link.AnyAsync(cancellation))
+                    return new RemoveFromRangeResult(
+                        ChangeRangeStatus.Done, new RemovedFromRange(range.Id, range.Name, false, false));
+
+                bool isLast = !await db.ProductRanges.AnyAsync(
+                    other => other.Id != rangeId && !other.IsArchived &&
+                        other.Products.Any(l => l.ProductId == productId), cancellation);
+                if (isLast && !allowUnavailable)
+                    return new RemoveFromRangeResult(ChangeRangeStatus.WouldBecomeUnavailable);
+
+                await link.ExecuteDeleteAsync(cancellation);
+                await db.CatalogItems.Where(item => item.Id == productId)
+                    .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true), cancellation);
+                return new RemoveFromRangeResult(
+                    ChangeRangeStatus.Done, new RemovedFromRange(range.Id, range.Name, true, isLast));
             },
             cancellationToken);
 

@@ -1,7 +1,7 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Range service registration and the endpoints Head Office uses to see ranges, create or copy them and add products.
+///     Range service registration and the endpoints Head Office uses to see ranges, create or copy them, and add or remove products.
 ///     The products to choose from come from the product search.
 /// </summary>
 internal static class ProductRangeEndpoints
@@ -27,6 +27,7 @@ internal static class ProductRangeEndpoints
         ranges.MapPost("/", CreateAsync);
         ranges.MapGet("/{rangeId:int}", FindAsync);
         ranges.MapPost("/{rangeId:int}/products", AddProductsAsync);
+        ranges.MapDelete("/{rangeId:int}/products/{productId:guid}", RemoveProductAsync);
         ranges.MapPost("/{rangeId:int}/copies", CopyAsync);
     }
 
@@ -85,6 +86,26 @@ internal static class ProductRangeEndpoints
         {
             ChangeRangeStatus.NotFound => Results.NotFound(),
             ChangeRangeStatus.UnknownProduct => UnknownProduct(),
+            _ => Results.Ok(result.Range)
+        };
+    }
+
+    /// <param name="allowUnavailable">
+    ///     Whether the product may become unavailable. Without it, removing one from its last active range answers 409.
+    /// </param>
+    private static async Task<IResult> RemoveProductAsync(
+        int rangeId,
+        Guid productId,
+        ProductRangeStore store,
+        CancellationToken cancellationToken,
+        bool allowUnavailable = false)
+    {
+        RemoveFromRangeResult result = await store.RemoveProductAsync(
+            rangeId, productId, allowUnavailable, cancellationToken);
+        return result.Status switch
+        {
+            ChangeRangeStatus.NotFound => Results.NotFound(),
+            ChangeRangeStatus.WouldBecomeUnavailable => Results.Conflict(),
             _ => Results.Ok(result.Range)
         };
     }

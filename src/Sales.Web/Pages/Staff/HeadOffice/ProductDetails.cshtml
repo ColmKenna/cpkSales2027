@@ -21,6 +21,10 @@
 </nav>
 <h1>@product.Name</h1>
 <p>@product.Sku · Base price @product.PriceText without tax</p>
+@if (Model.Product.IsUnavailable)
+{
+    <p><strong>Unavailable</strong>: no longer in an active Range, so it can't be ordered.</p>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>

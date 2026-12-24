@@ -13,6 +13,7 @@ internal static class ProductEndpoints
     /// </summary>
     private sealed record ProductDetails(
         CatalogItemSummary Item,
+        ProductAvailability Availability,
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
@@ -116,6 +117,7 @@ internal static class ProductEndpoints
         IReadOnlyList<RestrictionGroupSummary> groups = await restrictionGroups.ListAsync(cancellationToken);
         return Results.Ok(new ProductDetails(
             product.Item,
+            product.Availability,
             path,
             product.Prices,
             product.ScheduledPrices,

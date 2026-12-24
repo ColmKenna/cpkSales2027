@@ -13,14 +13,24 @@
     <p>Every rep can choose an active Range on the Order Pad. Adding the product to one applies at once.</p>
     @if (own.Length == 0)
     {
-        <p>This product is not in an active Range.</p>
+        <p>@(Model.Product.IsUnavailable
+                ? "This product was in a Range and is no longer in an active one, so reps and customers can't order it. Add it to an active Range to put it back on sale."
+                : "This product is not in an active Range. It was never in one, so it is on sale without it.")</p>
     }
     else
     {
         <ul class="places">
             @foreach (ProductRangeChoiceDto range in own)
             {
-                <li><a asp-page="./RangeDetails" asp-route-rangeId="@range.Id">@range.Name</a></li>
+                <li>
+                    <div>
+                        <span><a asp-page="./RangeDetails" asp-route-rangeId="@range.Id">@range.Name</a></span>
+                        <form method="post" asp-page="./RemoveFromRange" asp-route-rangeId="@range.Id"
+                              asp-route-productId="@Model.ProductId" asp-route-fromProduct="true">
+                            <button class="btn btn-secondary" type="submit">Remove<span class="sr-only"> from @range.Name</span></button>
+                        </form>
+                    </div>
+                </li>
             }
         </ul>
     }
