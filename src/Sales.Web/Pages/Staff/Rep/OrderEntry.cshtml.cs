@@ -6,8 +6,9 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>
-///     Builds an order at one location and submits it. Each change is stored at once, and the first one starts the
-///     draft. The address says which tab, search and popover are open.
+///     Builds an order at one location and submits it. The rep can go on changing it here, or cancel it, until it is
+///     accepted. Each change is stored at once, and the first one starts the draft. The address says which tab,
+///     search and popover are open.
 /// </summary>
 public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -41,6 +42,15 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The product whose quantity popover is open.</summary>
     [BindProperty(SupportsGet = true)] public Guid? ProductId { get; set; }
 
+    /// <summary>Whether the rep is asked to confirm that the order should be deleted or cancelled.</summary>
+    [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
+
+    /// <summary>Whether the page that the rep sent showed a pending order, so that it changes no other kind.</summary>
+    [BindProperty] public bool WasPending { get; set; }
+
+    /// <summary>The price that the popover showed, as text with a decimal point.</summary>
+    [BindProperty] public string? SeenPrice { get; set; }
+
     /// <summary>Sent with the first product, so that sending it twice starts one order.</summary>
     [BindProperty] public Guid SubmissionId { get; set; }
 
@@ -63,7 +73,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
 
-    public decimal Total => Order.Lines.Sum(line => line.Quantity * (line.Product?.UnitPrice ?? 0m));
+    public decimal Total => Order.Lines.Sum(line => line.Quantity * (line.UnitPrice ?? 0m));
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -84,7 +94,8 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
-            ? api.SetOrderLineAsync(LocationId, orderId, productId, quantity, cancellationToken)
+            ? api.SetOrderLineAsync(
+                new SeenOrder(LocationId, orderId, WasPending), productId, quantity, ReadPrice(SeenPrice), cancellationToken)
             : api.StartOrderAsync(LocationId, SubmissionId, productId, quantity, cancellationToken));
         if (result.Value is { } changed)
             return ShowAgain(changed.Id, productId);
@@ -100,6 +111,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         // The API refuses a valid quantity only when the order can hold no more products.
         if (result.StatusCode == HttpStatusCode.BadRequest)
             ErrorMessage = $"An Order can have up to {CallLimits.MaxOrderLines} products.";
+        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
+            ErrorMessage = "Nothing was saved, because the price of the product changed after this page opened. " +
+                "Check the price now, then add it again.";
         return await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
     }
 
@@ -109,7 +123,16 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             return BadRequest();
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
-            api.RemoveOrderLineAsync(LocationId, orderId, productId, cancellationToken));
+            api.RemoveOrderLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
+
+        // The API refuses this only for the last product on a submitted order.
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ErrorMessage = "The product was not removed, because a submitted Order needs at least one. " +
+                "Cancel the Order if nothing on it is wanted.";
+            Confirm = true;
+        }
+
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The product was not removed.", cancellationToken)
             : ShowAgain(orderId, productId);
@@ -123,8 +146,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         List<ReviewedLineDto> lines = [];
         foreach (ReviewedLine line in Reviewed)
         {
-            if (!decimal.TryParse(
-                    line.UnitPrice, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal price))
+            if (ReadPrice(line.UnitPrice) is not { } price)
                 return BadRequest();
             lines.Add(new ReviewedLineDto(line.ProductId, line.Quantity, price));
         }
@@ -133,7 +155,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             api.SubmitOrderAsync(LocationId, orderId, lines, cancellationToken));
         if (result.Value is not null)
         {
-            StatusMessage = $"Order {orderId} submitted. It is Pending until the next order cut-off.";
+            StatusMessage = $"Order {orderId} submitted. It is Pending until the next order cut-off, and you can edit or cancel it until then.";
             return RedirectToPage("./LocationHub", new { LocationId });
         }
 
@@ -141,6 +163,32 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             ErrorMessage = "The Order was not submitted, because it or its prices changed after this page opened. " +
                 "Check it as it is now, then submit it.";
         return await ShowFailureAsync(result.StatusCode, "The Order was not submitted.", cancellationToken);
+    }
+
+    /// <summary>Cancels a pending order. Sending it twice is safe.</summary>
+    public async Task<IActionResult> OnPostCancelAsync(CancellationToken cancellationToken)
+    {
+        if (OrderId is not { } orderId)
+            return BadRequest();
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
+            api.CancelOrderAsync(LocationId, orderId, cancellationToken));
+        return result.Value is null
+            ? await ShowFailureAsync(result.StatusCode, "The Order was not cancelled.", cancellationToken)
+            : Leave($"Order {orderId} cancelled.");
+    }
+
+    /// <summary>Deletes a draft. Sending it twice is safe, because an order that is gone already is what was asked.</summary>
+    public async Task<IActionResult> OnPostDeleteAsync(CancellationToken cancellationToken)
+    {
+        if (OrderId is not { } orderId)
+            return BadRequest();
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
+            api.DeleteOrderAsync(LocationId, orderId, cancellationToken));
+        return result.Value is null && result.StatusCode != HttpStatusCode.NotFound
+            ? await ShowFailureAsync(result.StatusCode, "The Order was not deleted.", cancellationToken)
+            : Leave($"Order {orderId} deleted.");
     }
 
     internal DraftOrderLineDto? FindLine(Guid productId) =>
@@ -173,6 +221,17 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         return values;
     }
 
+    private static decimal? ReadPrice(string? text) =>
+        decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal price)
+            ? price
+            : null;
+
+    private RedirectToPageResult Leave(string message)
+    {
+        StatusMessage = message;
+        return RedirectToPage("./LocationHub", new { LocationId });
+    }
+
     // The rep comes back to the product that they changed.
     private RedirectToPageResult ShowAgain(int orderId, Guid productId)
     {
@@ -201,8 +260,11 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     // The location's own page says whose it is now and what state its orders are in.
     private RedirectToPageResult Close(string? whatFailed)
     {
-        ProblemMessage = $"{whatFailed} You can no longer change an Order here that was submitted, or that is for a Location assigned to someone else."
-            .TrimStart();
+        ProblemMessage = whatFailed is not null
+            ? $"{whatFailed} It was submitted, accepted or cancelled after the page opened, or this Location is no longer assigned to you."
+            : OrderId is { } orderId
+                ? $"You can no longer change Order {orderId}, because it was accepted or cancelled."
+                : "You can take a new Order only at a Location that is assigned to you.";
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
@@ -220,6 +282,13 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (order.Value is null)
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
+
+        // A rep who cannot edit the order came to delete it.
+        if (!Order.CanEdit)
+        {
+            Confirm = true;
+            return Page();
+        }
 
         if (Tab == PadTab)
         {
@@ -242,7 +311,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             // A product that is not on this tab has no popover, for example after its permission was removed.
             if (product is not null)
                 Popover = new QuantityPopover(
-                    product,
+                    line?.UnitPrice is { } price ? product with { UnitPrice = price } : product,
                     low is null ? null : SuggestedProductDto.DescribeStock(low.Count, isLow: true),
                     HttpMethods.IsPost(Request.Method)
                         ? OrderQuantity

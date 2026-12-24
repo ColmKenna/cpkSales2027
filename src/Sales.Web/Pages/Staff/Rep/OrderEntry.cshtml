@@ -12,6 +12,13 @@
         (OrderEntryModel.LowTab, $"Low ({lowCount})"),
         (OrderEntryModel.ReviewTab, $"Review order ({Model.Order.Lines.Length})")
     ];
+    bool isPending = Model.Order.IsPending;
+    bool isEmpty = Model.Order.Lines.Length == 0;
+    string giveUp = isPending ? "Cancel Order" : "Delete Order";
+
+    // Nothing can be done with an empty draft except to delete it or to add products.
+    bool isConfirming = Model.OrderId is not null &&
+        (Model.Confirm || (!isPending && isEmpty && Model.Tab == OrderEntryModel.ReviewTab));
 }
 
 @functions {
@@ -34,10 +41,39 @@
 <p>@location.Name, @location.Town.Name</p>
 <p>@(Model.OrderId is null
         ? "The first product that you add starts a Draft."
+        : !Model.Order.CanEdit
+        ? "This Order is a Draft. The Location is no longer assigned to you, so you can only delete the Order."
+        : isPending
+        ? "This Order is Pending. You can change or cancel it until the next order cut-off. Every change is saved at once, and the Order stays submitted."
         : "This Order is a Draft. Every change is saved at once, and nothing is sent until you submit it.")</p>
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (isConfirming)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">@(isPending ? "Cancel" : "Delete") Order @Model.OrderId?</h2>
+        <p>@(isEmpty ? "There are no products on this Order." : Model.Order.Lines.Length == 1 ? "It has 1 product." : $"It has {Model.Order.Lines.Length} products.")
+            @(isPending ? "Nothing on it will be supplied." : "") You can't undo this.</p>
+        <form method="post" class="actions" asp-page="./OrderEntry" asp-page-handler="@(isPending ? "Cancel" : "Delete")"
+              asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)">
+            <button class="btn btn-primary" type="submit">@giveUp</button>
+            @if (!Model.Order.CanEdit)
+            {
+                <a class="btn btn-secondary" asp-page="./LocationHub" asp-route-locationId="@location.Id">Keep Order</a>
+            }
+            else
+            {
+                <a class="btn btn-secondary" asp-page="./OrderEntry"
+                   asp-all-route-data="Model.AtTab(isEmpty ? OrderEntryModel.PadTab : OrderEntryModel.ReviewTab)">@(isEmpty ? "Add products" : "Keep Order")</a>
+            }
+        </form>
+    </section>
+}
+@if (!Model.Order.CanEdit)
+{
+    return;
 }
 <nav class="tabs" aria-label="Order">
     @foreach ((string id, string text) in tabs)
@@ -126,17 +162,18 @@ else if (Model.Tab == OrderEntryModel.LowTab)
         }
     </section>
 }
-else
+else if (!isEmpty || !isConfirming)
 {
     <section class="card">
         <h2>Review order</h2>
-        @if (Model.Order.Lines.Length == 0)
+        @if (isEmpty)
         {
             <p>There are no products on this Order yet. Add some from the Order Pad or the Low tab.</p>
         }
         else
         {
-            bool isBlocked = Model.Order.Lines.Any(line => line.Product is null);
+            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null);
+            string priceKind = isPending ? "fixed price" : "base price";
             <ul class="products" role="list">
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
                 {
@@ -144,13 +181,13 @@ else
                     <li id="product-@line.ProductId">
                         <div>
                             <strong>@name</strong> @line.Product?.Sku
-                            @if (line.Product is { } product)
+                            @if (line.UnitPrice is { } price)
                             {
-                                <div class="source">@line.Quantity at @product.UnitPrice.ToString("C") each (base price): <strong>@((line.Quantity * product.UnitPrice).ToString("C"))</strong></div>
+                                <div class="source">@line.Quantity at @price.ToString("C") each (@priceKind): <strong>@((line.Quantity * price).ToString("C"))</strong></div>
                             }
-                            else
+                            @if (line.Product is null)
                             {
-                                <div class="field-validation-error">No longer available to you</div>
+                                <div class="field-validation-error">No longer available to you@(isPending ? ". It stays on the Order unless you remove it." : "")</div>
                             }
                             @if (line.UsualQuantity is { } usual)
                             {
@@ -165,6 +202,7 @@ else
                             }
                             <form method="post" asp-page="./OrderEntry" asp-page-handler="Remove"
                                   asp-all-route-data="Model.Here(line.ProductId)">
+                                <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
                                 <button class="btn btn-secondary" type="submit" aria-label="Remove from order: @name">Remove</button>
                             </form>
                         </div>
@@ -178,7 +216,10 @@ else
             else
             {
                 <p class="order-total">Total without tax: <strong>@Model.Total.ToString("C")</strong></p>
-                <p>Submitting fixes these prices. The Order is then Pending until the next order cut-off.</p>
+            }
+            @if (!isBlocked && !isPending)
+            {
+                <p>Submitting fixes these prices. The Order is then Pending, and you can edit or cancel it until the next order cut-off.</p>
                 <form method="post" asp-page="./OrderEntry" asp-page-handler="Submit" asp-all-route-data="Model.Here()">
                     @for (int i = 0; i < Model.Order.Lines.Length; i++)
                     {
@@ -190,6 +231,11 @@ else
                     <button class="btn btn-primary" type="submit">Submit Order</button>
                 </form>
             }
+            @if (!isConfirming)
+            {
+                <p class="give-up"><a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)"
+                      asp-route-confirm="true">@giveUp</a></p>
+            }
         }
     </section>
 }
@@ -198,6 +244,8 @@ else
     <dialog open class="quantity" id="quantity-popover" aria-labelledby="quantity-title">
         <form method="post" asp-page="./OrderEntry" asp-page-handler="Set" asp-all-route-data="Model.Here(popover.Product.Id)">
             <input type="hidden" asp-for="SubmissionId" />
+            <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
+            <input type="hidden" name="SeenPrice" value="@popover.Product.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
             <partial name="_QuantityPopover" model="popover" />
             <div class="actions">
                 <button class="btn btn-primary" type="submit">@(Model.FindLine(popover.Product.Id) is null ? "Add to order" : "Change quantity")</button>

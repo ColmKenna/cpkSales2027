@@ -5,13 +5,17 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>How far an order has got. A rep submits a draft, and it is accepted at the order cut-off.</summary>
+/// <summary>
+///     How far an order has got. A rep submits a draft, and it is accepted at the order cut-off. The rep can still
+///     change or cancel it while it is pending. After that nobody can.
+/// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<LocationOrderState>))]
 internal enum LocationOrderState
 {
     Draft = 1,
     Pending,
-    Accepted
+    Accepted,
+    Cancelled
 }
 
 /// <summary>
@@ -55,7 +59,7 @@ internal sealed class LocationOrder
 
     public ICollection<LocationOrderLine> Lines { get; init; } = [];
 
-    /// <summary>Products that were on the draft and that the rep took off again.</summary>
+    /// <summary>Products that were on the order and that the rep took off again.</summary>
     public ICollection<RemovedOrderLine> RemovedLines { get; init; } = [];
 }
 
@@ -68,13 +72,13 @@ internal sealed class LocationOrderLine
     public required int Quantity { get; set; }
 
     /// <summary>
-    ///     The price of one, without tax, fixed when the order was submitted. Null on a draft, which always
-    ///     shows today's price.
+    ///     The price of one, without tax, fixed when the order was submitted or when the line was added to it after
+    ///     that. Null on a draft, which always shows today's price.
     /// </summary>
     public decimal? UnitPrice { get; set; }
 }
 
-/// <summary>A product that a rep took off a draft, so that the Low tab can say so.</summary>
+/// <summary>A product that a rep took off an order, so that the Low tab can say so.</summary>
 internal sealed class RemovedOrderLine
 {
     public int OrderId { get; init; }
