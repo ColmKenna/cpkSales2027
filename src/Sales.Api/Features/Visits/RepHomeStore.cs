@@ -12,6 +12,7 @@ internal sealed record RecordedOrder(int Id, LocationOrderState State);
 /// </summary>
 internal sealed record RecordedActivity(
     DateTimeOffset At,
+    int LocationId,
     string Location,
     string Customer,
     string Town,
@@ -41,6 +42,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 call.Id,
                 call.CapturedAtUtc,
                 call.Channel,
+                call.LocationId,
                 Location = call.Location.Name,
                 Customer = call.Location.Customer.Name,
                 Town = call.Location.Town.Name
@@ -56,6 +58,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 order.CapturedAtUtc,
                 order.CallId,
                 order.State,
+                order.LocationId,
                 Location = order.Location.Name,
                 Customer = order.Location.Customer.Name,
                 Town = order.Location.Town.Name
@@ -69,6 +72,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
             .OrderBy(call => call.Id)
             .Select(call => new RecordedActivity(
                 BusinessCalendar.ToLocal(call.CapturedAtUtc),
+                call.LocationId,
                 call.Location,
                 call.Customer,
                 call.Town,
@@ -78,6 +82,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
             .Where(order => order.CallId is not { } callId || !callIds.Contains(callId))
             .Select(order => new RecordedActivity(
                 BusinessCalendar.ToLocal(order.CapturedAtUtc),
+                order.LocationId,
                 order.Location,
                 order.Customer,
                 order.Town,

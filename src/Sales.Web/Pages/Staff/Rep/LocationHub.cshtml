@@ -1,0 +1,60 @@
+@page "/rep/locations/{locationId:int}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.LocationHubModel
+@{
+    LocationDto location = Model.Hub.Location;
+    ViewData["Title"] = $"{location.Name}, {location.Town.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <span aria-current="page">@location.Name</span>
+</nav>
+<h1>@location.Name</h1>
+<p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
+@if (!Model.Hub.IsAssigned)
+{
+    <div class="alert alert-warning">
+        <strong>No longer assigned to you</strong><br />
+        You can still see the Calls and Orders that you recorded here.
+    </div>
+}
+<section class="card">
+    <h2>Details</h2>
+    <p>Customer: <strong>@Model.Hub.Customer</strong></p>
+    <p>Main contact: <strong>@(Model.Hub.MainContact ?? "None yet")</strong></p>
+</section>
+<section class="card">
+    <h2>Recent Calls and Orders</h2>
+    @if (Model.Hub.IsAssigned)
+    {
+        <p>Recording Calls and taking Orders are not available yet.</p>
+    }
+    @if (Model.Hub.Recent.Length == 0)
+    {
+        <p>There are no Calls or Orders to show.</p>
+    }
+    else
+    {
+        <ol class="day dated" role="list">
+            @foreach (LocationActivityDto activity in Model.Hub.Recent)
+            {
+                <li>
+                    <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+                    <div>
+                        @if (activity.CallText is not null)
+                        {
+                            <h3>@activity.CallText</h3>
+                        }
+                        @foreach (RecordedOrderDto order in activity.Orders)
+                        {
+                            <p>Order @order.Id: <strong>@order.State</strong></p>
+                        }
+                        <p>Recorded by @(activity.RepName ?? "you")</p>
+                    </div>
+                </li>
+            }
+        </ol>
+    }
+</section>

@@ -39,6 +39,14 @@ internal enum AssignStatus
     ImpactChanged
 }
 
+/// <summary>Whether a rep owns a location now, only did so before, or never has.</summary>
+internal enum RepOwnership
+{
+    Never,
+    Former,
+    Current
+}
+
 /// <summary>
 ///     Decides who owns each location, and assigns reps to regions, counties, towns and locations. The most
 ///     specific assignment wins: the location's own, then its town's, its county's and its region's.
@@ -54,6 +62,53 @@ internal sealed class CoverageStore(
 
     private IQueryable<TerritoryAssignment> Current =>
         db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
+
+    /// <summary>The locations that a rep owns now.</summary>
+    public IQueryable<Location> OwnedBy(string repId)
+    {
+        IQueryable<TerritoryAssignment> current = Current;
+        return db.Locations.AsNoTracking().Where(l =>
+            (current.Where(a => a.LocationId == l.Id).Select(a => a.RepId).FirstOrDefault() ??
+             current.Where(a => a.TownId == l.TownId).Select(a => a.RepId).FirstOrDefault() ??
+             current.Where(a => a.CountyId == l.Town.CountyId).Select(a => a.RepId).FirstOrDefault() ??
+             current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
+    }
+
+    /// <summary>Works out from the assignment history whether a rep owns a location or has ever owned it.</summary>
+    public async Task<RepOwnership> ReadOwnershipAsync(
+        int locationId, string repId, CancellationToken cancellationToken = default)
+    {
+        var history = await (
+            from location in db.Locations.AsNoTracking()
+            where location.Id == locationId
+            from a in db.TerritoryAssignments
+            where a.LocationId == location.Id || a.TownId == location.TownId ||
+                a.CountyId == location.Town.CountyId || a.RegionId == location.Town.County.RegionId
+            select new
+            {
+                Level = a.LocationId != null ? CoverageLevel.Location
+                    : a.TownId != null ? CoverageLevel.Town
+                    : a.CountyId != null ? CoverageLevel.County
+                    : CoverageLevel.Region,
+                a.RepId,
+                a.AssignedAtUtc,
+                a.EndedAtUtc
+            })
+            .ToListAsync(cancellationToken);
+
+        // The most specific assignment comes first, so it decides the owner at any moment.
+        history = [.. history.OrderByDescending(a => a.Level)];
+        if (history.Find(a => a.EndedAtUtc is null)?.RepId == repId)
+            return RepOwnership.Current;
+
+        // The owner can only change when an assignment starts or ends.
+        return history
+            .SelectMany(a => new[] { a.AssignedAtUtc, a.EndedAtUtc ?? a.AssignedAtUtc })
+            .Any(moment => history
+                .Find(a => a.AssignedAtUtc <= moment && !(a.EndedAtUtc <= moment))?.RepId == repId)
+            ? RepOwnership.Former
+            : RepOwnership.Never;
+    }
 
     /// <summary>
     ///     Lists regions, a region's counties or a county's towns. Returns null when the parents do not exist

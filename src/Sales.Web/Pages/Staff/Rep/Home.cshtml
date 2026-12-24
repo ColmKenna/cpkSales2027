@@ -7,6 +7,7 @@
 
 <p class="eyebrow">Field salesperson</p>
 <h1>Rep home</h1>
+<p><a class="btn btn-primary" asp-page="./Locations">Find a Location</a></p>
 <section class="card">
     <h2>Today</h2>
     <p>
@@ -24,7 +25,7 @@
                 <li>
                     <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
                     <div>
-                        <h3>@activity.Location</h3>
+                        <h3><a asp-page="./LocationHub" asp-route-locationId="@activity.LocationId">@activity.Location</a></h3>
                         <p>@activity.Customer, @activity.Town</p>
                         @if (activity.CallText is not null)
                         {

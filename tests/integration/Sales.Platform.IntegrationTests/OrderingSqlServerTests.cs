@@ -473,6 +473,55 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal([new RecordedOrder(expected.Id, LocationOrderState.Draft)], activity.Orders);
     }
 
+    [Fact]
+    public async Task Should_FindOwnedLocationsWithinASecond_When_TheRepHasOverFiveHundred()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int rathdrum = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int arklow = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int customer = (await new CustomerStore(db).AddAsync("Murphy Group"))!.Id;
+        const int perTown = 3000;
+        db.Locations.AddRange(new[] { rathdrum, arklow }.SelectMany(town => Enumerable.Range(0, perTown).Select(i =>
+            new Location
+            {
+                CustomerId = customer, TownId = town, Name = $"Murphy's {i:D4}", NormalizedName = $"MURPHY'S {i:D4}"
+            })));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
+        await AssignAsync(new PlaceKey(CoverageLevel.County, county), "rep-a", new ExpectedMove(null, 2 * perTown));
+        await AssignAsync(new PlaceKey(CoverageLevel.Town, arklow), "rep-b", new ExpectedMove("rep-a", perTown));
+        var store = new RepLocationStore(db, coverage);
+
+        // The first search also prepares the query, which later searches do not.
+        await store.SearchAsync("rep-a", "murphy 0000", null);
+        long started = TimeProvider.System.GetTimestamp();
+        RepLocationMatches found = (await store.SearchAsync("rep-a", "murphy’s 2999", null))!;
+        RepLocationMatches everything = (await store.SearchAsync("rep-a", null, null))!;
+        TimeSpan elapsed = TimeProvider.System.GetElapsedTime(started);
+
+        Assert.Equal("Rathdrum", Assert.Single(found.Items).Town);
+        Assert.Equal(CursorPagination.DefaultPageLimit, everything.Items.Count);
+        Assert.NotNull(everything.Next);
+        Assert.Empty((await store.SearchAsync("rep-a", "arklow", null))!.Items);
+        Assert.Empty((await store.SearchAsync("REP-A", null, null))!.Items);
+        Assert.Empty((await store.SearchAsync("rep-a", "%", null))!.Items);
+        Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+
+        RepLocation hub = (await store.FindAsync(found.Items[0].Id, "rep-a"))!;
+        Assert.True(hub.IsAssigned);
+        Assert.Empty(hub.Recent);
+        Assert.Null(await store.FindAsync(hub.Location.Id, "rep-b"));
+
+        async Task AssignAsync(PlaceKey place, string repId, ExpectedMove move) => Assert.Equal(
+            AssignStatus.Assigned,
+            await coverage.AssignAsync(place, new StaffMember(repId, repId, null), "manager", [move]));
+    }
+
     [Theory]
     [InlineData("catalog", "IX_CatalogItems_Sku")]
     [InlineData("own orders", "IX_Orders_CustomerSubjectId_CreatedAtUtc_Sequence")]

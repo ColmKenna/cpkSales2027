@@ -176,11 +176,51 @@ h2 + .actions {
     font-size: 1rem;
 }
 
+.day a {
+    color: var(--accent);
+}
+
+.alert-warning {
+    background: #fef6e0;
+    color: var(--text);
+}
+
+.found {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.found a {
+    display: block;
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+    color: var(--muted);
+    text-decoration: none;
+}
+
+.found a:hover strong {
+    text-decoration: underline;
+    text-underline-offset: .2rem;
+}
+
+.found strong {
+    display: block;
+    color: var(--accent);
+    font-size: 1.1rem;
+}
+
 .day p {
     margin-top: .25rem;
 }
 
 @media (max-width: 46rem) {
+    /* A date and time are too wide to share a phone's width with what happened then. */
+    .dated li {
+        flex-direction: column;
+        gap: .25rem;
+    }
+
     .places li > div {
         flex-wrap: wrap;
     }

@@ -109,18 +109,41 @@ public sealed record RecordedOrderDto(int Id, string State);
 
 /// <param name="Channel">InPerson or Phone for a call. Null for an order that was not taken on a call today.</param>
 public sealed record RecordedActivityDto(
-    DateTimeOffset At, string Location, string Customer, string Town, string? Channel, RecordedOrderDto[] Orders)
+    DateTimeOffset At,
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    string? Channel,
+    RecordedOrderDto[] Orders)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
-    public string? CallText => Channel switch
+    public string? CallText => DescribeCall(Channel);
+
+    internal static string? DescribeCall(string? channel) => channel switch
     {
         null => null,
         "InPerson" => "In-person Call",
-        _ => $"{Channel} Call"
+        _ => $"{channel} Call"
     };
 }
 
 public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
+
+public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
+public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
+
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record LocationActivityDto(
+    DateTimeOffset At, string? RepName, string? Channel, RecordedOrderDto[] Orders)
+{
+    /// <summary>What the call is called on the page, or null when there was none.</summary>
+    public string? CallText => RecordedActivityDto.DescribeCall(Channel);
+}
+
+/// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+public sealed record RepLocationDto(
+    LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
@@ -164,6 +187,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string RepHomePath = "/api/v1/staff/rep/home";
+    private const string RepLocationsPath = "/api/v1/staff/rep/locations";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -373,6 +397,27 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     internal Task<ApiCallResult<RepDayDto>> GetRepDayAsync(CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<RepDayDto>(
             new HttpRequestMessage(HttpMethod.Get, RepHomePath), cancellationToken);
+
+    /// <summary>Searches the locations that the signed-in rep owns, or lists them all when there is no search.</summary>
+    internal Task<ApiCallResult<RepLocationMatchesDto>> FindRepLocationsAsync(
+        string? search, int? after, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepLocationMatchesDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                RepLocationsPath,
+                new Dictionary<string, string?>
+                {
+                    ["search"] = search,
+                    ["after"] = after?.ToString(CultureInfo.InvariantCulture)
+                })),
+            cancellationToken);
+
+    /// <summary>Reads a location that the signed-in rep owns or has owned.</summary>
+    internal Task<ApiCallResult<RepLocationDto>> GetRepLocationAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepLocationDto>(
+            new HttpRequestMessage(
+                HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}")),
+            cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(

@@ -122,6 +122,7 @@ manager.MapRestrictionPermissionEndpoints();
 manager.MapCoverageEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
+rep.MapRepLocationEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

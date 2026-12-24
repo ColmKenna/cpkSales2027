@@ -1,0 +1,161 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+
+namespace Sales.Api.Features.Visits;
+
+internal sealed record RepLocationMatch(int Id, string Name, string Customer, string Town);
+
+/// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
+internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
+
+/// <summary>
+///     A call with the orders taken on it, or one order taken without a call, which has no Channel. RepName is
+///     who recorded it, or null when the reader did. At is in the reps' local time.
+/// </summary>
+internal sealed record LocationActivity(
+    DateTimeOffset At, string? RepName, CallChannel? Channel, IReadOnlyList<RecordedOrder> Orders);
+
+/// <summary>
+///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
+///     was theirs before but is not now.
+/// </summary>
+internal sealed record RepLocation(
+    LocationSummary Location,
+    string Customer,
+    string? MainContact,
+    bool IsAssigned,
+    IReadOnlyList<LocationActivity> Recent);
+
+/// <summary>Finds and opens locations for the rep who owns them.</summary>
+internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage)
+{
+    public const int RecentLimit = 10;
+    private const int PageLimit = CursorPagination.DefaultPageLimit;
+
+    /// <summary>
+    ///     Lists the locations that the rep owns and whose name, town and customer together contain every word
+    ///     of the search. Returns null when the location to continue after does not exist.
+    /// </summary>
+    public async Task<RepLocationMatches?> SearchAsync(
+        string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<Location> locations = coverage.OwnedBy(repId);
+        foreach (string word in SplitWords(search))
+            locations = locations.Where(l =>
+                l.NormalizedName.Contains(word) ||
+                l.Town.NormalizedName.Contains(word) ||
+                l.Customer.NormalizedName.Contains(word));
+
+        if (afterLocationId.HasValue)
+        {
+            var last = await db.Locations.AsNoTracking()
+                .Where(l => l.Id == afterLocationId)
+                .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (last is null)
+                return null;
+
+            locations = locations.Where(l =>
+                string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
+                (l.NormalizedName == last.NormalizedName &&
+                 (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
+                  (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
+        }
+
+        List<RepLocationMatch> rows = await locations
+            .OrderBy(l => l.NormalizedName)
+            .ThenBy(l => l.Town.NormalizedName)
+            .ThenBy(l => l.Id)
+            .Take(PageLimit + 1)
+            .Select(l => new RepLocationMatch(l.Id, l.Name, l.Customer.Name, l.Town.Name))
+            .ToListAsync(cancellationToken);
+        int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
+
+        return new RepLocationMatches(rows, next);
+    }
+
+    /// <summary>
+    ///     Opens a location that the rep owns, owned before, or recorded something at. Returns null for any
+    ///     other. Someone who does not own it now sees only what they recorded there themselves.
+    /// </summary>
+    public async Task<RepLocation?> FindAsync(
+        int locationId, string repId, CancellationToken cancellationToken = default)
+    {
+        RepOwnership ownership = await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken);
+        bool isAssigned = ownership == RepOwnership.Current;
+        IReadOnlyList<LocationActivity> recent =
+            await ReadRecentAsync(locationId, repId, isAssigned, cancellationToken);
+        if (ownership == RepOwnership.Never && recent.Count == 0)
+            return null;
+
+        return await db.Locations.AsNoTracking()
+            .Where(l => l.Id == locationId)
+            .Select(l => new RepLocation(
+                new LocationSummary(
+                    l.Id,
+                    l.Name,
+                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
+                l.Customer.Name,
+                l.MainContact!.Name,
+                isAssigned,
+                recent))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<LocationActivity>> ReadRecentAsync(
+        int locationId, string repId, bool includeOtherReps, CancellationToken cancellationToken)
+    {
+        var calls = await db.Calls.AsNoTracking()
+            .Where(call => call.LocationId == locationId && (includeOtherReps || call.RepId == repId))
+            .OrderByDescending(call => call.CapturedAtUtc)
+            .ThenByDescending(call => call.Id)
+            .Take(RecentLimit)
+            .Select(call => new { call.Id, call.CapturedAtUtc, call.Channel, call.RepId, RepName = call.Rep.Name })
+            .ToListAsync(cancellationToken);
+
+        // A draft is still being written, so only the rep who is writing it sees it.
+        IQueryable<LocationOrder> orders = db.LocationOrders.AsNoTracking()
+            .Where(order => order.LocationId == locationId &&
+                (order.RepId == repId || (includeOtherReps && order.State != LocationOrderState.Draft)));
+        int?[] callIds = [.. calls.Select(call => (int?)call.Id)];
+        var onCalls = await orders
+            .Where(order => callIds.Contains(order.CallId))
+            .OrderBy(order => order.CapturedAtUtc)
+            .ThenBy(order => order.Id)
+            .Select(order => new { order.CallId, Order = new RecordedOrder(order.Id, order.State) })
+            .ToListAsync(cancellationToken);
+        var onTheirOwn = await orders
+            .Where(order => order.CallId == null)
+            .OrderByDescending(order => order.CapturedAtUtc)
+            .ThenByDescending(order => order.Id)
+            .Take(RecentLimit)
+            .Select(order => new { order.Id, order.CapturedAtUtc, order.State, order.RepId, RepName = order.Rep.Name })
+            .ToListAsync(cancellationToken);
+
+        ILookup<int?, RecordedOrder> ordersByCall = onCalls.ToLookup(row => row.CallId, row => row.Order);
+        return
+        [
+            .. calls
+                .Select(call => new LocationActivity(
+                    BusinessCalendar.ToLocal(call.CapturedAtUtc),
+                    call.RepId == repId ? null : call.RepName,
+                    call.Channel,
+                    [.. ordersByCall[call.Id]]))
+                .Concat(onTheirOwn.Select(order => new LocationActivity(
+                    BusinessCalendar.ToLocal(order.CapturedAtUtc),
+                    order.RepId == repId ? null : order.RepName,
+                    null,
+                    [new RecordedOrder(order.Id, order.State)])))
+                .OrderByDescending(activity => activity.At)
+                .Take(RecentLimit)
+        ];
+    }
+
+    // An apostrophe separates words, because phones type a curly one where the saved name has a straight one.
+    private static IEnumerable<string> SplitWords(string? search) =>
+        NameRules.Normalize(search ?? string.Empty)
+            .Split([' ', '\t', '\u00A0', '\'', '\u2018', '\u2019'], StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.Ordinal);
+}
