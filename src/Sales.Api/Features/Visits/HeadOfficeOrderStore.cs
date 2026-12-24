@@ -1,0 +1,140 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Directory;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>A submitted order in Head Office's list. The time is in the reps' local time.</summary>
+internal sealed record HeadOfficeOrder(
+    int Id, string Customer, string Location, string Town, string RepName, DateTimeOffset SubmittedAt);
+
+/// <summary>One page of orders. Next is the id of the last order shown, or null on the last page.</summary>
+internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items, int? Next);
+
+/// <summary>
+///     A submitted order as Head Office sees it, which is read-only. The times are in the reps' local time. CutOffAt
+///     is when a pending order is accepted, and null for any other.
+/// </summary>
+internal sealed record HeadOfficeOrderDetails(
+    int Id,
+    CustomerSummary Customer,
+    LocationSummary Location,
+    LocationOrderState State,
+    string RepName,
+    DateTimeOffset TakenAt,
+    DateTimeOffset SubmittedAt,
+    DateTimeOffset? AcceptedAt,
+    DateTimeOffset? CutOffAt,
+    IReadOnlyList<SavedOrderLine> Lines);
+
+/// <summary>
+///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
+///     so it is never found.
+/// </summary>
+internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cutOff)
+{
+    private const int PageLimit = CursorPagination.DefaultPageLimit;
+
+    /// <summary>
+    ///     Lists the orders in a state, the last submitted first. Returns null when the order to continue after does
+    ///     not exist.
+    /// </summary>
+    public async Task<HeadOfficeOrderList?> ListAsync(
+        LocationOrderState state, int? after, CancellationToken cancellationToken = default)
+    {
+        IQueryable<LocationOrder> orders = Submitted().Where(order => order.State == state);
+        if (after is not null)
+        {
+            // The order can have changed state since the last page, and still marks the place.
+            DateTimeOffset? last = await Submitted()
+                .Where(order => order.Id == after)
+                .Select(order => order.SubmittedAtUtc)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (last is null)
+                return null;
+
+            orders = orders.Where(order =>
+                order.SubmittedAtUtc < last || (order.SubmittedAtUtc == last && order.Id < after));
+        }
+
+        var rows = await orders
+            .OrderByDescending(order => order.SubmittedAtUtc)
+            .ThenByDescending(order => order.Id)
+            .Take(PageLimit + 1)
+            .Select(order => new
+            {
+                order.Id,
+                Customer = order.Location.Customer.Name,
+                Location = order.Location.Name,
+                Town = order.Location.Town.Name,
+                RepName = order.Rep.Name,
+                order.SubmittedAtUtc
+            })
+            .ToListAsync(cancellationToken);
+        int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
+        return new HeadOfficeOrderList(
+            rows.ConvertAll(row => new HeadOfficeOrder(
+                row.Id,
+                row.Customer,
+                row.Location,
+                row.Town,
+                row.RepName,
+                BusinessCalendar.ToLocal(row.SubmittedAtUtc!.Value))),
+            next);
+    }
+
+    /// <summary>Reads an order, or returns null when there is none or it is a draft.</summary>
+    public async Task<HeadOfficeOrderDetails?> FindAsync(int orderId, CancellationToken cancellationToken = default)
+    {
+        var order = await Submitted()
+            .Where(o => o.Id == orderId)
+            .Select(o => new
+            {
+                o.State,
+                Customer = new CustomerSummary(o.Location.CustomerId, o.Location.Customer.Name),
+                Location = new LocationSummary(
+                    o.LocationId,
+                    o.Location.Name,
+                    new TownSummary(
+                        o.Location.TownId,
+                        o.Location.Town.Name,
+                        o.Location.Town.County.Name,
+                        o.Location.Town.County.Region.Name)),
+                RepName = o.Rep.Name,
+                o.CapturedAtUtc,
+                o.SubmittedAtUtc,
+                o.AcceptedAtUtc,
+                Lines = o.Lines
+                    .Select(line => new { line.Product.Sku, line.Product.Name, line.Quantity, line.UnitPrice })
+                    .ToList()
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (order is null)
+            return null;
+
+        DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
+        return new HeadOfficeOrderDetails(
+            orderId,
+            order.Customer,
+            order.Location,
+            order.State,
+            order.RepName,
+            BusinessCalendar.ToLocal(order.CapturedAtUtc),
+            BusinessCalendar.ToLocal(submittedAt),
+            order.AcceptedAtUtc is { } acceptedAt ? BusinessCalendar.ToLocal(acceptedAt) : null,
+            order.State == LocationOrderState.Pending
+                ? BusinessCalendar.ToLocal(cutOff.NextAfter(submittedAt))
+                : null,
+            [
+                // Submitting an order fixes the price of every line.
+                .. order.Lines
+                    .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(line => line.Sku, StringComparer.Ordinal)
+                    .Select(line => new SavedOrderLine(
+                        new SavedProduct(line.Sku, line.Name), line.Quantity, line.UnitPrice!.Value))
+            ]);
+    }
+
+    private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()
+        .Where(order => order.State != LocationOrderState.Draft && order.SubmittedAtUtc != null);
+}

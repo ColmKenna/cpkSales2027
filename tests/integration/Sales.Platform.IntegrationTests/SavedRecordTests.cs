@@ -146,7 +146,7 @@ public sealed class SavedRecordTests(StaffSite site) : IClassFixture<StaffSite>
             new { lines = new[] { new { productId = product, quantity = 3, unitPrice = 1m } } }));
     }
 
-    // Nothing in the site accepts orders yet.
+    // The cut-off that accepts orders has its own tests.
     private async Task AcceptAsync(int order)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

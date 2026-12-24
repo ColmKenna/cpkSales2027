@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -30,6 +31,10 @@ internal static class SqliteOrderingDatabase
                 new DbContextOptionsBuilder<OrderingDbContext>().UseSqlite(connectionString).Options));
 
             services.Remove(services.Single(service => service.ImplementationType == typeof(OrderingDatabaseInitializer)));
+
+            // A shared in-memory database refuses a request while another connection writes, so tests accept orders
+            // themselves. The service has its own tests.
+            services.Remove(services.Single(service => service.ImplementationType == typeof(OrderAcceptanceService)));
             services.AddHostedService(provider => new Initializer(
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 connectionString));

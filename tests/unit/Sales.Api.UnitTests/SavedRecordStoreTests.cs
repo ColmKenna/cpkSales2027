@@ -5,6 +5,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
@@ -49,7 +50,7 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
         await _db.SaveChangesAsync();
         await _db.CatalogItems.Where(item => item.Id == _codeine)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group.Id));
-        _store = new SavedRecordStore(_db, _coverage, new RepProductStore(_db));
+        _store = new SavedRecordStore(_db, _coverage, new RepProductStore(_db), TestCutOff.At(17, Morning));
     }
 
     public async ValueTask DisposeAsync()
@@ -148,6 +149,7 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
 
         Assert.Equal((state, null, new OrderCall(call, CallChannel.InPerson)), (saved.State, saved.RepName, saved.Call));
         Assert.Equal((Morning, Morning.AddMinutes(5)), (saved.TakenAt, saved.SubmittedAt!.Value));
+        Assert.Equal(state == LocationOrderState.Pending, saved.CutOffAt is not null);
         Assert.Equal(
             [new SavedOrderLine(new SavedProduct("PLA-1", "Fabric Plasters"), 6, 1.5m), new SavedOrderLine(null, 2, 4m)],
             saved.Lines);

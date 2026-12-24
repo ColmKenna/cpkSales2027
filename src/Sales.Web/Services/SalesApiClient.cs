@@ -233,9 +233,18 @@ public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, 
 /// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
 public sealed record DraftOrderDto(
-    int? Id, string State, bool CanEdit, LocationDto Location, DraftOrderLineDto[] Lines, LowProductsDto? Low)
+    int? Id,
+    string State,
+    bool CanEdit,
+    LocationDto Location,
+    DraftOrderLineDto[] Lines,
+    LowProductsDto? Low,
+    DateTimeOffset CutOffAt)
 {
     public bool IsPending => State == "Pending";
+
+    /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
+    public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
 
 /// <summary>An order as a page showed it. The change is refused if the order has been submitted or closed since.</summary>
@@ -299,6 +308,7 @@ public sealed record OrderCallDto(int Id, string Channel)
 }
 
 /// <param name="State">Pending, Accepted or Cancelled.</param>
+/// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
 public sealed record SavedOrderRecordDto(
@@ -307,6 +317,8 @@ public sealed record SavedOrderRecordDto(
     string State,
     DateTimeOffset TakenAt,
     DateTimeOffset? SubmittedAt,
+    DateTimeOffset? AcceptedAt,
+    DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCallDto? Call,
     SavedOrderLineDto[] Lines)
@@ -317,13 +329,44 @@ public sealed record SavedOrderRecordDto(
     /// <summary>What the state means for the location.</summary>
     public string? StateText => State switch
     {
-        "Pending" => "Submitted, and waiting for the next order cut-off.",
+        "Pending" => "Submitted, and waiting for the order cut-off.",
         "Accepted" => "Accepted at the order cut-off. It can no longer be changed.",
         "Cancelled" => "Nothing on this Order will be supplied.",
         _ => null
     };
 
     public decimal Total => Lines.Sum(line => line.Total);
+}
+
+public sealed record HeadOfficeOrderDto(
+    int Id, string Customer, string Location, string Town, string RepName, DateTimeOffset SubmittedAt);
+public sealed record HeadOfficeOrderListDto(HeadOfficeOrderDto[] Items, int? Next);
+
+/// <param name="State">Pending, Accepted or Cancelled.</param>
+/// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
+/// <param name="Lines">Head Office sees every product, so each line has one.</param>
+public sealed record HeadOfficeOrderDetailsDto(
+    int Id,
+    CustomerDto Customer,
+    LocationDto Location,
+    string State,
+    string RepName,
+    DateTimeOffset TakenAt,
+    DateTimeOffset SubmittedAt,
+    DateTimeOffset? AcceptedAt,
+    DateTimeOffset? CutOffAt,
+    SavedOrderLineDto[] Lines)
+{
+    public decimal Total => Lines.Sum(line => line.Total);
+
+    /// <summary>What a state means for Head Office.</summary>
+    internal static string? DescribeState(string state) => state switch
+    {
+        "Accepted" => "Accepted at the order cut-off and released to the warehouse.",
+        "Pending" => "Accepted automatically at the order cut-off. Until then, the rep can still change or cancel it.",
+        "Cancelled" => "Cancelled by the rep before the order cut-off. Nothing will be supplied.",
+        _ => null
+    };
 }
 
 public sealed class SalesPublicApiClient(
@@ -365,6 +408,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string CategoriesPath = "/api/v1/staff/head-office/categories";
     private const string ProductsPath = "/api/v1/staff/head-office/products";
     private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
+    private const string HeadOfficeOrdersPath = "/api/v1/staff/head-office/orders";
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string RepHomePath = "/api/v1/staff/rep/home";
@@ -540,6 +584,27 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
         int groupId, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<RestrictionGroupDto>(
             new HttpRequestMessage(HttpMethod.Delete, RestrictionGroupPath(groupId)), cancellationToken);
+
+    /// <summary>Lists the submitted orders in a state, the last submitted first.</summary>
+    internal Task<ApiCallResult<HeadOfficeOrderListDto>> GetHeadOfficeOrdersAsync(
+        string state, int? after, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<HeadOfficeOrderListDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                HeadOfficeOrdersPath,
+                new Dictionary<string, string?>
+                {
+                    ["state"] = state,
+                    ["after"] = after?.ToString(CultureInfo.InvariantCulture)
+                })),
+            cancellationToken);
+
+    /// <summary>Reads a submitted order for Head Office. A draft is not found.</summary>
+    internal Task<ApiCallResult<HeadOfficeOrderDetailsDto>> GetHeadOfficeOrderAsync(
+        int orderId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<HeadOfficeOrderDetailsDto>(
+            new HttpRequestMessage(
+                HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}")),
+            cancellationToken);
 
     internal Task<ApiCallResult<RepPermissionsDto[]>> GetRepPermissionsAsync(CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<RepPermissionsDto[]>(

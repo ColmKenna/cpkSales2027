@@ -9,6 +9,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -560,7 +561,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.NotNull((await StoreOn(db).ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
 
         // What was saved reads back, with the state that each order settled in.
-        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db));
+        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db), TestCutOff.FarAway());
         SavedCallRecord savedCall = (await records.ReadCallAsync(location, "rep-a", call.Id))!;
         Assert.Equal("New range", savedCall.PitchNotes);
         Assert.Equal([new RecordedOrder(draft, settled.State)], savedCall.Orders);
@@ -632,7 +633,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(winner % 2 == 0 ? [] : [winner], corrected.StockLines.Select(line => line.Count!.Value));
 
         static DraftOrderStore StoreOn(OrderingDbContext context) =>
-            new(context, CoverageOn(context), new RepProductStore(context), TimeProvider.System);
+            new(context, CoverageOn(context), new RepProductStore(context), TestCutOff.FarAway(), TimeProvider.System);
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
@@ -757,6 +758,80 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_NeverChangeAnAcceptedOrder_When_EditsRaceTheCutOff()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Plasters", 2m)).Item!.Id;
+        DateTimeOffset submitted = DateTimeOffset.UtcNow.AddMinutes(-1);
+        int raced = await AddPendingAsync(submitted);
+        int missed = await AddPendingAsync(submitted.AddDays(-2));
+
+        // The reps' requests still see the cut-off ahead, as they would when they arrive just before it.
+        var passed = new FakeTimeProvider(submitted.AddDays(1));
+        Task<int>[] acceptances = [.. Enumerable.Range(0, 3).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new OrderAcceptanceStore(own, TestCutOff.At(17, passed), passed).AcceptDueAsync();
+        })];
+        DraftOrderResult[] edits = await Task.WhenAll(Enumerable.Range(1, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            return await new DraftOrderStore(
+                    own, coverage, new RepProductStore(own), TestCutOff.FarAway(), TimeProvider.System)
+                .SetLineAsync(location, "rep-a", raced, new OrderEntry(product, 10 + i), LocationOrderState.Pending);
+        }));
+
+        Assert.Equal(2, (await Task.WhenAll(acceptances)).Sum());
+        Assert.All(edits, edit => Assert.Contains(edit.Status, new[] { DraftOrderStatus.Done, DraftOrderStatus.Closed }));
+        LocationOrder accepted = await ReadAsync(raced);
+        Assert.Equal(LocationOrderState.Accepted, accepted.State);
+
+        // Every edit that was confirmed came before the acceptance, which adds one more.
+        Assert.Equal(edits.Count(edit => edit.Status == DraftOrderStatus.Done) + 1, accepted.Revision);
+        Assert.Equal(LocationOrderState.Accepted, (await ReadAsync(missed)).State);
+
+        // An application that was stopped at the cut-off catches up when it starts.
+        int waiting = await AddPendingAsync(submitted.AddDays(-2));
+        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateFactory("Production");
+        using HttpClient client = factory.CreateClient();
+        for (int i = 0; i < 100 && (await ReadAsync(waiting)).State == LocationOrderState.Pending; i++)
+            await Task.Delay(100);
+        Assert.Equal(LocationOrderState.Accepted, (await ReadAsync(waiting)).State);
+
+        var headOffice = new HeadOfficeOrderStore(db, TestCutOff.FarAway());
+        HeadOfficeOrderList list = (await headOffice.ListAsync(LocationOrderState.Accepted, null))!;
+        Assert.Equal([raced, waiting, missed], list.Items.Select(order => order.Id));
+        Assert.Equal([waiting, missed],
+            (await headOffice.ListAsync(LocationOrderState.Accepted, raced))!.Items.Select(order => order.Id));
+        Assert.Equal("Plasters", Assert.Single((await headOffice.FindAsync(raced))!.Lines).Product!.Name);
+
+        async Task<int> AddPendingAsync(DateTimeOffset at)
+        {
+            var order = new LocationOrder
+            {
+                LocationId = location, RepId = "rep-a", State = LocationOrderState.Pending, CapturedAtUtc = at,
+                SubmittedAtUtc = at,
+                Lines = [new LocationOrderLine { ProductId = product, Quantity = 1, UnitPrice = 2m }]
+            };
+            db.LocationOrders.Add(order);
+            await db.SaveChangesAsync();
+            return order.Id;
+        }
+
+        Task<LocationOrder> ReadAsync(int id) => db.LocationOrders.AsNoTracking().SingleAsync(order => order.Id == id);
+    }
+
+    [Fact]
     public void Should_HaveAMigrationForEveryModelChange()
     {
         using OrderingDbContext db = CreateContext();
@@ -778,6 +853,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             builder.UseEnvironment(environment);
             builder.UseSetting("AllowedHosts", "localhost");
             builder.UseSetting("ConnectionStrings:OrderingDb", _connectionString);
+            builder.UseSetting("OrderCutOff:Time", TestCutOff.FarAwayTime());
             builder.UseTestAuthentication();
         });
 

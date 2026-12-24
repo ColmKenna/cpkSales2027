@@ -1,0 +1,57 @@
+@page "/head-office/orders"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.OrdersModel
+@{
+    string current = Model.State!;
+    ViewData["Title"] = $"{current} Orders";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Orders</span>
+</nav>
+<h1>Orders</h1>
+<nav class="tabs" aria-label="Order state">
+    @foreach (string state in OrdersModel.States)
+    {
+        <a asp-page="./Orders" asp-route-state="@state" aria-current="@(current == state ? "page" : null)">@state</a>
+    }
+</nav>
+<section class="card">
+    <h2>@current</h2>
+    <p>@HeadOfficeOrderDetailsDto.DescribeState(current)</p>
+    @if (Model.Orders.Items.Length == 0)
+    {
+        <p>No @current Orders here.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (HeadOfficeOrderDto order in Model.Orders.Items)
+            {
+                <li>
+                    <div>
+                        <span>
+                            <a asp-page="./OrderDetails" asp-route-orderId="@order.Id">Order @order.Id</a>
+                            for @order.Location, @order.Town (@order.Customer)
+                        </span>
+                        <span>Submitted by @order.RepName, <time datetime="@order.SubmittedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@order.SubmittedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></span>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.After is not null || Model.Orders.Next is not null)
+    {
+        <nav class="pagination" aria-label="Order pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Orders" asp-route-state="@current">First page</a>
+            }
+            @if (Model.Orders.Next is not null)
+            {
+                <a asp-page="./Orders" asp-route-state="@current" asp-route-after="@Model.Orders.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>
