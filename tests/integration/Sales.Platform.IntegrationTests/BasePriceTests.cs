@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Orders;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -101,6 +103,9 @@ public sealed partial class BasePriceTests(StaffSite site) : IClassFixture<Staff
         Assert.DoesNotContain(secret, await page.Content.ReadAsStringAsync());
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync($"{Products}/{product.Id}"));
         await AssertStatusAsync(HttpStatusCode.Forbidden, ChangeAsync(api, product.Id, 1m, 12m));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, ScheduleAsync(api, product.Id, 1m, "2099-11-01"));
+        await AssertStatusAsync(
+            HttpStatusCode.Forbidden, api.DeleteAsync($"{Products}/{product.Id}/scheduled-prices/2099-11-01"));
         Assert.Equal([12m], await ReadPricesAsync(product));
     }
 
@@ -115,9 +120,92 @@ public sealed partial class BasePriceTests(StaffSite site) : IClassFixture<Staff
         await AssertStatusAsync(HttpStatusCode.BadRequest, ChangeAsync(api, product.Id, 1.005m, 12m));
         await AssertStatusAsync(HttpStatusCode.Conflict, ChangeAsync(api, product.Id, 11m, 10m));
         await AssertStatusAsync(HttpStatusCode.NotFound, ChangeAsync(api, Guid.NewGuid(), 11m, 12m));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, ScheduleAsync(api, product.Id, 1.005m, "2099-11-01"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, ScheduleAsync(api, product.Id, 11m, "2020-01-01"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, ScheduleAsync(api, Guid.NewGuid(), 11m, "2099-11-01"));
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/head-office/products/{Guid.NewGuid()}"));
         Assert.Equal([12m], await ReadPricesAsync(product));
     }
+
+    [Fact]
+    public async Task Should_ListAndCancelScheduledPrices_When_HeadOfficeSchedulesThem()
+    {
+        (_, CatalogItemSummary product) = await AddProductAsync("Planned", 12m);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string form = await browser.GetStringAsync(PageFor(product));
+        Assert.DoesNotContain("Scheduled prices", form);
+
+        using (HttpResponseMessage saved = await PostPriceAsync(browser, form, "13", "2099-11-01"))
+            Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        string html = await ReadAsync(browser, PageFor(product));
+        Assert.Contains($"The base price changes to {13m:C} on 1 Nov 2099.", html);
+        Assert.Contains($"Base price {12m:C} without tax", html);
+        Assert.Contains($@"{13m:C} from <time datetime=""2099-11-01"">1 Nov 2099</time>", html);
+        Assert.Equal([$"{12m:C}"], PriceCells().Matches(html).Select(match => match.Groups[1].Value));
+
+        using HttpResponseMessage duplicate = await PostPriceAsync(browser, form, "14", "2099-11-01");
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        string refused = await duplicate.Content.ReadAsStringAsync();
+        Assert.Contains("Another price already starts on 1 Nov 2099", refused);
+        Assert.Contains(@"value=""14""", refused);
+        Assert.Contains(@"value=""2099-11-01""", refused);
+
+        string cancel = CancelForm().Match(html).Groups[1].Value;
+        foreach (string message in new[]
+                 {
+                     "The price from 1 Nov 2099 is cancelled.",
+                     "The price from 1 Nov 2099 has already started or been cancelled."
+                 })
+        {
+            using HttpResponseMessage response = await PostAsync(browser, cancel, form, ("scheduledFor", "2099-11-01"));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            string page = await ReadAsync(browser, PageFor(product));
+            Assert.Contains(message, page);
+            Assert.DoesNotContain("Scheduled prices", page);
+        }
+
+        Assert.Equal([12m], await ReadPricesAsync(product));
+    }
+
+    [Theory]
+    [InlineData("2020-01-01", "Choose a day after today")]
+    [InlineData("soon", "is not valid for Start date.")]
+    public async Task Should_SaveNothingAndExplain_When_TheStartDateIsWrong(string startsOn, string message)
+    {
+        (_, CatalogItemSummary product) = await AddProductAsync("Dated", 12m);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+
+        using HttpResponseMessage refused = await PostPriceAsync(
+            browser, await browser.GetStringAsync(PageFor(product)), "13", startsOn);
+
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains(message, WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync()));
+        Assert.Equal([12m], await ReadPricesAsync(product));
+    }
+
+    [Fact]
+    public async Task Should_ShowPricesPerUnit_When_TheProductIsSoldByMeasure()
+    {
+        (_, CatalogItemSummary product) = await AddProductAsync("Loose tea", 4.80m);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CatalogItems
+                .Where(item => item.Id == product.Id)
+                .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, UnitOfMeasure.Kilogram));
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using (HttpResponseMessage saved = await PostPriceAsync(
+                   browser, await browser.GetStringAsync(PageFor(product)), "5.10", "2099-11-01"))
+            Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+
+        string html = await ReadAsync(browser, PageFor(product));
+
+        Assert.Contains($"Base price {4.8m:C} per kg without tax", html);
+        Assert.Contains("New base price per kg without tax", html);
+        Assert.Contains($"{5.1m:C} per kg from <time", html);
+        Assert.Equal([$"{4.8m:C} per kg"], PriceCells().Matches(html).Select(match => match.Groups[1].Value));
+    }
+
+    [GeneratedRegex(@"action=""([^""]+handler=CancelScheduled)""")]
+    private static partial Regex CancelForm();
 
     [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]+/products/[^""]+)""")]
     private static partial Regex PriceForm();
@@ -130,16 +218,21 @@ public sealed partial class BasePriceTests(StaffSite site) : IClassFixture<Staff
 
     private static string PageFor(CatalogItemSummary product) => $"/head-office/products/{product.Id}";
 
-    private static Task<HttpResponseMessage> PostPriceAsync(HttpClient browser, string html, string price) =>
+    private static Task<HttpResponseMessage> PostPriceAsync(HttpClient browser, string html, string price, string startsOn = "") =>
         PostAsync(
             browser, PriceForm().Match(html).Groups[1].Value, html,
             ("ReplacesPrice", ReplacedPrice().Match(html).Groups[1].Value),
             ("BasePrice", price),
+            ("StartsOn", startsOn),
             ("__Invariant", "BasePrice"));
 
     private static Task<HttpResponseMessage> ChangeAsync(
         HttpClient api, Guid product, decimal price, decimal replacesPrice) =>
         api.PutAsJsonAsync($"{Products}/{product}/base-price", new { price, replacesPrice });
+
+    private static Task<HttpResponseMessage> ScheduleAsync(
+        HttpClient api, Guid product, decimal price, string startsOn) =>
+        api.PostAsJsonAsync($"{Products}/{product}/scheduled-prices", new { price, startsOn });
 
     private static async Task<OrderSummary> PlaceOrderAsync(HttpClient customer, CatalogItemSummary product)
     {

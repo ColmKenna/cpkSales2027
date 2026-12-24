@@ -282,6 +282,51 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOnePricePerDayAndCatchUp_When_PricesAreScheduled()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var day = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30));
+
+        SchedulePriceStatus[] rivals = await Task.WhenAll(Enumerable.Range(1, 6).Select(async rival =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new ProductStore(own, TimeProvider.System).SchedulePriceAsync(product, 12m + rival, day);
+        }));
+
+        Assert.Single(rivals, SchedulePriceStatus.Scheduled);
+        Assert.Equal(5, rivals.Count(status => status == SchedulePriceStatus.DuplicateDate));
+        decimal scheduled = Assert.Single(
+            (await new ProductStore(db, TimeProvider.System).FindAsync(product))!.ScheduledPrices).Price;
+
+        // Several servers start the same price at once.
+        var due = new FakeTimeProvider(DateTimeOffset.UtcNow.AddDays(31));
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            await new ProductStore(own, due).StartDuePricesAsync();
+        }));
+        ProductRecord started = (await new ProductStore(db, TimeProvider.System).FindAsync(product))!;
+        Assert.Equal((scheduled, 0), (started.Item.UnitPrice, started.ScheduledPrices.Count));
+        Assert.Equal([scheduled, 12m], started.Prices.Select(entry => entry.Price));
+
+        // An application that was stopped when the day began catches up when it starts.
+        Guid late = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-300", "SPF50", 15m)).Item!.Id;
+        var lastWeek = new FakeTimeProvider(DateTimeOffset.UtcNow.AddDays(-7));
+        await new ProductStore(db, lastWeek).SchedulePriceAsync(
+            late, 16m, DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-3)));
+        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateFactory("Production");
+        using HttpClient client = factory.CreateClient();
+        for (int i = 0; i < 100 && await ReadPriceAsync() != 16m; i++)
+            await Task.Delay(100);
+        Assert.Equal(16m, await ReadPriceAsync());
+
+        async Task<decimal> ReadPriceAsync() =>
+            (await new ProductStore(db, TimeProvider.System).FindAsync(late))!.Item.UnitPrice;
+    }
+
+    [Fact]
     public async Task Should_StartEachHistoryWithTheCurrentPrice_When_ProductsPredateIt()
     {
         await using OrderingDbContext db = CreateContext();

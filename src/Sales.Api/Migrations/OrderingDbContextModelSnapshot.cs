@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224172811_AddDespatches";
+    public override string LastMigrationId => "20261224175448_AddScheduledPrices";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -41,13 +41,20 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("EffectiveFromUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<bool>("IsScheduled")
+                    .HasColumnType("bit");
+
                 b.Property<decimal>("Price")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
                 b.HasKey("Id");
 
-                b.HasIndex("CatalogItemId");
+                b.HasIndex("EffectiveFromUtc")
+                    .HasFilter("IsScheduled = 1");
+
+                b.HasIndex("CatalogItemId", "EffectiveFromUtc")
+                    .IsUnique();
 
                 b.ToTable("BasePrices");
             });
@@ -74,6 +81,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(32)
                     .HasColumnType("nvarchar(32)")
                     .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
 
                 b.Property<decimal>("UnitPrice")
                     .IsConcurrencyToken()

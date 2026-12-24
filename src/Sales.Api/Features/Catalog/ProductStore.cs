@@ -1,13 +1,24 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Catalog;
 
 internal sealed record BasePriceEntry(decimal Price, DateTimeOffset? EffectiveFromUtc);
 
-/// <summary>A product with every base price it has had, newest first.</summary>
+/// <summary>A base price that starts when a day begins in Ireland.</summary>
+internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
+
+/// <summary>
+///     A product with every base price it has had, newest first, and the ones that are still to start, soonest first.
+/// </summary>
 internal sealed record ProductRecord(
-    CatalogItemSummary Item, int? CategoryId, int? RestrictionGroupId, IReadOnlyList<BasePriceEntry> Prices);
+    CatalogItemSummary Item,
+    UnitOfMeasure Unit,
+    int? CategoryId,
+    int? RestrictionGroupId,
+    IReadOnlyList<BasePriceEntry> Prices,
+    IReadOnlyList<ScheduledPrice> ScheduledPrices);
 
 internal enum ChangeBasePriceStatus
 {
@@ -18,6 +29,14 @@ internal enum ChangeBasePriceStatus
 
 internal readonly record struct ChangeBasePriceResult(ChangeBasePriceStatus Status, CatalogItemSummary? Item = null);
 
+internal enum SchedulePriceStatus
+{
+    Scheduled,
+    NotFound,
+    NotInFuture,
+    DuplicateDate
+}
+
 internal enum SetRestrictionGroupStatus
 {
     Set,
@@ -25,7 +44,7 @@ internal enum SetRestrictionGroupStatus
     GroupNotAvailable
 }
 
-/// <summary>Reads one product for Head Office, and changes its base price and its restriction group.</summary>
+/// <summary>Reads one product for Head Office, and changes its base prices and its restriction group.</summary>
 internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
@@ -35,6 +54,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             .Select(item => new
             {
                 Item = new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice),
+                item.Unit,
                 item.CategoryId,
                 item.RestrictionGroupId
             })
@@ -43,24 +63,41 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             return null;
 
         // Read in full, not in pages: one product's price changes a few times a year.
-        List<BasePriceEntry> prices = await db.BasePrices.AsNoTracking()
+        // A price without a start is older than the rest, and sorts last.
+        List<BasePrice> prices = await db.BasePrices.AsNoTracking()
             .Where(price => price.CatalogItemId == productId)
-            .OrderByDescending(price => price.Id)
-            .Select(price => new BasePriceEntry(price.Price, price.EffectiveFromUtc))
+            .OrderByDescending(price => price.EffectiveFromUtc)
             .ToListAsync(cancellationToken);
 
-        return new ProductRecord(product.Item, product.CategoryId, product.RestrictionGroupId, prices);
+        return new ProductRecord(
+            product.Item,
+            product.Unit,
+            product.CategoryId,
+            product.RestrictionGroupId,
+            [
+                .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
+                    price.Price,
+                    price.EffectiveFromUtc is { } from ? BusinessCalendar.ToLocal(from) : null))
+            ],
+            [
+                .. prices.Where(price => price.IsScheduled).Reverse().Select(price => new ScheduledPrice(
+                    price.Price,
+                    DateOnly.FromDateTime(BusinessCalendar.ToLocal(price.EffectiveFromUtc!.Value).DateTime)))
+            ]);
     }
 
     /// <summary>
     ///     Gives a product a new base price from this moment and keeps the old one in its history. Orders hold
     ///     their own copy of the price, so the ones already placed do not change. Sending the current price
-    ///     again succeeds and adds nothing to the history.
+    ///     again succeeds and adds nothing to the history. Prices scheduled for later still start on their day.
     /// </summary>
     /// <param name="replacesPrice">The price the caller saw. Nothing changes when it is no longer current.</param>
     public async Task<ChangeBasePriceResult> ChangeBasePriceAsync(
         Guid productId, decimal price, decimal replacesPrice, CancellationToken cancellationToken = default)
     {
+        // A scheduled price that is due comes before this change. Started afterwards, it would undo it.
+        await StartDuePricesAsync(productId, cancellationToken);
+
         CatalogItem? item = await db.CatalogItems.SingleOrDefaultAsync(i => i.Id == productId, cancellationToken);
         if (item is null)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.NotFound);
@@ -86,6 +123,71 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             db.ChangeTracker.Clear();
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
         }
+    }
+
+    /// <summary>
+    ///     Gives a product a base price that starts when a later day begins in Ireland. Two prices cannot start on
+    ///     the same day.
+    /// </summary>
+    public async Task<SchedulePriceStatus> SchedulePriceAsync(
+        Guid productId, decimal price, DateOnly startsOn, CancellationToken cancellationToken = default)
+    {
+        DateTimeOffset start = BusinessCalendar.StartOf(startsOn);
+        if (start <= timeProvider.GetUtcNow())
+            return SchedulePriceStatus.NotInFuture;
+        if (!await db.CatalogItems.AnyAsync(item => item.Id == productId, cancellationToken))
+            return SchedulePriceStatus.NotFound;
+
+        bool added = await db.TryInsertAsync(
+            new BasePrice { CatalogItemId = productId, Price = price, EffectiveFromUtc = start, IsScheduled = true },
+            () => db.BasePrices.AnyAsync(
+                other => other.CatalogItemId == productId && other.EffectiveFromUtc == start, cancellationToken),
+            cancellationToken);
+        return added ? SchedulePriceStatus.Scheduled : SchedulePriceStatus.DuplicateDate;
+    }
+
+    /// <summary>Removes a price that has not started, or returns false when there is none for that day.</summary>
+    public async Task<bool> CancelScheduledPriceAsync(
+        Guid productId, DateOnly startsOn, CancellationToken cancellationToken = default)
+    {
+        DateTimeOffset start = BusinessCalendar.StartOf(startsOn);
+        if (start <= timeProvider.GetUtcNow())
+            return false;
+
+        return await db.BasePrices
+            .Where(price => price.CatalogItemId == productId && price.IsScheduled && price.EffectiveFromUtc == start)
+            .ExecuteDeleteAsync(cancellationToken) > 0;
+    }
+
+    /// <summary>
+    ///     Makes the scheduled prices whose day has come the current ones, for one product or for all of them, and
+    ///     returns how many there were. When several are due for a product, the last one is its price.
+    /// </summary>
+    public async Task<int> StartDuePricesAsync(Guid? productId = null, CancellationToken cancellationToken = default)
+    {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        IQueryable<BasePrice> due = db.BasePrices.Where(price => price.IsScheduled && price.EffectiveFromUtc <= now);
+        IQueryable<CatalogItem> items = db.CatalogItems;
+        if (productId is { } id)
+        {
+            due = due.Where(price => price.CatalogItemId == id);
+            items = items.Where(item => item.Id == id);
+        }
+
+        // The prices stay scheduled until the items have them, so stopping between the two statements loses nothing:
+        // the next attempt repeats the first one.
+        await items
+            .Where(item => due.Any(price => price.CatalogItemId == item.Id))
+            .ExecuteUpdateAsync(
+                item => item.SetProperty(
+                    i => i.UnitPrice,
+                    i => due.Where(price => price.CatalogItemId == i.Id)
+                        .OrderByDescending(price => price.EffectiveFromUtc)
+                        .Select(price => price.Price)
+                        .First()),
+                cancellationToken);
+        return await due.ExecuteUpdateAsync(
+            price => price.SetProperty(p => p.IsScheduled, false), cancellationToken);
     }
 
     /// <summary>

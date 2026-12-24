@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 
@@ -40,10 +41,9 @@ public sealed class ProductStoreTests : IAsyncLifetime
     public async Task Should_KeepBothEntries_When_AnEarlierPriceReturns()
     {
         Guid product = await AddProductAsync(12m);
-        ProductStore store = StoreAt(Changed);
 
-        await store.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
-        await store.ChangeBasePriceAsync(product, 12m, replacesPrice: 12.50m);
+        await StoreAt(Changed).ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
+        await StoreAt(Changed.AddMinutes(1)).ChangeBasePriceAsync(product, 12m, replacesPrice: 12.50m);
 
         Assert.Equal([12m, 12.50m, 12m], (await ReadAsync(product)).Prices.Select(entry => entry.Price));
     }
@@ -99,10 +99,122 @@ public sealed class ProductStoreTests : IAsyncLifetime
             ChangeBasePriceStatus.NotFound, (await store.ChangeBasePriceAsync(Guid.NewGuid(), 1m, 1m)).Status);
     }
 
+    [Theory]
+    [InlineData("2027-01-05", "2027-01-05T00:00:00Z")]
+    [InlineData("2027-07-01", "2027-06-30T23:00:00Z")] // Summer time: the day begins an hour earlier in UTC.
+    public async Task Should_SwitchWhenTheDayBeginsInIreland_When_APriceIsScheduled(string day, string start)
+    {
+        Guid product = await AddProductAsync(12m);
+        DateOnly startsOn = DateOnly.Parse(day, CultureInfo.InvariantCulture);
+        DateTimeOffset startsAt = DateTimeOffset.Parse(start, CultureInfo.InvariantCulture);
+
+        Assert.Equal(
+            SchedulePriceStatus.Scheduled, await StoreAt(Changed).SchedulePriceAsync(product, 13m, startsOn));
+
+        Assert.Equal(0, await StoreAt(startsAt.AddTicks(-1)).StartDuePricesAsync());
+        ProductRecord before = await ReadAsync(product);
+        Assert.Equal((12m, new ScheduledPrice(13m, startsOn)), (before.Item.UnitPrice, Assert.Single(before.ScheduledPrices)));
+        Assert.Equal([new BasePriceEntry(12m, Added)], before.Prices);
+
+        Assert.Equal(1, await StoreAt(startsAt).StartDuePricesAsync());
+        Assert.Equal(0, await StoreAt(startsAt).StartDuePricesAsync());
+        ProductRecord after = await ReadAsync(product);
+        Assert.Equal((13m, 0), (after.Item.UnitPrice, after.ScheduledPrices.Count));
+        Assert.Equal([new BasePriceEntry(13m, startsAt), new BasePriceEntry(12m, Added)], after.Prices);
+        Assert.Equal(startsOn, DateOnly.FromDateTime(after.Prices[0].EffectiveFromUtc!.Value.DateTime));
+    }
+
+    [Fact]
+    public async Task Should_EndOnTheLastPrice_When_SeveralBecameDueWhileNothingRan()
+    {
+        Guid product = await AddProductAsync(12m);
+        Guid other = await AddProductAsync(5m, "OTHER");
+        ProductStore store = StoreAt(Changed);
+        await store.SchedulePriceAsync(product, 14m, new DateOnly(2027, 2, 1));
+        await store.SchedulePriceAsync(product, 13m, new DateOnly(2027, 1, 1));
+        await store.SchedulePriceAsync(product, 15m, new DateOnly(2027, 3, 1));
+        await store.SchedulePriceAsync(other, 6m, new DateOnly(2027, 1, 1));
+        Assert.Equal([13m, 14m, 15m], (await ReadAsync(product)).ScheduledPrices.Select(price => price.Price));
+
+        Assert.Equal(3, await StoreAt(new DateTimeOffset(2027, 2, 10, 0, 0, 0, TimeSpan.Zero)).StartDuePricesAsync());
+
+        await AssertPricesAsync(product, 14m, 13m, 12m);
+        await AssertPricesAsync(other, 6m, 5m);
+        Assert.Equal(15m, Assert.Single((await ReadAsync(product)).ScheduledPrices).Price);
+    }
+
+    [Fact]
+    public async Task Should_ChangeNothing_When_APriceAlreadyStartsThatDayOrTheDayIsNotLater()
+    {
+        Guid product = await AddProductAsync(12m);
+        ProductStore store = StoreAt(Changed);
+        var day = new DateOnly(2027, 1, 1);
+        await store.SchedulePriceAsync(product, 13m, day);
+
+        Assert.Equal(SchedulePriceStatus.DuplicateDate, await store.SchedulePriceAsync(product, 14m, day));
+        Assert.Equal(
+            SchedulePriceStatus.NotInFuture, await store.SchedulePriceAsync(product, 14m, new DateOnly(2026, 12, 24)));
+        Assert.Equal(SchedulePriceStatus.NotFound, await store.SchedulePriceAsync(Guid.NewGuid(), 14m, day));
+
+        Assert.Equal([new ScheduledPrice(13m, day)], (await ReadAsync(product)).ScheduledPrices);
+        await AssertPricesAsync(product, 12m);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheSchedule_When_ThePriceChangesNow()
+    {
+        Guid product = await AddProductAsync(12m);
+        await StoreAt(Added).SchedulePriceAsync(product, 13m, new DateOnly(2027, 1, 1));
+
+        await StoreAt(Changed).ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
+
+        await AssertPricesAsync(product, 12.50m, 12m);
+        await StoreAt(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero)).StartDuePricesAsync();
+        await AssertPricesAsync(product, 13m, 12.50m, 12m);
+    }
+
+    [Fact]
+    public async Task Should_StartADuePriceFirst_When_ThePriceIsChangedBeforeTheServiceRan()
+    {
+        Guid product = await AddProductAsync(12m);
+        await StoreAt(Added).SchedulePriceAsync(product, 13m, new DateOnly(2026, 12, 24));
+        ProductStore store = StoreAt(Changed);
+
+        // The caller saw 12 because the scheduled price was late, so they must decide again with 13 in view.
+        Assert.Equal(
+            ChangeBasePriceStatus.CurrentPriceChanged,
+            (await store.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m)).Status);
+        await store.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 13m);
+        Assert.Equal(0, await store.StartDuePricesAsync());
+
+        await AssertPricesAsync(product, 12.50m, 13m, 12m);
+    }
+
+    [Fact]
+    public async Task Should_RemoveOnlyAPriceThatHasNotStarted_When_Cancelled()
+    {
+        Guid product = await AddProductAsync(12m);
+        var (first, second) = (new DateOnly(2027, 1, 1), new DateOnly(2027, 2, 1));
+        ProductStore store = StoreAt(Changed);
+        await store.SchedulePriceAsync(product, 13m, first);
+        await store.SchedulePriceAsync(product, 14m, second);
+
+        ProductStore later = StoreAt(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Assert.False(await later.CancelScheduledPriceAsync(product, first)); // Due, although not started yet.
+        await later.StartDuePricesAsync();
+        Assert.False(await later.CancelScheduledPriceAsync(product, first));
+        Assert.True(await later.CancelScheduledPriceAsync(product, second));
+        Assert.False(await later.CancelScheduledPriceAsync(product, second));
+
+        Assert.Empty((await ReadAsync(product)).ScheduledPrices);
+        await AssertPricesAsync(product, 13m, 12m);
+        Assert.Equal(SchedulePriceStatus.Scheduled, await later.SchedulePriceAsync(product, 15m, second));
+    }
+
     private ProductStore StoreAt(DateTimeOffset now) => new(_db, new FixedTimeProvider(now));
 
-    private async Task<Guid> AddProductAsync(decimal price) =>
-        (await new CatalogStore(_db, new FixedTimeProvider(Added)).TryAddAsync("SUN-200", "SPF30", price)).Item!.Id;
+    private async Task<Guid> AddProductAsync(decimal price, string code = "SUN-200") =>
+        (await new CatalogStore(_db, new FixedTimeProvider(Added)).TryAddAsync(code, "SPF30", price)).Item!.Id;
 
     private async Task<ProductRecord> ReadAsync(Guid product)
     {

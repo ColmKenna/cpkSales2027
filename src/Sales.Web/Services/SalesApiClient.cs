@@ -57,6 +57,8 @@ public sealed record CategoryPageDto(
     CatalogItemDto[] Products,
     string? Next);
 public sealed record BasePriceDto(decimal Price, DateTimeOffset? EffectiveFromUtc);
+public sealed record ScheduledPriceDto(decimal Price, DateOnly StartsOn);
+public sealed record CancelledPriceDto(DateOnly StartsOn);
 public sealed record RestrictionGroupDto(int Id, string Name, bool IsArchived, int ProductCount, int RepCount)
 {
     public bool IsUsed => ProductCount > 0 || RepCount > 0;
@@ -70,10 +72,25 @@ public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermis
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
+    string Unit,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
+    ScheduledPriceDto[] ScheduledPrices,
     int? RestrictionGroupId,
-    RestrictionGroupDto[] RestrictionGroups);
+    RestrictionGroupDto[] RestrictionGroups)
+{
+    /// <summary>What follows a price, such as " per kg". Empty for a product that is sold in whole units.</summary>
+    public string PerUnit => Unit switch
+    {
+        "Each" => string.Empty,
+        "Kilogram" => " per kg",
+        "Litre" => " per litre",
+        "Metre" => " per metre",
+        _ => throw new InvalidOperationException($"The unit {Unit} is unknown.")
+    };
+
+    public string PriceText(decimal price) => $"{price:C}{PerUnit}";
+}
 public sealed record CategoryMatchDto(int Id, string[] Path);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -605,6 +622,26 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             {
                 Content = JsonContent.Create(new { price, replacesPrice })
             },
+            cancellationToken);
+
+    /// <summary>Gives a product a base price that starts on a later day.</summary>
+    internal Task<ApiCallResult<ScheduledPriceDto>> SchedulePriceAsync(
+        Guid productId, decimal price, DateOnly startsOn, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ScheduledPriceDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{ProductsPath}/{productId}/scheduled-prices")
+            {
+                Content = JsonContent.Create(new { price, startsOn })
+            },
+            cancellationToken);
+
+    /// <summary>Cancels a price that has not started. One that has started or is gone is not found.</summary>
+    internal Task<ApiCallResult<CancelledPriceDto>> CancelScheduledPriceAsync(
+        Guid productId, DateOnly startsOn, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CancelledPriceDto>(
+            new HttpRequestMessage(
+                HttpMethod.Delete,
+                string.Create(
+                    CultureInfo.InvariantCulture, $"{ProductsPath}/{productId}/scheduled-prices/{startsOn:yyyy-MM-dd}")),
             cancellationToken);
 
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
