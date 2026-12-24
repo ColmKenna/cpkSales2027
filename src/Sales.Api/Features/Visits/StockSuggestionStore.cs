@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 
 namespace Sales.Api.Features.Visits;
@@ -7,9 +8,17 @@ namespace Sales.Api.Features.Visits;
 /// <summary>
 ///     A product to count, with why it is suggested. LastCount and WasLow are what the last stock check said, with
 ///     what follow-up calls added since. A product that was on it with neither was "Not checked".
+///     LastUnit is what LastCount is in, which the product can have changed from since.
 /// </summary>
 internal sealed record SuggestedProduct(
-    Guid Id, string Sku, string Name, bool WasOnLastCheck, int? LastCount, bool WasLow, bool IsOnRecentOrder);
+    Guid Id,
+    string Sku,
+    string Name,
+    bool WasOnLastCheck,
+    decimal? LastCount,
+    UnitOfMeasure LastUnit,
+    bool WasLow,
+    bool IsOnRecentOrder);
 
 /// <summary>
 ///     The list that a stock check starts from, by product name. LastCheckedAt is in the reps' local time, or null
@@ -61,7 +70,8 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
             {
                 call.CapturedAtUtc,
                 call.Channel,
-                Lines = call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow)).ToList()
+                Lines = call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
+                    .ToList()
             })
             .ToListAsync(cancellationToken);
         Dictionary<Guid, StockEntry> lastLines = StockReadings.Combine(checks.SelectMany(check => check.Lines));
@@ -86,6 +96,7 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
                     product.Name,
                     lastLines.ContainsKey(product.Id),
                     lastLines.GetValueOrDefault(product.Id)?.Count,
+                    lastLines.GetValueOrDefault(product.Id)?.Unit ?? product.Measure.Unit,
                     lastLines.GetValueOrDefault(product.Id)?.IsLow == true,
                     ordered.Contains(product.Id)))
         ];
@@ -128,7 +139,8 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
                 call.CapturedAtUtc,
                 call.RepId,
                 RepName = call.Rep.Name,
-                Lines = call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow)).ToList()
+                Lines = call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
+                    .ToList()
             })
             .ToListAsync(cancellationToken);
         if (calls.Find(call => call.Id == originalId) is not { } original)
@@ -152,7 +164,7 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
                     .ThenBy(product => product.Sku, StringComparer.Ordinal)
                     .Take(CallLimits.MaxProducts)
                     .Select(product => new SuggestedProduct(
-                        product.Id, product.Sku, product.Name, true, null, false, false))
+                        product.Id, product.Sku, product.Name, true, null, product.Measure.Unit, false, false))
             ]);
     }
 }

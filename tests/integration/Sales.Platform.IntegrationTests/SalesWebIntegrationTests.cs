@@ -263,7 +263,7 @@ public sealed partial class SalesWebIntegrationTests
         string html = await response.Content.ReadAsStringAsync();
         Assert.Contains("role=\"alert\"", html);
         Assert.Contains("validation-summary-errors", html);
-        Assert.Contains("Quantity must be between 1 and 1000.", html);
+        Assert.Contains("Quantity must be above 0 and at most 1000.", html);
         Assert.Contains("id=\"Quantity-error\"", html);
         Assert.Matches(@"<input[^>]*aria-invalid=""true""[^>]*aria-describedby=""Quantity-error""", html);
         Assert.DoesNotContain("aria-describedby=\"SelectedCatalogItemId-error\"", html);
@@ -296,7 +296,7 @@ public sealed partial class SalesWebIntegrationTests
             {
                 CatalogItemSummary[] items =
                 [
-                    new(SampleCatalogItemId, "SKU-100", "Sales Starter Pack", 49.00m)
+                    new(SampleCatalogItemId, "SKU-100", "Sales Starter Pack", 49.00m, ProductMeasure.Each)
                 ];
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
@@ -336,6 +336,7 @@ public sealed partial class SalesWebIntegrationTests
                         Guid.Parse("11111111-1111-1111-1111-111111111101"),
                         "Sales Starter Pack",
                         2,
+                        "Each",
                         49.00m,
                         98.00m,
                         new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero))
@@ -496,7 +497,7 @@ public sealed partial class SalesWebIntegrationTests
                 {
                     CatalogItemSummary[] page2 =
                     [
-                        new(Guid.Parse("11111111-1111-1111-1111-111111111102"), "SKU-200", "Sales Pro Seat", 149.00m)
+                        new(Guid.Parse("11111111-1111-1111-1111-111111111102"), "SKU-200", "Sales Pro Seat", 149.00m, ProductMeasure.Each)
                     ];
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                     {
@@ -506,7 +507,7 @@ public sealed partial class SalesWebIntegrationTests
 
                 CatalogItemSummary[] page1 =
                 [
-                    new(SampleCatalogItemId, "SKU-100", "Sales Starter Pack", 49.00m)
+                    new(SampleCatalogItemId, "SKU-100", "Sales Starter Pack", 49.00m, ProductMeasure.Each)
                 ];
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {

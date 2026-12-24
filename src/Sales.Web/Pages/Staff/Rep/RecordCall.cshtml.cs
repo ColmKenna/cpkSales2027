@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
@@ -30,6 +29,11 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         public bool IsLow { get; set; }
         public string? Count { get; set; }
 
+        /// <summary>What the count is in: the product's unit when the page asked for it. Null until the page is shown.</summary>
+        public string? Unit { get; set; }
+
+        internal string CountUnit => Unit ?? Units.Each;
+
         /// <summary>
         ///     Whether the page put it on the call for the rep to count. A phone call and a follow-up leave out the
         ///     ones that the rep said nothing about.
@@ -46,7 +50,15 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     public sealed class OrderLine
     {
         public Guid ProductId { get; set; }
-        public int Quantity { get; set; }
+
+        /// <summary>Text with a decimal point, whatever the server's language is.</summary>
+        public string? Quantity { get; set; }
+
+        /// <summary>What the quantity is in: the product's unit when the rep entered it.</summary>
+        public string Unit { get; set; } = Units.Each;
+
+        internal decimal Amount => Units.Read(Quantity) ?? 0m;
+        internal string QuantityText => Units.Describe(Amount, Unit);
     }
 
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
@@ -72,6 +84,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     /// <summary>The text in the quantity popover, which is empty until the rep types.</summary>
     [BindProperty] public string? OrderQuantity { get; set; }
+
+    /// <summary>The unit that the quantity popover asked for the quantity in.</summary>
+    [BindProperty] public string? OrderUnit { get; set; }
 
     [BindProperty] public string? ProductSearch { get; set; }
 
@@ -151,8 +166,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 SubmissionId,
                 Channel!,
                 PitchNotes,
-                [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow))],
-                [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Quantity))],
+                [.. Recorded.Select(line => new StockEntryDto(
+                    line.ProductId, ReadCount(line), line.IsLow, line.CountUnit))],
+                [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
                 FollowUpOf),
             cancellationToken));
         if (result.Value is { } saved)
@@ -230,26 +246,39 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     /// <summary>Opens the popover that asks how many of a product to order.</summary>
-    public Task<IActionResult> OnPostOrderAsync(Guid productId, CancellationToken cancellationToken)
+    public async Task<IActionResult> OnPostOrderAsync(Guid productId, CancellationToken cancellationToken)
     {
-        OrderQuantity = FindOrdered(productId)?.Quantity.ToString(CultureInfo.InvariantCulture);
-        return ShowAsync(cancellationToken, productId);
+        IActionResult page = await ShowAsync(cancellationToken, productId);
+
+        // A quantity in the unit that the product had before says nothing about the new one.
+        OrderQuantity = FindOrdered(productId) is { } line && line.Unit == Ordering?.Measure.Unit ? line.Quantity : null;
+        return page;
     }
 
-    /// <summary>Puts a product on the order, or changes how many of it are ordered, and closes the popover.</summary>
-    public Task<IActionResult> OnPostSetOrderAsync(Guid productId, CancellationToken cancellationToken)
+    /// <summary>Puts a product on the order, or changes how much of it is ordered, and closes the popover.</summary>
+    public async Task<IActionResult> OnPostSetOrderAsync(Guid productId, CancellationToken cancellationToken)
     {
-        if (QuantityPopover.ReadQuantity(OrderQuantity, out string? problem) is not { } quantity)
+        // The page reads the product as it is sold now, which decides what quantity it can have.
+        IActionResult page = await ShowAsync(cancellationToken, productId);
+        if (Ordering is not { Measure: var measure })
+            return page;
+
+        string? problem = (OrderUnit ?? Units.Each) == measure.Unit
+            ? measure.FindProblem(Units.Read(OrderQuantity))
+            : "How this product is sold has just changed. Check the quantity";
+        if (problem is not null)
         {
-            ModelState.AddModelError(nameof(OrderQuantity), problem!);
-            return ShowAsync(cancellationToken, productId);
+            ModelState.AddModelError(nameof(OrderQuantity), problem);
+            return page;
         }
 
-        if (FindOrdered(productId) is { } line)
-            line.Quantity = quantity;
-        else
-            Order.Add(new OrderLine { ProductId = productId, Quantity = quantity });
-        return ShowAsync(cancellationToken);
+        OrderLine? line = FindOrdered(productId);
+        if (line is null)
+            Order.Add(line = new OrderLine { ProductId = productId });
+        line.Quantity = Units.Format(Units.Read(OrderQuantity)!.Value);
+        line.Unit = measure.Unit;
+        Ordering = null;
+        return page;
     }
 
     public Task<IActionResult> OnPostRemoveOrderAsync(Guid productId, CancellationToken cancellationToken)
@@ -298,10 +327,10 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
             return Channel == Phone && line is { IsBlank: true, IsSuggested: false } ? "Enter a count or tick Low." : null;
         if (ReadCount(line) is not null)
             return null;
-        return line.Count.TrimStart().StartsWith('-') ? "Enter 0 or more" : "Enter a whole number";
+        return Units.DescribeCountProblem(line.Count, line.CountUnit);
     }
 
-    internal static int? ReadCount(StockLine line) => QuantityPopover.ReadWholeNumber(line.Count);
+    internal static decimal? ReadCount(StockLine line) => Units.ReadCount(line.Count, line.CountUnit);
 
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
     private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken, Guid? orderingId = null)
@@ -336,6 +365,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
+        }
+
+        // A count stays in the unit that the rep entered it in, even if the product's changes before the call is saved.
+        foreach (StockLine line in Stock)
+        {
+            if (line.Unit is null || string.IsNullOrWhiteSpace(line.Count))
+                line.Unit = Products.GetValueOrDefault(line.ProductId)?.Measure.Unit ?? line.Unit;
         }
 
         // A product that the rep may no longer see has no popover. Its line says why.

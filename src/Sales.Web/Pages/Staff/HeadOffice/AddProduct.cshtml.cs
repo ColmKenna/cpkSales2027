@@ -19,6 +19,9 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
     [BindProperty, Required(ErrorMessage = "Enter a base price."), Price, Display(Name = "Base price")]
     public decimal? BasePrice { get; set; }
 
+    /// <summary>How the product is sold.</summary>
+    [BindProperty] public MeasureForm Measure { get; set; } = new();
+
     /// <summary>Shown on the category's page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
@@ -29,11 +32,11 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid)
+        if (Measure.Read(ModelState, nameof(Measure)) is not { } measure || !ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
         ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            api.AddProductAsync(CategoryId, Code, Name, BasePrice!.Value, cancellationToken));
+            api.AddProductAsync(CategoryId, Code, Name, BasePrice!.Value, measure, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Code), "Another product already has this code.");

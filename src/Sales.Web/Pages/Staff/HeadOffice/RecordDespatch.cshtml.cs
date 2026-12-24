@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Sales.Web.Pages.Staff.Rep;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
@@ -69,7 +68,7 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
         List<DespatchEntryDto> sent = [];
         foreach (EnteredLine line in Lines)
         {
-            if (QuantityPopover.ReadWholeNumber(line.Quantity) is not (>= 0 and <= CallLimits.MaxOrderQuantity and var quantity))
+            if (Units.Read(line.Quantity) is not (>= 0 and <= CallLimits.MaxOrderQuantity and var quantity))
                 return await ShowAsync(null, cancellationToken);
             if (quantity > 0)
                 sent.Add(new DespatchEntryDto(line.ProductId, quantity));
@@ -78,7 +77,7 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
         if (despatchedOn is null)
             return await ShowAsync(null, cancellationToken);
         if (sent.Count == 0)
-            return await ShowAsync("Enter how many were despatched of at least one product.", cancellationToken);
+            return await ShowAsync("Enter how much was despatched of at least one product.", cancellationToken);
 
         ApiCallResult<RecordedDespatchDto> result = await ReadAccessAsync(api.RecordDespatchAsync(
             OrderId, SubmissionId, Revision, despatchedOn.Value, sent, cancellationToken));
@@ -131,11 +130,15 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
                 $"The Order was accepted on {Window.First.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}. Enter that date or a later one");
         for (int i = 0; i < Outstanding.Length; i++)
         {
-            int? quantity = QuantityPopover.ReadWholeNumber(Lines[i].Quantity);
-            if (quantity is null or < 0)
-                ModelState.AddModelError(QuantityField(i), "Enter a whole number, or 0 if none went");
-            else if (quantity > Outstanding[i].Outstanding)
-                ModelState.AddModelError(QuantityField(i), $"Only {Outstanding[i].Outstanding} outstanding");
+            (decimal outstanding, string unit) = (Outstanding[i].Outstanding, Outstanding[i].Unit);
+            decimal? quantity = Units.ReadCount(Lines[i].Quantity, unit);
+            if (quantity is null)
+                ModelState.AddModelError(QuantityField(i), unit == Units.Each
+                    ? "Enter a whole number, or 0 if none went"
+                    : "Enter a number, such as 2.5, or 0 if none went");
+            else if (quantity > outstanding)
+                ModelState.AddModelError(
+                    QuantityField(i), $"Only {Units.Describe(outstanding, unit)} outstanding");
         }
 
         ErrorMessage = error ?? "Nothing was recorded. Correct what is marked below.";
@@ -179,7 +182,7 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
                 ProductId = line.ProductId,
                 Quantity = entered.TryGetValue(line.ProductId, out string? typed)
                     ? typed
-                    : line.Outstanding.ToString(CultureInfo.InvariantCulture)
+                    : Units.Format(line.Outstanding)
             })
         ];
         return null;

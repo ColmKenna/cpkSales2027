@@ -118,7 +118,7 @@ public class SalesWebTests
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    """[{"id":"11111111-1111-1111-1111-111111111101","sku":"SKU-100","name":"Starter","unitPrice":49.00}]""",
+                    """[{"id":"11111111-1111-1111-1111-111111111101","sku":"SKU-100","name":"Starter","unitPrice":49.00,"measure":{"unit":"Each","minimum":1,"step":1}}]""",
                     System.Text.Encoding.UTF8,
                     "application/json")
             };
@@ -148,7 +148,7 @@ public class SalesWebTests
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    """[{"id":"22222222-2222-2222-2222-222222222201","customerSubjectId":"sub-1","catalogItemId":"11111111-1111-1111-1111-111111111101","itemName":"Starter","quantity":2,"unitPrice":49.00,"totalPrice":98.00,"createdAtUtc":"2026-01-01T00:00:00Z"}]""",
+                    """[{"id":"22222222-2222-2222-2222-222222222201","customerSubjectId":"sub-1","catalogItemId":"11111111-1111-1111-1111-111111111101","itemName":"Starter","quantity":2,"unit":"Each","unitPrice":49.00,"totalPrice":98.00,"createdAtUtc":"2026-01-01T00:00:00Z"}]""",
                     System.Text.Encoding.UTF8,
                     "application/json")
             };

@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>How many of a product were despatched on a day.</summary>
-internal sealed record LineDespatch(DateOnly On, int Quantity);
+/// <summary>How much of a product was despatched on a day.</summary>
+internal sealed record LineDespatch(DateOnly On, decimal Quantity);
 
 /// <summary>The first and last day that a despatch recorded now can be for.</summary>
 internal sealed record DespatchWindow(DateOnly First, DateOnly Last)
@@ -29,8 +30,8 @@ internal sealed record DespatchWindow(DateOnly First, DateOnly Last)
     }
 }
 
-/// <summary>How many of a product were sent, already checked by <see cref="HeadOfficeOrderEndpoints" />.</summary>
-internal sealed record DespatchEntry(Guid ProductId, int Quantity);
+/// <summary>How much of a product was sent, already checked by <see cref="HeadOfficeOrderEndpoints" />.</summary>
+internal sealed record DespatchEntry(Guid ProductId, decimal Quantity);
 
 /// <summary>
 ///     A despatch to record. Revision is the order's when Head Office opened it, so that two people cannot both
@@ -52,17 +53,20 @@ internal enum RecordDespatchStatus
     /// <summary>The day is in the future, or before the order was accepted.</summary>
     InvalidDate,
 
-    /// <summary>A product is not on the order, or has fewer outstanding.</summary>
+    /// <summary>A product that is sold as Each has part of one.</summary>
+    NotWhole,
+
+    /// <summary>A product is not on the order, or has less outstanding.</summary>
     TooMany
 }
 
 /// <param name="Despatched">How much of the order has been sent now. None unless the despatch was recorded.</param>
-/// <param name="Outstanding">How many can still be sent of each product that has too many. Empty otherwise.</param>
+/// <param name="Outstanding">How much can still be sent of each product that has too much. Empty otherwise.</param>
 internal sealed record RecordDespatchResult(
-    RecordDespatchStatus Status, DespatchProgress Despatched, IReadOnlyDictionary<Guid, int> Outstanding)
+    RecordDespatchStatus Status, DespatchProgress Despatched, IReadOnlyDictionary<Guid, decimal> Outstanding)
 {
     public RecordDespatchResult(RecordDespatchStatus status, DespatchProgress despatched = DespatchProgress.None)
-        : this(status, despatched, new Dictionary<Guid, int>())
+        : this(status, despatched, new Dictionary<Guid, decimal>())
     {
     }
 }
@@ -90,10 +94,15 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
         if (despatch.DespatchedOn < window.First || despatch.DespatchedOn > window.Last)
             return new RecordDespatchResult(RecordDespatchStatus.InvalidDate);
 
-        Dictionary<Guid, int> outstanding = order.Lines.ToDictionary(line => line.ProductId, line => line.Quantity);
+        HashSet<Guid> wholeOnly =
+            [.. order.Lines.Where(line => line.Unit == UnitOfMeasure.Each).Select(line => line.ProductId)];
+        if (despatch.Lines.Any(line => wholeOnly.Contains(line.ProductId) && !decimal.IsInteger(line.Quantity)))
+            return new RecordDespatchResult(RecordDespatchStatus.NotWhole);
+
+        Dictionary<Guid, decimal> outstanding = order.Lines.ToDictionary(line => line.ProductId, line => line.Quantity);
         foreach (DespatchLine line in order.Despatches.SelectMany(d => d.Lines))
             outstanding[line.ProductId] -= line.Quantity;
-        Dictionary<Guid, int> tooMany = despatch.Lines
+        Dictionary<Guid, decimal> tooMany = despatch.Lines
             .Where(line => line.Quantity > outstanding.GetValueOrDefault(line.ProductId))
             .ToDictionary(line => line.ProductId, line => outstanding.GetValueOrDefault(line.ProductId));
         if (tooMany.Count > 0)

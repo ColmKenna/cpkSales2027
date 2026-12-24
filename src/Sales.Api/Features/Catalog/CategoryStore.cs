@@ -67,7 +67,8 @@ internal sealed class CategoryStore(OrderingDbContext db)
         List<CatalogItemSummary> products = await items
             .OrderBy(item => item.Sku)
             .Take(PageLimit + 1)
-            .Select(item => new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice))
+            .Select(item => new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
             .ToListAsync(cancellationToken);
         string? next = CursorPagination.TrimLookahead(products, PageLimit) ? products[^1].Sku : null;
 

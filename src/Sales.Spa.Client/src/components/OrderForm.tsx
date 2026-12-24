@@ -1,6 +1,7 @@
 import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, CatalogItem, OrderSummary, createOrder } from '../api/bffClient';
 import { getErrorMessage } from '../utils/errorHelpers';
+import { describeRule, formatQuantity, formatUnitPrice } from '../utils/measures';
 import { AsyncActionButton } from './AsyncActionButton';
 import {
   DEFAULT_VALIDATION_SUMMARY,
@@ -55,6 +56,9 @@ function OrderFormComponent({
 
   const activeItemId = selectedItemId === null ? (catalog[0]?.id ?? '') : selectedItemId;
 
+  const activeMeasure = catalog.find((item) => item.id === activeItemId)?.measure;
+  const byMeasure = activeMeasure?.unit === 'Each' ? undefined : activeMeasure;
+
   const requestFocus = useCallback((target: FocusTarget) => {
     focusSeqRef.current += 1;
     setFocusRequest({ target, id: focusSeqRef.current });
@@ -80,7 +84,8 @@ function OrderFormComponent({
     () =>
       catalog.map((item) => (
         <option key={item.id} value={item.id}>
-          {item.sku} - {item.name} (${item.unitPrice.toFixed(2)})
+          {item.sku} - {item.name} ({formatUnitPrice(item.unitPrice, item.measure.unit)}
+          {item.measure.unit === 'Each' ? '' : `, ${describeRule(item.measure)}`})
         </option>
       )),
     [catalog]
@@ -114,7 +119,8 @@ function OrderFormComponent({
 
     const { errors: validationErrors, parsedQuantity } = validateOrderForm(
       activeItemId,
-      quantity
+      quantity,
+      activeMeasure
     );
 
     if (parsedQuantity === null || hasOrderFieldErrors(validationErrors)) {
@@ -131,7 +137,7 @@ function OrderFormComponent({
     try {
       const created = await createOrder(activeItemId, parsedQuantity);
       onOrderCreated(created);
-      onStatus(`Order placed for ${created.quantity} ${created.itemName}.`);
+      onStatus(`Order placed for ${formatQuantity(created.quantity, created.unit)} ${created.itemName}.`);
     } catch (err) {
       if (err instanceof ApiError) {
         const mappedFieldErrors = mapApiFieldErrors(err);
@@ -209,9 +215,9 @@ function OrderFormComponent({
             ref={qtyInputRef}
             id="qty-input"
             type="number"
-            min={MIN_ORDER_QUANTITY}
+            min={byMeasure?.minimum ?? MIN_ORDER_QUANTITY}
             max={MAX_ORDER_QUANTITY}
-            step={1}
+            step={byMeasure?.step ?? 1}
             required
             aria-required="true"
             aria-invalid={fieldErrors.quantity ? true : undefined}

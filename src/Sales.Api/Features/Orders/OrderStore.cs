@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Orders;
 
@@ -13,7 +14,8 @@ public sealed record OrderSummary(
     string CustomerSubjectId,
     Guid CatalogItemId,
     string ItemName,
-    int Quantity,
+    decimal Quantity,
+    UnitOfMeasure Unit,
     decimal UnitPrice,
     decimal TotalPrice,
     DateTimeOffset CreatedAtUtc);
@@ -40,6 +42,7 @@ internal sealed class OrderStore(OrderingDbContext db, TimeProvider timeProvider
         order.CatalogItemId,
         order.ItemName,
         order.Quantity,
+        order.Unit,
         order.UnitPrice,
         order.TotalPrice,
         order.CreatedAtUtc);
@@ -94,8 +97,9 @@ internal sealed class OrderStore(OrderingDbContext db, TimeProvider timeProvider
         string subjectId,
         Guid catalogItemId,
         string itemName,
-        int quantity,
+        decimal quantity,
         decimal unitPrice,
+        UnitOfMeasure unit = UnitOfMeasure.Each,
         CancellationToken cancellationToken = default)
     {
         var order = new Order
@@ -105,8 +109,9 @@ internal sealed class OrderStore(OrderingDbContext db, TimeProvider timeProvider
             CatalogItemId = catalogItemId,
             ItemName = itemName,
             Quantity = quantity,
+            Unit = unit,
             UnitPrice = unitPrice,
-            TotalPrice = unitPrice * quantity,
+            TotalPrice = Quantities.Cost(quantity, unitPrice),
             CreatedAtUtc = timeProvider.GetUtcNow()
         };
         db.Orders.Add(order);

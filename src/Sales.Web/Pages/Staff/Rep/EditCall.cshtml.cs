@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -130,9 +129,14 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         !(Channel == RecordCallModel.Phone &&
             (FindSaved(line)?.IsNotChecked ?? (!line.IsLow && string.IsNullOrWhiteSpace(line.Count)))));
 
-    private StockEntryDto ToEntry(StockLine line) => FindSaved(line) is { } saved && !CanChange(saved)
-        ? new StockEntryDto(line.ProductId, saved.Count, saved.IsLow)
-        : new StockEntryDto(line.ProductId, QuantityPopover.ReadWholeNumber(line.Count), line.IsLow);
+    private StockEntryDto ToEntry(StockLine line)
+    {
+        SavedStockLineDto? saved = FindSaved(line);
+        string unit = saved?.Unit ?? Units.Each;
+        return saved is not null && !CanChange(saved)
+            ? new StockEntryDto(line.ProductId, saved.Count, saved.IsLow, unit)
+            : new StockEntryDto(line.ProductId, Units.ReadCount(line.Count, unit), line.IsLow, unit);
+    }
 
     private void Validate()
     {
@@ -145,7 +149,7 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         StockLine[] kept = [.. Kept];
         foreach (StockLine line in kept)
         {
-            if (FindSaved(line) is { } saved && CanChange(saved) && FindCountProblem(line) is { } problem)
+            if (FindSaved(line) is { } saved && CanChange(saved) && FindCountProblem(line, saved.Unit) is { } problem)
                 ModelState.AddModelError(CountField(Stock.IndexOf(line)), problem);
         }
 
@@ -157,16 +161,11 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
                 "you recorded: pitch notes, a count or a Low mark.";
     }
 
-    private string? FindCountProblem(StockLine line)
+    private string? FindCountProblem(StockLine line, string unit)
     {
         if (string.IsNullOrWhiteSpace(line.Count))
             return Channel == RecordCallModel.Phone && !line.IsLow ? "Enter a count, tick Low or tick Remove." : null;
-        return QuantityPopover.ReadWholeNumber(line.Count) switch
-        {
-            >= 0 => null,
-            null when !line.Count.TrimStart().StartsWith('-') => "Enter a whole number",
-            _ => "Enter 0 or more"
-        };
+        return Units.ReadCount(line.Count, unit) is null ? Units.DescribeCountProblem(line.Count, unit) : null;
     }
 
     /// <summary>Reads the call. Returns where to go instead when the rep cannot correct it.</summary>
@@ -195,7 +194,7 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
             {
                 ProductId = line.ProductId,
                 IsLow = line.IsLow,
-                Count = line.Count?.ToString(CultureInfo.InvariantCulture)
+                Count = line.Count is { } count ? Units.Format(count) : null
             })
         ];
     }

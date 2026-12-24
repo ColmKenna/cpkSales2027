@@ -17,7 +17,7 @@ internal enum CorrectCallStatus
     /// <summary>The rep recorded no such call at the location.</summary>
     NotFound,
 
-    /// <summary>The call has been corrected since the rep opened it.</summary>
+    /// <summary>The call has been corrected since the rep opened it, or a count is not in the unit it was recorded in.</summary>
     Changed,
 
     /// <summary>The correction adds pitch notes, a product, or a count or low mark for one that was not checked.</summary>
@@ -77,7 +77,7 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
     private static bool IsAlreadyMade(CallCorrection correction, Call call) =>
         call.Channel == correction.Channel &&
         call.PitchNotes == correction.PitchNotes &&
-        call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow))
+        call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
             .ToHashSet().SetEquals(correction.Stock);
 
     private async Task<CorrectCallStatus?> FindRefusalAsync(
@@ -92,6 +92,8 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
         {
             if (!saved.TryGetValue(entry.ProductId, out CallStockLine? line))
                 return CorrectCallStatus.AddsSomething;
+            if (line.Unit != entry.Unit)
+                return CorrectCallStatus.Changed;
             if ((line.Count, line.IsLow) == (entry.Count, entry.IsLow))
                 continue;
             if (line is { Count: null, IsLow: false })

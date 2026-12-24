@@ -114,13 +114,13 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
         await RedirectAsync(PostAsync(browser, set, popover, ("WasPending", "true"), ("OrderQuantity", "3")));
         string add = $"{page}?handler=Set&search=splint&productId={products[1]}";
         await SetPriceAsync(products[1], 2m);
-        Assert.Contains("the price of the product changed", await PostPageAsync(
+        Assert.Contains("the price of the product or how it is sold changed", await PostPageAsync(
             browser, add, popover, ("WasPending", "true"), ("SeenPrice", "1.00"), ("OrderQuantity", "4")));
         await RedirectAsync(PostAsync(
             browser, add, popover, ("WasPending", "true"), ("SeenPrice", "2.00"), ("OrderQuantity", "4")));
         LocationOrder edited = Assert.Single(await ReadOrdersAsync(location));
         Assert.Equal(LocationOrderState.Pending, edited.State);
-        Assert.Equal(new[] { (products[0], 3, 1m), (products[1], 4, 2m) }.ToHashSet(),
+        Assert.Equal(new[] { (products[0], 3m, 1m), (products[1], 4m, 2m) }.ToHashSet(),
             edited.Lines.Select(line => (line.ProductId, line.Quantity, line.UnitPrice!.Value)).ToHashSet());
 
         // The last product cannot go, so the page offers to cancel the order.

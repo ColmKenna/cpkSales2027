@@ -19,7 +19,7 @@
 </nav>
 <h1>Add a product to @Model.CategoryPath[^1].Name</h1>
 <section class="card">
-    <p>The product goes on sale as soon as you add it. It is sold in whole units (Each).</p>
+    <p>The product goes on sale as soon as you add it. The base price is for one unit: each, or a kg, litre or metre.</p>
     <form method="post" class="form-row" asp-route-categoryId="@Model.CategoryId">
         <div class="field">
             <label asp-for="Code">Product code</label>
@@ -39,6 +39,7 @@
                    aria-describedby="price-error" aria-invalid="@InvalidField(nameof(Model.BasePrice))" />
             <span id="price-error" asp-validation-for="BasePrice"></span>
         </div>
+        <partial name="_MeasureFields" model="Model.Measure" />
         <button class="btn btn-primary" type="submit">Add product</button>
     </form>
 </section>

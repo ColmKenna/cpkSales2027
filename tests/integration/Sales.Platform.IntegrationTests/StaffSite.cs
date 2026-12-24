@@ -68,6 +68,8 @@ public sealed class StaffSite : IAsyncLifetime
                     });
                 services.AddHttpClient<SalesAuthorizedApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
                     .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+                services.AddHttpClient<SalesPublicApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
+                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
             });
         });
     }

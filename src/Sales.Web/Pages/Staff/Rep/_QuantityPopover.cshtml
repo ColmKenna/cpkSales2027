@@ -1,6 +1,7 @@
 @using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.Rep.QuantityPopover
 @{
+    MeasureDto measure = Model.Product.Measure;
     bool isInvalid = ViewData.ModelState.GetFieldValidationState(QuantityPopover.FieldName) == ModelValidationState.Invalid;
 }
 <h2 id="quantity-title">@Model.Product.Name</h2>
@@ -8,11 +9,17 @@
 {
     <p>Stock: <strong>@Model.Stock</strong></p>
 }
-<p>Price: <strong>@Model.Product.UnitPrice.ToString("C")</strong> each (base price, without tax)</p>
+<p>Price: <strong>@Model.Product.UnitPrice.ToString("C")</strong>@(measure.IsEach ? " each" : Units.Per(measure.Unit)) (base price, without tax)</p>
 <div class="field">
-    <label for="order-@Model.Product.Id">Quantity</label>
+    <label for="order-@Model.Product.Id">Quantity@(Units.LabelSuffix(measure.Unit))</label>
+    <input type="hidden" name="@QuantityPopover.UnitFieldName" value="@measure.Unit" />
     <input name="@QuantityPopover.FieldName" id="order-@Model.Product.Id" value="@Model.Quantity" type="text"
-           inputmode="numeric" autocomplete="off" autofocus aria-describedby="order-quantity-error"
+           inputmode="@Units.InputMode(measure.Unit)" autocomplete="off" autofocus
+           aria-describedby="@(measure.IsEach ? null : "order-quantity-rule ")order-quantity-error"
            aria-invalid="@(isInvalid ? "true" : null)" />
+    @if (!measure.IsEach)
+    {
+        <span id="order-quantity-rule" class="source">Sold @measure.RuleText</span>
+    }
     <span id="order-quantity-error">@Html.ValidationMessage(QuantityPopover.FieldName)</span>
 </div>

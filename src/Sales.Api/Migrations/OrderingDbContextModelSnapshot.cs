@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224175448_AddScheduledPrices";
+    public override string LastMigrationId => "20261224181021_AddProductMeasures";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -48,6 +48,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
                 b.HasKey("Id");
 
                 b.HasIndex("EffectiveFromUtc")
@@ -68,10 +71,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("CategoryId")
                     .HasColumnType("int");
 
+                b.Property<decimal>("MinimumQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(120)
                     .HasColumnType("nvarchar(120)");
+
+                b.Property<decimal>("QuantityStep")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
 
                 b.Property<int?>("RestrictionGroupId")
                     .HasColumnType("int");
@@ -83,6 +94,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<int>("Unit")
+                    .IsConcurrencyToken()
                     .HasColumnType("int");
 
                 b.Property<decimal>("UnitPrice")
@@ -97,11 +109,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 var index = b.HasIndex("Sku")
                     .IsUnique();
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "RestrictionGroupId" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId" });
 
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
 
                 b.ToTable("CatalogItems");
             });
@@ -506,12 +518,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(120)
                     .HasColumnType("nvarchar(120)");
 
-                b.Property<int>("Quantity")
-                    .HasColumnType("int");
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
 
                 b.Property<decimal>("TotalPrice")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
 
                 b.Property<decimal>("UnitPrice")
                     .HasPrecision(18, 2)
@@ -524,11 +540,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 var index = b.HasIndex("CreatedAtUtc", "Sequence");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Id", "CustomerSubjectId", "CatalogItemId", "ItemName", "Quantity", "UnitPrice", "TotalPrice" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Id", "CustomerSubjectId", "CatalogItemId", "ItemName", "Quantity", "Unit", "UnitPrice", "TotalPrice" });
 
                 var index0 = b.HasIndex("CustomerSubjectId", "CreatedAtUtc", "Sequence");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Id", "CatalogItemId", "ItemName", "Quantity", "UnitPrice", "TotalPrice" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Id", "CatalogItemId", "ItemName", "Quantity", "Unit", "UnitPrice", "TotalPrice" });
 
                 b.ToTable("Orders");
             });
@@ -592,11 +608,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<int?>("Count")
-                    .HasColumnType("int");
+                b.Property<decimal?>("Count")
+                    .HasPrecision(13, 3)
+                    .HasColumnType("decimal(13,3)");
 
                 b.Property<bool>("IsLow")
                     .HasColumnType("bit");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
 
                 b.HasKey("CallId", "ProductId");
 
@@ -647,8 +667,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<int>("Quantity")
-                    .HasColumnType("int");
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
 
                 b.HasKey("DespatchId", "ProductId");
 
@@ -724,7 +745,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<int>("Quantity")
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Unit")
                     .HasColumnType("int");
 
                 b.Property<decimal?>("UnitPrice")

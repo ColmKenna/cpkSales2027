@@ -62,10 +62,13 @@ internal sealed class CallStockLine
     public CatalogItem Product { get; init; } = null!;
 
     /// <summary>
-    ///     How many the location has, or null when nobody counted. A line on an in-person call that has no count
+    ///     How much the location has, or null when nobody counted. A line on an in-person call that has no count
     ///     and is not low is "Not checked", which keeps the product on the next visit's suggested list.
     /// </summary>
-    public required int? Count { get; set; }
+    public required decimal? Count { get; set; }
+
+    /// <summary>What the count is in: the product's unit when the rep recorded it.</summary>
+    public UnitOfMeasure Unit { get; init; }
 
     /// <summary>The rep's own judgement that the location should reorder. Low with a count of 0 means out of stock.</summary>
     public required bool IsLow { get; set; }

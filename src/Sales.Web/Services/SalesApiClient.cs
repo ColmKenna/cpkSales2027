@@ -4,19 +4,26 @@ using Microsoft.AspNetCore.WebUtilities;
 
 namespace Sales.Web.Services;
 
-public sealed record CatalogItemDto(Guid Id, string Sku, string Name, decimal UnitPrice);
+public sealed record CatalogItemDto(Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure)
+{
+    public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
+}
 
 public sealed record OrderDto(
     Guid Id,
     string CustomerSubjectId,
     Guid CatalogItemId,
     string ItemName,
-    int Quantity,
+    decimal Quantity,
+    string Unit,
     decimal UnitPrice,
     decimal TotalPrice,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc)
+{
+    public string QuantityText => Units.Describe(Quantity, Unit);
+}
 
-public sealed record CreateOrderDto(Guid CatalogItemId, int Quantity);
+public sealed record CreateOrderDto(Guid CatalogItemId, decimal Quantity);
 
 public sealed record ApiInfoDto(string Service, string Architecture, string[] Modules, DateTimeOffset ServerTimeUtc);
 
@@ -56,7 +63,7 @@ public sealed record CategoryPageDto(
     SubcategoryDto[] Subcategories,
     CatalogItemDto[] Products,
     string? Next);
-public sealed record BasePriceDto(decimal Price, DateTimeOffset? EffectiveFromUtc);
+public sealed record BasePriceDto(decimal Price, string Unit, DateTimeOffset? EffectiveFromUtc);
 public sealed record ScheduledPriceDto(decimal Price, DateOnly StartsOn);
 public sealed record CancelledPriceDto(DateOnly StartsOn);
 public sealed record RestrictionGroupDto(int Id, string Name, bool IsArchived, int ProductCount, int RepCount)
@@ -72,25 +79,11 @@ public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermis
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
-    string Unit,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
     int? RestrictionGroupId,
-    RestrictionGroupDto[] RestrictionGroups)
-{
-    /// <summary>What follows a price, such as " per kg". Empty for a product that is sold in whole units.</summary>
-    public string PerUnit => Unit switch
-    {
-        "Each" => string.Empty,
-        "Kilogram" => " per kg",
-        "Litre" => " per litre",
-        "Metre" => " per metre",
-        _ => throw new InvalidOperationException($"The unit {Unit} is unknown.")
-    };
-
-    public string PriceText(decimal price) => $"{price:C}{PerUnit}";
-}
+    RestrictionGroupDto[] RestrictionGroups);
 public sealed record CategoryMatchDto(int Id, string[] Path);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -183,27 +176,35 @@ public sealed record RepLocationDto(
     LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
-public sealed record RepProductDto(Guid Id, string Sku, string Name, decimal UnitPrice);
+public sealed record RepProductDto(Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure);
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
 public sealed record RepCategoryDto(int Id, string[] Path);
 
 /// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
+/// <param name="LastUnit">What the last count is in.</param>
 public sealed record SuggestedProductDto(
-    Guid Id, string Sku, string Name, bool WasOnLastCheck, int? LastCount, bool WasLow, bool IsOnRecentOrder)
+    Guid Id,
+    string Sku,
+    string Name,
+    bool WasOnLastCheck,
+    decimal? LastCount,
+    string LastUnit,
+    bool WasLow,
+    bool IsOnRecentOrder)
 {
     /// <summary>Why the product is on the list.</summary>
     public string SourceText => string.Join(", ", new[]
     {
-        WasOnLastCheck ? $"Last Stock Check: {DescribeStock(LastCount, WasLow)}" : null,
+        WasOnLastCheck ? $"Last Stock Check: {DescribeStock(LastCount, LastUnit, WasLow)}" : null,
         IsOnRecentOrder ? "Recent Order" : null
     }.OfType<string>());
 
     /// <summary>What a Stock Check says about a product.</summary>
-    internal static string DescribeStock(int? count, bool isLow) => (count, isLow) switch
+    internal static string DescribeStock(decimal? count, string unit, bool isLow) => (count, isLow) switch
     {
         (null, false) => "Not checked",
         (null, true) => "Low, not counted",
-        _ => string.Create(CultureInfo.InvariantCulture, $"{count}{(isLow ? ", Low" : null)}")
+        _ => $"{Units.Describe(count.Value, unit)}{(isLow ? ", Low" : null)}"
     };
 }
 
@@ -219,8 +220,11 @@ public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, st
 /// <param name="NotChecked">What nobody has checked on that call or its follow-ups.</param>
 public sealed record FollowUpStartDto(LinkedCallDto Original, SuggestedProductDto[] NotChecked);
 
-public sealed record StockEntryDto(Guid ProductId, int? Count, bool IsLow);
-public sealed record OrderEntryDto(Guid ProductId, int Quantity);
+/// <param name="Unit">What the count is in, as the rep saw it.</param>
+public sealed record StockEntryDto(Guid ProductId, decimal? Count, bool IsLow, string Unit);
+
+/// <param name="Unit">What the quantity is in, as the rep saw it.</param>
+public sealed record OrderEntryDto(Guid ProductId, decimal Quantity, string Unit);
 
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
@@ -236,14 +240,39 @@ public sealed record SavedCallDto(int Id, string Channel);
 /// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
 public sealed record CorrectCallDto(int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock);
 
-/// <param name="Product">Null when the signed-in rep may no longer see it.</param>
+/// <param name="Product">
+///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
+/// </param>
+/// <param name="Unit">What the quantity is in.</param>
 /// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
 /// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
+/// <param name="NeedsNewQuantity">Whether how the product is sold changed, so that a draft cannot be submitted as it is.</param>
 public sealed record DraftOrderLineDto(
-    Guid ProductId, RepProductDto? Product, int Quantity, decimal? UnitPrice, int? UsualQuantity);
+    Guid ProductId,
+    RepProductDto? Product,
+    decimal Quantity,
+    string Unit,
+    decimal? UnitPrice,
+    decimal? UsualQuantity,
+    bool NeedsNewQuantity)
+{
+    public string QuantityText => Units.Describe(Quantity, Unit);
 
+    /// <summary>
+    ///     What the line costs, or null when nobody can tell: the rep may not see the product, or today's price is for
+    ///     another unit than the quantity.
+    /// </summary>
+    public decimal? Total => UnitPrice is { } price && (Product is null || Product.Measure.Unit == Unit)
+        ? Quantities.Cost(Quantity, price)
+        : null;
+}
+
+/// <param name="Unit">What the count is in.</param>
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
-public sealed record LowProductDto(RepProductDto Product, int? Count, bool WasRemoved);
+public sealed record LowProductDto(RepProductDto Product, decimal? Count, string Unit, bool WasRemoved)
+{
+    public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, isLow: true);
+}
 
 /// <param name="HasFollowUps">Whether it also has what follow-ups to the call found.</param>
 public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, LowProductDto[] Items);
@@ -273,14 +302,18 @@ internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
     public string State => IsPending ? "Pending" : "Draft";
 }
 
-public sealed record ReviewedLineDto(Guid ProductId, int Quantity, decimal UnitPrice);
+public sealed record ReviewedLineDto(Guid ProductId, decimal Quantity, decimal UnitPrice);
 public sealed record ChangedOrderDto(int Id);
 
 public sealed record SavedProductDto(string Sku, string Name);
 
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
-public sealed record SavedStockLineDto(Guid ProductId, SavedProductDto? Product, int? Count, bool IsLow)
+/// <param name="Unit">What the count is in.</param>
+public sealed record SavedStockLineDto(
+    Guid ProductId, SavedProductDto? Product, decimal? Count, string Unit, bool IsLow)
 {
+    public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, IsLow);
+
     /// <summary>Whether it was saved as Not checked.</summary>
     public bool IsNotChecked => Count is null && !IsLow;
 }
@@ -337,18 +370,27 @@ internal static class DespatchProgressNames
     };
 }
 
-public sealed record LineDespatchDto(DateOnly On, int Quantity);
+public sealed record LineDespatchDto(DateOnly On, decimal Quantity);
 
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
+/// <param name="Unit">What the quantity, the price and the despatches are in, as it was fixed for the order.</param>
 /// <param name="UnitPrice">Without tax, as it was fixed for the order.</param>
 /// <param name="Despatches">What was sent of it, earliest first, with one entry for each day.</param>
 public sealed record SavedOrderLineDto(
-    Guid ProductId, SavedProductDto? Product, int Quantity, decimal UnitPrice, LineDespatchDto[] Despatches)
+    Guid ProductId,
+    SavedProductDto? Product,
+    decimal Quantity,
+    string Unit,
+    decimal UnitPrice,
+    LineDespatchDto[] Despatches)
 {
-    /// <summary>How many were not sent yet.</summary>
-    public int Outstanding => Quantity - Despatches.Sum(despatch => despatch.Quantity);
+    /// <summary>How much was not sent yet.</summary>
+    public decimal Outstanding => Quantity - Despatches.Sum(despatch => despatch.Quantity);
 
-    public decimal Total => Quantity * UnitPrice;
+    public decimal Total => Quantities.Cost(Quantity, UnitPrice);
+
+    /// <summary>What was ordered at which price, such as "2.5 kg at €4.80 per kg".</summary>
+    public string OrderedText => $"{Units.Describe(Quantity, Unit)} at {Units.RateText(UnitPrice, Unit)}";
 }
 
 /// <param name="Channel">InPerson or Phone.</param>
@@ -402,7 +444,7 @@ public sealed record HeadOfficeOrderListDto(HeadOfficeOrderDto[] Items, int? Nex
 /// <summary>The first and last day that a despatch recorded now can be for.</summary>
 public sealed record DespatchWindowDto(DateOnly First, DateOnly Last);
 
-public sealed record DespatchEntryDto(Guid ProductId, int Quantity);
+public sealed record DespatchEntryDto(Guid ProductId, decimal Quantity);
 
 /// <param name="Despatched">How much of the order was sent now, as in <see cref="DespatchProgressNames" />.</param>
 public sealed record RecordedDespatchDto(string Despatched);
@@ -602,11 +644,14 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     }
 
     internal Task<ApiCallResult<CatalogItemDto>> AddProductAsync(
-        int categoryId, string sku, string name, decimal unitPrice, CancellationToken cancellationToken) =>
+        int categoryId, string sku, string name, decimal unitPrice, MeasureDto measure, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<CatalogItemDto>(
             new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/products")
             {
-                Content = JsonContent.Create(new { sku, name, unitPrice })
+                Content = JsonContent.Create(new
+                {
+                    sku, name, unitPrice, measure = new { measure.Unit, measure.Minimum, measure.Step }
+                })
             },
             cancellationToken);
 
@@ -642,6 +687,16 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 HttpMethod.Delete,
                 string.Create(
                     CultureInfo.InvariantCulture, $"{ProductsPath}/{productId}/scheduled-prices/{startsOn:yyyy-MM-dd}")),
+            cancellationToken);
+
+    /// <summary>Changes how a product is sold. Orders already submitted keep their unit.</summary>
+    internal Task<ApiCallResult<CatalogItemDto>> SetMeasureAsync(
+        Guid productId, MeasureDto measure, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CatalogItemDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/measure")
+            {
+                Content = JsonContent.Create(new { measure.Unit, measure.Minimum, measure.Step })
+            },
             cancellationToken);
 
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
@@ -836,23 +891,23 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
 
     /// <summary>Starts an order with its first product. Sending the same submission id again starts no other.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> StartOrderAsync(
-        int locationId, Guid submissionId, Guid productId, int quantity, CancellationToken cancellationToken) =>
+        int locationId, Guid submissionId, OrderEntryDto line, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<ChangedOrderDto>(
             new HttpRequestMessage(HttpMethod.Post, RepOrdersPath(locationId))
             {
-                Content = JsonContent.Create(new { submissionId, productId, quantity })
+                Content = JsonContent.Create(new { submissionId, line.ProductId, line.Quantity, line.Unit })
             },
             cancellationToken);
 
-    /// <summary>Puts a product on an order, or changes how many of it are ordered.</summary>
+    /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
     /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
-        SeenOrder order, Guid productId, int quantity, decimal? seenPrice, CancellationToken cancellationToken) =>
+        SeenOrder order, OrderEntryDto line, decimal? seenPrice, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<ChangedOrderDto>(
             new HttpRequestMessage(
-                HttpMethod.Put, $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}")
+                HttpMethod.Put, $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{line.ProductId}")
             {
-                Content = JsonContent.Create(new { quantity, state = order.State, unitPrice = seenPrice })
+                Content = JsonContent.Create(new { line.Quantity, line.Unit, state = order.State, unitPrice = seenPrice })
             },
             cancellationToken);
 

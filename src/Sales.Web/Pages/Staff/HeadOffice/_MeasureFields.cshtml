@@ -1,0 +1,29 @@
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.MeasureForm
+@{
+    // Both pages that show these fields keep them in a property with this name.
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState($"Measure.{field}") == ModelValidationState.Invalid ? "true" : null;
+}
+<div class="field">
+    <label for="measure-unit">Sold by</label>
+    <select id="measure-unit" name="Measure.Unit" aria-describedby="unit-error" aria-invalid="@InvalidField("Unit")">
+        @foreach ((string unit, string text) in Units.All)
+        {
+            <option value="@unit" selected="@(unit == Model.Unit)">@text</option>
+        }
+    </select>
+    <span id="unit-error">@Html.ValidationMessage("Measure.Unit")</span>
+</div>
+<div class="field by-measure">
+    <label for="measure-minimum">Minimum quantity</label>
+    <input id="measure-minimum" name="Measure.Minimum" value="@Model.Minimum" type="text" inputmode="decimal"
+           autocomplete="off" aria-describedby="minimum-error" aria-invalid="@InvalidField("Minimum")" />
+    <span id="minimum-error">@Html.ValidationMessage("Measure.Minimum")</span>
+</div>
+<div class="field by-measure">
+    <label for="measure-step">Quantity step</label>
+    <input id="measure-step" name="Measure.Step" value="@Model.Step" type="text" inputmode="decimal"
+           autocomplete="off" aria-describedby="step-error" aria-invalid="@InvalidField("Step")" />
+    <span id="step-error">@Html.ValidationMessage("Measure.Step")</span>
+</div>

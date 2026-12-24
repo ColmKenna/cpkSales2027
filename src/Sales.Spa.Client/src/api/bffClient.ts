@@ -19,11 +19,21 @@ export interface BffUser {
   csrfToken: string;
 }
 
+export type UnitOfMeasure = 'Each' | 'Kilogram' | 'Litre' | 'Metre';
+
+/** How an item is sold. An item sold as Each has a minimum and a step of 1. */
+export interface Measure {
+  unit: UnitOfMeasure;
+  minimum: number;
+  step: number;
+}
+
 export interface CatalogItem {
   id: string;
   sku: string;
   name: string;
   unitPrice: number;
+  measure: Measure;
 }
 
 export interface OrderSummary {
@@ -32,6 +42,7 @@ export interface OrderSummary {
   catalogItemId: string;
   itemName: string;
   quantity: number;
+  unit: UnitOfMeasure;
   unitPrice: number;
   totalPrice: number;
   createdAtUtc: string;

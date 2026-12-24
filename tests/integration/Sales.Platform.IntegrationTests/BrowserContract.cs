@@ -33,6 +33,12 @@ internal static class BrowserContract
         return fields.ToDictionary(field => field.Groups["name"].Value, field => field.Groups["type"].Value);
     }
 
+    private static bool MatchesInterface(string name, JsonElement value)
+    {
+        AssertMatches(name, value);
+        return true;
+    }
+
     private static bool IsOfType(JsonElement value, string type) =>
         type.Split('|', StringSplitOptions.TrimEntries).Any(option => option switch
         {
@@ -42,6 +48,9 @@ internal static class BrowserContract
             "null" => value.ValueKind == JsonValueKind.Null,
             "string[]" => value.ValueKind == JsonValueKind.Array &&
                           value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String),
+            "UnitOfMeasure" => value.ValueKind == JsonValueKind.String &&
+                               Regex.IsMatch(Source, $@"export type UnitOfMeasure = [^;]*'{Regex.Escape(value.GetString()!)}'"),
+            "Measure" => MatchesInterface(option, value),
             _ => throw new InvalidOperationException($"Teach BrowserContract about the TypeScript type '{option}'.")
         });
 }

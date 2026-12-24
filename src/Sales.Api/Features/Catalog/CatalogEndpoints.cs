@@ -81,6 +81,7 @@ public static class CatalogEndpoints
         CancellationToken cancellationToken)
     {
         Dictionary<string, string[]> errors = ValidateCreateRequest(request);
+        ProductMeasure? measure = request.Measure is null ? ProductMeasure.Each : request.Measure.Read(errors);
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
@@ -89,6 +90,7 @@ public static class CatalogEndpoints
             request.Name,
             request.UnitPrice,
             categoryId,
+            measure,
             cancellationToken);
         if (result.IsDuplicateSku)
             return Results.Problem(

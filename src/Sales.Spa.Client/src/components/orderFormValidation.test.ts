@@ -34,6 +34,17 @@ describe('validateOrderForm', () => {
     });
   });
 
+  it('follows the minimum and step of an item sold by measure', () => {
+    const tea = { unit: 'Kilogram', minimum: 1, step: 0.5 } as const;
+    expect(validateOrderForm('item-1', '2.5', tea)).toEqual({ errors: {}, parsedQuantity: 2.5 });
+    for (const wrong of ['', '0.5', '1.2', '1.0001', '1e1', 'some', '1000.5']) {
+      expect(validateOrderForm('item-1', wrong, tea)).toEqual({
+        errors: { quantity: 'Enter a quantity from 1 kg, in steps of 0.5 kg, up to 1000.' },
+        parsedQuantity: null
+      });
+    }
+  });
+
   it('returns quantity error for empty, non-integer, and out-of-range values', () => {
     expect(validateOrderForm('item-1', '   ')).toEqual({
       errors: {

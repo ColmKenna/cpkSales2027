@@ -71,7 +71,7 @@
                         {
                             <li>
                                 @(Model.Products.GetValueOrDefault(line.ProductId)?.Name ?? "Unavailable product"):
-                                <strong>@SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(line), line.IsLow)</strong>
+                                <strong>@SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(line), line.CountUnit, line.IsLow)</strong>
                             </li>
                         }
                     </ul>
@@ -86,7 +86,7 @@
                         {
                             <li>
                                 @(Model.Products.GetValueOrDefault(line.ProductId)?.Name ?? "Unavailable product"):
-                                <strong>@line.Quantity</strong>
+                                <strong>@line.QuantityText</strong>
                             </li>
                         }
                     </ul>
@@ -97,6 +97,7 @@
         {
             <input type="hidden" asp-for="Order[i].ProductId" />
             <input type="hidden" asp-for="Order[i].Quantity" />
+            <input type="hidden" asp-for="Order[i].Unit" />
         }
         @for (int i = 0; i < Model.Stock.Count; i++)
         {
@@ -104,6 +105,7 @@
             <input type="hidden" asp-for="Stock[i].IsSuggested" />
             <input type="hidden" asp-for="Stock[i].IsLow" />
             <input type="hidden" asp-for="Stock[i].Count" />
+            <input type="hidden" asp-for="Stock[i].Unit" />
         }
         <div class="actions">
             <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
@@ -252,6 +254,7 @@ else
                         <li class="@(line.IsSuggested ? "suggested" : null)">
                             <input type="hidden" asp-for="Stock[i].ProductId" />
                             <input type="hidden" asp-for="Stock[i].IsSuggested" />
+                            <input type="hidden" asp-for="Stock[i].Unit" />
                             <div>
                                 <strong>@name</strong> @product?.Sku
                                 @if (product is null)
@@ -266,9 +269,9 @@ else
                             <div class="stock-line">
                                 <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
                                 <div class="field">
-                                    <label for="count-@line.ProductId">Count</label>
+                                    <label for="count-@line.ProductId">Count@(Units.LabelSuffix(line.CountUnit))</label>
                                     <input asp-for="Stock[i].Count" id="count-@line.ProductId" type="text"
-                                           inputmode="numeric" autocomplete="off" placeholder=" " aria-label="Count: @name" aria-describedby="count-error-@i"
+                                           inputmode="@Units.InputMode(line.CountUnit)" autocomplete="off" placeholder=" " aria-label="Count@(Units.LabelSuffix(line.CountUnit)): @name" aria-describedby="count-error-@i"
                                            aria-invalid="@Invalid(RecordCallModel.CountField(i))" />
                                 </div>
                                 @if (product is not null)
@@ -279,7 +282,7 @@ else
                                             id="@(Model.Ordering?.Id == line.ProductId ? null : $"order-{line.ProductId}")" asp-page-handler="Order"
                                             asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                             asp-fragment="order-@line.ProductId"
-                                            aria-label="@(ordered is null ? $"Add to order: {name}" : $"On order ({ordered.Quantity}): {name}, change quantity")">@(ordered is null ? "Add to order" : $"On order ({ordered.Quantity})")</button>
+                                            aria-label="@(ordered is null ? $"Add to order: {name}" : $"On order ({ordered.QuantityText}): {name}, change quantity")">@(ordered is null ? "Add to order" : $"On order ({ordered.QuantityText})")</button>
                                 }
                                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Remove"
                                         asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
@@ -305,15 +308,20 @@ else
                         <li>
                             <input type="hidden" asp-for="Order[i].ProductId" />
                             <input type="hidden" asp-for="Order[i].Quantity" />
+            <input type="hidden" asp-for="Order[i].Unit" />
                             <div>
                                 <strong>@name</strong> @product?.Sku
                                 @if (product is null)
                                 {
                                     <span class="field-validation-error">No longer available to you</span>
                                 }
+                                else if (product.Measure.Unit == line.Unit)
+                                {
+                                    <div class="source">@line.QuantityText at @Units.RateText(product.UnitPrice, line.Unit) (base price)</div>
+                                }
                                 else
                                 {
-                                    <div class="source">@line.Quantity at @product.UnitPrice.ToString("C") each (base price)</div>
+                                    <div class="source">Quantity: @line.QuantityText. This product is now sold @product.Measure.RuleText.</div>
                                 }
                             </div>
                             <div class="actions">
@@ -338,7 +346,7 @@ else
             bool isOnOrder = Model.FindOrdered(ordering.Id) is not null;
             var popover = new QuantityPopover(
                 ordering,
-                counted is null ? null : SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.IsLow),
+                counted is null ? null : SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.CountUnit, counted.IsLow),
                 Model.OrderQuantity);
             @* While the popover is open, its box has the id that the product's button has otherwise. A browser that
                follows the address to that id is then in the right place, whether or not the quantity was accepted. *@

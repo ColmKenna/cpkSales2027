@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
@@ -20,7 +21,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     public sealed class ReviewedLine
     {
         public Guid ProductId { get; set; }
-        public int Quantity { get; set; }
+
+        /// <summary>Text with a decimal point, whatever the server's language is.</summary>
+        public string? Quantity { get; set; }
 
         /// <summary>Text with a decimal point, whatever the server's language is.</summary>
         public string? UnitPrice { get; set; }
@@ -56,6 +59,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     [BindProperty] public string? OrderQuantity { get; set; }
 
+    /// <summary>The unit that the popover asked for the quantity in.</summary>
+    [BindProperty] public string? OrderUnit { get; set; }
+
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
     /// <summary>Shown on the location's page, which reads the same entry.</summary>
@@ -74,7 +80,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
 
-    public decimal Total => Order.Lines.Sum(line => line.Quantity * (line.UnitPrice ?? 0m));
+    public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m);
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -82,22 +88,20 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         return ShowAsync(cancellationToken);
     }
 
-    /// <summary>Puts the popover's product on the order, or changes how many of it are ordered.</summary>
+    /// <summary>Puts the popover's product on the order, or changes how much of it is ordered.</summary>
     public async Task<IActionResult> OnPostSetAsync(CancellationToken cancellationToken)
     {
         if (ProductId is not { } productId || (OrderId is null && SubmissionId == Guid.Empty))
             return BadRequest();
 
-        if (QuantityPopover.ReadQuantity(OrderQuantity, out string? problem) is not { } quantity)
-        {
-            ModelState.AddModelError(nameof(OrderQuantity), problem!);
-            return await ShowAsync(cancellationToken);
-        }
+        if (Units.Read(OrderQuantity) is not { } quantity)
+            return await ShowQuantityProblemAsync(cancellationToken) ?? Page();
 
+        var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
             ? api.SetOrderLineAsync(
-                new SeenOrder(LocationId, orderId, WasPending), productId, quantity, ReadPrice(SeenPrice), cancellationToken)
-            : api.StartOrderAsync(LocationId, SubmissionId, productId, quantity, cancellationToken));
+                new SeenOrder(LocationId, orderId, WasPending), line, ReadPrice(SeenPrice), cancellationToken)
+            : api.StartOrderAsync(LocationId, SubmissionId, line, cancellationToken));
         if (result.Value is { } changed)
             return ShowAgain(changed.Id, productId);
 
@@ -109,12 +113,15 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             return await ShowAsync(cancellationToken);
         }
 
-        // The API refuses a valid quantity only when the order can hold no more products.
+        // The API refuses a quantity that the product can have only when the order can hold no more products.
+        if (result.StatusCode == HttpStatusCode.BadRequest &&
+            await ShowQuantityProblemAsync(cancellationToken) is { } page)
+            return page;
         if (result.StatusCode == HttpStatusCode.BadRequest)
             ErrorMessage = $"An Order can have up to {CallLimits.MaxOrderLines} products.";
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
-            ErrorMessage = "Nothing was saved, because the price of the product changed after this page opened. " +
-                "Check the price now, then add it again.";
+            ErrorMessage = "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
+                "Check them now, then add it again.";
         return await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
     }
 
@@ -147,9 +154,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         List<ReviewedLineDto> lines = [];
         foreach (ReviewedLine line in Reviewed)
         {
-            if (ReadPrice(line.UnitPrice) is not { } price)
+            if (ReadPrice(line.UnitPrice) is not { } price || Units.Read(line.Quantity) is not { } quantity)
                 return BadRequest();
-            lines.Add(new ReviewedLineDto(line.ProductId, line.Quantity, price));
+            lines.Add(new ReviewedLineDto(line.ProductId, quantity, price));
         }
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
@@ -226,6 +233,22 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal price)
             ? price
             : null;
+
+    /// <summary>
+    ///     Shows the popover again with what is wrong with the quantity. Returns null when nothing is, or when the
+    ///     product is no longer on the page.
+    /// </summary>
+    private async Task<IActionResult?> ShowQuantityProblemAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await ShowAsync(cancellationToken);
+        if (page is not PageResult)
+            return page;
+        if (Popover?.Product.Measure.FindProblem(Units.Read(OrderQuantity)) is not { } problem)
+            return null;
+
+        ModelState.AddModelError(nameof(OrderQuantity), problem);
+        return page;
+    }
 
     private RedirectToPageResult Leave(string message)
     {
@@ -319,10 +342,10 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             if (product is not null)
                 Popover = new QuantityPopover(
                     line?.UnitPrice is { } price ? product with { UnitPrice = price } : product,
-                    low is null ? null : SuggestedProductDto.DescribeStock(low.Count, isLow: true),
+                    low?.StockText,
                     HttpMethods.IsPost(Request.Method)
                         ? OrderQuantity
-                        : line?.Quantity.ToString(CultureInfo.InvariantCulture));
+                        : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity));
         }
 
         return Page();

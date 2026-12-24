@@ -79,7 +79,7 @@
             {
                 <li>
                     <partial name="_SavedProduct" model="line.Product" />
-                    <strong>@SuggestedProductDto.DescribeStock(line.Count, line.IsLow)</strong>
+                    <strong>@line.StockText</strong>
                 </li>
             }
         </ul>

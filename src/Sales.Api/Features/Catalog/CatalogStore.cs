@@ -40,7 +40,8 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
         List<CatalogItemSummary> items = await query
             .OrderBy(item => item.Sku)
             .Take(effectiveLimit + 1)
-            .Select(item => new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice))
+            .Select(item => new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
             .ToListAsync(cancellationToken);
 
         bool hasMore = CursorPagination.TrimLookahead(items, effectiveLimit);
@@ -50,7 +51,8 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
     public Task<CatalogItemSummary?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         PublicItems
             .Where(item => item.Id == id)
-            .Select(item => new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice))
+            .Select(item => new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
             .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<CatalogCreateResult> TryAddAsync(
@@ -58,18 +60,20 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
         string name,
         decimal unitPrice,
         int? categoryId = null,
+        ProductMeasure? measure = null,
         CancellationToken cancellationToken = default)
     {
         string normalizedSku = sku.Trim().ToUpperInvariant();
         var item = CatalogItem.Create(
-            Guid.CreateVersion7(), normalizedSku, name.Trim(), unitPrice, categoryId, timeProvider.GetUtcNow());
+            Guid.CreateVersion7(), normalizedSku, name.Trim(), unitPrice, categoryId, timeProvider.GetUtcNow(), measure);
         bool added = await db.TryInsertAsync(
             item,
             () => db.CatalogItems.AnyAsync(existing => existing.Sku == normalizedSku, cancellationToken),
             cancellationToken);
 
         return added
-            ? CatalogCreateResult.Created(new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice))
+            ? CatalogCreateResult.Created(new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
             : CatalogCreateResult.DuplicateSku(normalizedSku);
     }
 

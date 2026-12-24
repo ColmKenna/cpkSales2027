@@ -1,4 +1,3 @@
-using System.Globalization;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
@@ -11,20 +10,6 @@ public sealed record QuantityPopover(RepProductDto Product, string? Stock, strin
     /// <summary>The name of the box, and of the page property that receives it.</summary>
     public const string FieldName = "OrderQuantity";
 
-    // Products are sold in whole units, so counts and quantities are whole numbers.
-    internal static int? ReadWholeNumber(string? text) =>
-        int.TryParse(text, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
-            CultureInfo.InvariantCulture, out int number)
-            ? number
-            : null;
-
-    /// <summary>Reads a quantity that can be ordered. When there is none, the problem says why.</summary>
-    internal static int? ReadQuantity(string? text, out string? problem)
-    {
-        int? quantity = ReadWholeNumber(text);
-        problem = quantity is null or < 1 ? "Enter a whole number, 1 or more"
-            : quantity > CallLimits.MaxOrderQuantity ? $"Enter {CallLimits.MaxOrderQuantity} or less"
-            : null;
-        return problem is null ? quantity : null;
-    }
+    /// <summary>The name of the hidden field with the unit that the rep saw, and of the page property that receives it.</summary>
+    public const string UnitFieldName = "OrderUnit";
 }

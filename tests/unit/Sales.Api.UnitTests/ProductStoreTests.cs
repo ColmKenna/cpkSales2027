@@ -34,7 +34,7 @@ public sealed class ProductStoreTests : IAsyncLifetime
         Assert.Equal((ChangeBasePriceStatus.Changed, 12.50m), (result.Status, result.Item!.UnitPrice));
         ProductRecord saved = await ReadAsync(product);
         Assert.Equal(result.Item, saved.Item);
-        Assert.Equal([new BasePriceEntry(12.50m, Changed), new BasePriceEntry(12m, Added)], saved.Prices);
+        Assert.Equal([new BasePriceEntry(12.50m, UnitOfMeasure.Each, Changed), new BasePriceEntry(12m, UnitOfMeasure.Each, Added)], saved.Prices);
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public sealed class ProductStoreTests : IAsyncLifetime
         ChangeBasePriceResult result = await StoreAt(Changed).ChangeBasePriceAsync(product, 12m, replacesPrice);
 
         Assert.Equal(ChangeBasePriceStatus.Changed, result.Status);
-        Assert.Equal([new BasePriceEntry(12m, Added)], (await ReadAsync(product)).Prices);
+        Assert.Equal([new BasePriceEntry(12m, UnitOfMeasure.Each, Added)], (await ReadAsync(product)).Prices);
     }
 
     [Fact]
@@ -114,13 +114,13 @@ public sealed class ProductStoreTests : IAsyncLifetime
         Assert.Equal(0, await StoreAt(startsAt.AddTicks(-1)).StartDuePricesAsync());
         ProductRecord before = await ReadAsync(product);
         Assert.Equal((12m, new ScheduledPrice(13m, startsOn)), (before.Item.UnitPrice, Assert.Single(before.ScheduledPrices)));
-        Assert.Equal([new BasePriceEntry(12m, Added)], before.Prices);
+        Assert.Equal([new BasePriceEntry(12m, UnitOfMeasure.Each, Added)], before.Prices);
 
         Assert.Equal(1, await StoreAt(startsAt).StartDuePricesAsync());
         Assert.Equal(0, await StoreAt(startsAt).StartDuePricesAsync());
         ProductRecord after = await ReadAsync(product);
         Assert.Equal((13m, 0), (after.Item.UnitPrice, after.ScheduledPrices.Count));
-        Assert.Equal([new BasePriceEntry(13m, startsAt), new BasePriceEntry(12m, Added)], after.Prices);
+        Assert.Equal([new BasePriceEntry(13m, UnitOfMeasure.Each, startsAt), new BasePriceEntry(12m, UnitOfMeasure.Each, Added)], after.Prices);
         Assert.Equal(startsOn, DateOnly.FromDateTime(after.Prices[0].EffectiveFromUtc!.Value.DateTime));
     }
 
@@ -209,6 +209,52 @@ public sealed class ProductStoreTests : IAsyncLifetime
         Assert.Empty((await ReadAsync(product)).ScheduledPrices);
         await AssertPricesAsync(product, 13m, 12m);
         Assert.Equal(SchedulePriceStatus.Scheduled, await later.SchedulePriceAsync(product, 15m, second));
+    }
+
+    [Fact]
+    public async Task Should_KeepThePriceAndRecordTheNewUnit_When_TheMeasureChanges()
+    {
+        Guid product = await AddProductAsync(12m);
+        ProductStore store = StoreAt(Changed);
+        var kilograms = new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 0.5m);
+
+        CatalogItemSummary saved = (await store.SetMeasureAsync(product, kilograms))!;
+
+        Assert.Equal((12m, kilograms), (saved.UnitPrice, saved.Measure));
+        ProductRecord read = await ReadAsync(product);
+        Assert.Equal(saved, read.Item);
+        Assert.Equal(
+            [(12m, UnitOfMeasure.Kilogram, Changed), (12m, UnitOfMeasure.Each, Added)],
+            read.Prices.Select(entry => (entry.Price, entry.Unit, entry.EffectiveFromUtc!.Value)));
+
+        // Another minimum or step is no new price.
+        var tenths = new ProductMeasure(UnitOfMeasure.Kilogram, 0.2m, 0.1m);
+        Assert.Equal(tenths, (await store.SetMeasureAsync(product, tenths))!.Measure);
+        Assert.Equal(2, (await ReadAsync(product)).Prices.Count);
+        Assert.Null(await store.SetMeasureAsync(Guid.NewGuid(), tenths));
+    }
+
+    [Fact]
+    public async Task Should_StartAScheduledPriceInTheUnitOfThatDay_When_TheMeasureChangedBefore()
+    {
+        Guid product = await AddProductAsync(12m);
+        ProductStore store = StoreAt(Changed);
+        await store.SchedulePriceAsync(product, 13m, new DateOnly(2027, 1, 1));
+        await store.SchedulePriceAsync(product, 14m, new DateOnly(2027, 2, 1));
+        await store.SetMeasureAsync(product, new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 0.5m));
+
+        // The second price is due when the unit changes again, so it started in the old unit.
+        ProductStore later = StoreAt(new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        await later.StartDuePricesAsync();
+        ProductStore last = StoreAt(new DateTimeOffset(2027, 2, 1, 9, 0, 0, TimeSpan.Zero));
+        await last.SetMeasureAsync(product, new ProductMeasure(UnitOfMeasure.Litre, 1m, 1m));
+
+        Assert.Equal(
+            [
+                (14m, UnitOfMeasure.Litre), (14m, UnitOfMeasure.Kilogram), (13m, UnitOfMeasure.Kilogram),
+                (12m, UnitOfMeasure.Kilogram), (12m, UnitOfMeasure.Each)
+            ],
+            (await ReadAsync(product)).Prices.Select(entry => (entry.Price, entry.Unit)));
     }
 
     private ProductStore StoreAt(DateTimeOffset now) => new(_db, new FixedTimeProvider(now));

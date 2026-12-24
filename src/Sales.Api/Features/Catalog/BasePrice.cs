@@ -10,6 +10,11 @@ internal sealed class BasePrice
     public Guid CatalogItemId { get; init; }
     public decimal Price { get; init; }
 
+    /// <summary>
+    ///     What the price is for one of. A scheduled price gets the unit that the item has when the price starts.
+    /// </summary>
+    public UnitOfMeasure Unit { get; init; }
+
     /// <summary>Null when unknown: sample items, and prices from before the history was kept.</summary>
     public DateTimeOffset? EffectiveFromUtc { get; init; }
 
