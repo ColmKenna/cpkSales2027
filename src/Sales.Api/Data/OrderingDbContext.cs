@@ -5,6 +5,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
 
@@ -39,6 +40,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
+    public DbSet<Call> Calls => Set<Call>();
+    public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -135,6 +138,25 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 "CK_TerritoryAssignments_OnePlace",
                 "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +
                 "(CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN LocationId IS NULL THEN 0 ELSE 1 END) = 1"));
+        });
+
+        modelBuilder.Entity<Call>(call =>
+        {
+            call.HasOne(c => c.Location).WithMany().HasForeignKey(c => c.LocationId).OnDelete(DeleteBehavior.Restrict);
+            call.HasOne(c => c.Rep).WithMany().HasForeignKey(c => c.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(call.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            call.Property(c => c.CapturedAtUtc).HasConversion(UtcDateTime);
+            call.HasIndex(c => new { c.RepId, c.CapturedAtUtc });
+        });
+
+        modelBuilder.Entity<LocationOrder>(order =>
+        {
+            order.HasOne(o => o.Location).WithMany().HasForeignKey(o => o.LocationId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.Call).WithMany().HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            order.Property(o => o.CapturedAtUtc).HasConversion(UtcDateTime);
+            order.HasIndex(o => new { o.RepId, o.CapturedAtUtc });
         });
 
         modelBuilder.Entity<Category>(category =>

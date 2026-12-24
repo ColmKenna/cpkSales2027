@@ -17,6 +17,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
+using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
 namespace Sales.Platform.IntegrationTests;
@@ -432,6 +433,44 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         static CoverageStore StoreOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    [Fact]
+    public async Task Should_ReadEachRepsOwnDay_When_SubjectIdsDifferOnlyByCase()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach (string rep in new[] { "rep-a", "REP-A" })
+        {
+            // EF Core tracks keys without regard to case, so each rep needs a context of their own.
+            await using OrderingDbContext own = CreateContext();
+            await new RepStore(own).SaveAsync(new StaffMember(rep, rep, null));
+            var call = new Call
+            {
+                LocationId = location, RepId = rep, Channel = CallChannel.InPerson, CapturedAtUtc = now
+            };
+            own.LocationOrders.Add(new LocationOrder
+            {
+                LocationId = location, RepId = rep, Call = call, State = LocationOrderState.Draft, CapturedAtUtc = now
+            });
+            await own.SaveChangesAsync();
+        }
+
+        LocationOrder expected = await db.LocationOrders.AsNoTracking().SingleAsync(order => order.RepId == "rep-a");
+
+        RepDay day = await new RepHomeStore(db, new BusinessCalendar(TimeProvider.System)).ReadTodayAsync("rep-a");
+
+        RecordedActivity activity = Assert.Single(day.Activities);
+        Assert.Equal(CallChannel.InPerson, activity.Channel);
+        Assert.Equal([new RecordedOrder(expected.Id, LocationOrderState.Draft)], activity.Orders);
     }
 
     [Theory]

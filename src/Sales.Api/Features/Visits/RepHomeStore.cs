@@ -1,0 +1,89 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>An order and its state now.</summary>
+internal sealed record RecordedOrder(int Id, LocationOrderState State);
+
+/// <summary>
+///     A call with the orders taken on it, or one order that was not taken on a call today, which has no
+///     Channel. At is in the reps' local time.
+/// </summary>
+internal sealed record RecordedActivity(
+    DateTimeOffset At,
+    string Location,
+    string Customer,
+    string Town,
+    CallChannel? Channel,
+    IReadOnlyList<RecordedOrder> Orders);
+
+/// <summary>What a rep has recorded on a day, earliest first.</summary>
+internal sealed record RepDay(DateOnly Date, IReadOnlyList<RecordedActivity> Activities);
+
+/// <summary>Reads what a rep's Home page shows.</summary>
+internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calendar)
+{
+    /// <summary>
+    ///     Reads the calls and orders that the rep captured today. They count by who captured them, so they
+    ///     stay in the rep's record when their location is assigned to someone else.
+    /// </summary>
+    public async Task<RepDay> ReadTodayAsync(string repId, CancellationToken cancellationToken = default)
+    {
+        DateOnly today = calendar.Today;
+        DateTimeOffset start = BusinessCalendar.StartOf(today);
+        DateTimeOffset end = BusinessCalendar.StartOf(today.AddDays(1));
+
+        var calls = await db.Calls.AsNoTracking()
+            .Where(call => call.RepId == repId && call.CapturedAtUtc >= start && call.CapturedAtUtc < end)
+            .Select(call => new
+            {
+                call.Id,
+                call.CapturedAtUtc,
+                call.Channel,
+                Location = call.Location.Name,
+                Customer = call.Location.Customer.Name,
+                Town = call.Location.Town.Name
+            })
+            .ToListAsync(cancellationToken);
+        var orders = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.RepId == repId && order.CapturedAtUtc >= start && order.CapturedAtUtc < end)
+            .OrderBy(order => order.CapturedAtUtc)
+            .ThenBy(order => order.Id)
+            .Select(order => new
+            {
+                order.Id,
+                order.CapturedAtUtc,
+                order.CallId,
+                order.State,
+                Location = order.Location.Name,
+                Customer = order.Location.Customer.Name,
+                Town = order.Location.Town.Name
+            })
+            .ToListAsync(cancellationToken);
+
+        HashSet<int> callIds = [.. calls.Select(call => call.Id)];
+        ILookup<int?, RecordedOrder> ordersByCall = orders
+            .ToLookup(order => order.CallId, order => new RecordedOrder(order.Id, order.State));
+        IEnumerable<RecordedActivity> onCalls = calls
+            .OrderBy(call => call.Id)
+            .Select(call => new RecordedActivity(
+                BusinessCalendar.ToLocal(call.CapturedAtUtc),
+                call.Location,
+                call.Customer,
+                call.Town,
+                call.Channel,
+                [.. ordersByCall[call.Id]]));
+        IEnumerable<RecordedActivity> onTheirOwn = orders
+            .Where(order => order.CallId is not { } callId || !callIds.Contains(callId))
+            .Select(order => new RecordedActivity(
+                BusinessCalendar.ToLocal(order.CapturedAtUtc),
+                order.Location,
+                order.Customer,
+                order.Town,
+                null,
+                [new RecordedOrder(order.Id, order.State)]));
+
+        return new RepDay(today, [.. onCalls.Concat(onTheirOwn).OrderBy(activity => activity.At)]);
+    }
+}

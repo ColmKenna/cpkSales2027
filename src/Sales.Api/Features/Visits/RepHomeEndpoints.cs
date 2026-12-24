@@ -1,0 +1,21 @@
+using System.Security.Claims;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>Visits service registration and the endpoint behind a rep's Home page.</summary>
+internal static class RepHomeEndpoints
+{
+    public static IServiceCollection AddVisitsFeature(this IServiceCollection services)
+    {
+        services.AddSingleton<BusinessCalendar>();
+        services.AddScoped<RepHomeStore>();
+        return services;
+    }
+
+    public static void MapRepHomeEndpoints(this RouteGroupBuilder rep) => rep.MapGet("/home", ReadAsync);
+
+    // The caller is the only rep whose day can be asked for.
+    private static async Task<IResult> ReadAsync(
+        ClaimsPrincipal user, RepHomeStore store, CancellationToken cancellationToken) =>
+        Results.Ok(await store.ReadTodayAsync(user.FindFirstValue("sub")!, cancellationToken));
+}

@@ -1,4 +1,6 @@
 @page "/rep/home"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.HomeModel
 @{
     ViewData["Title"] = "Rep home";
 }
@@ -6,6 +8,39 @@
 <p class="eyebrow">Field salesperson</p>
 <h1>Rep home</h1>
 <section class="card">
-    <h2>Today and exceptions</h2>
-    <p>Visit schedules and order exceptions are not available yet.</p>
+    <h2>Today</h2>
+    <p>
+        <time datetime="@Model.Day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Day.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
+    </p>
+    @if (Model.Day.Activities.Length == 0)
+    {
+        <p>You have no Calls or Orders today.</p>
+    }
+    else
+    {
+        <ol class="day" role="list">
+            @foreach (RecordedActivityDto activity in Model.Day.Activities)
+            {
+                <li>
+                    <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                    <div>
+                        <h3>@activity.Location</h3>
+                        <p>@activity.Customer, @activity.Town</p>
+                        @if (activity.CallText is not null)
+                        {
+                            <p>@activity.CallText</p>
+                        }
+                        @foreach (RecordedOrderDto order in activity.Orders)
+                        {
+                            <p>Order @order.Id: <strong>@order.State</strong></p>
+                        }
+                    </div>
+                </li>
+            }
+        </ol>
+    }
+</section>
+<section class="card">
+    <h2>Visits and exceptions</h2>
+    <p>Scheduled visits, order exceptions, and recording Calls and Orders are not available yet.</p>
 </section>

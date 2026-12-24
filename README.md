@@ -226,7 +226,9 @@ For staff with several roles, the first matching row opens and the header links 
 
 **CV-001A** is available to a Sales Manager under **Overview → Manage territories**. Give at least one account the Field Salesperson role first. Open a region, county or town to see who owns what is in it, choose **Assign**, pick a rep and preview the impact, such as "23 Locations move from Colm to Aoife". Nothing changes until you confirm. The most specific assignment decides who owns a location: its own, then its town's, its county's and its region's. If the locations or their owners change after the preview, nothing is saved and the page shows the new impact. Every assignment is kept with its start, its end and the manager who made it. Development applies the `AddTerritoryAssignments` migration on startup. Other environments need the updated ordering migration bundle and the [`RoleDirectories`](#other-settings) setting, with `Field Salesperson` readable by `Sales Manager`. The AppHost sets it locally. Reps see no difference yet, because no rep page uses ownership. An assignment can be replaced but not removed, and transfers between reps arrive with **CV-001B**.
 
-The rep page is a landing page, and so is most of the manager page. Visit scheduling and order exceptions belong to later stories.
+**A1-001A** is the [Rep home](https://localhost:7203/rep/home) page. **Today** lists the Calls and Orders that the signed-in rep captured today, earliest first. An Order taken on a Call appears beneath it, and each Order shows its state now: Draft, Pending or Accepted. The day starts and ends at midnight in Ireland. The list stays empty until reps can record Calls (**A1-005A**) and take Orders (**A1-011A**). Scheduled, overdue and due soon visits arrive with **A1-001C**, "not supplied" orders with **A1-001B**, and customer requests with **A1-001D**. Development applies the `AddCallsAndLocationOrders` migration on startup. Other environments need the updated ordering migration bundle.
+
+Most of the manager page is a landing page. Team schedules belong to later stories.
 <!-- samples:end -->
 
 ---

@@ -104,6 +104,24 @@ public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, Re
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
 
+/// <param name="State">Draft, Pending or Accepted.</param>
+public sealed record RecordedOrderDto(int Id, string State);
+
+/// <param name="Channel">InPerson or Phone for a call. Null for an order that was not taken on a call today.</param>
+public sealed record RecordedActivityDto(
+    DateTimeOffset At, string Location, string Customer, string Town, string? Channel, RecordedOrderDto[] Orders)
+{
+    /// <summary>What the call is called on the page, or null when there was none.</summary>
+    public string? CallText => Channel switch
+    {
+        null => null,
+        "InPerson" => "In-person Call",
+        _ => $"{Channel} Call"
+    };
+}
+
+public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
+
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
 {
@@ -145,6 +163,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
+    private const string RepHomePath = "/api/v1/staff/rep/home";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -349,6 +368,11 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(new { name, parentId })
             },
             cancellationToken);
+
+    /// <summary>Reads what the signed-in rep has recorded today.</summary>
+    internal Task<ApiCallResult<RepDayDto>> GetRepDayAsync(CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepDayDto>(
+            new HttpRequestMessage(HttpMethod.Get, RepHomePath), cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(
