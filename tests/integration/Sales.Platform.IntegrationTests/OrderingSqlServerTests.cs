@@ -511,6 +511,36 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(product.Id, Assert.Single(call.StockLines).ProductId);
         Assert.Equal(4, Assert.Single(Assert.Single(call.Orders).Lines).Quantity);
 
+        // Changing a draft and submitting it at the same moment must not submit a line that nobody reviewed.
+        int draft = Assert.Single(call.Orders).Id;
+        ReviewedLine[] reviewed = [new(product.Id, 4, 2m)];
+        DraftOrderResult[] changes = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            var orders = new DraftOrderStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System);
+            return i % 2 == 0
+                ? await orders.SubmitAsync(location, "rep-a", draft, reviewed)
+                : await orders.SetLineAsync(location, "rep-a", draft, new OrderEntry(product.Id, 9));
+        }));
+        LocationOrder settled = await db.LocationOrders.AsNoTracking().Include(order => order.Lines).SingleAsync();
+        LocationOrderLine only = Assert.Single(settled.Lines);
+        Assert.Equal(
+            settled.State == LocationOrderState.Pending ? (4, 2m) : (9, (decimal?)null), (only.Quantity, only.UnitPrice));
+        Assert.All(changes, change => Assert.Contains(
+            change.Status, new[] { DraftOrderStatus.Done, DraftOrderStatus.Closed, DraftOrderStatus.Changed }));
+
+        // Copies of the request that starts an order start one.
+        Guid startId = Guid.NewGuid();
+        DraftOrderResult[] starts = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new DraftOrderStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System)
+                .StartAsync(location, "rep-a", startId, new OrderEntry(product.Id, 1));
+        }));
+        Assert.Equal(DraftOrderStatus.Done, Assert.Single(starts.Distinct()).Status);
+        Assert.NotNull((await new DraftOrderStore(db, CoverageOn(db), new RepProductStore(db), TimeProvider.System)
+            .ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
+
         // The suggested list and the category filter use queries that only SQL Server can prove.
         db.LocationOrders.Add(new LocationOrder
         {

@@ -306,6 +306,43 @@ h2 + .actions {
     margin-top: 1.25rem;
 }
 
+/* Building an order. */
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--border-control);
+}
+
+.tabs a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: 0 1rem;
+    border-bottom: .2rem solid transparent;
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.tabs a[aria-current] {
+    border-bottom-color: var(--accent);
+    font-weight: 700;
+}
+
+.products .notice {
+    border-left: .25rem solid #e8ad41;
+    margin-top: .25rem;
+    padding-left: .5rem;
+}
+
+.order-total {
+    border-top: 1px solid var(--border);
+    margin-bottom: 0;
+    padding-top: 1rem;
+    font-size: 1.1rem;
+}
+
 .products .source {
     color: var(--muted);
 }

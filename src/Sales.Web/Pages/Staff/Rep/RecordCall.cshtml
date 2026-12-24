@@ -315,21 +315,14 @@ else
         {
             RecordCallModel.StockLine? counted = Model.Stock.Find(line => line.ProductId == ordering.Id);
             bool isOnOrder = Model.FindOrdered(ordering.Id) is not null;
+            var popover = new QuantityPopover(
+                ordering,
+                counted is null ? null : SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.IsLow),
+                Model.OrderQuantity);
             @* While the popover is open, its box has the id that the product's button has otherwise. A browser that
                follows the address to that id is then in the right place, whether or not the quantity was accepted. *@
             <dialog open class="quantity" id="quantity-popover" aria-labelledby="quantity-title">
-                <h2 id="quantity-title">@ordering.Name</h2>
-                @if (counted is not null)
-                {
-                    <p>Stock: <strong>@SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.IsLow)</strong></p>
-                }
-                <p>Price: <strong>@ordering.UnitPrice.ToString("C")</strong> each (base price, without tax)</p>
-                <div class="field">
-                    <label for="order-@ordering.Id">Quantity</label>
-                    <input asp-for="OrderQuantity" id="order-@ordering.Id" type="text" inputmode="numeric" autocomplete="off"
-                           autofocus aria-describedby="order-quantity-error" aria-invalid="@Invalid(nameof(Model.OrderQuantity))" />
-                    <span id="order-quantity-error" asp-validation-for="OrderQuantity"></span>
-                </div>
+                <partial name="_QuantityPopover" model="popover" />
                 <div class="actions">
                     <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="SetOrder"
                             asp-route-locationId="@location.Id" asp-route-productId="@ordering.Id"

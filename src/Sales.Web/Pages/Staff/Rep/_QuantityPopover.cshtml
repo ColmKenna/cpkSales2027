@@ -1,0 +1,18 @@
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.QuantityPopover
+@{
+    bool isInvalid = ViewData.ModelState.GetFieldValidationState(QuantityPopover.FieldName) == ModelValidationState.Invalid;
+}
+<h2 id="quantity-title">@Model.Product.Name</h2>
+@if (Model.Stock is not null)
+{
+    <p>Stock: <strong>@Model.Stock</strong></p>
+}
+<p>Price: <strong>@Model.Product.UnitPrice.ToString("C")</strong> each (base price, without tax)</p>
+<div class="field">
+    <label for="order-@Model.Product.Id">Quantity</label>
+    <input name="@QuantityPopover.FieldName" id="order-@Model.Product.Id" value="@Model.Quantity" type="text"
+           inputmode="numeric" autocomplete="off" autofocus aria-describedby="order-quantity-error"
+           aria-invalid="@(isInvalid ? "true" : null)" />
+    <span id="order-quantity-error">@Html.ValidationMessage(QuantityPopover.FieldName)</span>
+</div>

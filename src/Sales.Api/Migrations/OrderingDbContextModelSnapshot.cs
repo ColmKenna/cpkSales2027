@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224150721_AddLocationOrderLines";
+    public override string LastMigrationId => "20261224154730_AddOrderSubmission";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -609,8 +609,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
                 b.Property<int>("State")
                     .HasColumnType("int");
+
+                b.Property<Guid?>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime?>("SubmittedAtUtc")
+                    .HasColumnType("datetime2");
 
                 b.HasKey("Id");
 
@@ -619,6 +629,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LocationId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique()
+                    .HasFilter("SubmissionId IS NOT NULL");
 
                 b.ToTable("LocationOrders");
             });
@@ -634,11 +648,30 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Quantity")
                     .HasColumnType("int");
 
+                b.Property<decimal?>("UnitPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
                 b.HasKey("OrderId", "ProductId");
 
                 b.HasIndex("ProductId");
 
                 b.ToTable("LocationOrderLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("OrderId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("RemovedOrderLines");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.BasePrice", b =>
@@ -892,6 +925,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("RemovedLines")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>
             {
                 b.Navigation("BasePrices");
@@ -907,6 +955,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
                 b.Navigation("Lines");
+
+                b.Navigation("RemovedLines");
             });
 #pragma warning restore 612, 618
     }

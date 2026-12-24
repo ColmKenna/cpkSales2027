@@ -105,7 +105,10 @@ public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
 
 /// <param name="State">Draft, Pending or Accepted.</param>
-public sealed record RecordedOrderDto(int Id, string State);
+public sealed record RecordedOrderDto(int Id, string State)
+{
+    public bool IsDraft => State == "Draft";
+}
 
 /// <param name="Channel">InPerson or Phone for a call. Null for an order that was not taken on a call today.</param>
 public sealed record RecordedActivityDto(
@@ -182,6 +185,21 @@ public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order);
 
 public sealed record SavedCallDto(int Id, string Channel);
+
+/// <param name="Product">Null when the signed-in rep may no longer see it.</param>
+/// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
+public sealed record DraftOrderLineDto(Guid ProductId, RepProductDto? Product, int Quantity, int? UsualQuantity);
+
+/// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
+public sealed record LowProductDto(RepProductDto Product, int? Count, bool WasRemoved);
+public sealed record LowProductsDto(DateTimeOffset CalledAt, LowProductDto[] Items);
+
+/// <param name="Id">Null when the order has not been started.</param>
+/// <param name="Low">What the order's call, or else the location's latest one, marked low. Null without a call.</param>
+public sealed record DraftOrderDto(int? Id, LocationDto Location, DraftOrderLineDto[] Lines, LowProductsDto? Low);
+
+public sealed record ReviewedLineDto(Guid ProductId, int Quantity, decimal UnitPrice);
+public sealed record ChangedOrderDto(int Id);
 
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
@@ -472,6 +490,50 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
+    /// <summary>Reads the signed-in rep's draft, or what a new order starts from when there is no order id.</summary>
+    internal Task<ApiCallResult<DraftOrderDto>> GetDraftOrderAsync(
+        int locationId, int? orderId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<DraftOrderDto>(
+            new HttpRequestMessage(
+                HttpMethod.Get, orderId is { } id ? RepOrderPath(locationId, id) : RepOrdersPath(locationId)),
+            cancellationToken);
+
+    /// <summary>Starts an order with its first product. Sending the same submission id again starts no other.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> StartOrderAsync(
+        int locationId, Guid submissionId, Guid productId, int quantity, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ChangedOrderDto>(
+            new HttpRequestMessage(HttpMethod.Post, RepOrdersPath(locationId))
+            {
+                Content = JsonContent.Create(new { submissionId, productId, quantity })
+            },
+            cancellationToken);
+
+    /// <summary>Puts a product on a draft, or changes how many of it are ordered.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
+        int locationId, int orderId, Guid productId, int quantity, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ChangedOrderDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{RepOrderPath(locationId, orderId)}/lines/{productId}")
+            {
+                Content = JsonContent.Create(new { quantity })
+            },
+            cancellationToken);
+
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveOrderLineAsync(
+        int locationId, int orderId, Guid productId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ChangedOrderDto>(
+            new HttpRequestMessage(HttpMethod.Delete, $"{RepOrderPath(locationId, orderId)}/lines/{productId}"),
+            cancellationToken);
+
+    /// <summary>Submits a draft if it is still what the rep reviewed. Submitting it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SubmitOrderAsync(
+        int locationId, int orderId, IReadOnlyList<ReviewedLineDto> lines, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ChangedOrderDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{RepOrderPath(locationId, orderId)}/submission")
+            {
+                Content = JsonContent.Create(new { lines })
+            },
+            cancellationToken);
+
     /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
         int locationId, CancellationToken cancellationToken) =>
@@ -481,7 +543,8 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     /// <summary>
-    ///     Finds the products that the signed-in rep may see, by name or code, by category, or by both. The answer
+    ///     Finds the products that the signed-in rep may see, by name or code, by category, or by both. Without either it
+    ///     lists them all. The answer
     ///     has every page up to the last one asked for.
     /// </summary>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
@@ -551,6 +614,12 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(new { repId, moving })
             },
             cancellationToken);
+
+    private static string RepOrdersPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/orders");
+
+    private static string RepOrderPath(int locationId, int orderId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepOrdersPath(locationId)}/{orderId}");
 
     private static string AssignmentPath(string level, int id) =>
         string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/{Uri.EscapeDataString(level)}/{id}/assignment");

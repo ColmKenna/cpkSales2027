@@ -91,7 +91,6 @@ internal static class CallEndpoints
         ClaimsPrincipal user,
         RepProductStore store,
         CancellationToken cancellationToken) =>
-        (string.IsNullOrWhiteSpace(search) && categoryId is null) ||
         search?.Length > CatalogLimits.MaxNameLength ||
         pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()

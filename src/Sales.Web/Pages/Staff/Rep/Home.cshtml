@@ -33,7 +33,14 @@
                         }
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
-                            <p>Order @order.Id: <strong>@order.State</strong></p>
+                            <p>
+                                Order @order.Id: <strong>@order.State</strong>
+                                @if (order.IsDraft)
+                                {
+                                    <a asp-page="./OrderEntry" asp-route-locationId="@activity.LocationId" asp-route-orderId="@order.Id"
+                                       asp-route-tab="review" aria-label="Continue Order @order.Id">Continue</a>
+                                }
+                            </p>
                         }
                     </div>
                 </li>
@@ -43,5 +50,5 @@
 </section>
 <section class="card">
     <h2>Visits and exceptions</h2>
-    <p>Scheduled visits, order exceptions and submitting Orders are not available yet.</p>
+    <p>Scheduled visits and order exceptions are not available yet.</p>
 </section>

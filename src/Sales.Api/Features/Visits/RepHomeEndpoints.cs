@@ -13,6 +13,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<RepProductStore>();
         services.AddScoped<StockSuggestionStore>();
         services.AddScoped<CallStore>();
+        services.AddScoped<DraftOrderStore>();
         return services;
     }
 

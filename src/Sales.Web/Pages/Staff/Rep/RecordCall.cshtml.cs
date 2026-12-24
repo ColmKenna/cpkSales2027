@@ -228,19 +228,16 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>Puts a product on the order, or changes how many of it are ordered, and closes the popover.</summary>
     public Task<IActionResult> OnPostSetOrderAsync(Guid productId, CancellationToken cancellationToken)
     {
-        int? quantity = ReadWholeNumber(OrderQuantity);
-        if (quantity is null or < 1 or > CallLimits.MaxOrderQuantity)
+        if (QuantityPopover.ReadQuantity(OrderQuantity, out string? problem) is not { } quantity)
         {
-            ModelState.AddModelError(nameof(OrderQuantity), quantity > CallLimits.MaxOrderQuantity
-                ? $"Enter {CallLimits.MaxOrderQuantity} or less"
-                : "Enter a whole number, 1 or more");
+            ModelState.AddModelError(nameof(OrderQuantity), problem!);
             return ShowAsync(cancellationToken, productId);
         }
 
         if (FindOrdered(productId) is { } line)
-            line.Quantity = quantity.Value;
+            line.Quantity = quantity;
         else
-            Order.Add(new OrderLine { ProductId = productId, Quantity = quantity.Value });
+            Order.Add(new OrderLine { ProductId = productId, Quantity = quantity });
         return ShowAsync(cancellationToken);
     }
 
@@ -293,14 +290,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         return line.Count.TrimStart().StartsWith('-') ? "Enter 0 or more" : "Enter a whole number";
     }
 
-    internal static int? ReadCount(StockLine line) => ReadWholeNumber(line.Count);
-
-    // Products are sold in whole units, so counts and quantities are whole numbers.
-    private static int? ReadWholeNumber(string? text) =>
-        int.TryParse(text, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
-            CultureInfo.InvariantCulture, out int number)
-            ? number
-            : null;
+    internal static int? ReadCount(StockLine line) => QuantityPopover.ReadWholeNumber(line.Count);
 
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
     private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken, Guid? orderingId = null)

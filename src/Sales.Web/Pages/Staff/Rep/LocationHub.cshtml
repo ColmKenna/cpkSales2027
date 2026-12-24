@@ -17,9 +17,16 @@
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
+}
 @if (Model.Hub.IsAssigned)
 {
-    <p><a class="btn btn-primary" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a></p>
+    <p class="actions">
+        <a class="btn btn-primary" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
+        <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
+    </p>
 }
 else
 {
@@ -35,10 +42,6 @@ else
 </section>
 <section class="card">
     <h2>Recent Calls and Orders</h2>
-    @if (Model.Hub.IsAssigned)
-    {
-        <p>An Order started on a Call stays a Draft. Submitting it, or taking an Order without a Call, is not available yet.</p>
-    }
     @if (Model.Hub.Recent.Length == 0)
     {
         <p>There are no Calls or Orders to show.</p>
@@ -57,7 +60,14 @@ else
                         }
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
-                            <p>Order @order.Id: <strong>@order.State</strong></p>
+                            <p>
+                                Order @order.Id: <strong>@order.State</strong>
+                                @if (order.IsDraft && Model.Hub.IsAssigned)
+                                {
+                                    <a asp-page="./OrderEntry" asp-route-locationId="@location.Id" asp-route-orderId="@order.Id"
+                                       asp-route-tab="review" aria-label="Continue Order @order.Id">Continue</a>
+                                }
+                            </p>
                         }
                         <p>Recorded by @(activity.RepName ?? "you")</p>
                     </div>

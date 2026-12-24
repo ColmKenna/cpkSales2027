@@ -25,6 +25,15 @@ internal static partial class StaffForms
         return await browser.PostAsync(action, form);
     }
 
+    /// <summary>Sends a form that the site answers with a page instead of moving on.</summary>
+    public static async Task<string> PostPageAsync(
+        HttpClient browser, string action, string html, params (string, string)[] fields)
+    {
+        using HttpResponseMessage response = await PostAsync(browser, action, html, fields);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+    }
+
     public static async Task AssertStatusAsync(HttpStatusCode expected, Task<HttpResponseMessage> request)
     {
         using HttpResponseMessage response = await request;
