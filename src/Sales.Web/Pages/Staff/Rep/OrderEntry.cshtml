@@ -139,6 +139,10 @@
                         {
                             <div class="notice">Unavailable: @RepProductDto.UnavailableReason</div>
                         }
+                        else if (product.Notice is not null)
+                        {
+                            <div class="notice">@product.Notice</div>
+                        }
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
                 </li>
@@ -174,6 +178,10 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                         <div>
                             <strong>@item.Product.Name</strong> @item.Product.Sku
                             <div class="source">Stock: @item.StockText</div>
+                            @if (item.Product.Notice is not null)
+                            {
+                                <div class="notice">@item.Product.Notice</div>
+                            }
                             <div>@(quantity is not null ? $"Added ({quantity})"
                                 : !item.Product.IsOrderable ? $"Can't add: {RepProductDto.UnavailableReason}"
                                 : item.WasRemoved ? "Removed" : "Not added")</div>
@@ -225,6 +233,10 @@ else if (!isEmpty || !isConfirming)
                             else if (line is { NeedsNewQuantity: true, Product: { } changed })
                             {
                                 <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.</div>
+                            }
+                            @if (line.Product?.Notice is { } notice)
+                            {
+                                <div class="notice">@notice</div>
                             }
                             @if (line.UsualQuantity is { } usual)
                             {

@@ -229,6 +229,37 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
             (await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: true)).Status);
     }
 
+    [Fact]
+    public async Task Should_ShowDiscontinuingOnlyWhileOnSale_When_TheProductIsMarked()
+    {
+        var products = new ProductStore(_db, TimeProvider.System);
+        RangeSummary summer = await CreateAsync("Summer 2027", _lotion);
+
+        Assert.True(await products.MarkAsync(_lotion, ProductAvailability.Discontinuing));
+        Assert.False(await products.MarkAsync(Guid.NewGuid(), ProductAvailability.Discontinuing));
+
+        Assert.Equal(ProductAvailability.Discontinuing, await ReadAvailabilityAsync());
+        Assert.True(Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_lotion])).IsOrderable);
+        CategoryTree tree = await new CategoryStore(_db).LoadTreeAsync(CancellationToken.None);
+        Assert.Equal([ProductAvailability.Discontinuing, ProductAvailability.Active],
+            (await new ProductSearchStore(_db).SearchAsync(new ProductSearch("SUN-"), null, tree))
+            .Items.Select(match => match.Availability));
+        var catalog = new CatalogStore(_db, TimeProvider.System);
+        Assert.Equal(ProductAvailability.Discontinuing, (await catalog.FindByIdAsync(_lotion))!.Availability);
+        Assert.Equal([_lotion], (await catalog.ListAsync(null)).Items
+            .Where(item => item.Availability == ProductAvailability.Discontinuing).Select(item => item.Id));
+
+        // Leaving its last range takes it off sale, and coming back finds it still marked.
+        await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: true);
+        Assert.Equal(ProductAvailability.Unavailable, await ReadAvailabilityAsync());
+        Assert.Equal(ProductAvailability.Discontinuing, (await products.FindAsync(_lotion))!.MarkedAs);
+        await _ranges.AddProductsAsync(summer.Id, Set(_lotion));
+        Assert.Equal(ProductAvailability.Discontinuing, await ReadAvailabilityAsync());
+
+        await products.MarkAsync(_lotion, ProductAvailability.Active);
+        Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
+    }
+
     private async Task<RemovedFromRange?> RemoveAsync(int rangeId) =>
         (await _ranges.RemoveProductAsync(rangeId, _lotion, allowUnavailable: false)).Range;
 

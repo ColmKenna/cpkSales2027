@@ -25,6 +25,10 @@
 {
     <p><strong>Unavailable</strong>: no longer in an active Range, so it can't be ordered.</p>
 }
+else if (Model.Product.Availability == AvailabilityNames.Discontinuing)
+{
+    <p><strong>Discontinuing</strong>: reps and customers can still order it, and see that it is being discontinued.</p>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -88,6 +92,24 @@
     <form method="post" asp-page-handler="Classification" asp-route-productId="@Model.ProductId">
         <partial name="_ClassificationFields" model="Model" />
         <button class="btn btn-primary" type="submit">Save product details</button>
+    </form>
+</section>
+<section class="card">
+    <h2>Availability</h2>
+    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
+    @if (Model.Product.IsUnavailable)
+    {
+        <p>This product is Unavailable now. What you choose here shows once it is back on sale.</p>
+    }
+    <form method="post" class="form-row" asp-page-handler="Availability" asp-route-productId="@Model.ProductId">
+        <div class="field">
+            <label asp-for="MarkedAs">Mark as</label>
+            <select asp-for="MarkedAs">
+                <option value="@AvailabilityNames.Active">Active</option>
+                <option value="@AvailabilityNames.Discontinuing">Discontinuing</option>
+            </select>
+        </div>
+        <button class="btn btn-primary" type="submit">Save availability</button>
     </form>
 </section>
 <partial name="_ProductRanges" model="Model" />

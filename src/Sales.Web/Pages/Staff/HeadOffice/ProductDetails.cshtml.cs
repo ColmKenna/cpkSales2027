@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
 ///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
-///     supplier, profile, attributes and restriction group, and add it to Ranges, and every price it has had.
+///     supplier, profile, attributes and restriction group, mark it as Discontinuing, and add it to Ranges, and every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -32,6 +32,9 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
+
+    /// <summary>Active or Discontinuing.</summary>
+    [BindProperty] public string? MarkedAs { get; set; }
 
     /// <summary>The Range to add the product to.</summary>
     [BindProperty] public int? RangeId { get; set; }
@@ -134,6 +137,20 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             return StaffAccessFilter.Failure(result.StatusCode);
 
         StatusMessage = "The product details are saved.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostAvailabilityAsync(CancellationToken cancellationToken)
+    {
+        if (MarkedAs is not (AvailabilityNames.Active or AvailabilityNames.Discontinuing))
+            return BadRequest();
+
+        ApiCallResult<MarkedProductDto> result = await ReadAccessAsync(
+            api.MarkProductAsync(ProductId, MarkedAs, cancellationToken));
+        if (result.Value is not { } saved)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"The product is marked as {saved.MarkedAs}.";
         return RedirectToPage(new { ProductId });
     }
 
@@ -256,6 +273,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
         Product = result.Value;
         RestrictionGroupId = Product.RestrictionGroupId;
+        MarkedAs = Product.MarkedAs;
 
         // What was typed stays only when it has to be corrected.
         if (!HasErrorsIn(nameof(Measure)))

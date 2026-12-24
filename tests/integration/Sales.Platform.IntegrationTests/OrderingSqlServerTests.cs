@@ -788,6 +788,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int last = Assert.Single(await db.RangeProducts.ToListAsync()).RangeId;
         var store = new ProductStore(db, TimeProvider.System);
         Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
+        Assert.True(await store.MarkAsync(product, ProductAvailability.Discontinuing));
+        Assert.Equal(ProductAvailability.Discontinuing, (await store.FindAsync(product))!.Availability);
 
         Assert.True((await ranges.RemoveProductAsync(last, product, allowUnavailable: true)).Range!.IsUnavailable);
         Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);

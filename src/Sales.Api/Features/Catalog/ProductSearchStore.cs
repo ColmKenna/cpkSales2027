@@ -63,7 +63,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
                 item.CategoryId,
                 PrimaryBrand = item.PrimaryBrand == null ? null : item.PrimaryBrand.Name,
                 Availability = orderable.Any(other => other.Id == item.Id)
-                    ? ProductAvailability.Active
+                    ? item.MarkedAs
                     : ProductAvailability.Unavailable
             })
             .ToListAsync(cancellationToken);

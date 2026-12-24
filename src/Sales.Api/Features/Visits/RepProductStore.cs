@@ -147,7 +147,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
             item.UnitPrice,
             new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep),
             orderable.Any(other => other.Id == item.Id)
-                ? ProductAvailability.Active
+                ? item.MarkedAs
                 : ProductAvailability.Unavailable));
     }
 

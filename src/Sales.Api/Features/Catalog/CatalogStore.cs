@@ -37,22 +37,24 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
         }
 
         // One extra row shows whether another page follows, without a separate count.
-        List<CatalogItemSummary> items = await query
+        List<PublicCatalogItem> items = await query
             .OrderBy(item => item.Sku)
             .Take(effectiveLimit + 1)
-            .Select(item => new CatalogItemSummary(
-                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            .Select(item => new PublicCatalogItem(
+                item.Id, item.Sku, item.Name, item.UnitPrice,
+                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs))
             .ToListAsync(cancellationToken);
 
         bool hasMore = CursorPagination.TrimLookahead(items, effectiveLimit);
         return new CatalogPage(items, hasMore ? EncodeCursor(items[^1].Sku) : null);
     }
 
-    public Task<CatalogItemSummary?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+    public Task<PublicCatalogItem?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         PublicItems
             .Where(item => item.Id == id)
-            .Select(item => new CatalogItemSummary(
-                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            .Select(item => new PublicCatalogItem(
+                item.Id, item.Sku, item.Name, item.UnitPrice,
+                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs))
             .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<CatalogCreateResult> TryAddAsync(

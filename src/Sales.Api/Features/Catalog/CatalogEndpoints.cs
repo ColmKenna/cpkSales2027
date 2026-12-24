@@ -63,7 +63,7 @@ public static class CatalogEndpoints
         CatalogStore store,
         CancellationToken cancellationToken)
     {
-        CatalogItemSummary? item = await store.FindByIdAsync(id, cancellationToken);
+        PublicCatalogItem? item = await store.FindByIdAsync(id, cancellationToken);
         return item is null ? Results.NotFound() : Results.Ok(item);
     }
 

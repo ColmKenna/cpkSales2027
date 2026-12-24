@@ -2,7 +2,7 @@ namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
-///     a price, and choose how a product is sold and its restriction group, brands, supplier, profile and attributes.
+///     a price, mark a product as discontinuing, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -14,6 +14,7 @@ internal static class ProductEndpoints
     private sealed record ProductDetails(
         CatalogItemSummary Item,
         ProductAvailability Availability,
+        ProductAvailability MarkedAs,
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
@@ -47,6 +48,8 @@ internal static class ProductEndpoints
 
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
 
+    private sealed record MarkProduct(ProductAvailability? MarkedAs);
+
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
         services.AddScoped<ProductStore>();
@@ -65,6 +68,7 @@ internal static class ProductEndpoints
         product.MapPost("/scheduled-prices", SchedulePriceAsync);
         product.MapDelete("/scheduled-prices/{startsOn}", CancelScheduledPriceAsync);
         product.MapPut("/measure", SetMeasureAsync);
+        product.MapPut("/availability", MarkAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
         product.MapPut("/classification", SetClassificationAsync);
     }
@@ -118,6 +122,7 @@ internal static class ProductEndpoints
         return Results.Ok(new ProductDetails(
             product.Item,
             product.Availability,
+            product.MarkedAs,
             path,
             product.Prices,
             product.ScheduledPrices,
@@ -171,6 +176,19 @@ internal static class ProductEndpoints
 
         return await products.SetMeasureAsync(productId, measure, cancellationToken) is { } item
             ? Results.Ok(item)
+            : Results.NotFound();
+    }
+
+    private static async Task<IResult> MarkAsync(
+        Guid productId, MarkProduct request, ProductStore products, CancellationToken cancellationToken)
+    {
+        // Unavailable is not a choice here: it follows from the product's ranges.
+        if (request.MarkedAs is not { } markedAs ||
+            markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing))
+            return Problem(nameof(request.MarkedAs), "A product can be marked as Active or Discontinuing.");
+
+        return await products.MarkAsync(productId, markedAs, cancellationToken)
+            ? Results.Ok(request)
             : Results.NotFound();
     }
 

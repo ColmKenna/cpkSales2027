@@ -36,6 +36,12 @@ internal sealed class CatalogItem
     /// </summary>
     public bool HasLeftRange { get; init; }
 
+    /// <summary>
+    ///     What Head Office has marked the product as, Active or Discontinuing. A product that cannot be ordered is
+    ///     Unavailable whatever this says, so read it together with <see cref="ProductAvailabilityQueries.OrderableItems" />.
+    /// </summary>
+    public ProductAvailability MarkedAs { get; init; }
+
     public int? ProfileId { get; init; }
     public ProductProfile? Profile { get; init; }
 

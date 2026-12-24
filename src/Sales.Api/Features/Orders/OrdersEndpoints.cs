@@ -103,7 +103,7 @@ public static class OrdersEndpoints
         if (request.Quantity is <= 0 or > MaxQuantity)
             return QuantityProblem($"Quantity must be above 0 and at most {MaxQuantity}.");
 
-        CatalogItemSummary? item = await catalogLookup.FindByIdAsync(request.CatalogItemId, cancellationToken);
+        PublicCatalogItem? item = await catalogLookup.FindByIdAsync(request.CatalogItemId, cancellationToken);
         if (item is null)
             return Results.ValidationProblem(new Dictionary<string, string[]>
             {

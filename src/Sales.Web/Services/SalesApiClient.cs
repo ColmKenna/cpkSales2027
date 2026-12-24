@@ -9,6 +9,29 @@ public sealed record CatalogItemDto(Guid Id, string Sku, string Name, decimal Un
     public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
 }
 
+/// <summary>The states that a product can be in, and what reps and customers read about them.</summary>
+public static class AvailabilityNames
+{
+    public const string Active = "Active";
+    public const string Discontinuing = "Discontinuing";
+    public const string Unavailable = "Unavailable";
+
+    /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
+    public static string? Notice(string availability) =>
+        availability == Discontinuing ? "Being discontinued" : null;
+}
+
+/// <summary>A product as the public catalogue shows it.</summary>
+/// <param name="Availability">Active or Discontinuing.</param>
+public sealed record PublicCatalogItemDto(
+    Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure, string Availability)
+{
+    public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
+
+    /// <summary>The name, and what customers should know before they order the product.</summary>
+    public string Label => AvailabilityNames.Notice(Availability) is { } notice ? $"{Name} ({notice})" : Name;
+}
+
 public sealed record OrderDto(
     Guid Id,
     string CustomerSubjectId,
@@ -27,7 +50,7 @@ public sealed record CreateOrderDto(Guid CatalogItemId, decimal Quantity);
 
 public sealed record ApiInfoDto(string Service, string Architecture, string[] Modules, DateTimeOffset ServerTimeUtc);
 
-public sealed record CatalogPageDto(IReadOnlyList<CatalogItemDto> Items, string? NextCursor);
+public sealed record CatalogPageDto(IReadOnlyList<PublicCatalogItemDto> Items, string? NextCursor);
 
 public sealed record OrderPageDto(IReadOnlyList<OrderDto> Items, string? NextCursor);
 
@@ -132,10 +155,12 @@ public sealed record ClassificationChoicesDto(
     ProductListItemDto[] Attributes,
     ProductListItemDto[] Brands,
     ProductListItemDto[] Suppliers);
-/// <param name="Availability">Active or Unavailable.</param>
+/// <param name="Availability">Active, Discontinuing or Unavailable.</param>
+/// <param name="MarkedAs">Active or Discontinuing, as Head Office chose. It shows only while the product can be ordered.</param>
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
     string Availability,
+    string MarkedAs,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
@@ -145,8 +170,9 @@ public sealed record ProductDetailsDto(
     ClassificationChoicesDto Choices,
     ProductRangeChoiceDto[] Ranges)
 {
-    public bool IsUnavailable => Availability == "Unavailable";
+    public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
 }
+public sealed record MarkedProductDto(string MarkedAs);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -158,7 +184,7 @@ internal sealed record ProductSearchDto(
     string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
-/// <param name="Availability">Active or Unavailable.</param>
+/// <param name="Availability">Active, Discontinuing or Unavailable.</param>
 public sealed record ProductMatchDto(
     CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability);
 
@@ -294,13 +320,16 @@ public sealed record RepLocationDto(
     LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
-/// <param name="Availability">Active, or Unavailable for a product that can be counted but not ordered.</param>
+/// <param name="Availability">Active, Discontinuing, or Unavailable for a product that can be counted but not ordered.</param>
 public sealed record RepProductDto(
     Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure, string Availability)
 {
     public const string UnavailableReason = "no longer in an active Range";
 
-    public bool IsOrderable => Availability != "Unavailable";
+    public bool IsOrderable => Availability != AvailabilityNames.Unavailable;
+
+    /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
+    public string? Notice => AvailabilityNames.Notice(Availability);
 }
 
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
@@ -639,7 +668,7 @@ public sealed class SalesPublicApiClient(
         int limit = DefaultCatalogPageLimit,
         string? cursor = null,
         CancellationToken cancellationToken = default) =>
-        _sender.GetCursorPageAsync<CatalogItemDto, CatalogPageDto>(
+        _sender.GetCursorPageAsync<PublicCatalogItemDto, CatalogPageDto>(
             "/api/v1/catalog/items",
             "Catalog API",
             limit,
@@ -930,6 +959,16 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/measure")
             {
                 Content = JsonContent.Create(new { measure.Unit, measure.Minimum, measure.Step })
+            },
+            cancellationToken);
+
+    /// <summary>Marks a product as Active or Discontinuing.</summary>
+    internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
+        Guid productId, string markedAs, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<MarkedProductDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/availability")
+            {
+                Content = JsonContent.Create(new { markedAs })
             },
             cancellationToken);
 

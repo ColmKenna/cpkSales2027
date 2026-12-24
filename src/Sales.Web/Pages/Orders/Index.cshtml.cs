@@ -11,7 +11,7 @@ public sealed class IndexModel(
     SalesPublicApiClient publicApiClient,
     SalesAuthorizedApiClient authorizedApiClient) : PageModel
 {
-    public IReadOnlyList<CatalogItemDto> CatalogItems { get; private set; } = [];
+    public IReadOnlyList<PublicCatalogItemDto> CatalogItems { get; private set; } = [];
     public IReadOnlyList<OrderDto> Orders { get; private set; } = [];
     public string? ErrorMessage { get; private set; }
     public string? NextCatalogCursor { get; private set; }
@@ -57,7 +57,7 @@ public sealed class IndexModel(
             await LoadDataAsync(cancellationToken);
 
             // The API checks the quantity against the item's minimum and step but does not say more than that.
-            CatalogItemDto? item = CatalogItems.FirstOrDefault(i => i.Id == SelectedCatalogItemId);
+            PublicCatalogItemDto? item = CatalogItems.FirstOrDefault(i => i.Id == SelectedCatalogItemId);
             if (createResult.StatusCode == HttpStatusCode.BadRequest &&
                 item?.Measure.FindProblem(Quantity) is { } problem)
             {
