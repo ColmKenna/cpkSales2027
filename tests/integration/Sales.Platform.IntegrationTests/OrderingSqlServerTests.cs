@@ -259,6 +259,55 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_LeaveNothingActiveInAnArchivedCategory_When_ArchivingRacesWithAdditions()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var categories = new CategoryStore(db);
+        int other = (await categories.AddAsync("Other", null)).Category!.Id;
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        const int rounds = 5;
+
+        for (int round = 0; round < rounds; round++)
+        {
+            int closing = (await categories.AddAsync($"Closing {round}", null)).Category!.Id;
+            Guid moving = (await catalog.TryAddAsync($"MOVE-{round}", "Moving", 1m, other)).Item!.Id;
+            string added = $"ADD-{round}";
+
+            Task<ArchiveCategoryResult> archive = WithOwnContextAsync(own =>
+                new CategoryArchiveStore(own, new CategoryStore(own))
+                    .ArchiveAsync(closing, null, new CategoryArchiveImpact(0, 0)));
+            Task<AddCategoryResult> child = WithOwnContextAsync(own =>
+                new CategoryStore(own).AddAsync("Child", closing));
+            Task<MovedProducts?> moved = WithOwnContextAsync(own =>
+                new CategoryStore(own).MoveProductsAsync(other, closing, [moving]));
+            Task<object?> product = WithOwnContextAsync(own => new CategoryStore(own).ChangeIfActiveAsync<object>(
+                closing,
+                async (_, cancellation) => await new CatalogStore(own, TimeProvider.System)
+                    .TryAddAsync(added, "Added", 1m, closing, cancellationToken: cancellation)));
+            await Task.WhenAll(archive, child, moved, product);
+
+            // Either the category was archived while empty, and refused everything, or something came first and
+            // archiving was refused.
+            CategoryPage page = (await categories.FindAsync(closing, null))!;
+            bool isArchived = (await archive).Status == ArchiveCategoryStatus.Archived;
+            Assert.Equal(isArchived, page.IsArchived);
+            if (isArchived)
+                Assert.Equal((0, 0), (page.ProductsBeneath, page.Subcategories.Count));
+            else
+                Assert.Equal((2, 1), (page.ProductsBeneath, page.Subcategories.Count));
+        }
+
+        async Task<T> WithOwnContextAsync<T>(Func<OrderingDbContext, Task<T>> act)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await act(own);
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepHistoryInStepWithThePrice_When_ChangesRace()
     {
         await MigrateAsync();

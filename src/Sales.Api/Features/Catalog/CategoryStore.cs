@@ -1,18 +1,17 @@
-using System.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Sales.Api.Data;
 
 namespace Sales.Api.Features.Catalog;
 
 internal sealed record CategoryLink(int Id, string Name);
 
-internal sealed record SubcategorySummary(int Id, string Name, int ProductsBeneath);
+internal sealed record SubcategorySummary(int Id, string Name, int ProductsBeneath, bool IsArchived);
 
 /// <summary>
 ///     A category with its subcategories and one page of the products directly in it. Path runs from the top
 ///     of the tree to the category itself, and is empty for the top of the tree. ProductsBeneath includes
-///     ProductsHere. Next is the SKU of the last product shown.
+///     ProductsHere. Next is the SKU of the last product shown. A category can only be made active again while its
+///     parent is not archived.
 /// </summary>
 internal sealed record CategoryPage(
     IReadOnlyList<CategoryLink> Path,
@@ -20,7 +19,9 @@ internal sealed record CategoryPage(
     int ProductsHere,
     IReadOnlyList<SubcategorySummary> Subcategories,
     IReadOnlyList<CatalogItemSummary> Products,
-    string? Next);
+    string? Next,
+    bool IsArchived = false,
+    bool IsParentArchived = false);
 
 /// <summary>
 ///     The products directly in a category that match a search, one page at a time. Matching counts them on every
@@ -30,7 +31,7 @@ internal sealed record CategoryProducts(
     IReadOnlyList<CategoryLink> Path, int Matching, IReadOnlyList<CatalogItemSummary> Products, string? Next);
 
 /// <summary>A category found by name. Path holds every name from the top of the tree to its own.</summary>
-internal sealed record CategoryMatch(int Id, IReadOnlyList<string> Path);
+internal sealed record CategoryMatch(int Id, IReadOnlyList<string> Path, bool IsArchived = false);
 
 internal sealed record CategoryMatches(IReadOnlyList<CategoryMatch> Items, bool HasMore);
 
@@ -41,7 +42,7 @@ internal enum AddCategoryStatus
     DuplicateName
 }
 
-internal readonly record struct AddCategoryResult(AddCategoryStatus Status, CategoryLink? Category = null);
+internal sealed record AddCategoryResult(AddCategoryStatus Status, CategoryLink? Category = null);
 
 internal enum RenameCategoryStatus
 {
@@ -61,6 +62,7 @@ internal enum CategoryMoveStatus
     Allowed,
     AlreadyThere,
     InsideItself,
+    DestinationArchived,
     DuplicateName
 }
 
@@ -90,7 +92,7 @@ internal readonly record struct MoveCategoryResult(MoveCategoryStatus Status, Ca
 /// <summary>
 ///     Browses, searches, adds, renames and moves product categories, and moves products between them. A name is
 ///     unique among the categories that share a parent, ignoring case, so the same name can appear in different
-///     branches.
+///     branches. An archived category keeps its name taken. <see cref="CategoryArchiveStore" /> archives them.
 /// </summary>
 internal sealed class CategoryStore(OrderingDbContext db)
 {
@@ -110,7 +112,7 @@ internal sealed class CategoryStore(OrderingDbContext db)
         SubcategorySummary[] subcategories =
         [
             .. tree.ChildrenOf(categoryId)
-                .Select(child => new SubcategorySummary(child.Id, child.Name, tree.CountBeneath(child)))
+                .Select(child => new SubcategorySummary(child.Id, child.Name, tree.CountBeneath(child), child.IsArchived))
         ];
         if (categoryId is not { } id)
             return new CategoryPage([], subcategories.Sum(child => child.ProductsBeneath), 0, subcategories, [], null);
@@ -121,12 +123,14 @@ internal sealed class CategoryStore(OrderingDbContext db)
         (List<CatalogItemSummary> products, string? next) =
             await ReadPageAsync(ProductsIn(id), afterSku, PageLimit, cancellationToken);
         return new CategoryPage(
-            LinksTo(tree, category),
+            tree.LinksTo(category),
             tree.CountBeneath(category),
             category.ProductsHere,
             subcategories,
             products,
-            next);
+            next,
+            category.IsArchived,
+            category.ParentId is { } parentId && tree.Find(parentId)!.IsArchived);
     }
 
     /// <summary>
@@ -148,13 +152,19 @@ internal sealed class CategoryStore(OrderingDbContext db)
         return new CategoryProducts(path, count, products, next);
     }
 
-    /// <summary>Finds the categories whose names contain the text, ignoring case, in the order of their paths.</summary>
-    public async Task<CategoryMatches> SearchAsync(string text, CancellationToken cancellationToken = default)
+    /// <summary>
+    ///     Finds the categories whose names contain the text, ignoring case, in the order of their paths. Archived ones
+    ///     are left out unless they are asked for, because nothing can be put in them.
+    /// </summary>
+    public async Task<CategoryMatches> SearchAsync(
+        string text, bool includeArchived = false, CancellationToken cancellationToken = default)
     {
         CategoryTree tree = await LoadTreeAsync(cancellationToken);
         List<CategoryMatch> matches = tree.Search(NameRules.Normalize(text))
+            .Where(path => includeArchived || !path[^1].IsArchived)
             .Take(PageLimit + 1)
-            .Select(path => new CategoryMatch(path[^1].Id, [.. path.Select(node => node.Name)]))
+            .Select(path => new CategoryMatch(
+                path[^1].Id, [.. path.Select(node => node.Name)], path[^1].IsArchived))
             .ToList();
         bool hasMore = CursorPagination.TrimLookahead(matches, PageLimit);
         return new CategoryMatches(matches, hasMore);
@@ -165,19 +175,44 @@ internal sealed class CategoryStore(OrderingDbContext db)
         int categoryId, CancellationToken cancellationToken = default)
     {
         CategoryTree tree = await LoadTreeAsync(cancellationToken);
-        return tree.Find(categoryId) is { } category ? LinksTo(tree, category) : [];
+        return tree.Find(categoryId) is { } category ? tree.LinksTo(category) : [];
     }
 
-    public Task<bool> ExistsAsync(int categoryId, CancellationToken cancellationToken = default) =>
-        db.Categories.AnyAsync(c => c.Id == categoryId, cancellationToken);
+    /// <summary>
+    ///     Makes a change that puts something in a category, and keeps the category from being archived until the change
+    ///     is saved. Returns null, without making the change, when there is no such category or it is archived.
+    /// </summary>
+    public Task<TResult?> ChangeIfActiveAsync<TResult>(
+        int categoryId,
+        Func<CategoryLink, CancellationToken, Task<TResult>> change,
+        CancellationToken cancellationToken = default) where TResult : class =>
+        db.InSerializableTransactionAsync(
+            async cancellation =>
+            {
+                CategoryLink? category = await db.Categories
+                    .Where(c => c.Id == categoryId && !c.IsArchived)
+                    .Select(c => new CategoryLink(c.Id, c.Name))
+                    .SingleOrDefaultAsync(cancellation);
+                return category is null ? null : await change(category, cancellation);
+            },
+            cancellationToken);
 
-    /// <summary>Adds a category under a parent, or at the top of the tree when the parent is null.</summary>
+    /// <summary>
+    ///     Adds a category under an active parent, or at the top of the tree when the parent is null.
+    /// </summary>
     public async Task<AddCategoryResult> AddAsync(
         string name, int? parentId, CancellationToken cancellationToken = default)
     {
-        if (parentId is { } id && !await ExistsAsync(id, cancellationToken))
-            return new AddCategoryResult(AddCategoryStatus.ParentNotFound);
+        if (parentId is not { } id)
+            return await InsertAsync(name, null, cancellationToken);
 
+        return await ChangeIfActiveAsync(
+                   id, (_, cancellation) => InsertAsync(name, id, cancellation), cancellationToken)
+               ?? new AddCategoryResult(AddCategoryStatus.ParentNotFound);
+    }
+
+    private async Task<AddCategoryResult> InsertAsync(string name, int? parentId, CancellationToken cancellationToken)
+    {
         var category = new Category { ParentId = parentId, Name = name, NormalizedName = NameRules.Normalize(name) };
         bool added = await db.TryInsertAsync(
             category,
@@ -229,8 +264,8 @@ internal sealed class CategoryStore(OrderingDbContext db)
             return null;
 
         return new CategoryMovePreview(
-            LinksTo(tree, category),
-            parent is null ? [] : LinksTo(tree, parent),
+            tree.LinksTo(category),
+            parent is null ? [] : tree.LinksTo(parent),
             CheckMove(tree, category, parent),
             new CategoryMoveImpact(tree.WithDescendants(category).Count() - 1, tree.CountBeneath(category)));
     }
@@ -240,17 +275,12 @@ internal sealed class CategoryStore(OrderingDbContext db)
     ///     when the move is not allowed, or when it would no longer move exactly what was expected.
     /// </summary>
     public Task<MoveCategoryResult> MoveAsync(
-        int categoryId, int? parentId, CategoryMoveImpact expected, CancellationToken cancellationToken = default)
-    {
-        // A connection that retries does not allow a transaction outside its own strategy.
-        IExecutionStrategy strategy = db.Database.CreateExecutionStrategy();
-        return strategy.ExecuteAsync(
+        int categoryId, int? parentId, CategoryMoveImpact expected, CancellationToken cancellationToken = default) =>
+        // Nobody else can change the tree between the check and the move. Otherwise two moves at the same moment could
+        // put two categories inside each other, out of reach of the rest of the tree.
+        db.InSerializableTransactionAsync(
             async cancellation =>
             {
-                // Nobody else can change the tree between the check and the move. Otherwise two moves at the same
-                // moment could put two categories inside each other, out of reach of the rest of the tree.
-                await using IDbContextTransaction transaction =
-                    await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellation);
                 CategoryMovePreview? preview = await PreviewMoveAsync(categoryId, parentId, cancellation);
                 if (preview is null)
                     return new MoveCategoryResult(MoveCategoryStatus.NotFound);
@@ -260,32 +290,25 @@ internal sealed class CategoryStore(OrderingDbContext db)
                 await db.Categories
                     .Where(c => c.Id == categoryId)
                     .ExecuteUpdateAsync(c => c.SetProperty(x => x.ParentId, parentId), cancellation);
-                await transaction.CommitAsync(cancellation);
                 return new MoveCategoryResult(MoveCategoryStatus.Moved, preview);
             },
             cancellationToken);
-    }
 
     /// <summary>
     ///     Moves products from one category to another. A product that is not directly in the first category, such
     ///     as one that somebody else has just moved, stays where it is. Returns null when there is no such
-    ///     destination.
+    ///     destination or it is archived.
     /// </summary>
-    public async Task<MovedProducts?> MoveProductsAsync(
-        int fromId, int toId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
-    {
-        CategoryLink? destination = await db.Categories
-            .Where(c => c.Id == toId)
-            .Select(c => new CategoryLink(c.Id, c.Name))
-            .SingleOrDefaultAsync(cancellationToken);
-        if (destination is null)
-            return null;
-
-        int count = await db.CatalogItems
-            .Where(item => item.CategoryId == fromId && productIds.Contains(item.Id))
-            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, toId), cancellationToken);
-        return new MovedProducts(count, destination);
-    }
+    public Task<MovedProducts?> MoveProductsAsync(
+        int fromId, int toId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
+        ChangeIfActiveAsync(
+            toId,
+            async (destination, cancellation) => new MovedProducts(
+                await db.CatalogItems
+                    .Where(item => item.CategoryId == fromId && productIds.Contains(item.Id))
+                    .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, toId), cancellation),
+                destination),
+            cancellationToken);
 
     private IQueryable<CatalogItem> ProductsIn(int categoryId) =>
         db.CatalogItems.AsNoTracking().Where(item => item.CategoryId == categoryId);
@@ -312,18 +335,19 @@ internal sealed class CategoryStore(OrderingDbContext db)
             return CategoryMoveStatus.AlreadyThere;
         if (parent is not null && tree.IsWithin(parent, category))
             return CategoryMoveStatus.InsideItself;
+        if (parent is { IsArchived: true })
+            return CategoryMoveStatus.DestinationArchived;
         return tree.ChildrenOf(parent?.Id).Any(child => child.NormalizedName == category.NormalizedName)
             ? CategoryMoveStatus.DuplicateName
             : CategoryMoveStatus.Allowed;
     }
 
-    private static CategoryLink[] LinksTo(CategoryTree tree, CategoryNode category) =>
-        [.. tree.PathTo(category).Select(node => new CategoryLink(node.Id, node.Name))];
-
-    private async Task<CategoryTree> LoadTreeAsync(CancellationToken cancellationToken) =>
+    /// <summary>Reads the whole tree, with archived categories and how many products each category holds.</summary>
+    public async Task<CategoryTree> LoadTreeAsync(CancellationToken cancellationToken) =>
         new(await db.Categories.AsNoTracking()
             .OrderBy(c => c.NormalizedName)
             .Select(c => new CategoryNode(
-                c.Id, c.ParentId, c.Name, c.NormalizedName, db.CatalogItems.Count(item => item.CategoryId == c.Id)))
+                c.Id, c.ParentId, c.Name, c.NormalizedName, c.IsArchived,
+                db.CatalogItems.Count(item => item.CategoryId == c.Id)))
             .ToListAsync(cancellationToken));
 }

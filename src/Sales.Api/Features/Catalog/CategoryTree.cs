@@ -1,7 +1,8 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>A category with the number of products directly in it.</summary>
-internal sealed record CategoryNode(int Id, int? ParentId, string Name, string NormalizedName, int ProductsHere);
+internal sealed record CategoryNode(
+    int Id, int? ParentId, string Name, string NormalizedName, bool IsArchived, int ProductsHere);
 
 /// <summary>
 ///     The whole category tree in memory, because breadcrumbs and counts need every level above or below a
@@ -27,6 +28,10 @@ internal sealed class CategoryTree(IReadOnlyList<CategoryNode> nodes)
         path.Reverse();
         return path;
     }
+
+    /// <summary>The same path as <see cref="PathTo" />, with only what a link needs.</summary>
+    public CategoryLink[] LinksTo(CategoryNode node) =>
+        [.. PathTo(node).Select(step => new CategoryLink(step.Id, step.Name))];
 
     /// <summary>
     ///     The paths to the categories whose normalised names contain the text. Each branch is walked from the

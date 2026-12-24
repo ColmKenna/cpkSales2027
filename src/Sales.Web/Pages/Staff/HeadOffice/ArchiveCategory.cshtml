@@ -1,0 +1,149 @@
+@page "/head-office/categories/{categoryId:int}/archive"
+@model Sales.Web.Pages.Staff.HeadOffice.ArchiveCategoryModel
+@{
+    CategoryArchiveDto archive = Model.Archive;
+    string name = Model.Category.Name;
+    CategoryLinkDto? destination = archive.Destination.LastOrDefault();
+    bool isArchived = archive.Status == "AlreadyArchived";
+    bool nameRefused = ViewData.ModelState["ConfirmName"]?.Errors.Count > 0;
+    ViewData["Title"] = $"Archive {name}";
+    string Path(IEnumerable<CategoryLinkDto> links) => string.Join(" > ", links.Select(link => link.Name));
+    string Subcategories(int count) => count == 1 ? "1 subcategory" : $"{count} subcategories";
+    string Products(int count) => count == 1 ? "1 product" : $"{count} products";
+    string holds = string.Join(" and ", new[]
+    {
+        archive.Subcategories > 0 ? Subcategories(archive.Subcategories) : null,
+        archive.Products > 0 ? Products(archive.Products) : null
+    }.OfType<string>());
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Categories" asp-route-categoryId="">Categories</a>
+    @foreach (CategoryLinkDto link in archive.Path)
+    {
+        <a asp-page="./Categories" asp-route-categoryId="@link.Id">@link.Name</a>
+    }
+    <span aria-current="page">Archive</span>
+</nav>
+<h1>Archive @name</h1>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (isArchived)
+{
+    <section class="card">
+        <h2>@name is already archived</h2>
+        <p>There is nothing to change.
+            <a asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">Open @name</a> to un-archive it.</p>
+    </section>
+}
+else if (Model.IsEmpty)
+{
+    <section class="card">
+        <h2>Archive @name?</h2>
+        <p>It holds no products and no active subcategories. While it is archived, nothing can be put in it. You can
+            un-archive it later.</p>
+        <form method="post" class="actions" asp-page="./ArchiveCategory" asp-route-categoryId="@Model.CategoryId">
+            <input type="hidden" name="Subcategories" value="0" />
+            <input type="hidden" name="Products" value="0" />
+            <button class="btn btn-primary" type="submit">Archive category</button>
+            <a class="btn btn-secondary" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">Cancel</a>
+        </form>
+    </section>
+}
+else
+{
+    <p>@name holds <strong>@holds</strong>, counting every level. Choose what happens to them.</p>
+    <section class="card">
+        <h2>Move first</h2>
+        <p>Move what should stay in use, and then come back to archive the rest. Nothing is archived until you do.</p>
+        <ul class="places">
+            @if (Model.Contents.ProductsHere > 0)
+            {
+                <li>
+                    <a asp-page="./MoveProducts" asp-route-categoryId="@Model.CategoryId">
+                        Move products from @name <span>@Products(Model.Contents.ProductsHere) →</span>
+                    </a>
+                </li>
+            }
+            @foreach (SubcategoryDto child in Model.Contents.Subcategories.Where(child => !child.IsArchived))
+            {
+                <li>
+                    <a asp-page="./MoveCategory" asp-route-categoryId="@child.Id">
+                        Move @child.Name <span>@Products(child.ProductsBeneath) →</span>
+                    </a>
+                </li>
+            }
+        </ul>
+    </section>
+    <section class="card">
+        <h2>Archive all</h2>
+        <ul class="impact">
+            <li>@name@(archive.Subcategories > 0 ? $" and {Subcategories(archive.Subcategories)} are" : " is") archived</li>
+            @if (archive.Products > 0)
+            {
+                <li>@Products(archive.Products) @(archive.Products == 1 ? "moves" : "move") to
+                    @(archive.Status == "Allowed" ? Path(archive.Destination) : "a category that you choose") and
+                    @(archive.Products == 1 ? "stays" : "stay") on sale</li>
+            }
+            <li>You can un-archive categories later, one at a time@(archive.Products > 0 ? ", but the products stay where they went" : "")</li>
+        </ul>
+        @if (archive.Products > 0)
+        {
+            <h3>Where the products go</h3>
+            @switch (archive.Status)
+            {
+                case "Allowed":
+                    <p>Moving to: <strong>@Path(archive.Destination)</strong></p>
+                    break;
+                case "DestinationInside":
+                    <p>@(destination!.Id == Model.CategoryId
+                           ? $"{name} is the category you are archiving."
+                           : $"{destination.Name} is inside {name}, so it would be archived too.") Choose a category outside @name.</p>
+                    break;
+                case "DestinationArchived":
+                    <p>@destination!.Name is archived, so nothing can be put in it. Choose another category.</p>
+                    break;
+            }
+            <form method="get" class="form-row" asp-page="./ArchiveCategory" asp-route-categoryId="@Model.CategoryId">
+                @if (Model.DestinationId is not null)
+                {
+                    <input type="hidden" name="DestinationId" value="@Model.DestinationId" />
+                }
+                <div class="field">
+                    <label for="destination-search">Category to move them to</label>
+                    <input id="destination-search" name="@nameof(Model.Search)" value="@Model.Search" required
+                           maxlength="@ProductCategory.MaxNameLength" />
+                </div>
+                <button class="btn btn-secondary" type="submit">Find category</button>
+            </form>
+            @if (Model.Matches is not null)
+            {
+                <partial name="_CategoryMatches" model='new CategoryMatchesModel(Model.Matches, Model.Search,
+                    id => Url.Page("./ArchiveCategory", new { categoryId = Model.CategoryId, destinationId = id }))' />
+            }
+        }
+        @if (archive.Status == "Allowed")
+        {
+            <h3>Confirm</h3>
+            <form method="post" asp-page="./ArchiveCategory" asp-route-categoryId="@Model.CategoryId"
+                  asp-route-destinationId="@Model.DestinationId">
+                <input type="hidden" name="Subcategories" value="@archive.Subcategories" />
+                <input type="hidden" name="Products" value="@archive.Products" />
+                <div class="field">
+                    <label asp-for="ConfirmName">Type <strong>@name</strong> to confirm</label>
+                    <input asp-for="ConfirmName" required maxlength="@ProductCategory.MaxNameLength" autocomplete="off"
+                           autofocus="@nameRefused" aria-describedby="confirm-error"
+                           aria-invalid="@(nameRefused ? "true" : null)" />
+                    <span id="confirm-error" asp-validation-for="ConfirmName"></span>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Archive all</button>
+                    <a class="btn btn-secondary" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">Cancel</a>
+                </div>
+            </form>
+        }
+    </section>
+}

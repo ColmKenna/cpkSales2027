@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -37,6 +38,9 @@ public sealed class MoveProductsModel(SalesAuthorizedApiClient api) : StaffDataP
     /// <summary>From the top of the tree to the chosen destination. Empty until one is chosen.</summary>
     public CategoryLinkDto[] Destination { get; private set; } = [];
 
+    /// <summary>Whether the chosen destination is archived, so that it takes no products.</summary>
+    public bool IsDestinationArchived { get; private set; }
+
     /// <summary>The categories found, or null before a search.</summary>
     public CategoryMatchesDto? Matches { get; private set; }
 
@@ -67,6 +71,10 @@ public sealed class MoveProductsModel(SalesAuthorizedApiClient api) : StaffDataP
 
         ApiCallResult<MovedProductsDto> result = await ReadAccessAsync(
             api.MoveProductsAsync(CategoryId, destinationId, ProductIds, cancellationToken));
+
+        // The destination may have been archived since the page opened, and then the page says so.
+        if (result.StatusCode == HttpStatusCode.NotFound)
+            return await LoadAsync(cancellationToken);
         if (result.Value is not { } moved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -90,6 +98,7 @@ public sealed class MoveProductsModel(SalesAuthorizedApiClient api) : StaffDataP
                 return StaffAccessFilter.Failure(destination.StatusCode);
 
             Destination = destination.Value.Path;
+            IsDestinationArchived = destination.Value.IsArchived;
         }
 
         if (string.IsNullOrWhiteSpace(Search))

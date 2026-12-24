@@ -1,8 +1,8 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Category service registration and the endpoints Head Office uses to browse, add, rename and move
-///     categories, to add products to them, and to move products between them.
+///     Category service registration and the endpoints Head Office uses to browse, add, rename, move and
+///     archive categories, to add products to them, and to move products between them.
 /// </summary>
 internal static class CategoryEndpoints
 {
@@ -24,11 +24,31 @@ internal static class CategoryEndpoints
             new(move.Path, move.Destination, move.Status.ToString(), move.Impact.Subcategories, move.Impact.Products);
     }
 
+    private sealed record ArchiveCategory(int? DestinationId, int Subcategories, int Products);
+
+    /// <summary>What archiving does as the API describes it, with the status as text.</summary>
+    private sealed record CategoryArchiveResponse(
+        IReadOnlyList<CategoryLink> Path,
+        IReadOnlyList<CategoryLink> Destination,
+        string Status,
+        int Subcategories,
+        int Products)
+    {
+        public static CategoryArchiveResponse From(CategoryArchivePreview archive) =>
+            new(
+                archive.Path,
+                archive.Destination,
+                archive.Status.ToString(),
+                archive.Impact.Subcategories,
+                archive.Impact.Products);
+    }
+
     private sealed record MoveProducts(int DestinationId, Guid[]? ProductIds);
 
     public static IServiceCollection AddCategoryFeature(this IServiceCollection services)
     {
         services.AddScoped<CategoryStore>();
+        services.AddScoped<CategoryArchiveStore>();
         return services;
     }
 
@@ -42,6 +62,9 @@ internal static class CategoryEndpoints
         categories.MapPut("/{categoryId:int}/name", RenameAsync);
         categories.MapGet("/{categoryId:int}/move", PreviewMoveAsync);
         categories.MapPost("/{categoryId:int}/move", MoveAsync);
+        categories.MapGet("/{categoryId:int}/archive", PreviewArchiveAsync);
+        categories.MapPost("/{categoryId:int}/archive", ArchiveAsync);
+        categories.MapPost("/{categoryId:int}/unarchive", UnarchiveAsync);
         categories.MapGet("/{categoryId:int}/products", FindProductsAsync);
         categories.MapPost("/{categoryId:int}/products", CreateProductAsync);
         categories.MapPost("/{categoryId:int}/products/move", MoveProductsAsync);
@@ -62,9 +85,9 @@ internal static class CategoryEndpoints
     }
 
     private static async Task<IResult> SearchAsync(
-        string? name, CategoryStore store, CancellationToken cancellationToken) =>
+        string? name, bool? includeArchived, CategoryStore store, CancellationToken cancellationToken) =>
         NameRules.Validate(name, ProductCategory.MaxNameLength, out string text) ??
-        Results.Ok(await store.SearchAsync(text, cancellationToken));
+        Results.Ok(await store.SearchAsync(text, includeArchived ?? false, cancellationToken));
 
     private static async Task<IResult> CreateAsync(
         CreateCategory request, CategoryStore store, CancellationToken cancellationToken)
@@ -118,6 +141,40 @@ internal static class CategoryEndpoints
         };
     }
 
+    private static async Task<IResult> PreviewArchiveAsync(
+        int categoryId, int? destinationId, CategoryArchiveStore store, CancellationToken cancellationToken) =>
+        await store.PreviewAsync(categoryId, destinationId, cancellationToken) is { } archive
+            ? Results.Ok(CategoryArchiveResponse.From(archive))
+            : Results.NotFound();
+
+    private static async Task<IResult> ArchiveAsync(
+        int categoryId, ArchiveCategory request, CategoryArchiveStore store, CancellationToken cancellationToken)
+    {
+        ArchiveCategoryResult result = await store.ArchiveAsync(
+            categoryId,
+            request.DestinationId,
+            new CategoryArchiveImpact(request.Subcategories, request.Products),
+            cancellationToken);
+        return result.Status switch
+        {
+            ArchiveCategoryStatus.NotFound => Results.NotFound(),
+            ArchiveCategoryStatus.Refused => Results.Conflict(),
+            _ => Results.Ok(CategoryArchiveResponse.From(result.Archive!))
+        };
+    }
+
+    private static async Task<IResult> UnarchiveAsync(
+        int categoryId, CategoryArchiveStore store, CancellationToken cancellationToken)
+    {
+        UnarchiveCategoryResult result = await store.UnarchiveAsync(categoryId, cancellationToken);
+        return result.Status switch
+        {
+            UnarchiveCategoryStatus.NotFound => Results.NotFound(),
+            UnarchiveCategoryStatus.ParentArchived => Results.Conflict(),
+            _ => Results.Ok(result.Category)
+        };
+    }
+
     private static async Task<IResult> FindProductsAsync(
         int categoryId, string? search, string? after, CategoryStore store, CancellationToken cancellationToken)
     {
@@ -154,7 +211,8 @@ internal static class CategoryEndpoints
         CategoryStore categories,
         CatalogStore catalog,
         CancellationToken cancellationToken) =>
-        await categories.ExistsAsync(categoryId, cancellationToken)
-            ? await CatalogEndpoints.CreateItemAsync(request, categoryId, catalog, cancellationToken)
-            : Results.NotFound();
+        await categories.ChangeIfActiveAsync(
+            categoryId,
+            (_, cancellation) => CatalogEndpoints.CreateItemAsync(request, categoryId, catalog, cancellation),
+            cancellationToken) ?? Results.NotFound();
 }

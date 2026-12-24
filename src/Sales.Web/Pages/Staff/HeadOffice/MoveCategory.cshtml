@@ -69,10 +69,14 @@
                        ? "A category can't move into itself."
                        : $"{destinationName} is inside {name}, so it would move too.") Choose a category outside @name.</p>
                 break;
+            case "DestinationArchived":
+                <h2 id="move-heading">@name can't move there</h2>
+                <p>@destinationName is archived, so nothing can be put in it. Choose another place.</p>
+                break;
             default:
                 <h2 id="move-heading">@name can't move there</h2>
                 <p>There is already a category called @name @(destination is null ? "at the top level" : $"in {destinationName}").
-                    Rename one of them first, or choose another place.</p>
+                    It may be archived. Rename one of them first, or choose another place.</p>
                 break;
         }
     </section>

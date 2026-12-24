@@ -3,7 +3,7 @@
 @{
     CategoryProductsDto found = Model.Products;
     string name = Model.Category.Name;
-    CategoryLinkDto? destination = Model.IsSameCategory ? null : Model.Destination.LastOrDefault();
+    CategoryLinkDto? destination = Model.IsSameCategory || Model.IsDestinationArchived ? null : Model.Destination.LastOrDefault();
     bool isFiltered = !string.IsNullOrWhiteSpace(Model.Filter);
     bool hasPages = Model.After is not null || found.Next is not null;
     bool noneTicked = ViewData.ModelState["ProductIds"]?.Errors.Count > 0;
@@ -54,6 +54,10 @@
     @if (Model.IsSameCategory)
     {
         <p>The products are already in @name. Choose another category.</p>
+    }
+    else if (Model.IsDestinationArchived)
+    {
+        <p>@Model.Destination[^1].Name is archived, so nothing can be put in it. Choose another category.</p>
     }
     else if (destination is not null)
     {

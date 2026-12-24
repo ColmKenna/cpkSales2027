@@ -7,6 +7,8 @@
 
     // The form is far down the page, so a refusal takes the reader to the field that corrects it.
     bool newNameRefused = ViewData.ModelState["NewName"]?.Errors.Count > 0;
+    SubcategoryDto[] active = [.. Model.Category.Subcategories.Where(child => !child.IsArchived)];
+    SubcategoryDto[] archived = [.. Model.Category.Subcategories.Where(child => child.IsArchived)];
     string addLabel = current is null ? "category" : "subcategory";
     string Products(int count) => count == 1 ? "1 product" : $"{count} products";
 }
@@ -31,6 +33,32 @@
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.Category.IsArchived)
+{
+    <section class="card" aria-labelledby="archived-heading">
+        <h2 id="archived-heading">This category is archived</h2>
+        <p>It takes no products or subcategories, and can't be chosen as a place to move them to.</p>
+        @if (Model.Category.IsParentArchived)
+        {
+            CategoryLinkDto parent = Model.Category.Path[^2];
+            <p>To use it again, first un-archive
+                <a asp-page="./Categories" asp-route-categoryId="@parent.Id">@parent.Name</a>.</p>
+        }
+        else
+        {
+            <p>Un-archiving it leaves its subcategories archived, and doesn't bring back products that were moved.</p>
+            <form method="post" class="actions" asp-page="./Categories" asp-page-handler="Unarchive"
+                  asp-route-categoryId="@Model.CategoryId">
+                <input type="hidden" name="archivedId" value="@Model.CategoryId" />
+                <button class="btn btn-primary" type="submit">Un-archive category</button>
+            </form>
+        }
+    </section>
 }
 @if (Model.Added is { } added)
 {
@@ -83,14 +111,14 @@
 }
 <section class="card">
     <h2>@(current is null ? "Top categories" : "Subcategories")</h2>
-    @if (Model.Category.Subcategories.Length == 0)
+    @if (active.Length == 0)
     {
-        <p>@(current is null ? "No categories yet." : "No subcategories.")</p>
+        <p>@(archived.Length > 0 ? "None that are active." : current is null ? "No categories yet." : "No subcategories.")</p>
     }
     else
     {
         <ul class="places">
-            @foreach (SubcategoryDto child in Model.Category.Subcategories)
+            @foreach (SubcategoryDto child in active)
             {
                 <li>
                     <a asp-page="./Categories" asp-route-categoryId="@child.Id">
@@ -100,17 +128,44 @@
             }
         </ul>
     }
-    <form method="post" class="form-row" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">
-        <div class="field">
-            <label asp-for="Name">New @addLabel name</label>
-            <input asp-for="Name" required maxlength="@ProductCategory.MaxNameLength" aria-describedby="name-error"
-                   aria-invalid="@(nameRefused ? "true" : null)" />
-            <span id="name-error" asp-validation-for="Name"></span>
-        </div>
-        <button class="btn btn-primary" type="submit">Add @addLabel</button>
-    </form>
+    @if (!Model.Category.IsArchived)
+    {
+        <form method="post" class="form-row" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">
+            <div class="field">
+                <label asp-for="Name">New @addLabel name</label>
+                <input asp-for="Name" required maxlength="@ProductCategory.MaxNameLength" aria-describedby="name-error"
+                       aria-invalid="@(nameRefused ? "true" : null)" />
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Add @addLabel</button>
+        </form>
+    }
 </section>
-@if (current is not null)
+@if (archived.Length > 0)
+{
+    <section class="card">
+        <h2>@(current is null ? "Archived top categories" : "Archived subcategories")</h2>
+        <ul class="places">
+            @foreach (SubcategoryDto child in archived)
+            {
+                <li>
+                    <div>
+                        <a asp-page="./Categories" asp-route-categoryId="@child.Id">@child.Name</a>
+                        @if (!Model.Category.IsArchived)
+                        {
+                            <form method="post" class="actions" asp-page="./Categories" asp-page-handler="Unarchive"
+                                  asp-route-categoryId="@Model.CategoryId">
+                                <input type="hidden" name="archivedId" value="@child.Id" />
+                                <button class="btn btn-secondary" type="submit">Un-archive<span class="sr-only">: @child.Name</span></button>
+                            </form>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (current is not null && !Model.Category.IsArchived)
 {
     <section class="card">
         <h2 id="products-heading">In @current.Name</h2>
@@ -155,6 +210,9 @@
             </nav>
         }
     </section>
+}
+@if (current is not null)
+{
     <section class="card">
         <h2>Rename this category</h2>
         <p>The new name shows everywhere at once. Its products and subcategories stay in it.</p>
@@ -173,5 +231,14 @@
         <h2>Move this category</h2>
         <p>Its subcategories and products move with it. You see how many before anything changes.</p>
         <a class="btn btn-secondary" asp-page="./MoveCategory" asp-route-categoryId="@current.Id">Choose where to move it</a>
+    </section>
+}
+@if (current is not null && !Model.Category.IsArchived)
+{
+    <section class="card">
+        <h2>Archive this category</h2>
+        <p>An archived category takes no products or subcategories. You see what happens to its own before anything
+            changes.</p>
+        <a class="btn btn-secondary" asp-page="./ArchiveCategory" asp-route-categoryId="@current.Id">Archive category</a>
     </section>
 }

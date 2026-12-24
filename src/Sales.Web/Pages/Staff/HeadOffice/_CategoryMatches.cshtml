@@ -9,7 +9,7 @@ else
     <ul class="places">
         @foreach (CategoryMatchDto match in Model.Matches.Items)
         {
-            <li><a href="@Model.LinkTo(match.Id)">@string.Join(" > ", match.Path)</a></li>
+            <li><a href="@Model.LinkTo(match.Id)">@string.Join(" > ", match.Path)@(match.IsArchived ? " (archived)" : null)</a></li>
         }
     </ul>
     @if (Model.Matches.HasMore)
