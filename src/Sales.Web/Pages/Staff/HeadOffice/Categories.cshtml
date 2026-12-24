@@ -3,6 +3,10 @@
 @{
     CategoryLinkDto? current = Model.Current;
     ViewData["Title"] = current?.Name ?? "Categories";
+    bool nameRefused = ViewData.ModelState["Name"]?.Errors.Count > 0;
+
+    // The form is far down the page, so a refusal takes the reader to the field that corrects it.
+    bool newNameRefused = ViewData.ModelState["NewName"]?.Errors.Count > 0;
     string addLabel = current is null ? "category" : "subcategory";
     string Products(int count) => count == 1 ? "1 product" : $"{count} products";
 }
@@ -27,6 +31,35 @@
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.Added is { } added)
+{
+    <section class="card" aria-labelledby="recategorise-heading">
+        <h2 id="recategorise-heading">Recategorise products?</h2>
+        <p>@current!.Name has @Products(Model.Category.ProductsHere) of its own. Tick the ones that belong in
+            @added.Name. The rest stay where they are.</p>
+        @if (Model.After is not null || Model.Category.Next is not null)
+        {
+            <p>Only the products on this page are listed. Move the ones you tick before you go to another page.</p>
+        }
+        <form method="post" asp-page="./Categories" asp-page-handler="MoveProducts"
+              asp-route-categoryId="@Model.CategoryId" asp-route-addedId="@added.Id" asp-route-after="@Model.After">
+            <fieldset class="choices" aria-describedby="products-error">
+                <legend>Move to @added.Name</legend>
+                <div class="options">
+                    @foreach (CatalogItemDto item in Model.Category.Products)
+                    {
+                        <label><input type="checkbox" name="ProductIds" value="@item.Id" checked="@Model.ProductIds.Contains(item.Id)" /> @item.Sku @item.Name</label>
+                    }
+                </div>
+                <span id="products-error" asp-validation-for="ProductIds"></span>
+            </fieldset>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Move ticked products</button>
+                <a class="btn btn-secondary" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">Leave the rest here</a>
+            </div>
+        </form>
+    </section>
 }
 @if (current is null)
 {
@@ -83,7 +116,7 @@
         <div class="field">
             <label asp-for="Name">New @addLabel name</label>
             <input asp-for="Name" required maxlength="@ProductCategory.MaxNameLength" aria-describedby="name-error"
-                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+                   aria-invalid="@(nameRefused ? "true" : null)" />
             <span id="name-error" asp-validation-for="Name"></span>
         </div>
         <button class="btn btn-primary" type="submit">Add @addLabel</button>
@@ -119,14 +152,29 @@
             <nav class="pagination" aria-label="Product pages">
                 @if (Model.After is not null)
                 {
-                    <a asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">First page</a>
+                    <a asp-page="./Categories" asp-route-categoryId="@Model.CategoryId"
+                       asp-route-addedId="@Model.Added?.Id">First page</a>
                 }
                 @if (Model.Category.Next is not null)
                 {
                     <a asp-page="./Categories" asp-route-categoryId="@Model.CategoryId"
-                       asp-route-after="@Model.Category.Next">Next page</a>
+                       asp-route-addedId="@Model.Added?.Id" asp-route-after="@Model.Category.Next">Next page</a>
                 }
             </nav>
         }
+    </section>
+    <section class="card">
+        <h2>Rename this category</h2>
+        <p>The new name shows everywhere at once. Its products and subcategories stay in it.</p>
+        <form method="post" class="form-row" asp-page="./Categories" asp-page-handler="Rename"
+              asp-route-categoryId="@Model.CategoryId">
+            <div class="field">
+                <label asp-for="NewName">Category name</label>
+                <input asp-for="NewName" required maxlength="@ProductCategory.MaxNameLength" autofocus="@newNameRefused"
+                       aria-describedby="new-name-error" aria-invalid="@(newNameRefused ? "true" : null)" />
+                <span id="new-name-error" asp-validation-for="NewName"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Rename category</button>
+        </form>
     </section>
 }

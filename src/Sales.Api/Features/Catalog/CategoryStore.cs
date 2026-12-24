@@ -34,8 +34,20 @@ internal enum AddCategoryStatus
 
 internal readonly record struct AddCategoryResult(AddCategoryStatus Status, CategoryLink? Category = null);
 
+internal enum RenameCategoryStatus
+{
+    Renamed,
+    NotFound,
+    DuplicateName
+}
+
+internal readonly record struct RenameCategoryResult(RenameCategoryStatus Status, CategoryLink? Category = null);
+
+/// <summary>How many products went to the destination.</summary>
+internal sealed record MovedProducts(int Count, CategoryLink Destination);
+
 /// <summary>
-///     Browses, searches and adds product categories. A name is unique among the categories that share a
+///     Browses, searches, adds and renames product categories, and moves products between them. A name is unique among the categories that share a
 ///     parent, ignoring case, so the same name can appear in different branches.
 /// </summary>
 internal sealed class CategoryStore(OrderingDbContext db)
@@ -121,6 +133,53 @@ internal sealed class CategoryStore(OrderingDbContext db)
         return added
             ? new AddCategoryResult(AddCategoryStatus.Added, new CategoryLink(category.Id, category.Name))
             : new AddCategoryResult(AddCategoryStatus.DuplicateName);
+    }
+
+    /// <summary>
+    ///     Gives a category another name. Everything that shows the category reads its name from here, so every
+    ///     breadcrumb follows at once.
+    /// </summary>
+    public async Task<RenameCategoryResult> RenameAsync(
+        int categoryId, string name, CancellationToken cancellationToken = default)
+    {
+        Category? category = await db.Categories.SingleOrDefaultAsync(c => c.Id == categoryId, cancellationToken);
+        if (category is null)
+            return new RenameCategoryResult(RenameCategoryStatus.NotFound);
+
+        string normalizedName = NameRules.Normalize(name);
+        int? parentId = category.ParentId;
+        category.Name = name;
+        category.NormalizedName = normalizedName;
+        bool renamed = await db.TrySaveAsync(
+            () => db.Categories.AnyAsync(
+                c => c.Id != categoryId && c.ParentId == parentId && c.NormalizedName == normalizedName,
+                cancellationToken),
+            cancellationToken);
+
+        return renamed
+            ? new RenameCategoryResult(RenameCategoryStatus.Renamed, new CategoryLink(categoryId, name))
+            : new RenameCategoryResult(RenameCategoryStatus.DuplicateName);
+    }
+
+    /// <summary>
+    ///     Moves products from one category to another. A product that is not directly in the first category, such
+    ///     as one that somebody else has just moved, stays where it is. Returns null when there is no such
+    ///     destination.
+    /// </summary>
+    public async Task<MovedProducts?> MoveProductsAsync(
+        int fromId, int toId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
+    {
+        CategoryLink? destination = await db.Categories
+            .Where(c => c.Id == toId)
+            .Select(c => new CategoryLink(c.Id, c.Name))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (destination is null)
+            return null;
+
+        int count = await db.CatalogItems
+            .Where(item => item.CategoryId == fromId && productIds.Contains(item.Id))
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, toId), cancellationToken);
+        return new MovedProducts(count, destination);
     }
 
     private static CategoryLink[] LinksTo(CategoryTree tree, CategoryNode category) =>

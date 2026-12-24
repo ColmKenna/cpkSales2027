@@ -147,6 +147,47 @@ public sealed class CategoryStoreTests : IAsyncLifetime
         Assert.Equal(0, await _db.Categories.CountAsync());
     }
 
+    [Fact]
+    public async Task Should_RenameUnlessASiblingHasTheName_When_CaseDiffers()
+    {
+        CategoryLink health = await AddAsync("Health");
+        CategoryLink beauty = await AddAsync("Beauty");
+        CategoryLink suncare = await AddAsync("Suncare", health);
+        await AddAsync("Haircare", health);
+
+        Assert.Equal(RenameCategoryStatus.DuplicateName, (await _store.RenameAsync(suncare.Id, "HAIRCARE")).Status);
+        Assert.Equal(RenameCategoryStatus.DuplicateName, (await _store.RenameAsync(beauty.Id, "HEALTH")).Status);
+        Assert.Equal(RenameCategoryStatus.NotFound, (await _store.RenameAsync(999, "Suncare")).Status);
+
+        // A category never clashes with itself or with another branch, and a refused name leaves nothing behind.
+        Assert.Equal(new CategoryLink(suncare.Id, "SUNCARE"), (await _store.RenameAsync(suncare.Id, "SUNCARE")).Category);
+        Assert.Equal(RenameCategoryStatus.Renamed, (await _store.RenameAsync(suncare.Id, "Beauty")).Status);
+        Assert.Equal(["Beauty", "Health"], (await _store.FindAsync(null, null))!.Subcategories.Select(c => c.Name));
+        Assert.Equal(["Health", "Beauty"], (await _store.FindPathAsync(suncare.Id)).Select(c => c.Name));
+        Assert.Equal([suncare.Id], (await _store.SearchAsync("beauty")).Items.Where(m => m.Path.Count == 2).Select(m => m.Id));
+        Assert.Empty((await _store.SearchAsync("suncare")).Items);
+    }
+
+    [Fact]
+    public async Task Should_MoveOnlyChosenProductsThatAreStillThere_When_Recategorising()
+    {
+        CategoryLink skincare = await AddAsync("Skincare");
+        CategoryLink suncare = await AddAsync("Suncare", skincare);
+        CategoryLink haircare = await AddAsync("Haircare");
+        await AddProductsAsync(skincare, "SKIN", 3);
+        await AddProductsAsync(haircare, "HAIR", 1);
+        Guid[] skin = [.. (await _store.FindAsync(skincare.Id, null))!.Products.Select(product => product.Id)];
+        Guid hair = (await _store.FindAsync(haircare.Id, null))!.Products[0].Id;
+
+        MovedProducts? moved = await _store.MoveProductsAsync(skincare.Id, suncare.Id, [skin[0], skin[1], hair]);
+
+        Assert.Equal(new MovedProducts(2, suncare), moved);
+        Assert.Equal(["SKIN-01", "SKIN-02"], (await _store.FindAsync(suncare.Id, null))!.Products.Select(p => p.Sku));
+        Assert.Equal(1, (await _store.FindAsync(skincare.Id, null))!.ProductsHere);
+        Assert.Equal(1, (await _store.FindAsync(haircare.Id, null))!.ProductsHere);
+        Assert.Null(await _store.MoveProductsAsync(skincare.Id, 999, skin));
+    }
+
     private async Task<CategoryLink> AddAsync(string name, CategoryLink? parent = null)
     {
         AddCategoryResult result = await _store.AddAsync(name, parent?.Id);

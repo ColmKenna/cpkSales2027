@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -60,6 +61,42 @@ public sealed class SavedRecordTests(StaffSite site) : IClassFixture<StaffSite>
         string accepted = await ReadAsync(browser, orderPage);
         Assert.Contains("<h2>Accepted</h2>", accepted);
         Assert.DoesNotContain("Edit or cancel Order", accepted);
+    }
+
+    [Fact]
+    public async Task Should_ReadTheSame_When_TheProductsCategoryIsRenamedOrChanged()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Filed sunscreen"));
+        (int call, int order) = await RecordAsync(rep, location, "InPerson", product);
+        await SubmitAsync(rep, location, order, product);
+        using HttpClient browser = site.Browser(rep);
+        string[] pages = [$"/rep/locations/{location}/calls/{call}", $"/rep/locations/{location}/orders/{order}/details"];
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        CategoryStore categories = scope.ServiceProvider.GetRequiredService<CategoryStore>();
+        int suncare = (await categories.AddAsync("Filed suncare", null)).Category!.Id;
+        int sprays = (await categories.AddAsync("Filed sprays", suncare)).Category!.Id;
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CatalogItems
+            .Where(item => item.Id == product)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, suncare));
+        string[] before = await ReadMainAsync();
+
+        Assert.Equal(RenameCategoryStatus.Renamed, (await categories.RenameAsync(suncare, "Filed sun protection")).Status);
+        Assert.Equal(1, (await categories.MoveProductsAsync(suncare, sprays, [product]))!.Count);
+
+        Assert.Equal(before, await ReadMainAsync());
+
+        async Task<string[]> ReadMainAsync()
+        {
+            List<string> contents = [];
+            foreach (string page in pages)
+            {
+                string html = await ReadAsync(browser, page);
+                contents.Add(html[html.IndexOf("<h1>", StringComparison.Ordinal)..html.IndexOf("</main>", StringComparison.Ordinal)]);
+            }
+
+            return [.. contents];
+        }
     }
 
     [Fact]
