@@ -1,0 +1,210 @@
+using System.Globalization;
+using System.Net;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Sales.Web.Services;
+
+namespace Sales.Web.Pages.Staff.Rep;
+
+/// <summary>
+///     Corrects a call that the signed-in rep recorded. The rep can change or remove what is there, but not add to
+///     it. Nothing is stored until they save.
+/// </summary>
+public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+{
+    /// <summary>A product on the call. Only its id and Remove are sent for one whose values cannot be changed.</summary>
+    public sealed class StockLine
+    {
+        public Guid ProductId { get; set; }
+        public bool IsLow { get; set; }
+
+        /// <summary>The text as typed, so that a mistake can be shown again.</summary>
+        public string? Count { get; set; }
+
+        public bool Remove { get; set; }
+    }
+
+    [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
+    [BindProperty(SupportsGet = true)] public int CallId { get; set; }
+
+    /// <summary>The revision that the form was made from.</summary>
+    [BindProperty] public int Revision { get; set; }
+
+    [BindProperty] public string? Channel { get; set; }
+
+    // The browser counts a line break as one character but sends two.
+    [BindProperty] public string? PitchNotes { get; set => field = value?.ReplaceLineEndings("\n"); }
+
+    [BindProperty] public List<StockLine> Stock { get; set; } = [];
+
+    /// <summary>Shown on the call's own page, which reads the same entry.</summary>
+    [TempData] public string? StatusMessage { get; set; }
+
+    public string? ErrorMessage { get; private set; }
+
+    /// <summary>The call as it is saved now.</summary>
+    public SavedCallRecordDto Call { get; private set; } = null!;
+
+    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
+    {
+        if (await LoadAsync(cancellationToken) is { } elsewhere)
+            return elsewhere;
+
+        StartAgain();
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
+    {
+        // Every field that the rep fills in is text that Validate checks, so only a form that this page did not
+        // make fails to bind.
+        if (!ModelState.IsValid)
+            return BadRequest();
+        if (await LoadAsync(cancellationToken) is { } elsewhere)
+            return elsewhere;
+
+        Validate();
+        if (!ModelState.IsValid || ErrorMessage is not null)
+        {
+            // What the rep typed belongs to the call as it was, so checking it against this one means nothing.
+            if (Revision != Call.Revision)
+                return ShowChanged();
+            ErrorMessage ??= "Nothing is saved yet. Correct what is marked below.";
+            return Page();
+        }
+
+        ApiCallResult<SavedCallDto> result = await ReadAccessAsync(api.CorrectCallAsync(
+            LocationId,
+            CallId,
+            new CorrectCallDto(Revision, Channel!, PitchNotes, [.. Kept.Select(ToEntry)]),
+            cancellationToken));
+        if (result.Value is not null)
+        {
+            StatusMessage = "Your changes to this Call are saved.";
+            return RedirectToPage("./SavedCall", new { LocationId, CallId });
+        }
+
+        // The form can only show lines that are still on the call.
+        if (Revision != Call.Revision && result.StatusCode is null or >= HttpStatusCode.InternalServerError)
+            return ShowChanged();
+
+        switch (result.StatusCode)
+        {
+            case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound
+                or HttpStatusCode.BadRequest:
+                return StaffAccessFilter.Failure(result.StatusCode);
+            case HttpStatusCode.Conflict:
+                return await LoadAsync(cancellationToken) ?? ShowChanged();
+            case HttpStatusCode.UnprocessableEntity:
+                // The product shows as unavailable now, with the values that were saved.
+                if (await LoadAsync(cancellationToken) is { } failure)
+                    return failure;
+                if (Revision != Call.Revision)
+                    return ShowChanged();
+                ErrorMessage = "Nothing was saved, because a product that you changed is no longer available to you. " +
+                    "You can keep it as it is or remove it.";
+                return Page();
+            default:
+                ErrorMessage = "Saving did not finish. Choose Save changes to try again. Doing it twice is safe.";
+                return Page();
+        }
+    }
+
+    internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
+
+    /// <summary>The product as it is saved now, or null when it was removed after the form was made.</summary>
+    internal SavedStockLineDto? FindSaved(StockLine line) =>
+        Array.Find(Call.Stock, saved => saved.ProductId == line.ProductId);
+
+    /// <summary>
+    ///     Whether the values can be changed. Checking a product that was not checked adds something, and a product
+    ///     that the rep may not see cannot be judged.
+    /// </summary>
+    internal static bool CanChange(SavedStockLineDto saved) => saved is { IsNotChecked: false, Product: not null };
+
+    /// <summary>
+    ///     The lines that saving would keep. A phone call has no products that were not checked. One that is gone
+    ///     already, because this form was saved before, counts as not checked when nothing was sent about it.
+    /// </summary>
+    private IEnumerable<StockLine> Kept => Stock.Where(line => !line.Remove &&
+        !(Channel == RecordCallModel.Phone &&
+            (FindSaved(line)?.IsNotChecked ?? (!line.IsLow && string.IsNullOrWhiteSpace(line.Count)))));
+
+    private StockEntryDto ToEntry(StockLine line) => FindSaved(line) is { } saved && !CanChange(saved)
+        ? new StockEntryDto(line.ProductId, saved.Count, saved.IsLow)
+        : new StockEntryDto(line.ProductId, QuantityPopover.ReadWholeNumber(line.Count), line.IsLow);
+
+    private void Validate()
+    {
+        if (Channel is not (RecordCallModel.InPerson or RecordCallModel.Phone))
+            ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
+        if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
+            ModelState.AddModelError(
+                nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
+
+        StockLine[] kept = [.. Kept];
+        foreach (StockLine line in kept)
+        {
+            if (FindSaved(line) is { } saved && CanChange(saved) && FindCountProblem(line) is { } problem)
+                ModelState.AddModelError(CountField(Stock.IndexOf(line)), problem);
+        }
+
+        // Calls from before their contents were recorded have nothing to lose.
+        bool hadSomething = Call.PitchNotes is not null || Call.Stock.Any(line => !line.IsNotChecked);
+        if (ModelState.IsValid && hadSomething && string.IsNullOrWhiteSpace(PitchNotes) &&
+            kept.Select(ToEntry).All(entry => entry is { Count: null, IsLow: false }))
+            ErrorMessage = "Nothing is saved yet. A saved Call cannot be deleted, so keep at least one thing that " +
+                "you recorded: pitch notes, a count or a Low mark.";
+    }
+
+    private string? FindCountProblem(StockLine line)
+    {
+        if (string.IsNullOrWhiteSpace(line.Count))
+            return Channel == RecordCallModel.Phone && !line.IsLow ? "Enter a count, tick Low or tick Remove." : null;
+        return QuantityPopover.ReadWholeNumber(line.Count) switch
+        {
+            >= 0 => null,
+            null when !line.Count.TrimStart().StartsWith('-') => "Enter a whole number",
+            _ => "Enter 0 or more"
+        };
+    }
+
+    /// <summary>Reads the call. Returns where to go instead when the rep cannot correct it.</summary>
+    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    {
+        ApiCallResult<SavedCallRecordDto> result = await ReadAccessAsync(
+            api.GetSavedCallAsync(LocationId, CallId, cancellationToken));
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        Call = result.Value;
+        return Call.CanEdit ? null : RedirectToPage("./SavedCall", new { LocationId, CallId });
+    }
+
+    /// <summary>Fills the form with the call as it is saved now.</summary>
+    private void StartAgain()
+    {
+        // Otherwise the fields would show what was sent.
+        ModelState.Clear();
+        Revision = Call.Revision;
+        Channel = Call.Channel;
+        PitchNotes = Call.PitchNotes;
+        Stock =
+        [
+            .. Call.Stock.Select(line => new StockLine
+            {
+                ProductId = line.ProductId,
+                IsLow = line.IsLow,
+                Count = line.Count?.ToString(CultureInfo.InvariantCulture)
+            })
+        ];
+    }
+
+    private PageResult ShowChanged()
+    {
+        StartAgain();
+        ErrorMessage = "Nothing was saved, because this Call was corrected after the page opened. " +
+            "It is shown as it is now. Make your changes again if they are still needed.";
+        return Page();
+    }
+}

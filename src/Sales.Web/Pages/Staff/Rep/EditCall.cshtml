@@ -1,0 +1,111 @@
+@page "/rep/locations/{locationId:int}/calls/{callId:int}/edit"
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.EditCallModel
+@{
+    SavedCallRecordDto call = Model.Call;
+    LocationDto location = call.Location;
+    ViewData["Title"] = $"Edit Call at {location.Name}";
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
+    <a asp-page="./SavedCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">@call.CallText</a>
+    <span aria-current="page">Edit</span>
+</nav>
+<h1>Edit Call</h1>
+<p>@location.Name, @location.Town.Name. Recorded @call.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture).</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<p class="call-help">
+    Correct or remove what you recorded. You cannot add to a saved Call.
+    @if (call.IsAssigned)
+    {
+        <text>If you forgot something, <a asp-page="./RecordCall" asp-route-locationId="@location.Id">record another Call</a>. Follow-up Calls that link to this one are not available yet.</text>
+    }
+</p>
+<form method="post" class="call-form" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">
+    <input type="hidden" asp-for="Revision" />
+    <section class="card">
+        <fieldset class="choices" aria-describedby="channel-error">
+            <legend>How did you make contact?</legend>
+            <label><input type="radio" asp-for="Channel" id="channel-in-person" value="@RecordCallModel.InPerson" required /> In person</label>
+            <label><input type="radio" asp-for="Channel" id="channel-phone" value="@RecordCallModel.Phone" required /> Phone</label>
+            <span id="channel-error" asp-validation-for="Channel"></span>
+        </fieldset>
+        @if (call.PitchNotes is not null)
+        {
+            <div class="field">
+                <label asp-for="PitchNotes">Pitch notes</label>
+                <textarea asp-for="PitchNotes" rows="5" maxlength="@CallLimits.MaxPitchNotesLength"
+                          aria-describedby="pitch-hint pitch-error" aria-invalid="@Invalid(nameof(Model.PitchNotes))"></textarea>
+                <span id="pitch-hint">Clear the box to remove the notes.</span>
+                <span id="pitch-error" asp-validation-for="PitchNotes"></span>
+            </div>
+        }
+        else
+        {
+            <p>No pitch notes were recorded.</p>
+        }
+    </section>
+    @if (Model.Stock.Count > 0)
+    {
+        <section class="card stock">
+            <h2>
+                <span class="in-person-only">Stock Check</span>
+                <span class="phone-only">Stock mentioned</span>
+            </h2>
+            @if (call.Stock.Any(line => line.IsNotChecked))
+            {
+                <p class="phone-only">Products that were not checked are left out of a phone Call. Saving removes them from this one.</p>
+            }
+            @if (call.Stock.Any(EditCallModel.CanChange))
+            {
+                <p class="in-person-only">A product with no count and no Low mark is saved as Not checked. You cannot add a count to it here afterwards.</p>
+            }
+            <ul class="products" role="list">
+                @for (int i = 0; i < Model.Stock.Count; i++)
+                {
+                    SavedStockLineDto saved = Model.FindSaved(Model.Stock[i])!;
+                    string name = saved.Product?.Name ?? "Unavailable product";
+                    <li class="@(saved.IsNotChecked ? "in-person-only" : null)">
+                        <partial name="_SavedProduct" model="saved.Product" />
+                        <div class="stock-line">
+                            <input type="hidden" asp-for="Stock[i].ProductId" />
+                            @if (EditCallModel.CanChange(saved))
+                            {
+                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
+                                <div class="field">
+                                    <label asp-for="Stock[i].Count">Count</label>
+                                    <input asp-for="Stock[i].Count" type="text" inputmode="numeric" autocomplete="off"
+                                           aria-label="Count: @name" aria-describedby="count-error-@i"
+                                           aria-invalid="@Invalid(EditCallModel.CountField(i))" />
+                                </div>
+                            }
+                            else
+                            {
+                                <label><strong>@SuggestedProductDto.DescribeStock(saved.Count, saved.IsLow)</strong></label>
+                            }
+                            <label><input asp-for="Stock[i].Remove" class="remove" aria-label="Remove: @name" /> Remove</label>
+                        </div>
+                        <span id="count-error-@i" asp-validation-for="Stock[i].Count"></span>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+    @if (call.Orders.Length > 0)
+    {
+        <p>The Order from this Call does not change.</p>
+    }
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Save changes</button>
+        <a class="btn btn-secondary" asp-page="./SavedCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Cancel</a>
+    </div>
+</form>

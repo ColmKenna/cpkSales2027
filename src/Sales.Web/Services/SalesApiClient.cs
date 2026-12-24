@@ -197,6 +197,11 @@ public sealed record SaveCallDto(
 
 public sealed record SavedCallDto(int Id, string Channel);
 
+/// <param name="Revision">The one that the rep was shown. The correction is refused if there is a later one.</param>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
+public sealed record CorrectCallDto(int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock);
+
 /// <param name="Product">Null when the signed-in rep may no longer see it.</param>
 /// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
 /// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
@@ -229,13 +234,19 @@ public sealed record ChangedOrderDto(int Id);
 public sealed record SavedProductDto(string Sku, string Name);
 
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
-public sealed record SavedStockLineDto(SavedProductDto? Product, int? Count, bool IsLow);
+public sealed record SavedStockLineDto(Guid ProductId, SavedProductDto? Product, int? Count, bool IsLow)
+{
+    /// <summary>Whether it was saved as Not checked.</summary>
+    public bool IsNotChecked => Count is null && !IsLow;
+}
 
+/// <param name="Revision">Goes up with every correction.</param>
 /// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
 public sealed record SavedCallRecordDto(
     int Id,
+    int Revision,
     LocationDto Location,
     bool IsAssigned,
     string Channel,
@@ -246,6 +257,9 @@ public sealed record SavedCallRecordDto(
     RecordedOrderDto[] Orders)
 {
     public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
+    /// <summary>Only the rep who recorded a Call can correct it.</summary>
+    public bool CanEdit => RepName is null;
+
     public string StockHeading => Channel == "Phone" ? "Stock mentioned" : "Stock Check";
 }
 
@@ -586,6 +600,21 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(
                 HttpMethod.Get,
                 string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}")),
+            cancellationToken);
+
+    /// <summary>
+    ///     Corrects a call that the signed-in rep recorded. It can change and remove what is there, but not add to
+    ///     it. Sending the same correction again is safe.
+    /// </summary>
+    internal Task<ApiCallResult<SavedCallDto>> CorrectCallAsync(
+        int locationId, int callId, CorrectCallDto correction, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<SavedCallDto>(
+            new HttpRequestMessage(
+                HttpMethod.Put,
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}"))
+            {
+                Content = JsonContent.Create(correction)
+            },
             cancellationToken);
 
     /// <summary>

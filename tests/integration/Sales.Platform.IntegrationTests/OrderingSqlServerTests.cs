@@ -598,6 +598,23 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(category, Assert.Single(await products.ReadCategoriesAsync("rep-a")).Id);
         Assert.Equal([product], (await products.SearchAsync("rep-a", "plasters", category)).Items);
 
+        // One of several different corrections is saved whole, and the others are told.
+        CorrectCallStatus[] corrections = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new CallCorrectionStore(own, new RepProductStore(own)).CorrectAsync(
+                location,
+                "rep-a",
+                call.Id,
+                new CallCorrection(0, CallChannel.Phone, $"Range {i}", i % 2 == 0 ? [] : [new StockEntry(product.Id, i, true)]));
+        }));
+        int winner = Assert.Single(Enumerable.Range(0, 8), i => corrections[i] == CorrectCallStatus.Corrected);
+        Assert.Equal(7, corrections.Count(status => status == CorrectCallStatus.Changed));
+        Call corrected = await db.Calls.AsNoTracking().Include(c => c.StockLines)
+            .SingleAsync(c => c.Id == call.Id);
+        Assert.Equal(($"Range {winner}", 1), (corrected.PitchNotes, corrected.Revision));
+        Assert.Equal(winner % 2 == 0 ? [] : [winner], corrected.StockLines.Select(line => line.Count!.Value));
+
         static DraftOrderStore StoreOn(OrderingDbContext context) =>
             new(context, CoverageOn(context), new RepProductStore(context), TimeProvider.System);
 
