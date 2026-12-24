@@ -174,7 +174,7 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                         <div>
                             <strong>@item.Product.Name</strong> @item.Product.Sku
                             <div class="source">Stock: @item.StockText</div>
-                            <div>@(quantity is not null ? $"Added ({quantity})" 
+                            <div>@(quantity is not null ? $"Added ({quantity})"
                                 : !item.Product.IsOrderable ? $"Can't add: {RepProductDto.UnavailableReason}"
                                 : item.WasRemoved ? "Removed" : "Not added")</div>
                         </div>
