@@ -106,6 +106,18 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhichActiveRangesHaveTheProduct_When_ListingThemForIt()
+    {
+        RangeSummary summer = await CreateAsync("Summer 2027", _lotion);
+        RangeSummary core = await CreateAsync("Core stock", _spray);
+        await ArchiveAsync((await CreateAsync("Summer 2026", _lotion)).Id);
+
+        Assert.Equal(
+            [new ProductRangeChoice(core.Id, "Core stock", false), new ProductRangeChoice(summer.Id, "Summer 2027", true)],
+            await _ranges.ListForProductAsync(_lotion));
+    }
+
+    [Fact]
     public async Task Should_FindProductsInAndOutsideARange_When_Searching()
     {
         RangeSummary summer = await CreateAsync("Summer 2027", _lotion);

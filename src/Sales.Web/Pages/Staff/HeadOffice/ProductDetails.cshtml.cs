@@ -8,8 +8,8 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     One product, with the forms that change or schedule its base price, say how it is sold, and choose its
-///     brands, supplier, profile, attributes and restriction group, and every price it has had.
+///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
+///     supplier, profile, attributes and restriction group, and add it to Ranges, and every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -32,6 +32,12 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
+
+    /// <summary>The Range to add the product to.</summary>
+    [BindProperty] public int? RangeId { get; set; }
+
+    /// <summary>What to call a new Range that starts with the product.</summary>
+    [BindProperty] public string? NewRangeName { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public string? ErrorMessage { get; set; }
@@ -154,6 +160,64 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         StatusMessage = saved.RestrictionGroupId is null
             ? "The product is not in a restriction group."
             : "The restriction group is saved.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostAddToRangeAsync(CancellationToken cancellationToken)
+    {
+        if (ModelState.GetFieldValidationState(nameof(RangeId)) == ModelValidationState.Invalid)
+            return BadRequest();
+
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        if (RangeId is not { } rangeId)
+        {
+            ModelState.AddModelError(nameof(RangeId), "Choose a Range.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        ApiCallResult<AddedToRangeDto> result = await ReadAccessAsync(
+            api.AddToRangeAsync(rangeId, [ProductId], cancellationToken));
+        if (result.StatusCode == HttpStatusCode.NotFound)
+        {
+            ModelState.AddModelError(nameof(RangeId),
+                "That Range is no longer active, so nothing was saved. Choose another one.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } added)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = added.Added == 0
+            ? $"The product is in {added.Name} already."
+            : $"Added the product to {added.Name}.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostCreateRangeAsync(CancellationToken cancellationToken)
+    {
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        if (string.IsNullOrWhiteSpace(NewRangeName) || NewRangeName.Length > CatalogLimits.MaxRangeNameLength)
+        {
+            ModelState.AddModelError(nameof(NewRangeName),
+                $"Enter a name of up to {CatalogLimits.MaxRangeNameLength} characters.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        ApiCallResult<RangeDto> result = await ReadAccessAsync(
+            api.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ModelState.AddModelError(nameof(NewRangeName),
+                "An active Range already has this name. Enter another one, or add the product to that Range instead.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } range)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Created {range.Name} with this product in it.";
         return RedirectToPage(new { ProductId });
     }
 

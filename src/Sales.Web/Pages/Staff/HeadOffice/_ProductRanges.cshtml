@@ -1,0 +1,54 @@
+@model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
+@{
+    ProductRangeChoiceDto[] own = [.. Model.Product.Ranges.Where(range => range.HasProduct)];
+    ProductRangeChoiceDto[] others = [.. Model.Product.Ranges.Where(range => !range.HasProduct)];
+
+    // The forms are far down the page, so a refusal takes the reader to the field that corrects it.
+    bool isChoiceRefused = ViewData.ModelState["RangeId"]?.Errors.Count > 0;
+    bool isNameRefused = ViewData.ModelState["NewRangeName"]?.Errors.Count > 0;
+}
+
+<section class="card">
+    <h2>Ranges</h2>
+    <p>Every rep can choose an active Range on the Order Pad. Adding the product to one applies at once.</p>
+    @if (own.Length == 0)
+    {
+        <p>This product is not in an active Range.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (ProductRangeChoiceDto range in own)
+            {
+                <li><a asp-page="./RangeDetails" asp-route-rangeId="@range.Id">@range.Name</a></li>
+            }
+        </ul>
+    }
+    @if (others.Length > 0 || isChoiceRefused)
+    {
+        <form method="post" class="form-row" asp-page-handler="AddToRange" asp-route-productId="@Model.ProductId">
+            <div class="field">
+                <label asp-for="RangeId">Add to an existing Range</label>
+                <select asp-for="RangeId" required aria-describedby="range-error"
+                        aria-invalid="@(isChoiceRefused ? "true" : null)" autofocus="@isChoiceRefused">
+                    <option value="">Choose a Range</option>
+                    @foreach (ProductRangeChoiceDto range in others)
+                    {
+                        <option value="@range.Id">@range.Name</option>
+                    }
+                </select>
+                <span id="range-error" asp-validation-for="RangeId"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Add to Range</button>
+        </form>
+    }
+    <form method="post" class="form-row" asp-page-handler="CreateRange" asp-route-productId="@Model.ProductId">
+        <div class="field">
+            <label asp-for="NewRangeName">Or name a new Range to put it in</label>
+            <input asp-for="NewRangeName" required maxlength="@CatalogLimits.MaxRangeNameLength" autocomplete="off"
+                   aria-describedby="new-range-error" aria-invalid="@(isNameRefused ? "true" : null)" autofocus="@isNameRefused" />
+            <span id="new-range-error" asp-validation-for="NewRangeName"></span>
+        </div>
+        <button class="btn btn-secondary" type="submit">Create Range</button>
+    </form>
+</section>
