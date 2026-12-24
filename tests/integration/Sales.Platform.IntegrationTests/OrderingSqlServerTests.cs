@@ -359,8 +359,35 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await groups.SetArchivedAsync(used, true);
 
         Assert.Equal(
-            new RestrictionGroupSummary(used, "Pharmacy-only", true, 1), Assert.Single(await groups.ListAsync()));
+            new RestrictionGroupSummary(used, "Pharmacy-only", true, 1, 0), Assert.Single(await groups.ListAsync()));
         Assert.Equal(used, (await products.FindAsync(product))!.RestrictionGroupId);
+    }
+
+    [Fact]
+    public async Task Should_KeepPermissionsPerRepAndInactive_When_AGroupIsArchivedAndRestored()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var groups = new RestrictionGroupStore(db);
+        var permissions = new RestrictionPermissionStore(db);
+        int group = (await groups.AddAsync("Pharmacy-only"))!.Id;
+        // Subject ids are case-sensitive, so these are two people.
+        await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
+        await using OrderingDbContext other = CreateContext();
+        await new RepStore(other).SaveAsync(new StaffMember("REP-A", "Aoife", null));
+        await permissions.GrantAsync("rep-a", group);
+        Assert.Equal(["Pharmacy-only"], (await permissions.ListActiveAsync())["rep-a"]);
+        Assert.Null(Assert.Single(await permissions.ListForRepAsync("REP-A")).IsActive);
+
+        Assert.Equal(DeleteRestrictionGroupStatus.InUse, (await new RestrictionGroupStore(other).DeleteAsync(group)).Status);
+        await groups.SetArchivedAsync(group, true);
+        await groups.SetArchivedAsync(group, false);
+        Assert.False(Assert.Single(await permissions.ListForRepAsync("rep-a")).IsActive);
+
+        await permissions.GrantAsync("rep-a", group);
+        Assert.True(Assert.Single(await permissions.ListForRepAsync("rep-a")).IsActive);
+        await permissions.RemoveAsync("rep-a", group);
+        Assert.Empty(await db.RestrictionPermissions.ToListAsync());
     }
 
     [Fact]

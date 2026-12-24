@@ -55,7 +55,7 @@ public sealed class RestrictionGroupTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains($"Archive {group.Name}?", text);
         Assert.Contains("Used by 1 product.", text);
         Assert.Contains("Reps' permissions for this group are kept but become inactive.", text);
-        Assert.Contains("They stay inactive if you un-archive the group later.", text);
+        Assert.Contains("They stay inactive if you un-archive the group later, until a manager grants them again.", text);
         Assert.False((await FindGroupAsync(group.Id))!.IsArchived);
 
         using HttpResponseMessage archived = await PostGroupAsync(browser, question, "Archive", group);

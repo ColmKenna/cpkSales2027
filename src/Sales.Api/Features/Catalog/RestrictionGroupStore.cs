@@ -3,8 +3,11 @@ using Sales.Api.Data;
 
 namespace Sales.Api.Features.Catalog;
 
-/// <summary>A restriction group with the number of products in it.</summary>
-internal sealed record RestrictionGroupSummary(int Id, string Name, bool IsArchived, int ProductCount);
+/// <summary>
+///     A restriction group with the number of products in it and of reps who have a permission for it, active
+///     or not.
+/// </summary>
+internal sealed record RestrictionGroupSummary(int Id, string Name, bool IsArchived, int ProductCount, int RepCount);
 
 internal enum DeleteRestrictionGroupStatus
 {
@@ -18,7 +21,7 @@ internal readonly record struct DeleteRestrictionGroupResult(
 
 /// <summary>
 ///     Lists, adds, archives and deletes restriction groups. A name is unique, ignoring case, among active and
-///     archived groups together. Only a group that no product uses can be deleted.
+///     archived groups together. Only a group that no product or rep's permission uses can be deleted.
 /// </summary>
 internal sealed class RestrictionGroupStore(OrderingDbContext db)
 {
@@ -34,16 +37,22 @@ internal sealed class RestrictionGroupStore(OrderingDbContext db)
             group,
             () => db.RestrictionGroups.AnyAsync(g => g.NormalizedName == group.NormalizedName, cancellationToken),
             cancellationToken);
-        return added ? new RestrictionGroupSummary(group.Id, group.Name, group.IsArchived, 0) : null;
+        return added ? new RestrictionGroupSummary(group.Id, group.Name, group.IsArchived, 0, 0) : null;
     }
 
     /// <summary>
-    ///     Archives a group or makes it active again. Repeating either changes nothing. Returns null when there
-    ///     is no such group.
+    ///     Archives a group or makes it active again. Repeating either changes nothing. Reps' permissions for the
+    ///     group stay inactive after it is active again. Returns null when there is no such group.
     /// </summary>
     public async Task<RestrictionGroupSummary?> SetArchivedAsync(
         int groupId, bool isArchived, CancellationToken cancellationToken = default)
     {
+        // Saved before the group is active again, so that no permission counts in between.
+        if (!isArchived)
+            await db.RestrictionPermissions
+                .Where(p => p.RestrictionGroupId == groupId && p.RestrictionGroup.IsArchived)
+                .ExecuteUpdateAsync(permission => permission.SetProperty(p => p.IsActive, false), cancellationToken);
+
         await db.RestrictionGroups
             .Where(g => g.Id == groupId)
             .ExecuteUpdateAsync(group => group.SetProperty(g => g.IsArchived, isArchived), cancellationToken);
@@ -64,7 +73,7 @@ internal sealed class RestrictionGroupStore(OrderingDbContext db)
             await db.SaveChangesAsync(cancellationToken);
             return new DeleteRestrictionGroupResult(
                 DeleteRestrictionGroupStatus.Deleted,
-                new RestrictionGroupSummary(group.Id, group.Name, group.IsArchived, 0));
+                new RestrictionGroupSummary(group.Id, group.Name, group.IsArchived, 0, 0));
         }
         catch (DbUpdateException exception)
         {
@@ -72,8 +81,8 @@ internal sealed class RestrictionGroupStore(OrderingDbContext db)
             if (exception is DbUpdateConcurrencyException)
                 return new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.NotFound);
 
-            // The foreign key decides, so a product that joins the group at the same moment is not missed.
-            if (await db.CatalogItems.AnyAsync(item => item.RestrictionGroupId == groupId, cancellationToken))
+            // The foreign keys decide, so a product or permission that is added at the same moment is not missed.
+            if (await FindAsync(groupId, cancellationToken) is { ProductCount: > 0 } or { RepCount: > 0 })
                 return new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.InUse);
             throw;
         }
@@ -84,5 +93,9 @@ internal sealed class RestrictionGroupStore(OrderingDbContext db)
 
     private IQueryable<RestrictionGroupSummary> Summaries(IQueryable<RestrictionGroup> groups) =>
         groups.Select(g => new RestrictionGroupSummary(
-            g.Id, g.Name, g.IsArchived, db.CatalogItems.Count(item => item.RestrictionGroupId == g.Id)));
+            g.Id,
+            g.Name,
+            g.IsArchived,
+            db.CatalogItems.Count(item => item.RestrictionGroupId == g.Id),
+            db.RestrictionPermissions.Count(p => p.RestrictionGroupId == g.Id)));
 }

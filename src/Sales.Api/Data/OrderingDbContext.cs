@@ -28,6 +28,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
+    public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
     public DbSet<County> Counties => Set<County>();
@@ -154,6 +155,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(
                 group.Property(g => g.NormalizedName).HasMaxLength(CatalogLimits.MaxRestrictionGroupNameLength));
             group.HasIndex(g => g.NormalizedName).IsUnique();
+        });
+
+        modelBuilder.Entity<RestrictionPermission>(permission =>
+        {
+            permission.HasKey(p => new { p.RepId, p.RestrictionGroupId });
+            UseCaseSensitiveCollation(permission.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            permission.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
+            permission.HasOne(p => p.RestrictionGroup).WithMany().HasForeignKey(p => p.RestrictionGroupId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CatalogItem>(item =>

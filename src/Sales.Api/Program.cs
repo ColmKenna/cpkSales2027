@@ -62,6 +62,7 @@ builder.Services.AddRestrictionGroupFeature();
 builder.Services.AddGeographyFeature();
 builder.Services.AddCustomerFeature();
 builder.Services.AddContactFeature();
+builder.Services.AddRestrictionPermissionFeature();
 builder.Services.AddCoverageFeature();
 builder.Services.AddOrdersFeature();
 
@@ -115,6 +116,7 @@ headOffice.MapCategoryEndpoints();
 headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();
 RouteGroupBuilder manager = staff.MapGroup("/manager").RequireStaffRole(StaffRoles.Manager);
+manager.MapRestrictionPermissionEndpoints();
 manager.MapCoverageEndpoints();
 
 app.MapCatalogEndpoints();

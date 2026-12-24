@@ -145,6 +145,10 @@ h2 + .actions {
 }
 
 @media (max-width: 46rem) {
+    .places li > div {
+        flex-wrap: wrap;
+    }
+
     .auth-controls {
         margin-left: auto;
     }
