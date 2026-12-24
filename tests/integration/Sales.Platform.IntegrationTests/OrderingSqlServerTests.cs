@@ -390,6 +390,50 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Empty(await db.RestrictionPermissions.ToListAsync());
     }
 
+    [Fact]
+    public async Task Should_AssignTheTerritoryOnce_When_ManagersRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int customer = (await new CustomerStore(db).AddAsync("Murphy Group"))!.Id;
+        await new CustomerStore(db).AddLocationAsync(customer, "Murphy's Rathdrum", town);
+        var wicklow = new PlaceKey(CoverageLevel.County, county);
+        const int rivalCount = 8;
+
+        // The first race has nobody to replace, and the second replaces the winner of the first.
+        string? holder = null;
+        for (int round = 0; round < 2; round++)
+        {
+            ExpectedMove[] agreed = [new(holder, 1)];
+            AssignStatus[] results = await Task.WhenAll(Enumerable.Range(0, rivalCount).Select(async rival =>
+            {
+                await using OrderingDbContext own = CreateContext();
+                return await StoreOn(own).AssignAsync(
+                    wicklow, new StaffMember($"rep-{round}-{rival}", $"Rep {rival}", null), "manager", agreed);
+            }));
+
+            Assert.Single(results, AssignStatus.Assigned);
+            Assert.Equal(rivalCount - 1, results.Count(result => result == AssignStatus.ImpactChanged));
+            holder = (await StoreOn(db).ListLocationsAsync(town, null))!.Items.Single().Owner!.RepId;
+            Assert.StartsWith($"rep-{round}-", holder);
+        }
+
+        List<TerritoryAssignment> history = await db.TerritoryAssignments.AsNoTracking().OrderBy(a => a.Id).ToListAsync();
+        Assert.Equal(2, history.Count);
+        Assert.Equal(history[1].AssignedAtUtc, history[0].EndedAtUtc);
+        Assert.Null(history[1].EndedAtUtc);
+
+        AssignmentImpact impact = (await StoreOn(db).PreviewAsync(new PlaceKey(CoverageLevel.Region, region), "rep"))!;
+        Assert.Equal((holder, 1), (Assert.Single(impact.Excepted).RepId, impact.Excepted[0].Count));
+
+        static CoverageStore StoreOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
     [Theory]
     [InlineData("catalog", "IX_CatalogItems_Sku")]
     [InlineData("own orders", "IX_Orders_CustomerSubjectId_CreatedAtUtc_Sequence")]

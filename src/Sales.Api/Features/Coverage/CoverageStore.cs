@@ -1,0 +1,381 @@
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Directory;
+
+namespace Sales.Api.Features.Coverage;
+
+/// <summary>Any region, county, town or location.</summary>
+internal readonly record struct PlaceKey(CoverageLevel Level, int Id);
+
+/// <summary>A rep and the place whose assignment makes them the owner, such as Aoife via Rathdrum.</summary>
+internal sealed record EffectiveOwner(string RepId, string RepName, CoverageLevel ViaLevel, string ViaName);
+
+/// <summary>A place and who owns it. Owner is null while it is unassigned.</summary>
+internal sealed record CoveredPlace(CoverageLevel Level, int Id, string Name, string? Customer, EffectiveOwner? Owner);
+
+/// <summary>The places directly under the last one in Path, or every region when Path is empty.</summary>
+internal sealed record TerritoryPage(IReadOnlyList<CoveredPlace> Path, IReadOnlyList<CoveredPlace> Items, string? Next);
+
+/// <summary>A number of locations with one owner. RepId and RepName are null when they are unassigned.</summary>
+internal sealed record OwnedLocations(string? RepId, string? RepName, int Count);
+
+/// <summary>
+///     What an assignment would do to the locations in a place. Moving ones change owner, and are grouped by
+///     who has them now. Unchanged is the number that the chosen rep has already. Excepted ones stay with
+///     their owner, because they or their area are assigned more specifically.
+/// </summary>
+internal sealed record AssignmentImpact(
+    IReadOnlyList<OwnedLocations> Moving, int Unchanged, IReadOnlyList<OwnedLocations> Excepted);
+
+/// <summary>Part of what a manager was shown: this many locations move from this rep, or from nobody.</summary>
+internal sealed record ExpectedMove(string? RepId, int Count);
+
+internal enum AssignStatus
+{
+    Assigned,
+    PlaceNotFound,
+    ImpactChanged
+}
+
+/// <summary>
+///     Decides who owns each location, and assigns reps to regions, counties, towns and locations. The most
+///     specific assignment wins: the location's own, then its town's, its county's and its region's.
+/// </summary>
+internal sealed class CoverageStore(
+    OrderingDbContext db, GeographyStore geography, RepStore reps, TimeProvider timeProvider)
+{
+    private const int PageLimit = CursorPagination.DefaultPageLimit;
+
+    private sealed record Holder(string RepId, string RepName);
+
+    private sealed record NamedPlace(PlaceKey Key, string Name, string? Customer = null);
+
+    private IQueryable<TerritoryAssignment> Current =>
+        db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
+
+    /// <summary>
+    ///     Lists regions, a region's counties or a county's towns. Returns null when the parents do not exist
+    ///     or do not belong together.
+    /// </summary>
+    public async Task<TerritoryPage?> ListAsync(
+        int? regionId, int? countyId, string? after, CancellationToken cancellationToken = default)
+    {
+        if (await geography.ListAsync(regionId, countyId, after, cancellationToken) is not { } page)
+            return null;
+
+        CoverageLevel level = countyId.HasValue ? CoverageLevel.Town
+            : regionId.HasValue ? CoverageLevel.County
+            : CoverageLevel.Region;
+        List<NamedPlace> path = [];
+        if (page.Region is { } region)
+            path.Add(new NamedPlace(new PlaceKey(CoverageLevel.Region, region.Id), region.Name));
+        if (page.County is { } county)
+            path.Add(new NamedPlace(new PlaceKey(CoverageLevel.County, county.Id), county.Name));
+
+        return await CoverAsync(
+            path,
+            [.. page.Items.Select(place => new NamedPlace(new PlaceKey(level, place.Id), place.Name))],
+            page.Next,
+            cancellationToken);
+    }
+
+    /// <summary>
+    ///     Lists a town's locations. Returns null when there is no such town, or when no location in it has
+    ///     the id to continue after.
+    /// </summary>
+    public async Task<TerritoryPage?> ListLocationsAsync(
+        int townId, int? afterLocationId, CancellationToken cancellationToken = default)
+    {
+        if (await FindPathAsync(new PlaceKey(CoverageLevel.Town, townId), cancellationToken) is not { } path)
+            return null;
+
+        IQueryable<Location> locations = db.Locations.AsNoTracking().Where(l => l.TownId == townId);
+        if (afterLocationId.HasValue)
+        {
+            string? last = await locations.Where(l => l.Id == afterLocationId).Select(l => l.NormalizedName)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (last is null)
+                return null;
+
+            // Different customers can use one name in a town, so the id decides their order.
+            locations = locations.Where(l => string.Compare(l.NormalizedName, last) > 0 ||
+                (l.NormalizedName == last && l.Id > afterLocationId));
+        }
+
+        var rows = await locations
+            .OrderBy(l => l.NormalizedName)
+            .ThenBy(l => l.Id)
+            .Take(PageLimit + 1)
+            .Select(l => new { l.Id, l.Name, Customer = l.Customer.Name })
+            .ToListAsync(cancellationToken);
+        string? next = CursorPagination.TrimLookahead(rows, PageLimit) ? $"{rows[^1].Id}" : null;
+
+        return await CoverAsync(
+            path,
+            [.. rows.Select(l => new NamedPlace(new PlaceKey(CoverageLevel.Location, l.Id), l.Name, l.Customer))],
+            next,
+            cancellationToken);
+    }
+
+    /// <summary>
+    ///     Finds a place with the ones it is in, from its region down to the place itself. Returns null when it
+    ///     does not exist.
+    /// </summary>
+    public async Task<IReadOnlyList<CoveredPlace>?> FindAsync(
+        PlaceKey place, CancellationToken cancellationToken = default) =>
+        await FindPathAsync(place, cancellationToken) is { } path
+            ? (await CoverAsync(path, [], null, cancellationToken)).Path
+            : null;
+
+    /// <summary>
+    ///     Works out what assigning the rep would do, without changing anything. Returns null when the place
+    ///     does not exist.
+    /// </summary>
+    public async Task<AssignmentImpact?> PreviewAsync(
+        PlaceKey place, string repId, CancellationToken cancellationToken = default)
+    {
+        if (await FindAsync(place, cancellationToken) is not { } path)
+            return null;
+
+        // Few enough to read in full: one row for each assigned county and town within the place.
+        var areas = await Current
+            .Where(IsAreaWithin(place))
+            .Select(a => new { a.CountyId, a.TownId, a.RepId, RepName = a.Rep.Name })
+            .ToListAsync(cancellationToken);
+        Dictionary<int, Holder> counties = areas.Where(a => a.CountyId.HasValue)
+            .ToDictionary(a => a.CountyId!.Value, a => new Holder(a.RepId, a.RepName));
+        Dictionary<int, Holder> towns = areas.Where(a => a.TownId.HasValue)
+            .ToDictionary(a => a.TownId!.Value, a => new Holder(a.RepId, a.RepName));
+
+        // Counted by the database, because a region can hold thousands of locations.
+        var groups = await (
+            from location in db.Locations.AsNoTracking().Where(IsLocationWithin(place))
+            join assignment in Current on (int?)location.Id equals assignment.LocationId into own
+            from assignment in own.DefaultIfEmpty()
+            group location by new
+            {
+                location.TownId,
+                location.Town.CountyId,
+                RepId = (string?)assignment.RepId,
+                RepName = (string?)assignment.Rep.Name
+            }
+            into together
+            select new { together.Key, Count = together.Count() })
+            .ToListAsync(cancellationToken);
+
+        Holder? replaced = path[^1].Owner is { } owner ? new Holder(owner.RepId, owner.RepName) : null;
+        List<(Holder? Owner, int Count)> covered = [];
+        List<(Holder? Owner, int Count)> excepted = [];
+        foreach (var group in groups)
+        {
+            // For a single location its own assignment is the one being replaced, not an exception to it.
+            Holder? exception = place.Level == CoverageLevel.Location ? null
+                : group.Key.RepId is { } ownRepId ? new Holder(ownRepId, group.Key.RepName!)
+                : towns.GetValueOrDefault(group.Key.TownId) ?? counties.GetValueOrDefault(group.Key.CountyId);
+            if (exception is null)
+                covered.Add((replaced, group.Count));
+            else
+                excepted.Add((exception, group.Count));
+        }
+
+        return new AssignmentImpact(
+            Summarize(covered.Where(part => part.Owner?.RepId != repId)),
+            covered.Where(part => part.Owner?.RepId == repId).Sum(part => part.Count),
+            Summarize(excepted));
+    }
+
+    /// <summary>
+    ///     Assigns a rep to a place from this moment and keeps the previous assignment in the history. Assigning
+    ///     the rep who is assigned there already succeeds and adds nothing to the history.
+    /// </summary>
+    /// <param name="expected">
+    ///     The moves that the manager agreed to. Nothing changes when the assignment would now move other locations.
+    /// </param>
+    public async Task<AssignStatus> AssignAsync(
+        PlaceKey place,
+        StaffMember rep,
+        string assignedById,
+        IReadOnlyCollection<ExpectedMove> expected,
+        CancellationToken cancellationToken = default)
+    {
+        TerritoryAssignment? current = await db.TerritoryAssignments
+            .Where(a => a.EndedAtUtc == null).Where(IsFor(place))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (current?.RepId == rep.Id)
+            return AssignStatus.Assigned;
+
+        if (await PreviewAsync(place, rep.Id, cancellationToken) is not { } impact)
+            return AssignStatus.PlaceNotFound;
+        if (!impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count)).ToHashSet().SetEquals(expected))
+            return AssignStatus.ImpactChanged;
+
+        await reps.SaveAsync(rep, cancellationToken);
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        if (current is not null)
+            current.EndedAtUtc = now;
+        db.TerritoryAssignments.Add(new TerritoryAssignment
+        {
+            RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
+            CountyId = place.Level == CoverageLevel.County ? place.Id : null,
+            TownId = place.Level == CoverageLevel.Town ? place.Id : null,
+            LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
+            RepId = rep.Id,
+            AssignedById = assignedById,
+            AssignedAtUtc = now
+        });
+        try
+        {
+            // One transaction, so the place is never without its previous assignment and without the new one.
+            await db.SaveChangesAsync(cancellationToken);
+            return AssignStatus.Assigned;
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+
+            // Another request assigned the same place after it was read above, so what was agreed to is out of date.
+            int? savedId = await Current.Where(IsFor(place)).Select(a => (int?)a.Id).SingleOrDefaultAsync(cancellationToken);
+            if (savedId != current?.Id)
+                return AssignStatus.ImpactChanged;
+            throw;
+        }
+    }
+
+    private async Task<TerritoryPage> CoverAsync(
+        IReadOnlyList<NamedPlace> path,
+        IReadOnlyList<NamedPlace> items,
+        string? next,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<PlaceKey, Holder> holders = await ReadHoldersAsync([.. path, .. items], cancellationToken);
+        List<CoveredPlace> coveredPath = [];
+        EffectiveOwner? inherited = null;
+        foreach (NamedPlace place in path)
+        {
+            CoveredPlace covered = Cover(place, inherited);
+            coveredPath.Add(covered);
+            inherited = covered.Owner;
+        }
+
+        return new TerritoryPage(coveredPath, [.. items.Select(place => Cover(place, inherited))], next);
+
+        CoveredPlace Cover(NamedPlace place, EffectiveOwner? above) => new(
+            place.Key.Level,
+            place.Key.Id,
+            place.Name,
+            place.Customer,
+            holders.TryGetValue(place.Key, out Holder? holder)
+                ? new EffectiveOwner(holder.RepId, holder.RepName, place.Key.Level, place.Name)
+                : above);
+    }
+
+    private async Task<Dictionary<PlaceKey, Holder>> ReadHoldersAsync(
+        IReadOnlyList<NamedPlace> places, CancellationToken cancellationToken)
+    {
+        int?[] regions = IdsAt(CoverageLevel.Region);
+        int?[] counties = IdsAt(CoverageLevel.County);
+        int?[] towns = IdsAt(CoverageLevel.Town);
+        int?[] locations = IdsAt(CoverageLevel.Location);
+        var rows = await Current
+            .Where(a => regions.Contains(a.RegionId) || counties.Contains(a.CountyId) ||
+                towns.Contains(a.TownId) || locations.Contains(a.LocationId))
+            .Select(a => new { a.RegionId, a.CountyId, a.TownId, a.LocationId, a.RepId, RepName = a.Rep.Name })
+            .ToListAsync(cancellationToken);
+        return rows.ToDictionary(
+            row => row.RegionId is { } region ? new PlaceKey(CoverageLevel.Region, region)
+                : row.CountyId is { } county ? new PlaceKey(CoverageLevel.County, county)
+                : row.TownId is { } town ? new PlaceKey(CoverageLevel.Town, town)
+                : new PlaceKey(CoverageLevel.Location, row.LocationId!.Value),
+            row => new Holder(row.RepId, row.RepName));
+
+        int?[] IdsAt(CoverageLevel level) =>
+            [.. places.Where(place => place.Key.Level == level).Select(place => (int?)place.Key.Id)];
+    }
+
+    private async Task<IReadOnlyList<NamedPlace>?> FindPathAsync(PlaceKey place, CancellationToken cancellationToken)
+    {
+        switch (place.Level)
+        {
+            case CoverageLevel.Region:
+                return await db.Regions.AsNoTracking().Where(r => r.Id == place.Id)
+                    .Select(r => new[] { new NamedPlace(place, r.Name) })
+                    .SingleOrDefaultAsync(cancellationToken);
+            case CoverageLevel.County:
+                return await db.Counties.AsNoTracking().Where(c => c.Id == place.Id)
+                    .Select(c => new[]
+                    {
+                        new NamedPlace(new PlaceKey(CoverageLevel.Region, c.RegionId), c.Region.Name, null),
+                        new NamedPlace(place, c.Name, null)
+                    })
+                    .SingleOrDefaultAsync(cancellationToken);
+            case CoverageLevel.Town:
+                return await db.Towns.AsNoTracking().Where(t => t.Id == place.Id)
+                    .Select(t => new[]
+                    {
+                        new NamedPlace(new PlaceKey(CoverageLevel.Region, t.County.RegionId), t.County.Region.Name, null),
+                        new NamedPlace(new PlaceKey(CoverageLevel.County, t.CountyId), t.County.Name, null),
+                        new NamedPlace(place, t.Name, null)
+                    })
+                    .SingleOrDefaultAsync(cancellationToken);
+            default:
+                return await db.Locations.AsNoTracking().Where(l => l.Id == place.Id)
+                    .Select(l => new[]
+                    {
+                        new NamedPlace(
+                            new PlaceKey(CoverageLevel.Region, l.Town.County.RegionId), l.Town.County.Region.Name, null),
+                        new NamedPlace(new PlaceKey(CoverageLevel.County, l.Town.CountyId), l.Town.County.Name, null),
+                        new NamedPlace(new PlaceKey(CoverageLevel.Town, l.TownId), l.Town.Name, null),
+                        new NamedPlace(place, l.Name, l.Customer.Name)
+                    })
+                    .SingleOrDefaultAsync(cancellationToken);
+        }
+    }
+
+    private static OwnedLocations[] Summarize(IEnumerable<(Holder? Owner, int Count)> parts) =>
+    [
+        .. parts
+            .GroupBy(part => part.Owner?.RepId)
+            .Select(group => new OwnedLocations(
+                group.Key, group.First().Owner?.RepName, group.Sum(part => part.Count)))
+            .OrderByDescending(owned => owned.Count)
+            .ThenBy(owned => owned.RepName, StringComparer.CurrentCultureIgnoreCase)
+    ];
+
+    private static Expression<Func<TerritoryAssignment, bool>> IsFor(PlaceKey place)
+    {
+        int id = place.Id;
+        return place.Level switch
+        {
+            CoverageLevel.Region => a => a.RegionId == id,
+            CoverageLevel.County => a => a.CountyId == id,
+            CoverageLevel.Town => a => a.TownId == id,
+            _ => a => a.LocationId == id
+        };
+    }
+
+    /// <summary>The assignments of counties and towns that are inside the place, without its own.</summary>
+    private static Expression<Func<TerritoryAssignment, bool>> IsAreaWithin(PlaceKey place)
+    {
+        int id = place.Id;
+        return place.Level switch
+        {
+            CoverageLevel.Region => a => a.County!.RegionId == id || a.Town!.County.RegionId == id,
+            CoverageLevel.County => a => a.Town!.CountyId == id,
+            _ => a => false
+        };
+    }
+
+    private static Expression<Func<Location, bool>> IsLocationWithin(PlaceKey place)
+    {
+        int id = place.Id;
+        return place.Level switch
+        {
+            CoverageLevel.Region => l => l.Town.County.RegionId == id,
+            CoverageLevel.County => l => l.Town.CountyId == id,
+            CoverageLevel.Town => l => l.TownId == id,
+            _ => l => l.Id == id
+        };
+    }
+}

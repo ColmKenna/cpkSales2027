@@ -77,6 +77,33 @@ public sealed record ProductDetailsDto(
 public sealed record CategoryMatchDto(int Id, string[] Path);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
+public sealed record RepDto(string Id, string Name, string? Email)
+{
+    /// <summary>The name with the email address, because two reps can have the same name.</summary>
+    public string Label => Email is null || Email == Name ? Name : $"{Name} ({Email})";
+}
+
+public sealed record EffectiveOwnerDto(string RepId, string RepName, string ViaLevel, string ViaName);
+
+/// <param name="Level">Region, County, Town or Location.</param>
+/// <param name="Customer">The customer that a location belongs to. Null for other places.</param>
+public sealed record CoveredPlaceDto(int Id, string Level, string Name, string? Customer, EffectiveOwnerDto? Owner)
+{
+    public bool IsLocation => Level == "Location";
+    public bool IsAssignedDirectly => Owner?.ViaLevel == Level;
+
+    public string OwnerText => Owner is null ? "Unassigned"
+        : IsAssignedDirectly ? $"{Owner.RepName} (assigned directly)"
+        : $"{Owner.RepName} (via {Owner.ViaName})";
+}
+
+public sealed record TerritoryPageDto(CoveredPlaceDto[] Path, CoveredPlaceDto[] Items, string? Next);
+public sealed record OwnedLocationsDto(string? RepId, string? RepName, int Count);
+public sealed record AssignmentImpactDto(OwnedLocationsDto[] Moving, int Unchanged, OwnedLocationsDto[] Excepted);
+public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, RepDto? Rep, AssignmentImpactDto? Impact);
+public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
+public sealed record ExpectedMoveDto(string? RepId, int Count);
+
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
 {
@@ -117,6 +144,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string ProductsPath = "/api/v1/staff/head-office/products";
     private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
+    private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -321,6 +349,50 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(new { name, parentId })
             },
             cancellationToken);
+
+    /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
+    internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(
+        int? regionId, int? countyId, string? after, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<TerritoryPageDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                TerritoriesPath,
+                new Dictionary<string, string?>
+                {
+                    ["regionId"] = regionId?.ToString(CultureInfo.InvariantCulture),
+                    ["countyId"] = countyId?.ToString(CultureInfo.InvariantCulture),
+                    ["after"] = after
+                })),
+            cancellationToken);
+
+    /// <summary>Reads a town's locations, with who owns each.</summary>
+    internal Task<ApiCallResult<TerritoryPageDto>> GetTownCoverageAsync(
+        int townId, string? after, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<TerritoryPageDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/towns/{townId}/locations"),
+                new Dictionary<string, string?> { ["after"] = after })),
+            cancellationToken);
+
+    /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
+    internal Task<ApiCallResult<AssignmentFormDto>> GetAssignmentAsync(
+        string level, int id, string? repId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<AssignmentFormDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                AssignmentPath(level, id), new Dictionary<string, string?> { ["repId"] = repId })),
+            cancellationToken);
+
+    /// <param name="moving">The moves that the manager was shown. Others are refused as a conflict.</param>
+    internal Task<ApiCallResult<AssignedPlaceDto>> AssignTerritoryAsync(
+        string level, int id, string repId, IReadOnlyList<ExpectedMoveDto> moving, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<AssignedPlaceDto>(
+            new HttpRequestMessage(HttpMethod.Put, AssignmentPath(level, id))
+            {
+                Content = JsonContent.Create(new { repId, moving })
+            },
+            cancellationToken);
+
+    private static string AssignmentPath(string level, int id) =>
+        string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/{Uri.EscapeDataString(level)}/{id}/assignment");
 
     private static string CategoryPath(int categoryId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CategoriesPath}/{categoryId}");

@@ -1,0 +1,117 @@
+using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sales.Api.Auth;
+
+namespace Sales.Api.Features.Coverage;
+
+/// <summary>
+///     Coverage service registration and the endpoints a Sales Manager uses to see and assign territories.
+/// </summary>
+internal static class CoverageEndpoints
+{
+    /// <summary>
+    ///     A place that can be assigned. Path leads from its region to the place itself. Rep and Impact are
+    ///     null until a rep is chosen.
+    /// </summary>
+    private sealed record AssignmentForm(
+        IReadOnlyList<CoveredPlace> Path, IReadOnlyList<StaffMember> Reps, StaffMember? Rep, AssignmentImpact? Impact);
+
+    private sealed record AssignedPlace(IReadOnlyList<CoveredPlace> Path, StaffMember Rep);
+
+    private sealed record AssignRep(string? RepId, ExpectedMove[]? Moving);
+
+    public static IServiceCollection AddCoverageFeature(this IServiceCollection services)
+    {
+        services.TryAddScoped<RepStore>();
+        services.AddScoped<CoverageStore>();
+        return services;
+    }
+
+    public static void MapCoverageEndpoints(this RouteGroupBuilder manager)
+    {
+        RouteGroupBuilder territories = manager.MapGroup("/territories");
+        territories.MapGet("/", ListAsync);
+        territories.MapGet("/towns/{townId:int}/locations", ListLocationsAsync);
+        territories.MapGet("/{level}/{id:int}/assignment", FindAssignmentAsync);
+        territories.MapPut("/{level}/{id:int}/assignment", AssignAsync);
+    }
+
+    private static async Task<IResult> ListAsync(
+        int? regionId, int? countyId, string? after, CoverageStore store, CancellationToken cancellationToken)
+    {
+        if (after?.Length > GeographyLevel.MaxNameLength || GeographyLevel.Under(regionId, countyId) is null)
+            return Results.BadRequest();
+
+        return await store.ListAsync(regionId, countyId, after, cancellationToken) is { } page
+            ? Results.Ok(page)
+            : Results.NotFound();
+    }
+
+    private static async Task<IResult> ListLocationsAsync(
+        int townId, int? after, CoverageStore store, CancellationToken cancellationToken) =>
+        await store.ListLocationsAsync(townId, after, cancellationToken) is { } page
+            ? Results.Ok(page)
+            : Results.NotFound();
+
+    private static async Task<IResult> FindAssignmentAsync(
+        string level,
+        int id,
+        string? repId,
+        HttpContext context,
+        StaffRoleClient staff,
+        CoverageStore store,
+        CancellationToken cancellationToken)
+    {
+        if (ReadPlace(level, id) is not { } place || await store.FindAsync(place, cancellationToken) is not { } path)
+            return Results.NotFound();
+        if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (string.IsNullOrEmpty(repId))
+            return Results.Ok(new AssignmentForm(path, reps, null, null));
+
+        // Someone who is no longer a rep is left out of the answer, so the caller has to choose again.
+        StaffMember? rep = FindRep(reps, repId);
+        AssignmentImpact? impact = rep is null ? null : await store.PreviewAsync(place, rep.Id, cancellationToken);
+        return Results.Ok(new AssignmentForm(path, reps, rep, impact));
+    }
+
+    private static async Task<IResult> AssignAsync(
+        string level,
+        int id,
+        AssignRep request,
+        HttpContext context,
+        StaffRoleClient staff,
+        CoverageStore store,
+        CancellationToken cancellationToken)
+    {
+        if (ReadPlace(level, id) is not { } place)
+            return Results.NotFound();
+        if (request.Moving is null)
+            return Results.BadRequest();
+        if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (FindRep(reps, request.RepId) is not { } rep)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.RepId)] = ["Choose a current rep."]
+            });
+
+        AssignStatus status = await store.AssignAsync(
+            place, rep, context.User.FindFirstValue("sub")!, request.Moving, cancellationToken);
+        return status switch
+        {
+            AssignStatus.PlaceNotFound => Results.NotFound(),
+            AssignStatus.ImpactChanged => Results.Conflict(),
+            _ => Results.Ok(new AssignedPlace((await store.FindAsync(place, cancellationToken))!, rep))
+        };
+    }
+
+    // Read here, because route values are matched to an enum with regard to case.
+    private static PlaceKey? ReadPlace(string level, int id) =>
+        Enum.TryParse(level, ignoreCase: true, out CoverageLevel parsed) && Enum.IsDefined(parsed)
+            ? new PlaceKey(parsed, id)
+            : null;
+
+    private static StaffMember? FindRep(IReadOnlyList<StaffMember> reps, string? repId) =>
+        reps.FirstOrDefault(rep => string.Equals(rep.Id, repId, StringComparison.Ordinal));
+}

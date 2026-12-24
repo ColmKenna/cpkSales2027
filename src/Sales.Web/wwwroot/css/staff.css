@@ -130,6 +130,20 @@ h2 + .actions {
     align-self: center;
 }
 
+/* A short link in a narrow column stays in one piece. */
+.table .cell-action a {
+    overflow-wrap: normal;
+}
+
+.impact {
+    margin: 1rem 0;
+    padding-left: 1.25rem;
+}
+
+.impact + p {
+    margin-bottom: 1.25rem;
+}
+
 @media (max-width: 46rem) {
     .places li > div {
         flex-wrap: wrap;

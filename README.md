@@ -224,7 +224,9 @@ For staff with several roles, the first matching row opens and the header links 
 
 **CV-009** is available to a Sales Manager under **Visit planning overview → Manage rep permissions**. Open a rep and grant or remove permission for a restriction group. Removing asks for confirmation. Archiving a group makes its permissions inactive, and they stay inactive after it is un-archived until a manager grants them again. The reps are the confirmed, unsuspended users with the `Field Salesperson` role. Permissions are only recorded until **A1-017** hides restricted products, and the warning about lines on draft orders arrives with draft orders. Development applies the `AddRestrictionPermissions` migration on startup. Other environments need the updated ordering migration bundle.
 
-The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **CV-001A**, assigning territories to reps.
+**CV-001A** is available to a Sales Manager under **Overview → Manage territories**. Give at least one account the Field Salesperson role first. Open a region, county or town to see who owns what is in it, choose **Assign**, pick a rep and preview the impact, such as "23 Locations move from Colm to Aoife". Nothing changes until you confirm. The most specific assignment decides who owns a location: its own, then its town's, its county's and its region's. If the locations or their owners change after the preview, nothing is saved and the page shows the new impact. Every assignment is kept with its start, its end and the manager who made it. Development applies the `AddTerritoryAssignments` migration on startup. Other environments need the updated ordering migration bundle and the [`RoleDirectories`](#other-settings) setting, with `Field Salesperson` readable by `Sales Manager`. The AppHost sets it locally. Reps see no difference yet, because no rep page uses ownership. An assignment can be replaced but not removed, and transfers between reps arrive with **CV-001B**.
+
+The rep page is a landing page, and so is most of the manager page. Visit scheduling and order exceptions belong to later stories.
 <!-- samples:end -->
 
 ---
@@ -561,6 +563,7 @@ Keep passwords and client secrets in user secrets or your secret store, not in `
 | `IdentityServer:BackChannelLogout:MaxConcurrency` | 8 | Sign-out notifications sent at once, from 1 to 32 |
 | `IdentityServer:BackChannelLogout:AllowedHosts` | none | Private or local hosts that may receive sign-out notifications |
 | `IdentityServer:TokenLifetimes:*` | 3600, 300, 300 | Access token, identity token and authorization code lifetimes in seconds, for clients the server adds in Development. Set other clients' lifetimes in the console |
+| `RoleDirectories:0:Role`<br>`RoleDirectories:0:ReadableBy` | none | Lets the current members of one role read the names and email addresses of another's through `/api/role-members`. Number further pairs from 1 |
 | `Seed:*` | | Accounts and clients to add. Development only, and usually set by the AppHost |
 
 The AppHost also reads `SqlServer:Port`, which gives the local SQL Server a fixed port so that you can connect other tools to it.
