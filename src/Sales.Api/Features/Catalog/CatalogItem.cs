@@ -6,10 +6,13 @@ internal sealed class CatalogItem
     public required string Sku { get; init; }
     public required string Name { get; init; }
 
-    /// <summary>The current base price, which is also the last of <see cref="BasePrices" />.</summary>
+    /// <summary>The current base price, which is also the last of <see cref="BasePrices" /> that has started.</summary>
     public decimal UnitPrice { get; set; }
 
     public ICollection<BasePrice> BasePrices { get; init; } = [];
+
+    /// <summary>What the base price is for one of.</summary>
+    public UnitOfMeasure Unit { get; init; }
 
     /// <summary>Null for an item that nobody has put in a category yet.</summary>
     public int? CategoryId { get; init; }

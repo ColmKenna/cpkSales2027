@@ -1,6 +1,9 @@
 namespace Sales.Api.Features.Catalog;
 
-/// <summary>A price that an item has, or had, before tax. Prices are only ever added, so they form a history.</summary>
+/// <summary>
+///     A price that an item has, had or will have, before tax. A price that has started is never changed or removed,
+///     so they form a history.
+/// </summary>
 internal sealed class BasePrice
 {
     public int Id { get; init; }
@@ -9,4 +12,7 @@ internal sealed class BasePrice
 
     /// <summary>Null when unknown: sample items, and prices from before the history was kept.</summary>
     public DateTimeOffset? EffectiveFromUtc { get; init; }
+
+    /// <summary>True until the price has started and is the item's current price. It can be cancelled until then.</summary>
+    public bool IsScheduled { get; init; }
 }

@@ -262,6 +262,12 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             price.Property(p => p.EffectiveFromUtc).HasConversion(UtcDateTime);
             price.HasOne<CatalogItem>().WithMany(i => i.BasePrices).HasForeignKey(p => p.CatalogItemId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            // An item has one price at any moment, and at most one whose start is unknown.
+            price.HasIndex(p => new { p.CatalogItemId, p.EffectiveFromUtc }).IsUnique().HasFilter(null);
+
+            // Finds the prices that are due, which are few among every price there has been.
+            price.HasIndex(p => p.EffectiveFromUtc).HasFilter("IsScheduled = 1");
         });
 
         modelBuilder.Entity<Order>(order =>

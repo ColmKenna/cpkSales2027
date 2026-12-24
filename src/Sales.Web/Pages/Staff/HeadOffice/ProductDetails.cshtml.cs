@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -7,8 +8,8 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     One product, with the forms that change its base price and its restriction group, and every price it
-///     has had.
+///     One product, with the forms that change or schedule its base price and choose its restriction group, and
+///     every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -17,6 +18,9 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
     [BindProperty, Required(ErrorMessage = "Enter a base price."), Price, Display(Name = "Base price")]
     public decimal? BasePrice { get; set; }
 
+    /// <summary>The day the price starts, or null to change it now.</summary>
+    [BindProperty, Display(Name = "Start date")] public DateOnly? StartsOn { get; set; }
+
     /// <summary>The price that the form showed as current.</summary>
     [BindProperty] public decimal? ReplacesPrice { get; set; }
 
@@ -24,6 +28,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
     [BindProperty] public int? RestrictionGroupId { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
+    [TempData] public string? ErrorMessage { get; set; }
 
     public ProductDetailsDto Product { get; private set; } = null!;
 
@@ -35,6 +40,8 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             return BadRequest();
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
+        if (StartsOn is { } startsOn)
+            return await ScheduleAsync(BasePrice!.Value, startsOn, cancellationToken);
 
         ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
             api.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken));
@@ -50,6 +57,23 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             return StaffAccessFilter.Failure(result.StatusCode);
 
         StatusMessage = $"The base price is now {changed.UnitPrice:C}.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostCancelScheduledAsync(
+        DateOnly? scheduledFor, CancellationToken cancellationToken)
+    {
+        if (scheduledFor is not { } startsOn)
+            return BadRequest();
+
+        ApiCallResult<CancelledPriceDto> result = await ReadAccessAsync(
+            api.CancelScheduledPriceAsync(ProductId, startsOn, cancellationToken));
+        if (result.Value is not null)
+            StatusMessage = $"The price from {FormatDay(startsOn)} is cancelled.";
+        else if (result.StatusCode == HttpStatusCode.NotFound)
+            ErrorMessage = $"The price from {FormatDay(startsOn)} has already started or been cancelled.";
+        else
+            return StaffAccessFilter.Failure(result.StatusCode);
         return RedirectToPage(new { ProductId });
     }
 
@@ -76,6 +100,33 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         StatusMessage = saved.RestrictionGroupId is null
             ? "The product is not in a restriction group."
             : "The restriction group is saved.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    internal static string FormatDay(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+
+    private async Task<IActionResult> ScheduleAsync(
+        decimal price, DateOnly startsOn, CancellationToken cancellationToken)
+    {
+        ApiCallResult<ScheduledPriceDto> result = await ReadAccessAsync(
+            api.SchedulePriceAsync(ProductId, price, startsOn, cancellationToken));
+        switch (result.StatusCode)
+        {
+            case HttpStatusCode.Conflict:
+                ModelState.AddModelError(nameof(StartsOn),
+                    $"Another price already starts on {FormatDay(startsOn)}, so yours was not saved. " +
+                    "Cancel that one below first, or choose another day.");
+                return await LoadAsync(cancellationToken);
+            case HttpStatusCode.BadRequest:
+                ModelState.AddModelError(nameof(StartsOn),
+                    "Choose a day after today, or leave this empty to change the price now.");
+                return await LoadAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } scheduled)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"The base price changes to {scheduled.Price:C} on {FormatDay(scheduled.StartsOn)}.";
         return RedirectToPage(new { ProductId });
     }
 

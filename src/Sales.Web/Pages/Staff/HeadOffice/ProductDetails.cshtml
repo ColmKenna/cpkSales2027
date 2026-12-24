@@ -19,24 +19,54 @@
     <span aria-current="page">@product.Name</span>
 </nav>
 <h1>@product.Name</h1>
-<p>@product.Sku · Base price @product.UnitPrice.ToString("C") without tax</p>
+<p>@product.Sku · Base price @Model.Product.PriceText(product.UnitPrice) without tax</p>
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
 <section class="card">
     <h2>Change the base price</h2>
-    <p>New orders use the new price as soon as you save it. Orders already placed keep the price they had.</p>
+    <p>New orders use the new price as soon as you save it. To change it later, choose the day it starts: the price then changes when that day begins in Ireland. Orders already placed keep the price they had.</p>
     <form method="post" class="form-row" asp-route-productId="@Model.ProductId">
         <input type="hidden" name="@nameof(Model.ReplacesPrice)" value="@product.UnitPrice" />
         <div class="field">
-            <label asp-for="BasePrice">New base price without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
+            <label asp-for="BasePrice">New base price@(Model.Product.PerUnit) without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
             <input asp-for="BasePrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
                    aria-describedby="price-error" aria-invalid="@InvalidField(nameof(Model.BasePrice))" />
             <span id="price-error" asp-validation-for="BasePrice"></span>
         </div>
+        <div class="field">
+            <label asp-for="StartsOn">Starts on (leave empty to start now)</label>
+            <input asp-for="StartsOn" type="date"
+                   aria-describedby="start-error" aria-invalid="@InvalidField(nameof(Model.StartsOn))" />
+            <span id="start-error" asp-validation-for="StartsOn"></span>
+        </div>
         <button class="btn btn-primary" type="submit">Change price</button>
     </form>
+    @if (Model.Product.ScheduledPrices.Length > 0)
+    {
+        <h3>Scheduled prices</h3>
+        <p>These start on their day even if you change the price before then.</p>
+        <ul class="places">
+            @foreach (ScheduledPriceDto scheduled in Model.Product.ScheduledPrices)
+            {
+                string startsOn = ProductDetailsModel.FormatDay(scheduled.StartsOn);
+                <li>
+                    <div>
+                        <span>@Model.Product.PriceText(scheduled.Price) from <time datetime="@RecordDespatchModel.FormatDate(scheduled.StartsOn)">@startsOn</time></span>
+                        <form method="post" asp-page-handler="CancelScheduled" asp-route-productId="@Model.ProductId">
+                            <input type="hidden" name="scheduledFor" value="@RecordDespatchModel.FormatDate(scheduled.StartsOn)" />
+                            <button class="btn btn-secondary" type="submit">Cancel<span class="sr-only"> the price from @startsOn</span></button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
 </section>
 <section class="card">
     <h2>Restriction group</h2>
@@ -68,11 +98,11 @@
     <h2 id="prices-heading">Price history</h2>
     <partial name="_DataTable" model='new DataTableModel(
         "Base prices, newest first",
-        ["Base price", "From (UTC)"],
+        ["Base price", "From"],
         Model.Product.Prices
             .Select(price => (IReadOnlyList<string>)[
-                price.Price.ToString("C"),
-                price.EffectiveFromUtc?.ToString("u") ?? "Not recorded"
+                Model.Product.PriceText(price.Price),
+                price.EffectiveFromUtc?.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) ?? "Not recorded"
             ])
             .ToArray(),
         AriaLabelledBy: "prices-heading")' />

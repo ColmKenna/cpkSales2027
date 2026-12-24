@@ -1,8 +1,8 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Product service registration and the endpoints Head Office uses to open a product, change its price and
-///     choose its restriction group.
+///     Product service registration and the endpoints Head Office uses to open a product, change or schedule its
+///     price and choose its restriction group.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -12,18 +12,23 @@ internal static class ProductEndpoints
     /// </summary>
     private sealed record ProductDetails(
         CatalogItemSummary Item,
+        UnitOfMeasure Unit,
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
+        IReadOnlyList<ScheduledPrice> ScheduledPrices,
         int? RestrictionGroupId,
         IReadOnlyList<RestrictionGroupSummary> RestrictionGroups);
 
     private sealed record ChangeBasePrice(decimal Price, decimal ReplacesPrice);
+
+    private sealed record CancelledPrice(DateOnly StartsOn);
 
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
 
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
         services.AddScoped<ProductStore>();
+        services.AddHostedService<ScheduledPriceService>();
         return services;
     }
 
@@ -32,6 +37,8 @@ internal static class ProductEndpoints
         RouteGroupBuilder product = headOffice.MapGroup("/products/{productId:guid}");
         product.MapGet("/", FindAsync);
         product.MapPut("/base-price", ChangeBasePriceAsync);
+        product.MapPost("/scheduled-prices", SchedulePriceAsync);
+        product.MapDelete("/scheduled-prices/{startsOn}", CancelScheduledPriceAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
     }
 
@@ -51,8 +58,10 @@ internal static class ProductEndpoints
         IReadOnlyList<RestrictionGroupSummary> groups = await restrictionGroups.ListAsync(cancellationToken);
         return Results.Ok(new ProductDetails(
             product.Item,
+            product.Unit,
             path,
             product.Prices,
+            product.ScheduledPrices,
             product.RestrictionGroupId,
             [.. groups.Where(group => !group.IsArchived || group.Id == product.RestrictionGroupId)]));
     }
@@ -69,14 +78,8 @@ internal static class ProductEndpoints
     private static async Task<IResult> ChangeBasePriceAsync(
         Guid productId, ChangeBasePrice request, ProductStore products, CancellationToken cancellationToken)
     {
-        if (!CatalogLimits.IsPrice(request.Price))
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.Price)] =
-                [
-                    $"Price must be above zero, at most {CatalogLimits.MaxUnitPrice:0} and have no more than two decimal places."
-                ]
-            });
+        if (CheckPrice(request.Price) is { } invalid)
+            return invalid;
 
         ChangeBasePriceResult result = await products.ChangeBasePriceAsync(
             productId, request.Price, request.ReplacesPrice, cancellationToken);
@@ -87,4 +90,37 @@ internal static class ProductEndpoints
             _ => Results.Ok(result.Item)
         };
     }
+
+    private static async Task<IResult> SchedulePriceAsync(
+        Guid productId, ScheduledPrice request, ProductStore products, CancellationToken cancellationToken)
+    {
+        if (CheckPrice(request.Price) is { } invalid)
+            return invalid;
+
+        return await products.SchedulePriceAsync(
+                productId, request.Price, request.StartsOn, cancellationToken) switch
+            {
+                SchedulePriceStatus.NotFound => Results.NotFound(),
+                SchedulePriceStatus.NotInFuture => Problem(
+                    nameof(request.StartsOn), "A scheduled price must start on a day after today, in Ireland."),
+                SchedulePriceStatus.DuplicateDate => Results.Conflict(),
+                _ => Results.Ok(request)
+            };
+    }
+
+    private static async Task<IResult> CancelScheduledPriceAsync(
+        Guid productId, DateOnly startsOn, ProductStore products, CancellationToken cancellationToken) =>
+        await products.CancelScheduledPriceAsync(productId, startsOn, cancellationToken)
+            ? Results.Ok(new CancelledPrice(startsOn))
+            : Results.NotFound();
+
+    private static IResult? CheckPrice(decimal price) =>
+        CatalogLimits.IsPrice(price)
+            ? null
+            : Problem(
+                "Price",
+                $"Price must be above zero, at most {CatalogLimits.MaxUnitPrice:0} and have no more than two decimal places.");
+
+    private static IResult Problem(string field, string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }
