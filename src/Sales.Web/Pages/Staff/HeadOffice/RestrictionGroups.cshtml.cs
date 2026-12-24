@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     The restriction groups. A group that no product uses can be deleted, and one in use can only be
+///     The restriction groups. A group that no product or rep uses can be deleted, and one in use can only be
 ///     archived. Both take two steps: choosing a group opens this page with a question about it, and only the
 ///     answer changes anything.
 /// </summary>
@@ -25,11 +25,11 @@ public sealed class RestrictionGroupsModel(SalesAuthorizedApiClient api) : Staff
     public RestrictionGroupDto[] Groups { get; private set; } = [];
 
     /// <summary>The unused group to ask about deleting, if one was chosen.</summary>
-    public RestrictionGroupDto? ToDelete => Array.Find(Groups, group => group.Id == ConfirmId && group.ProductCount == 0);
+    public RestrictionGroupDto? ToDelete => Array.Find(Groups, group => group.Id == ConfirmId && !group.IsUsed);
 
     /// <summary>The group in use to ask about archiving, if one was chosen.</summary>
     public RestrictionGroupDto? ToArchive =>
-        Array.Find(Groups, group => group.Id == ConfirmId && group is { ProductCount: > 0, IsArchived: false });
+        Array.Find(Groups, group => group.Id == ConfirmId && group is { IsUsed: true, IsArchived: false });
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
         ModelState.IsValid ? LoadAsync(cancellationToken) : Task.FromResult<IActionResult>(BadRequest());
@@ -61,7 +61,7 @@ public sealed class RestrictionGroupsModel(SalesAuthorizedApiClient api) : Staff
             api.DeleteRestrictionGroupAsync(groupId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = "A product has just been put in this group, so it was not deleted.";
+            ErrorMessage = "A product or a rep has just started using this group, so it was not deleted.";
             return await LoadAsync(cancellationToken);
         }
 

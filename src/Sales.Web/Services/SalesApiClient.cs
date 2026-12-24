@@ -57,7 +57,16 @@ public sealed record CategoryPageDto(
     CatalogItemDto[] Products,
     string? Next);
 public sealed record BasePriceDto(decimal Price, DateTimeOffset? EffectiveFromUtc);
-public sealed record RestrictionGroupDto(int Id, string Name, bool IsArchived, int ProductCount);
+public sealed record RestrictionGroupDto(int Id, string Name, bool IsArchived, int ProductCount, int RepCount)
+{
+    public bool IsUsed => ProductCount > 0 || RepCount > 0;
+}
+public sealed record RepPermissionsDto(string Id, string Name, string? Email, string[] ActiveGroups);
+public sealed record PermissionChangeDto(string Rep, string Group);
+
+/// <param name="IsActive">Null when the rep has no permission for the group.</param>
+public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive);
+public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
@@ -107,6 +116,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string CategoriesPath = "/api/v1/staff/head-office/categories";
     private const string ProductsPath = "/api/v1/staff/head-office/products";
     private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
+    private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -278,6 +288,24 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
         _sender.SendForValueAsync<RestrictionGroupDto>(
             new HttpRequestMessage(HttpMethod.Delete, RestrictionGroupPath(groupId)), cancellationToken);
 
+    internal Task<ApiCallResult<RepPermissionsDto[]>> GetRepPermissionsAsync(CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepPermissionsDto[]>(
+            new HttpRequestMessage(HttpMethod.Get, PermissionsPath), cancellationToken);
+
+    internal Task<ApiCallResult<RepPermissionDetailsDto>> GetRepPermissionsAsync(
+        string repId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepPermissionDetailsDto>(
+            new HttpRequestMessage(HttpMethod.Get, RepPermissionsPath(repId)), cancellationToken);
+
+    /// <summary>Grants a rep permission for a restriction group, or removes it.</summary>
+    internal Task<ApiCallResult<PermissionChangeDto>> SetRepPermissionAsync(
+        string repId, int groupId, bool isGranted, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<PermissionChangeDto>(
+            new HttpRequestMessage(
+                isGranted ? HttpMethod.Put : HttpMethod.Delete,
+                string.Create(CultureInfo.InvariantCulture, $"{RepPermissionsPath(repId)}/{groupId}")),
+            cancellationToken);
+
     internal Task<ApiCallResult<CategoryMatchesDto>> SearchCategoriesAsync(
         string name, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<CategoryMatchesDto>(
@@ -299,6 +327,8 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
 
     private static string RestrictionGroupPath(int groupId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RestrictionGroupsPath}/{groupId}");
+
+    private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");

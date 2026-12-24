@@ -1,0 +1,105 @@
+@page "/manager/rep-permissions/{repId}"
+@model Sales.Web.Pages.Staff.Manager.RepPermissionDetailsModel
+@{
+    ViewData["Title"] = $"Permissions for {Model.Rep.Name}";
+    GroupPermissionDto[] held = [.. Model.Rep.Groups.Where(group => group.IsActive is not null)];
+    GroupPermissionDto[] others = [.. Model.Rep.Groups.Where(group => group.IsActive is null)];
+    string Describe(GroupPermissionDto group) => group switch
+    {
+        { IsActive: true } => "Active",
+        { IsArchived: true } => "Inactive, because the group is archived",
+        _ => "Inactive, because the group was archived for a time"
+    };
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Visit planning</a>
+    <a asp-page="./RepPermissions">Rep permissions</a>
+    <span aria-current="page">@Model.Rep.Name</span>
+</nav>
+<h1>@Model.Rep.Name</h1>
+<p>These permissions are recorded for now. Restricted products are not hidden from any rep yet.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.ToRemove is { } chosen)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Remove permission for @chosen.Name?</h2>
+        @if (chosen.IsActive == true)
+        {
+            <p>@Model.Rep.Name will lose @chosen.Name immediately. Orders already submitted are unaffected.</p>
+        }
+        else
+        {
+            <p>This permission is inactive, so removing it changes nothing that @Model.Rep.Name can sell now.</p>
+        }
+        <form method="post" class="actions" asp-page-handler="Remove" asp-route-repId="@Model.RepId" asp-route-removeId="">
+            <input type="hidden" name="groupId" value="@chosen.Id" />
+            <button class="btn btn-primary" type="submit">Remove permission</button>
+            <a class="btn btn-secondary" asp-page="./RepPermissionDetails" asp-route-repId="@Model.RepId"
+               asp-route-removeId="">Keep permission</a>
+        </form>
+    </section>
+}
+<section class="card">
+    <h2>Permissions</h2>
+    @if (held.Length == 0)
+    {
+        <p>No permissions yet.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (GroupPermissionDto group in held)
+            {
+                <li>
+                    <div>
+                        <span>@group.Name · @Describe(group)</span>
+                        <form method="post" class="actions" asp-page-handler="Grant" asp-route-repId="@Model.RepId"
+                              asp-route-removeId="">
+                            <input type="hidden" name="groupId" value="@group.Id" />
+                            <a class="btn btn-secondary" asp-page="./RepPermissionDetails" asp-route-repId="@Model.RepId"
+                               asp-route-removeId="@group.Id">Remove<span class="sr-only">: @group.Name</span></a>
+                            @if (group is { IsActive: false, IsArchived: false })
+                            {
+                                <button class="btn btn-primary" type="submit">Grant again<span class="sr-only">: @group.Name</span></button>
+                            }
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+<section class="card">
+    <h2>Other restriction groups</h2>
+    @if (others.Length == 0)
+    {
+        <p>@(held.Length == 0
+            ? "There are no restriction groups yet. Head Office adds them."
+            : "There are no other active groups to grant.")</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (GroupPermissionDto group in others)
+            {
+                <li>
+                    <div>
+                        <span>@group.Name</span>
+                        <form method="post" asp-page-handler="Grant" asp-route-repId="@Model.RepId" asp-route-removeId="">
+                            <input type="hidden" name="groupId" value="@group.Id" />
+                            <button class="btn btn-secondary" type="submit">Grant<span class="sr-only">: @group.Name</span></button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224132746_AddTerritoryAssignments";
+    public override string LastMigrationId => "20261224132954_AddRestrictionPermissions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -176,6 +176,26 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("Reps");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>
+            {
+                b.Property<string>("RepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("RestrictionGroupId")
+                    .HasColumnType("int");
+
+                b.Property<bool>("IsActive")
+                    .HasColumnType("bit");
+
+                b.HasKey("RepId", "RestrictionGroupId");
+
+                b.HasIndex("RestrictionGroupId");
+
+                b.ToTable("RestrictionPermissions");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>
@@ -537,6 +557,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("Parent");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.RestrictionGroup", "RestrictionGroup")
+                    .WithMany()
+                    .HasForeignKey("RestrictionGroupId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
+
+                b.Navigation("RestrictionGroup");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>

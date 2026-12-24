@@ -1,0 +1,36 @@
+@page "/manager/rep-permissions"
+@model Sales.Web.Pages.Staff.Manager.RepPermissionsModel
+@{
+    ViewData["Title"] = "Rep permissions";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Visit planning</a>
+    <span aria-current="page">Rep permissions</span>
+</nav>
+<h1>Rep permissions</h1>
+<p>Some products are restricted, such as pharmacy-only medicines. Open a rep to choose which restriction groups they have
+    permission for.</p>
+<section class="card">
+    <h2 id="reps-heading">Reps</h2>
+    @if (Model.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator adds one by giving a user the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Reps and their active permissions",
+            ["Rep", "Email", "Active permissions"],
+            Model.Reps
+                .Select(rep => (IReadOnlyList<string>)[
+                    rep.Name,
+                    rep.Email ?? string.Empty,
+                    rep.ActiveGroups.Length == 0 ? "None" : string.Join(", ", rep.ActiveGroups)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "reps-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1, 2 },
+            RowLinks: Model.Reps.Select(rep => Url.Page("./RepPermissionDetails", new { repId = rep.Id })).ToArray())' />
+    }
+</section>

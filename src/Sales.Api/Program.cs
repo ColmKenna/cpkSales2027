@@ -5,6 +5,7 @@ using Sales;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 
@@ -61,6 +62,7 @@ builder.Services.AddRestrictionGroupFeature();
 builder.Services.AddGeographyFeature();
 builder.Services.AddCustomerFeature();
 builder.Services.AddContactFeature();
+builder.Services.AddRestrictionPermissionFeature();
 builder.Services.AddOrdersFeature();
 
 WebApplication app = builder.Build();
@@ -113,6 +115,7 @@ headOffice.MapCategoryEndpoints();
 headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();
 RouteGroupBuilder manager = staff.MapGroup("/manager").RequireStaffRole(StaffRoles.Manager);
+manager.MapRestrictionPermissionEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

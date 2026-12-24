@@ -34,8 +34,8 @@ public sealed class RestrictionGroupStoreTests : IAsyncLifetime
 
         Assert.Equal(
             [
-                new RestrictionGroupSummary(adults, "Adults", false, 0),
-                new RestrictionGroupSummary(pharmacy, "pharmacy-only", false, 2)
+                new RestrictionGroupSummary(adults, "Adults", false, 0, 0),
+                new RestrictionGroupSummary(pharmacy, "pharmacy-only", false, 2, 0)
             ],
             await _groups.ListAsync());
     }
@@ -84,14 +84,14 @@ public sealed class RestrictionGroupStoreTests : IAsyncLifetime
 
         RestrictionGroupSummary? archived = await _groups.SetArchivedAsync(group, true);
 
-        Assert.Equal(new RestrictionGroupSummary(group, "Pharmacy-only", true, 1), archived);
+        Assert.Equal(new RestrictionGroupSummary(group, "Pharmacy-only", true, 1, 0), archived);
         Assert.Equal(
             SetRestrictionGroupStatus.GroupNotAvailable, await _products.SetRestrictionGroupAsync(other, group));
         // Saving the form again without changing the group is not a new use of it.
         Assert.Equal(
             SetRestrictionGroupStatus.Set,
             await _products.SetRestrictionGroupAsync(SampleCatalog.StarterPackId, group));
-        Assert.Equal(new RestrictionGroupSummary(group, "Pharmacy-only", false, 1), await _groups.SetArchivedAsync(group, false));
+        Assert.Equal(new RestrictionGroupSummary(group, "Pharmacy-only", false, 1, 0), await _groups.SetArchivedAsync(group, false));
         Assert.Equal(SetRestrictionGroupStatus.Set, await _products.SetRestrictionGroupAsync(other, group));
     }
 
