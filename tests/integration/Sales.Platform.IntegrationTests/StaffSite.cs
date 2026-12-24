@@ -173,7 +173,7 @@ public sealed class StaffSite : IAsyncLifetime
             });
         }
 
-        // The AppHost lets sales managers read who the reps are, and nothing else.
+        // The AppHost lets a Sales Manager read who the reps are, and nothing else.
         private HttpResponseMessage ReadMembers(Uri uri, Account caller)
         {
             string role = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)["role"].ToString();

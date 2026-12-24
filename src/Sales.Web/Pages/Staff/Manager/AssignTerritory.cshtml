@@ -1,0 +1,102 @@
+@page "/manager/territories/{level:regex(^(region|county|town|location)$)}/{id:int}"
+@model Sales.Web.Pages.Staff.Manager.AssignTerritoryModel
+@{
+    CoveredPlaceDto place = Model.Place;
+    CoveredPlaceDto[] path = Model.Form.Path;
+    ViewData["Title"] = $"Assign {place.Name}";
+    string Locations(int count) => count == 1 ? "1 Location" : $"{count} Locations";
+    string Verb(int count, string one, string many) => count == 1 ? one : many;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    @for (int i = 0; i < path.Length - 1; i++)
+    {
+        <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo(path.Take(i + 1))">@path[i].Name</a>
+    }
+    <span aria-current="page">Assign @place.Name</span>
+</nav>
+<h1>Assign @place.Name</h1>
+<p>
+    @(place.IsLocation ? $"{place.Customer} · " : null)@place.Level@(path.Length > 1 ? $" in {string.Join(", ", path[..^1].Reverse().Select(p => p.Name))}" : null).
+    Effective owner: <strong>@place.OwnerText</strong>
+</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>Choose a rep</h2>
+    @if (Model.Form.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator gives people the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <form method="get" class="form-row" asp-route-level="@Model.Level" asp-route-id="@Model.Id">
+            <div class="field">
+                <label for="rep">Rep</label>
+                <select id="rep" name="repId" required aria-describedby="rep-error"
+                        aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)">
+                    <option value="">Choose a rep</option>
+                    @foreach (RepDto rep in Model.Form.Reps)
+                    {
+                        <option value="@rep.Id" selected="@(rep.Id == Model.Form.Rep?.Id)">@rep.Label</option>
+                    }
+                </select>
+                <span id="rep-error" asp-validation-for="RepId"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Preview impact</button>
+        </form>
+    }
+</section>
+@if (Model.Form is { Rep: { } chosen, Impact: { } impact })
+{
+    <section class="card" aria-labelledby="impact-heading">
+        @if (Model.IsAssignedAlready)
+        {
+            <h2 id="impact-heading">@chosen.Name is already assigned to @place.Name</h2>
+            <p>There is nothing to change.</p>
+        }
+        else
+        {
+            <h2 id="impact-heading">Assign @place.Name to @chosen.Name?</h2>
+            <ul class="impact">
+                @foreach (OwnedLocationsDto moving in impact.Moving)
+                {
+                    <li>
+                        <strong>@Locations(moving.Count) @Verb(moving.Count, "moves", "move") from @(moving.RepName ?? "Unassigned") to @chosen.Name</strong>
+                    </li>
+                }
+                @if (impact.Moving.Length == 0)
+                {
+                    <li>No Locations change owner now</li>
+                }
+                @if (impact.Unchanged > 0)
+                {
+                    <li>@Locations(impact.Unchanged) already @Verb(impact.Unchanged, "belongs", "belong") to @chosen.Name</li>
+                }
+                @foreach (OwnedLocationsDto excepted in impact.Excepted)
+                {
+                    <li>@Locations(excepted.Count) @Verb(excepted.Count, "stays", "stay") with @excepted.RepName through a more specific assignment</li>
+                }
+            </ul>
+            @if (!place.IsLocation)
+            {
+                <p>Locations added to @place.Name later will also go to @chosen.Name, unless they are assigned more specifically.</p>
+            }
+            <form method="post" class="actions" asp-route-level="@Model.Level" asp-route-id="@Model.Id">
+                <input type="hidden" name="RepId" value="@chosen.Id" />
+                @for (int i = 0; i < impact.Moving.Length; i++)
+                {
+                    <input type="hidden" name="Moving[@i].RepId" value="@impact.Moving[i].RepId" />
+                    <input type="hidden" name="Moving[@i].Count" value="@impact.Moving[i].Count" />
+                }
+                <button class="btn btn-primary" type="submit">Assign to @chosen.Name</button>
+                <a class="btn btn-secondary" asp-page="./Territories"
+                   asp-all-route-data="@TerritoriesModel.RouteTo(path[..^1])">Cancel</a>
+            </form>
+        }
+    </section>
+}
