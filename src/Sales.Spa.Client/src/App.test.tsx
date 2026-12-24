@@ -835,7 +835,8 @@ describe('Order form validation and alerts', () => {
 
     expect(select.getAttribute('aria-invalid')).toBe('true');
     expect(select.getAttribute('aria-describedby')).toBe('catalog-select-error');
-    expect(document.activeElement).toBe(select);
+    // An effect moves the focus just after the message appears.
+    await waitFor(() => expect(document.activeElement).toBe(select));
     expect(screen.getByText('One or more validation errors occurred.')).toBeTruthy();
 
     await waitFor(() => {
@@ -874,7 +875,8 @@ describe('Order form validation and alerts', () => {
       );
     });
 
-    expect(document.activeElement).toBe(select);
+    // An effect moves the focus just after the message appears.
+    await waitFor(() => expect(document.activeElement).toBe(select));
     await waitFor(() => {
       expect(screen.getByRole('status').textContent).toBe(
         "One or more validation errors occurred (2 errors): Catalog item 'item-1' was not found. Quantity must be between 1 and 1000."
@@ -900,7 +902,8 @@ describe('Order form validation and alerts', () => {
     const summaryContainer = summaryText.closest('.order-error-summary') as HTMLElement;
     expect(summaryContainer).toBeTruthy();
     expect(summaryContainer.getAttribute('tabindex')).toBe('-1');
-    expect(document.activeElement).toBe(summaryContainer);
+    // An effect moves the focus just after the message appears.
+    await waitFor(() => expect(document.activeElement).toBe(summaryContainer));
 
     await waitFor(() => {
       expect(screen.getByRole('status').textContent).toBe('');

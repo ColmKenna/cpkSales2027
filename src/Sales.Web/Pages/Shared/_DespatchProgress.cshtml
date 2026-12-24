@@ -1,0 +1,14 @@
+@using System.Globalization
+@model Sales.Web.Services.SavedOrderLineDto
+@foreach (LineDespatchDto despatch in Model.Despatches)
+{
+    <text>@despatch.Quantity despatched <time datetime="@despatch.On.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@despatch.On.ToString("d MMM", CultureInfo.InvariantCulture)</time></text>
+    @if (despatch != Model.Despatches[^1] || Model.Outstanding > 0)
+    {
+        <text> · </text>
+    }
+}
+@if (Model.Outstanding > 0)
+{
+    <text>@Model.Outstanding outstanding</text>
+}

@@ -34,6 +34,10 @@
                         <span>
                             <a asp-page="./OrderDetails" asp-route-orderId="@order.Id">Order @order.Id</a>
                             for @order.Location, @order.Town (@order.Customer)
+                            @if (DespatchProgressNames.Describe(order.Despatched) is { } progress)
+                            {
+                                <strong>· @progress</strong>
+                            }
                         </span>
                         <span>Submitted by @order.RepName, <time datetime="@order.SubmittedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@order.SubmittedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></span>
                     </div>

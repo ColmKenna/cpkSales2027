@@ -137,14 +137,22 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
             .Where(order => callIds.Contains(order.CallId))
             .OrderBy(order => order.CapturedAtUtc)
             .ThenBy(order => order.Id)
-            .Select(order => new { order.CallId, Order = new RecordedOrder(order.Id, order.State) })
+            .Select(order => new { order.CallId, Order = new RecordedOrder(order.Id, order.State, order.Despatched) })
             .ToListAsync(cancellationToken);
         var onTheirOwn = await orders
             .Where(order => order.CallId == null)
             .OrderByDescending(order => order.CapturedAtUtc)
             .ThenByDescending(order => order.Id)
             .Take(RecentLimit)
-            .Select(order => new { order.Id, order.CapturedAtUtc, order.State, order.RepId, RepName = order.Rep.Name })
+            .Select(order => new
+            {
+                order.Id,
+                order.CapturedAtUtc,
+                order.State,
+                order.Despatched,
+                order.RepId,
+                RepName = order.Rep.Name
+            })
             .ToListAsync(cancellationToken);
 
         ILookup<int?, RecordedOrder> ordersByCall = onCalls.ToLookup(row => row.CallId, row => row.Order);
@@ -164,7 +172,7 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                     null,
                     null,
                     false,
-                    [new RecordedOrder(order.Id, order.State)])))
+                    [new RecordedOrder(order.Id, order.State, order.Despatched)])))
                 .OrderByDescending(activity => activity.At)
                 .Take(RecentLimit)
         ];

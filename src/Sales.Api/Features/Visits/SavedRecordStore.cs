@@ -39,8 +39,12 @@ internal sealed record SavedCallRecord(
     LinkedCall? Original,
     IReadOnlyList<LinkedCall> FollowUps);
 
-/// <summary>A line on a submitted order at its fixed price. Product is null when the reader may not see it.</summary>
-internal sealed record SavedOrderLine(SavedProduct? Product, int Quantity, decimal UnitPrice);
+/// <summary>
+///     A line on a submitted order at its fixed price. Product is null when the reader may not see it. Despatches are
+///     what was sent of it, earliest first.
+/// </summary>
+internal sealed record SavedOrderLine(
+    Guid ProductId, SavedProduct? Product, int Quantity, decimal UnitPrice, IReadOnlyList<LineDespatch> Despatches);
 
 /// <summary>The call that an order was taken on.</summary>
 internal sealed record OrderCall(int Id, CallChannel Channel);
@@ -54,6 +58,7 @@ internal sealed record SavedOrderRecord(
     int Id,
     LocationSummary Location,
     LocationOrderState State,
+    DespatchProgress Despatched,
     DateTimeOffset TakenAt,
     DateTimeOffset? SubmittedAt,
     DateTimeOffset? AcceptedAt,
@@ -96,7 +101,7 @@ internal sealed class SavedRecordStore(
             .Where(order => order.CallId == callId &&
                 (order.RepId == repId || order.State != LocationOrderState.Draft))
             .OrderBy(order => order.Id)
-            .Select(order => new RecordedOrder(order.Id, order.State))
+            .Select(order => new RecordedOrder(order.Id, order.State, order.Despatched))
             .ToListAsync(cancellationToken);
         var linked = await db.Calls.AsNoTracking()
             .Where(c => (c.Id == call.FollowUpOfId || c.FollowUpOfId == callId) && (isAssigned || c.RepId == repId))
@@ -146,6 +151,7 @@ internal sealed class SavedRecordStore(
             .Select(o => new
             {
                 o.State,
+                o.Despatched,
                 o.CapturedAtUtc,
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
@@ -160,10 +166,12 @@ internal sealed class SavedRecordStore(
 
         Dictionary<Guid, SavedProduct> visible =
             await ReadProductsAsync(repId, [.. order.Lines.Select(line => line.ProductId)], cancellationToken);
+        ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
         return new SavedOrderRecord(
             orderId,
             await ReadLocationAsync(locationId, cancellationToken),
             order.State,
+            order.Despatched,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             order.SubmittedAtUtc is { } submittedAt ? BusinessCalendar.ToLocal(submittedAt) : null,
             order.AcceptedAtUtc is { } acceptedAt ? BusinessCalendar.ToLocal(acceptedAt) : null,
@@ -176,7 +184,11 @@ internal sealed class SavedRecordStore(
                 // Submitting an order fixes the price of every line.
                 .. InNameOrder(
                     order.Lines.Select(line => new SavedOrderLine(
-                        visible.GetValueOrDefault(line.ProductId), line.Quantity, line.UnitPrice!.Value)),
+                        line.ProductId,
+                        visible.GetValueOrDefault(line.ProductId),
+                        line.Quantity,
+                        line.UnitPrice!.Value,
+                        [.. despatches[line.ProductId]])),
                     line => line.Product)
             ]);
     }

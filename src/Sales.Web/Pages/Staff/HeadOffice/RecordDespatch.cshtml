@@ -1,0 +1,67 @@
+@page "/head-office/orders/{orderId:int}/despatch"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.RecordDespatchModel
+@{
+    HeadOfficeOrderDetailsDto order = Model.Order;
+    ViewData["Title"] = $"Record Despatch for Order {order.Id}";
+    int finished = order.Lines.Length - Model.Outstanding.Length;
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Orders" asp-route-state="@order.State">@order.State Orders</a>
+    <a asp-page="./OrderDetails" asp-route-orderId="@order.Id">Order @order.Id</a>
+    <span aria-current="page">Record Despatch</span>
+</nav>
+<h1>Record Despatch</h1>
+<p>Order @order.Id for @order.Location.Name, @order.Location.Town.Name (@order.Customer.Name)</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<form method="post" class="card despatch-form" asp-route-orderId="@order.Id">
+    <h2>What the warehouse sent</h2>
+    <p>Every quantity starts at what is outstanding. Change those that differ on the warehouse report, and enter 0 for a product that was not sent. A recorded Despatch can't be changed.</p>
+    <input type="hidden" name="@nameof(Model.SubmissionId)" value="@Model.SubmissionId" />
+    <input type="hidden" name="@nameof(Model.Revision)" value="@Model.Revision" />
+    <div class="field despatch-date">
+        <label for="despatched-on">Date of Despatch</label>
+        <input id="despatched-on" name="@nameof(Model.DespatchedOn)" type="date" required value="@Model.DespatchedOn"
+               min="@RecordDespatchModel.FormatDate(Model.Window.First)" max="@RecordDespatchModel.FormatDate(Model.Window.Last)"
+               aria-describedby="date-error" aria-invalid="@InvalidField(nameof(Model.DespatchedOn))" />
+        <span id="date-error" asp-validation-for="DespatchedOn"></span>
+    </div>
+    <ul class="products" role="list">
+        @for (int i = 0; i < Model.Outstanding.Length; i++)
+        {
+            SavedOrderLineDto line = Model.Outstanding[i];
+            <li>
+                <div>
+                    <strong>@line.Product!.Name</strong> @line.Product.Sku
+                    <div class="source" id="progress-@i">@line.Quantity ordered · <partial name="_DespatchProgress" model="line" /></div>
+                </div>
+                <div class="stock-line">
+                    <input type="hidden" name="Lines[@i].ProductId" value="@line.ProductId" />
+                    <div class="field">
+                        <label for="quantity-@i">Despatched<span class="sr-only"> of @line.Product.Name</span></label>
+                        <input id="quantity-@i" name="@RecordDespatchModel.QuantityField(i)" type="text" inputmode="numeric"
+                               autocomplete="off" required value="@Model.Lines[i].Quantity"
+                               aria-describedby="progress-@i quantity-error-@i"
+                               aria-invalid="@InvalidField(RecordDespatchModel.QuantityField(i))" />
+                    </div>
+                </div>
+                <span id="quantity-error-@i" asp-validation-for="Lines[i].Quantity"></span>
+            </li>
+        }
+    </ul>
+    @if (finished > 0)
+    {
+        <p>@(finished == 1 ? "1 other product has" : $"{finished} other products have") been despatched in full.</p>
+    }
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Confirm Despatch</button>
+        <a class="btn btn-secondary" asp-page="./OrderDetails" asp-route-orderId="@order.Id">Cancel</a>
+    </div>
+</form>

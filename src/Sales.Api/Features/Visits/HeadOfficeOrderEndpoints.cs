@@ -1,16 +1,24 @@
+using System.Security.Claims;
+
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     The endpoints Head Office uses to look at submitted orders. There is none that accepts one, because the
-///     order cut-off does that.
+///     The endpoints Head Office uses to look at submitted orders and record what the warehouse sent. There is none
+///     that accepts one, because the order cut-off does that.
 /// </summary>
 internal static class HeadOfficeOrderEndpoints
 {
+    private sealed record RecordDespatch(
+        Guid SubmissionId, int Revision, DateOnly DespatchedOn, DespatchEntry[]? Lines);
+
+    private sealed record RecordedDespatch(DespatchProgress Despatched);
+
     public static void MapHeadOfficeOrderEndpoints(this RouteGroupBuilder headOffice)
     {
         RouteGroupBuilder orders = headOffice.MapGroup("/orders");
         orders.MapGet("/", ListAsync);
         orders.MapGet("/{orderId:int}", FindAsync);
+        orders.MapPost("/{orderId:int}/despatches", RecordDespatchAsync);
     }
 
     private static async Task<IResult> ListAsync(
@@ -27,4 +35,38 @@ internal static class HeadOfficeOrderEndpoints
     private static async Task<IResult> FindAsync(
         int orderId, HeadOfficeOrderStore store, CancellationToken cancellationToken) =>
         await store.FindAsync(orderId, cancellationToken) is { } order ? Results.Ok(order) : Results.NotFound();
+
+    private static async Task<IResult> RecordDespatchAsync(
+        int orderId,
+        RecordDespatch request,
+        ClaimsPrincipal user,
+        DespatchStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.SubmissionId == Guid.Empty)
+            return Problem(nameof(request.SubmissionId), "Give the despatch an id.");
+        if (request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines ||
+            lines.Any(line => line is not { Quantity: >= 1 and <= CallLimits.MaxOrderQuantity }) ||
+            lines.DistinctBy(line => line.ProductId).Count() != lines.Length)
+            return Problem(nameof(request.Lines), "Send each product that was despatched once, with how many.");
+
+        RecordDespatchResult result = await store.RecordAsync(
+            orderId,
+            user.FindFirstValue("sub")!,
+            new NewDespatch(request.SubmissionId, request.Revision, request.DespatchedOn, lines),
+            cancellationToken);
+        return result.Status switch
+        {
+            RecordDespatchStatus.Done => Results.Ok(new RecordedDespatch(result.Despatched)),
+            RecordDespatchStatus.NotFound => Results.NotFound(),
+            RecordDespatchStatus.OrderChanged => Results.Conflict(),
+            RecordDespatchStatus.InvalidDate => Problem(
+                nameof(request.DespatchedOn), "Give a day from when the order was accepted until today."),
+            _ => Results.ValidationProblem(result.Outstanding.ToDictionary(
+                product => product.Key.ToString(), product => new[] { $"Only {product.Value} outstanding" }))
+        };
+    }
+
+    private static IResult Problem(string field, string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }
