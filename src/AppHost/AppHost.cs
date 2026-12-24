@@ -76,7 +76,10 @@ void AddSalesSample()
         .WithEnvironment("Seed__Clients__sales-spa-bff__DisplayName", "Sales SPA (BFF)")
         .WithEnvironment("Seed__Clients__sales-spa-bff__Uri", "https://localhost:7204")
         .WithEnvironment("Seed__Clients__sales-spa-bff__Secret", spaBffClientSecret)
-        .WithEnvironment("Seed__TestUserPassword", testUserPassword);
+        .WithEnvironment("Seed__TestUserPassword", testUserPassword)
+        // Sales managers choose the reps who cover each territory.
+        .WithEnvironment("RoleDirectories__0__Role", "Field Salesperson")
+        .WithEnvironment("RoleDirectories__0__ReadableBy", "Sales Manager");
 
     var orderingDb = sqlServer.AddDatabase("OrderingDb");
     var salesApi = builder.AddDotnetProject("sales-api", "../Sales.Api/Sales.Api.csproj")

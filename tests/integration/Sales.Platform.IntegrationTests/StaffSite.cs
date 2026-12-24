@@ -87,6 +87,8 @@ public sealed class StaffSite : IAsyncLifetime
         public string Subject { get; } = subject;
         public string Token { get; } = token;
         public string[] Roles { get; set; } = roles;
+        public string? Name { get; set; }
+        public string Email => $"{Subject}@example.com";
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
 
         /// <summary>Replaces the identity server's whole reply, for replies it should never send.</summary>
@@ -155,9 +157,12 @@ public sealed class StaffSite : IAsyncLifetime
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal("/api/me/roles", request.RequestUri?.AbsolutePath);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Account account = accounts[request.Headers.Authorization!.Parameter!];
+            if (request.RequestUri?.AbsolutePath == "/api/role-members")
+                return Task.FromResult(ReadMembers(request.RequestUri, account));
+
+            Assert.Equal("/api/me/roles", request.RequestUri?.AbsolutePath);
             account.CountRoleCheck();
             if (account.Reply is not null)
                 return Task.FromResult(account.Reply());
@@ -166,6 +171,21 @@ public sealed class StaffSite : IAsyncLifetime
             {
                 Content = JsonContent.Create(new { sub = account.Subject, account.Roles })
             });
+        }
+
+        // The AppHost lets sales managers read who the reps are, and nothing else.
+        private HttpResponseMessage ReadMembers(Uri uri, Account caller)
+        {
+            string role = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)["role"].ToString();
+            if (role != "Field Salesperson" || !caller.Roles.Contains("Sales Manager"))
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(accounts.Values
+                    .Where(account => account.Roles.Contains(role))
+                    .Select(account => new { sub = account.Subject, name = account.Name, email = account.Email }))
+            };
         }
     }
 }

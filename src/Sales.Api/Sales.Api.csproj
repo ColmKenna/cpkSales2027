@@ -20,6 +20,7 @@
 
     <ItemGroup>
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
+        <Compile Include="..\Shared\CoverageLevel.cs" Link="Shared\CoverageLevel.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />

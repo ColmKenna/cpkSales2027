@@ -1,0 +1,30 @@
+using Sales.Api.Features.Directory;
+
+namespace Sales.Api.Features.Coverage;
+
+/// <summary>
+///     One period in which a rep was assigned to a region, county, town or location. Exactly one of the four
+///     is set. Rows are the permanent assignment history: a new assignment ends the previous one and adds a
+///     row, and nothing else ever changes or removes them.
+/// </summary>
+internal sealed class TerritoryAssignment
+{
+    public int Id { get; init; }
+    public int? RegionId { get; init; }
+    public Region? Region { get; init; }
+    public int? CountyId { get; init; }
+    public County? County { get; init; }
+    public int? TownId { get; init; }
+    public Town? Town { get; init; }
+    public int? LocationId { get; init; }
+    public Location? Location { get; init; }
+    public required string RepId { get; init; }
+    public Rep Rep { get; init; } = null!;
+    public required DateTimeOffset AssignedAtUtc { get; init; }
+
+    /// <summary>The subject id of the manager who made the assignment.</summary>
+    public required string AssignedById { get; init; }
+
+    /// <summary>When another assignment replaced this one, or null while it is current.</summary>
+    public DateTimeOffset? EndedAtUtc { get; set; }
+}

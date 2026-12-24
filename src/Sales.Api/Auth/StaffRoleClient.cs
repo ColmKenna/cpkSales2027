@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
 using Polly;
 
 namespace Sales.Api.Auth;
@@ -26,12 +27,56 @@ internal sealed record StaffRoleResult
     public static StaffRoleResult Refused(int statusCode) => new(statusCode, []);
 }
 
+/// <summary>A person in a staff role. The name is their email address when the account has no full name.</summary>
+internal sealed record StaffMember(string Id, string Name, string? Email);
+
 /// <summary>
-///     Asks the identity server which staff roles a user holds now, rather than when their token was issued.
+///     Asks the identity server which staff roles a user holds now, rather than when their token was issued,
+///     and who is in a role.
 /// </summary>
 internal sealed class StaffRoleClient(HttpClient client, ILogger<StaffRoleClient> logger)
 {
     private sealed record Membership(string Sub, string[] Roles);
+
+    private sealed record Member(string? Sub, string? Name, string? Email);
+
+    /// <summary>
+    ///     Lists the people who can sign in and are in the role now, on behalf of a caller who may read it.
+    ///     Returns null when the list cannot be read.
+    /// </summary>
+    public async Task<IReadOnlyList<StaffMember>?> GetMembersAsync(
+        string role, string accessToken, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, QueryHelpers.AddQueryString("api/role-members", "role", role));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        try
+        {
+            using HttpResponseMessage response = await client.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning(
+                    "The identity server answered a request for the members of {Role} with HTTP {StatusCode}. " +
+                    "Its RoleDirectories setting decides who may read them.", role, (int)response.StatusCode);
+                return null;
+            }
+
+            Member[]? members = await response.Content.ReadFromJsonAsync<Member[]>(cancellationToken);
+            return members?
+                .Where(member => !string.IsNullOrWhiteSpace(member.Sub))
+                .Select(member => new StaffMember(member.Sub!, NameOf(member), member.Email))
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or ExecutionRejectedException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            logger.LogWarning(ex, "Reading the members of {Role} from the identity server failed.", role);
+            return null;
+        }
+    }
+
+    private static string NameOf(Member member) =>
+        !string.IsNullOrWhiteSpace(member.Name) ? member.Name.Trim() : member.Email ?? member.Sub!;
 
     public async Task<StaffRoleResult> GetRolesAsync(
         string subject, string accessToken, CancellationToken cancellationToken)

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224124436_AddRestrictionGroups";
+    public override string LastMigrationId => "20261224132746_AddTerritoryAssignments";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -159,6 +159,88 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("RestrictionGroups");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.Rep", b =>
+            {
+                b.Property<string>("Id")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("nvarchar(256)");
+
+                b.HasKey("Id");
+
+                b.ToTable("Reps");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("AssignedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("AssignedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("CountyId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("EndedAtUtc")
+                    .IsConcurrencyToken()
+                    .HasColumnType("datetime2");
+
+                b.Property<int?>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("RegionId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CountyId")
+                    .IsUnique()
+                    .HasFilter("CountyId IS NOT NULL AND EndedAtUtc IS NULL");
+
+                b.HasIndex("LocationId")
+                    .IsUnique()
+                    .HasFilter("LocationId IS NOT NULL AND EndedAtUtc IS NULL");
+
+                b.HasIndex("RegionId")
+                    .IsUnique()
+                    .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
+
+                b.HasIndex("RepId");
+
+                b.HasIndex("TownId")
+                    .IsUnique()
+                    .HasFilter("TownId IS NOT NULL AND EndedAtUtc IS NULL");
+
+                b.ToTable("TerritoryAssignments", t =>
+                    {
+                        t.HasCheckConstraint("CK_TerritoryAssignments_OnePlace", "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN LocationId IS NULL THEN 0 ELSE 1 END) = 1");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Contact", b =>
@@ -455,6 +537,45 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("Parent");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.County", "County")
+                    .WithMany()
+                    .HasForeignKey("CountyId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Region", "Region")
+                    .WithMany()
+                    .HasForeignKey("RegionId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("County");
+
+                b.Navigation("Location");
+
+                b.Navigation("Region");
+
+                b.Navigation("Rep");
+
+                b.Navigation("Town");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Contact", b =>
