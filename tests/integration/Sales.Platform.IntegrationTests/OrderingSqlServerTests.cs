@@ -416,6 +416,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Single(renamed, result => result.Status == RenameCategoryStatus.DuplicateName);
         Assert.Equal(RenameCategoryStatus.DuplicateName, (await categories.RenameAsync(health, "BEAUTY")).Status);
 
+        Assert.Equal((2, 1), await CountProductsAsync("item tree", "TREE-1"));
+        Assert.Equal((0, 0), await CountProductsAsync("item other", null));
         Guid[] direct = [.. (await categories.FindAsync(skincare, null))!.Products.Select(product => product.Id)];
         Assert.Equal(2, (await categories.MoveProductsAsync(skincare, suncare, direct))!.Count);
         Assert.Equal(3, (await categories.FindAsync(suncare, null))!.ProductsHere);
@@ -424,6 +426,12 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         {
             await using OrderingDbContext own = CreateContext();
             return await new CategoryStore(own).AddAsync(name, parentId);
+        }
+
+        async Task<(int Matching, int Listed)> CountProductsAsync(string search, string? after)
+        {
+            CategoryProducts found = (await categories.FindProductsAsync(skincare, search, after))!;
+            return (found.Matching, found.Products.Count);
         }
 
         async Task<RenameCategoryResult> RenameAsync(int id)

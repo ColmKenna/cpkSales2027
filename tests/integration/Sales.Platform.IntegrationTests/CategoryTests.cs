@@ -271,6 +271,118 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
     }
 
     [Fact]
+    public async Task Should_MoveOnlyTheTickedProducts_When_AFilteredListIsReviewed()
+    {
+        int skincare = await AddPathAsync("Bulk", "Skin lines");
+        int suncare = await AddPathAsync("Bulk", "Sun lines");
+        await AddProductsAsync(skincare, "LOTION", 12);
+        await AddProductsAsync(skincare, "SOAP", 3);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
+        string page = $"{Page}/{skincare}/products/move";
+        Assert.Contains($@"href=""{page}"">Move products</a>", await ReadAsync(browser, $"{Page}/{skincare}"));
+        Assert.DoesNotContain(">Move products</a>", await ReadAsync(browser, $"{Page}/{suncare}"));
+
+        string start = await ReadAsync(browser, page);
+        Assert.Contains("Skin lines has 15 products of its own.", start);
+        Assert.Contains("SOAP product 3", start);
+        Assert.DoesNotContain("checkbox", start);
+
+        string found = await ReadAsync(browser, $"{page}?filter=lotion&search=sun lines");
+        Assert.Contains("12 products in Skin lines match “lotion”.", found);
+        Assert.DoesNotContain("SOAP", found);
+        string choice = DestinationLink(found, "Bulk > Sun lines");
+        string review = await ReadAsync(browser, choice);
+        Assert.Contains("Moving to: <strong>Bulk > Sun lines</strong>", review);
+        Assert.Contains("LOTION-012 LOTION product 12</label>", review);
+        Assert.Equal(12, TickedProduct().Count(review));
+        Assert.DoesNotContain("SOAP", review);
+
+        string action = Assert.Single(ReviewForm().Matches(review)).Groups[1].Value;
+        string noneTicked = await PostPageAsync(browser, action, review);
+        Assert.Contains("Tick at least one product to move.", noneTicked);
+        Assert.Contains("LOTION-012", noneTicked);
+        Assert.Matches(@"id=""products-error""[^>]*autofocus", noneTicked); // It is far down the page.
+        Assert.DoesNotContain("autofocus", review);
+        Assert.Equal(0, TickedProduct().Count(noneTicked));
+
+        // Two exceptions are unticked, and a product that arrives after the review stays too.
+        await AddProductsAsync(skincare, "LOTIONLATE", 1);
+        (string, string)[] ticked =
+            [.. TickedProduct().Matches(review).Skip(2).Select(match => ("ProductIds", match.Groups[1].Value))];
+        using HttpResponseMessage moved = await PostAsync(browser, action, review, ticked);
+        Assert.Equal($"{Page}/{skincare}", moved.Headers.Location!.OriginalString);
+        string after = await ReadAsync(browser, moved.Headers.Location.OriginalString);
+        Assert.Contains("Moved 10 products to Sun lines.", after);
+        Assert.Equal(
+            ["LOTION-001", "LOTION-002", "LOTIONLATE-001", "SOAP-001", "SOAP-002", "SOAP-003"],
+            ProductSku().Matches(after).Select(match => match.Groups[1].Value));
+        Assert.Contains("<p>10 products beneath · 10 here</p>", await ReadAsync(browser, $"{Page}/{suncare}"));
+        Assert.Contains(@"""LOTION-003""", await rep.GetStringAsync($"/api/v1/staff/rep/products?categoryId={suncare}"));
+
+        // Somebody who still has the old list open is told what was left out.
+        (string, string)[] stale = [.. ticked.Take(2), ("ProductIds", $"{await FindIdAsync("LOTION-001")}")];
+        using HttpResponseMessage repeated = await PostAsync(browser, action, review, stale);
+        Assert.Contains("Moved 1 product to Sun lines. 2 others were no longer in this category.",
+            await ReadAsync(browser, repeated.Headers.Location!.OriginalString));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheFilterAndDestination_When_TheMatchesFillSeveralPages()
+    {
+        int source = await AddPathAsync("Bulk pages");
+        int target = await AddPathAsync("Bulk pages target");
+        await AddProductsAsync(source, "HEAP", 201);
+        await AddProductsAsync(source, "REST", 1);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+
+        string first = await ReadAsync(browser, $"{Page}/{source}/products/move?destinationId={target}&filter=heap");
+        string last = await ReadAsync(browser, NextPageLink().Match(first).Groups[1].Value);
+
+        Assert.Contains("201 products in Bulk pages match “heap”.", first);
+        Assert.Contains("Only the products on this page are listed.", first);
+        Assert.Equal(200, TickedProduct().Count(first));
+        Assert.Contains("HEAP-201", last);
+        Assert.Equal(1, TickedProduct().Count(last));
+
+        // A whole page can be moved in one go.
+        using HttpResponseMessage moved = await PostAsync(
+            browser, Assert.Single(ReviewForm().Matches(first)).Groups[1].Value, first,
+            [.. TickedProduct().Matches(first).Select(match => ("ProductIds", match.Groups[1].Value))]);
+        Assert.Contains("Moved 200 products to Bulk pages target.",
+            await ReadAsync(browser, moved.Headers.Location!.OriginalString));
+    }
+
+    [Fact]
+    public async Task Should_OfferNoMove_When_TheProductsOrDestinationDoNotAllowIt()
+    {
+        int source = await AddPathAsync("Unmovable");
+        await AddProductsAsync(source, "STUCK", 1);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = $"{Page}/{source}/products/move";
+
+        string same = await ReadAsync(browser, $"{page}?destinationId={source}");
+        string none = await ReadAsync(browser, $"{page}?filter=nothing&search=Atlantis");
+
+        Assert.Contains("The products are already in Unmovable. Choose another category.", same);
+        Assert.Empty(ReviewForm().Matches(same));
+        Assert.Contains("No product in Unmovable matches “nothing”.", none);
+        Assert.Contains("No category name contains “Atlantis”.", none);
+        string token = await browser.GetStringAsync($"{Page}/{source}");
+        (string, string) product = ("ProductIds", $"{await FindIdAsync("STUCK-001")}");
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, page, token, product));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            PostAsync(browser, $"{page}?destinationId={source}", token, product));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            PostAsync(browser, $"{page}?destinationId=999999", token, product));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{page}?destinationId=999999"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/999999/products/move"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, browser.GetAsync($"{page}?destinationId=wrong"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            browser.GetAsync($"{page}?filter={new string('a', 201)}"));
+    }
+
+    [Fact]
     public async Task Should_KeepTheCategoryAndShowTheRest_When_FollowingProductPages()
     {
         int category = await AddPathAsync("Paged");
@@ -299,7 +411,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = site.Browser(user);
         using HttpClient api = site.Api(user);
 
-        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}/{category}/move", $"{Page}?search=Hidden" })
+        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}/{category}/move", $"{Page}/{category}/products/move", $"{Page}?search=Hidden" })
         {
             using HttpResponseMessage response = await browser.GetAsync(path);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -307,7 +419,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         }
 
         string move = $"{Categories}/{category}/move";
-        foreach (string path in new[] { Categories, $"{Categories}/{category}", move, $"{Categories}/search?name=Hidden" })
+        foreach (string path in new[] { Categories, $"{Categories}/{category}", move, $"{Categories}/{category}/products", $"{Categories}/search?name=Hidden" })
             await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(path));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(move, new { subcategories = 0, products = 0 }));
         string refusedName = $"Refused {Guid.NewGuid():N}";
@@ -342,6 +454,12 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(move, new { destinationId = category }));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
             move, new { destinationId = category, productIds = new Guid[CursorPagination.MaxPageLimit + 1] }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+            move, new { destinationId = category, productIds = new[] { Guid.NewGuid() } }));
+        string products = $"{Categories}/{category}/products";
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Categories}/999999/products"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{products}?after={tooLong}"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{products}?search={tooLong}{tooLong}"));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.PostAsJsonAsync(
             move, new { destinationId = 999999, productIds = new[] { Guid.NewGuid() } }));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Categories}/999999"));
@@ -360,6 +478,12 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
 
     [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]*handler=MoveProducts[^""]*)""")]
     private static partial Regex MoveForm();
+
+    [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]*/products/move[^""]*)""")]
+    private static partial Regex ReviewForm();
+
+    [GeneratedRegex(@"name=""ProductIds"" value=""([^""]+)"" checked=""checked""")]
+    private static partial Regex TickedProduct();
 
     [GeneratedRegex(@"<td class=""cell-wrap""><a href=""[^""]+"">([A-Z]+-\d{3})</a></td>")]
     private static partial Regex ProductSku();

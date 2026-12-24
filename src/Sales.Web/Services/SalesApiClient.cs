@@ -55,7 +55,24 @@ public sealed record LocationDetailsDto(
     CustomerDto Customer, LocationDto Location, int? MainContactId, ContactDto[] Contacts, ContactDto[] OtherContacts);
 
 public sealed record CategoryLinkDto(int Id, string Name);
-public sealed record MovedProductsDto(int Count, CategoryLinkDto Destination);
+public sealed record MovedProductsDto(int Count, CategoryLinkDto Destination)
+{
+    /// <summary>What happened, for the person who chose the products.</summary>
+    /// <param name="chosen">How many products they chose.</param>
+    public string Describe(int chosen)
+    {
+        if (Count == 0)
+            return "Nothing was moved, because those products are no longer in this category.";
+
+        string moved = $"Moved {Count} {(Count == 1 ? "product" : "products")} to {Destination.Name}.";
+        return (chosen - Count) switch
+        {
+            <= 0 => moved,
+            1 => $"{moved} 1 other was no longer in this category.",
+            int others => $"{moved} {others} others were no longer in this category."
+        };
+    }
+}
 
 /// <param name="Path">From the top of the tree to the category that moves.</param>
 /// <param name="Destination">From the top of the tree to the new parent. Empty for the top itself.</param>
@@ -70,6 +87,10 @@ public sealed record CategoryPageDto(
     SubcategoryDto[] Subcategories,
     CatalogItemDto[] Products,
     string? Next);
+/// <param name="Path">From the top of the tree to the category that the products are directly in.</param>
+/// <param name="Matching">How many products match the search, on every page.</param>
+/// <param name="Next">The SKU to continue after. Null on the last page.</param>
+public sealed record CategoryProductsDto(CategoryLinkDto[] Path, int Matching, CatalogItemDto[] Products, string? Next);
 public sealed record BasePriceDto(decimal Price, string Unit, DateTimeOffset? EffectiveFromUtc);
 public sealed record ScheduledPriceDto(decimal Price, DateOnly StartsOn);
 public sealed record CancelledPriceDto(DateOnly StartsOn);
@@ -879,6 +900,18 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             {
                 Content = JsonContent.Create(new { parentId, subcategories, products })
             },
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads the products directly in a category that match a search, or all of them when there is none. A page
+    ///     holds as many as can be moved at once.
+    /// </summary>
+    internal Task<ApiCallResult<CategoryProductsDto>> GetCategoryProductsAsync(
+        int categoryId, string? search, string? afterSku, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryProductsDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                $"{CategoryPath(categoryId)}/products",
+                new Dictionary<string, string?> { ["search"] = search, ["after"] = afterSku })),
             cancellationToken);
 
     /// <summary>Moves products that are directly in the category to another one.</summary>

@@ -1,0 +1,19 @@
+@model Sales.Web.Pages.Staff.HeadOffice.CategoryMatchesModel
+
+@if (Model.Matches.Items.Length == 0)
+{
+    <p role="status">No category name contains “@Model.Search”.</p>
+}
+else
+{
+    <ul class="places">
+        @foreach (CategoryMatchDto match in Model.Matches.Items)
+        {
+            <li><a href="@Model.LinkTo(match.Id)">@string.Join(" > ", match.Path)</a></li>
+        }
+    </ul>
+    @if (Model.Matches.HasMore)
+    {
+        <p>More categories match “@Model.Search”. If yours is not listed, type more of its name.</p>
+    }
+}

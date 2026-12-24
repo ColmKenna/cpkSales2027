@@ -114,12 +114,7 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (result.Value is not { } moved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = moved.Count switch
-        {
-            0 => "Nothing was moved, because those products are no longer in this category.",
-            1 => $"Moved 1 product to {moved.Destination.Name}.",
-            _ => $"Moved {moved.Count} products to {moved.Destination.Name}."
-        };
+        StatusMessage = moved.Describe(ProductIds.Length);
 
         // Asks again while products are left, because the question lists only one page of them.
         return RedirectToPage(new { CategoryId, AddedId });

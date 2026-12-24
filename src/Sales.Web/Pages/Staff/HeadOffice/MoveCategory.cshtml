@@ -88,23 +88,10 @@
         </div>
         <button class="btn btn-secondary" type="submit">Find category</button>
     </form>
-    @if (Model.Matches is { Items.Length: 0 })
+    @if (Model.Matches is not null)
     {
-        <p role="status">No category name contains “@Model.Search”.</p>
-    }
-    else if (Model.Matches is { } matches)
-    {
-        <ul class="places">
-            @foreach (CategoryMatchDto match in matches.Items)
-            {
-                <li><a asp-page="./MoveCategory" asp-route-categoryId="@Model.CategoryId" asp-route-destinationId="@match.Id"
-                       asp-route-search="@Model.Search">@string.Join(" > ", match.Path)</a></li>
-            }
-        </ul>
-        @if (matches.HasMore)
-        {
-            <p>More categories match “@Model.Search”. If yours is not listed, type more of its name.</p>
-        }
+        <partial name="_CategoryMatches" model='new CategoryMatchesModel(Model.Matches, Model.Search,
+            id => Url.Page("./MoveCategory", new { categoryId = Model.CategoryId, destinationId = id, search = Model.Search }))' />
     }
     @if (move.Path.Length > 1)
     {

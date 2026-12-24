@@ -22,6 +22,13 @@ internal sealed record CategoryPage(
     IReadOnlyList<CatalogItemSummary> Products,
     string? Next);
 
+/// <summary>
+///     The products directly in a category that match a search, one page at a time. Matching counts them on every
+///     page. Next is the SKU of the last product shown.
+/// </summary>
+internal sealed record CategoryProducts(
+    IReadOnlyList<CategoryLink> Path, int Matching, IReadOnlyList<CatalogItemSummary> Products, string? Next);
+
 /// <summary>A category found by name. Path holds every name from the top of the tree to its own.</summary>
 internal sealed record CategoryMatch(int Id, IReadOnlyList<string> Path);
 
@@ -87,6 +94,9 @@ internal readonly record struct MoveCategoryResult(MoveCategoryStatus Status, Ca
 /// </summary>
 internal sealed class CategoryStore(OrderingDbContext db)
 {
+    /// <summary>The most products that can be moved at once.</summary>
+    public const int MoveProductsLimit = CursorPagination.MaxPageLimit;
+
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
     /// <summary>
@@ -108,17 +118,8 @@ internal sealed class CategoryStore(OrderingDbContext db)
         if (tree.Find(id) is not { } category)
             return null;
 
-        IQueryable<CatalogItem> items = db.CatalogItems.AsNoTracking().Where(item => item.CategoryId == id);
-        if (!string.IsNullOrEmpty(afterSku))
-            items = items.Where(item => string.Compare(item.Sku, afterSku) > 0);
-        List<CatalogItemSummary> products = await items
-            .OrderBy(item => item.Sku)
-            .Take(PageLimit + 1)
-            .Select(item => new CatalogItemSummary(
-                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
-            .ToListAsync(cancellationToken);
-        string? next = CursorPagination.TrimLookahead(products, PageLimit) ? products[^1].Sku : null;
-
+        (List<CatalogItemSummary> products, string? next) =
+            await ReadPageAsync(ProductsIn(id), afterSku, PageLimit, cancellationToken);
         return new CategoryPage(
             LinksTo(tree, category),
             tree.CountBeneath(category),
@@ -126,6 +127,25 @@ internal sealed class CategoryStore(OrderingDbContext db)
             subcategories,
             products,
             next);
+    }
+
+    /// <summary>
+    ///     Lists the products directly in a category whose name and code together contain every word of the search,
+    ///     or all of them when there is no search. A page holds as many as can be moved at once. Returns null when
+    ///     there is no such category.
+    /// </summary>
+    public async Task<CategoryProducts?> FindProductsAsync(
+        int categoryId, string? search, string? afterSku, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<CategoryLink> path = await FindPathAsync(categoryId, cancellationToken);
+        if (path.Count == 0)
+            return null;
+
+        IQueryable<CatalogItem> matching = ProductsIn(categoryId).Matching(search);
+        int count = await matching.CountAsync(cancellationToken);
+        (List<CatalogItemSummary> products, string? next) =
+            await ReadPageAsync(matching, afterSku, MoveProductsLimit, cancellationToken);
+        return new CategoryProducts(path, count, products, next);
     }
 
     /// <summary>Finds the categories whose names contain the text, ignoring case, in the order of their paths.</summary>
@@ -265,6 +285,25 @@ internal sealed class CategoryStore(OrderingDbContext db)
             .Where(item => item.CategoryId == fromId && productIds.Contains(item.Id))
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, toId), cancellationToken);
         return new MovedProducts(count, destination);
+    }
+
+    private IQueryable<CatalogItem> ProductsIn(int categoryId) =>
+        db.CatalogItems.AsNoTracking().Where(item => item.CategoryId == categoryId);
+
+    /// <summary>Reads one page in the order of the SKUs, and the SKU to continue after when there are more.</summary>
+    private static async Task<(List<CatalogItemSummary> Products, string? Next)> ReadPageAsync(
+        IQueryable<CatalogItem> items, string? afterSku, int limit, CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrEmpty(afterSku))
+            items = items.Where(item => string.Compare(item.Sku, afterSku) > 0);
+        List<CatalogItemSummary> products = await items
+            .OrderBy(item => item.Sku)
+            .Take(limit + 1)
+            .Select(item => new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            .ToListAsync(cancellationToken);
+        string? next = CursorPagination.TrimLookahead(products, limit) ? products[^1].Sku : null;
+        return (products, next);
     }
 
     private static CategoryMoveStatus CheckMove(CategoryTree tree, CategoryNode category, CategoryNode? parent)

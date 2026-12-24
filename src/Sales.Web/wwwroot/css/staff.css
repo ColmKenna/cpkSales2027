@@ -257,6 +257,12 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .places + .form-row
     overflow-y: auto;
 }
 
+/* Everything here starts ticked, so all of it is in view, one product to a line. */
+.choices .review {
+    flex-flow: column;
+    max-height: none;
+}
+
 .choices .options label {
     overflow-wrap: anywhere;
 }
