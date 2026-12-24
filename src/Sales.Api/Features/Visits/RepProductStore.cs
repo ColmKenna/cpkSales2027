@@ -4,7 +4,8 @@ using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Visits;
 
-internal sealed record RepProduct(Guid Id, string Sku, string Name);
+/// <summary>A product as a rep sees it. UnitPrice is its base price now, without tax.</summary>
+internal sealed record RepProduct(Guid Id, string Sku, string Name, decimal UnitPrice);
 
 /// <summary>The first products that match a search. HasMore says that others match too.</summary>
 internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool HasMore);
@@ -49,7 +50,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
             .OrderBy(item => item.Name)
             .ThenBy(item => item.Sku)
             .Take(pages * PageLimit + 1)
-            .Select(item => new RepProduct(item.Id, item.Sku, item.Name))
+            .Select(item => new RepProduct(item.Id, item.Sku, item.Name, item.UnitPrice))
             .ToListAsync(cancellationToken);
         bool hasMore = CursorPagination.TrimLookahead(rows, pages * PageLimit);
         return new RepProductMatches(rows, hasMore);
@@ -60,7 +61,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
         string repId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
         await VisibleTo(repId)
             .Where(item => productIds.Contains(item.Id))
-            .Select(item => new RepProduct(item.Id, item.Sku, item.Name))
+            .Select(item => new RepProduct(item.Id, item.Sku, item.Name, item.UnitPrice))
             .ToListAsync(cancellationToken);
 
     /// <summary>

@@ -272,6 +272,40 @@ h2 + .actions {
     display: none;
 }
 
+/* Only a product that is marked Low offers to go on the Order. */
+.products li:not(:has([type="checkbox"]:checked)) .low-only {
+    display: none;
+}
+
+/* The script opens it as a modal. Without the script it still floats above the page. */
+.quantity {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    width: min(24rem, calc(100% - 2rem));
+    height: fit-content;
+    margin: auto;
+    padding: 1.25rem;
+    border: 1px solid var(--border-control);
+    border-radius: 8px;
+    color: var(--text);
+    box-shadow: 0 1rem 3rem rgb(19 47 52 / 35%);
+}
+
+.quantity::backdrop {
+    background: rgb(19 47 52 / 45%);
+}
+
+.quantity h2 {
+    margin: 0;
+    font-size: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.quantity .actions {
+    margin-top: 1.25rem;
+}
+
 .products .source {
     color: var(--muted);
 }

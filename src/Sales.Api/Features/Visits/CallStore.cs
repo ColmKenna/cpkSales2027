@@ -7,9 +7,19 @@ namespace Sales.Api.Features.Visits;
 /// <summary>A product on a submitted call. See <see cref="CallStockLine" />.</summary>
 internal sealed record StockEntry(Guid ProductId, int? Count, bool IsLow);
 
-/// <summary>A call as the rep submits it, already checked by <see cref="CallEndpoints" />.</summary>
+/// <summary>How many of a product the location orders on a submitted call.</summary>
+internal sealed record OrderEntry(Guid ProductId, int Quantity);
+
+/// <summary>
+///     A call as the rep submits it, already checked by <see cref="CallEndpoints" />. Order is empty when the
+///     location ordered nothing.
+/// </summary>
 internal sealed record CallSubmission(
-    Guid SubmissionId, CallChannel Channel, string? PitchNotes, IReadOnlyList<StockEntry> Stock);
+    Guid SubmissionId,
+    CallChannel Channel,
+    string? PitchNotes,
+    IReadOnlyList<StockEntry> Stock,
+    IReadOnlyList<OrderEntry> Order);
 
 internal enum SaveCallStatus
 {
@@ -32,7 +42,7 @@ internal sealed class CallStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
 {
     /// <summary>
-    ///     Records a call at a location that the rep owns now. Submitting the same call again returns the first
+    ///     Records a call at a location that the rep owns now, with a draft of what it ordered. Submitting the same call again returns the first
     ///     one, even if the location or a product has been taken from the rep since.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
@@ -43,9 +53,31 @@ internal sealed class CallStore(
         if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
             return new SaveCallResult(SaveCallStatus.NotAssigned);
 
-        Guid[] productIds = [.. submission.Stock.Select(line => line.ProductId)];
+        Guid[] productIds =
+            [.. submission.Stock.Select(line => line.ProductId).Union(submission.Order.Select(line => line.ProductId))];
         if ((await products.ReadAsync(repId, productIds, cancellationToken)).Count != productIds.Length)
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        LocationOrder[] orders = submission.Order.Count == 0
+            ? []
+            :
+            [
+                new LocationOrder
+                {
+                    LocationId = locationId,
+                    RepId = repId,
+                    State = LocationOrderState.Draft,
+                    CapturedAtUtc = now,
+                    Lines =
+                    [
+                        .. submission.Order.Select(line => new LocationOrderLine
+                        {
+                            ProductId = line.ProductId, Quantity = line.Quantity
+                        })
+                    ]
+                }
+            ];
 
         // Owning the location means that the rep is saved already, because the assignment refers to them.
         var call = new Call
@@ -54,7 +86,7 @@ internal sealed class CallStore(
             LocationId = locationId,
             RepId = repId,
             Channel = submission.Channel,
-            CapturedAtUtc = timeProvider.GetUtcNow(),
+            CapturedAtUtc = now,
             PitchNotes = submission.PitchNotes,
             StockLines =
             [
@@ -62,7 +94,8 @@ internal sealed class CallStore(
                 {
                     ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow
                 })
-            ]
+            ],
+            Orders = orders
         };
 
         // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
@@ -79,6 +112,8 @@ internal sealed class CallStore(
     {
         Call? call = await db.Calls.AsNoTracking()
             .Include(c => c.StockLines)
+            .Include(c => c.Orders).ThenInclude(order => order.Lines)
+            .AsSplitQuery()
             .SingleOrDefaultAsync(
                 c => c.RepId == repId && c.SubmissionId == submission.SubmissionId, cancellationToken);
         if (call is null)
@@ -88,7 +123,10 @@ internal sealed class CallStore(
             call.Channel == submission.Channel &&
             call.PitchNotes == submission.PitchNotes &&
             call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow))
-                .ToHashSet().SetEquals(submission.Stock);
+                .ToHashSet().SetEquals(submission.Stock) &&
+            call.Orders.SelectMany(order => order.Lines)
+                .Select(line => new OrderEntry(line.ProductId, line.Quantity))
+                .ToHashSet().SetEquals(submission.Order);
         return isSame
             ? new SaveCallResult(SaveCallStatus.Saved, call.Id)
             : new SaveCallResult(SaveCallStatus.SavedDifferently);

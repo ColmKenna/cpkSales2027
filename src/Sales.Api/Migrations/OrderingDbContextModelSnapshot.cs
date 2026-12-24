@@ -852,7 +852,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
-                    .WithMany()
+                    .WithMany("Orders")
                     .HasForeignKey("CallId")
                     .OnDelete(DeleteBehavior.Restrict);
 
@@ -899,6 +899,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
+                b.Navigation("Orders");
+
                 b.Navigation("StockLines");
             });
 

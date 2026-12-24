@@ -145,7 +145,8 @@ public sealed record LocationActivityDto(
 public sealed record RepLocationDto(
     LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
-public sealed record RepProductDto(Guid Id, string Sku, string Name);
+/// <param name="UnitPrice">The base price now, without tax.</param>
+public sealed record RepProductDto(Guid Id, string Sku, string Name, decimal UnitPrice);
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
 public sealed record RepCategoryDto(int Id, string[] Path);
 
@@ -173,9 +174,12 @@ public sealed record SuggestedProductDto(
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 
 public sealed record StockEntryDto(Guid ProductId, int? Count, bool IsLow);
+public sealed record OrderEntryDto(Guid ProductId, int Quantity);
 
 /// <param name="Channel">InPerson or Phone.</param>
-public sealed record SaveCallDto(Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock);
+/// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
+public sealed record SaveCallDto(
+    Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order);
 
 public sealed record SavedCallDto(int Id, string Channel);
 

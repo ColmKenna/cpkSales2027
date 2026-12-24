@@ -67,7 +67,27 @@
                     </ul>
                 </dd>
             }
+            @if (Model.Order.Count > 0)
+            {
+                <dt>Draft Order</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (RecordCallModel.OrderLine line in Model.Order)
+                        {
+                            <li>
+                                @(Model.Products.GetValueOrDefault(line.ProductId)?.Name ?? "Unavailable product"):
+                                <strong>@line.Quantity</strong>
+                            </li>
+                        }
+                    </ul>
+                </dd>
+            }
         </dl>
+        @for (int i = 0; i < Model.Order.Count; i++)
+        {
+            <input type="hidden" asp-for="Order[i].ProductId" />
+            <input type="hidden" asp-for="Order[i].Quantity" />
+        }
         @for (int i = 0; i < Model.Stock.Count; i++)
         {
             <input type="hidden" asp-for="Stock[i].ProductId" />
@@ -85,7 +105,13 @@
 else
 {
     <form method="post" class="call-form" asp-route-locationId="@location.Id">
-        @* Enter in a text box uses the first button, which must not save the Call or remove a product. *@
+        @* Enter in a text box uses the first button, which must not save the Call or remove a product. While the
+           popover is open, it adds what the rep typed there. *@
+        @if (Model.Ordering is { } entering)
+        {
+            <button type="submit" hidden formnovalidate asp-page-handler="SetOrder" asp-route-locationId="@location.Id"
+                    asp-route-productId="@entering.Id" asp-fragment="order-@entering.Id"></button>
+        }
         <button type="submit" hidden formnovalidate asp-page-handler="Edit" asp-route-locationId="@location.Id"
                 asp-fragment="stock"></button>
         <input type="hidden" asp-for="SubmissionId" />
@@ -224,6 +250,16 @@ else
                                            inputmode="numeric" autocomplete="off" placeholder=" " aria-label="Count: @name" aria-describedby="count-error-@i"
                                            aria-invalid="@Invalid(RecordCallModel.CountField(i))" />
                                 </div>
+                                @if (product is not null)
+                                {
+                                    @* A product that is on the Order says so even when it is no longer Low. *@
+                                    RecordCallModel.OrderLine? ordered = Model.FindOrdered(line.ProductId);
+                                    <button class="btn btn-secondary @(ordered is null ? "low-only" : null)" type="submit" formnovalidate
+                                            id="@(Model.Ordering?.Id == line.ProductId ? null : $"order-{line.ProductId}")" asp-page-handler="Order"
+                                            asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
+                                            asp-fragment="order-@line.ProductId"
+                                            aria-label="@(ordered is null ? $"Add to order: {name}" : $"On order ({ordered.Quantity}): {name}, change quantity")">@(ordered is null ? "Add to order" : $"On order ({ordered.Quantity})")</button>
+                                }
                                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Remove"
                                         asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                         asp-fragment="stock" aria-label="Remove @name">Remove</button>
@@ -234,6 +270,76 @@ else
                 </ul>
             }
         </section>
+        @if (Model.Order.Count > 0)
+        {
+            <section class="card stock" id="draft-order">
+                <h2>Draft Order</h2>
+                <p>It is saved with the Call. Clearing Low or removing a product from the list above does not change it.</p>
+                <ul class="products" role="list">
+                    @for (int i = 0; i < Model.Order.Count; i++)
+                    {
+                        RecordCallModel.OrderLine line = Model.Order[i];
+                        RepProductDto? product = Model.Products.GetValueOrDefault(line.ProductId);
+                        string name = product?.Name ?? "Unavailable product";
+                        <li>
+                            <input type="hidden" asp-for="Order[i].ProductId" />
+                            <input type="hidden" asp-for="Order[i].Quantity" />
+                            <div>
+                                <strong>@name</strong> @product?.Sku
+                                @if (product is null)
+                                {
+                                    <span class="field-validation-error">No longer available to you</span>
+                                }
+                                else
+                                {
+                                    <div class="source">@line.Quantity at @product.UnitPrice.ToString("C") each (base price)</div>
+                                }
+                            </div>
+                            <div class="actions">
+                                @if (product is not null)
+                                {
+                                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Order"
+                                            asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
+                                            asp-fragment="order-@line.ProductId" aria-label="Change quantity: @name">Change</button>
+                                }
+                                <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="RemoveOrder"
+                                        asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
+                                        asp-fragment="stock" aria-label="Remove from order: @name">Remove</button>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+        @if (Model.Ordering is { } ordering)
+        {
+            RecordCallModel.StockLine? counted = Model.Stock.Find(line => line.ProductId == ordering.Id);
+            bool isOnOrder = Model.FindOrdered(ordering.Id) is not null;
+            @* While the popover is open, its box has the id that the product's button has otherwise. A browser that
+               follows the address to that id is then in the right place, whether or not the quantity was accepted. *@
+            <dialog open class="quantity" id="quantity-popover" aria-labelledby="quantity-title">
+                <h2 id="quantity-title">@ordering.Name</h2>
+                @if (counted is not null)
+                {
+                    <p>Stock: <strong>@SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.IsLow)</strong></p>
+                }
+                <p>Price: <strong>@ordering.UnitPrice.ToString("C")</strong> each (base price, without tax)</p>
+                <div class="field">
+                    <label for="order-@ordering.Id">Quantity</label>
+                    <input asp-for="OrderQuantity" id="order-@ordering.Id" type="text" inputmode="numeric" autocomplete="off"
+                           autofocus aria-describedby="order-quantity-error" aria-invalid="@Invalid(nameof(Model.OrderQuantity))" />
+                    <span id="order-quantity-error" asp-validation-for="OrderQuantity"></span>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="SetOrder"
+                            asp-route-locationId="@location.Id" asp-route-productId="@ordering.Id"
+                            asp-fragment="order-@ordering.Id">@(isOnOrder ? "Change quantity" : "Add to order")</button>
+                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit" id="quantity-cancel"
+                            asp-route-locationId="@location.Id" asp-fragment="order-@ordering.Id">Cancel</button>
+                </div>
+            </dialog>
+            <script src="~/js/quantity-popover.js" asp-append-version="true" defer></script>
+        }
         <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
         <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned || Model.IsSavedAlready)">Save Call</button>
     </form>

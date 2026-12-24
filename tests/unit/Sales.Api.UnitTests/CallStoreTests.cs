@@ -78,6 +78,25 @@ public sealed class CallStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_StartOneDraftOrder_When_ProductsAreOrderedOnTheCall()
+    {
+        CallSubmission call = PhoneCall() with { Order = [new OrderEntry(_plasters, 6)] };
+
+        SaveCallResult result = await SaveAsync(call);
+
+        Assert.Equal(result, await SaveAsync(call));
+        Call saved = await _db.Calls.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Lines).SingleAsync();
+        LocationOrder order = Assert.Single(saved.Orders);
+        Assert.Equal((_shop.Id, Colm, LocationOrderState.Draft), (order.LocationId, order.RepId, order.State));
+        Assert.Equal(saved.CapturedAtUtc, order.CapturedAtUtc);
+        LocationOrderLine line = Assert.Single(order.Lines);
+        Assert.Equal((_plasters, 6), (line.ProductId, line.Quantity));
+
+        await SaveAsync(PhoneCall());
+        Assert.Equal(1, await _db.LocationOrders.CountAsync());
+    }
+
+    [Fact]
     public async Task Should_ReturnTheFirstCall_When_ItIsSubmittedAgainAfterTheLocationMoved()
     {
         CallSubmission call = PhoneCall();
@@ -100,7 +119,8 @@ public sealed class CallStoreTests : IAsyncLifetime
             call with { PitchNotes = "Something else" },
             call with { Channel = CallChannel.InPerson },
             call with { Stock = [] },
-            call with { Stock = [new StockEntry(_plasters, 1, true)] }
+            call with { Stock = [new StockEntry(_plasters, 1, true)] },
+            call with { Order = [new OrderEntry(_plasters, 1)] }
         ];
         foreach (CallSubmission submission in changed)
             Assert.Equal(SaveCallStatus.SavedDifferently, (await SaveAsync(submission)).Status);
@@ -139,6 +159,8 @@ public sealed class CallStoreTests : IAsyncLifetime
     {
         Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(PhoneCall(_codeine))).Status);
         Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(PhoneCall(Guid.NewGuid()))).Status);
+        CallSubmission ordering = PhoneCall() with { Order = [new OrderEntry(_codeine, 1)] };
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(ordering)).Status);
         Assert.Equal(0, await _db.Calls.CountAsync());
 
         await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
@@ -225,7 +247,7 @@ public sealed class CallStoreTests : IAsyncLifetime
     }
 
     private CallSubmission PhoneCall(Guid? product = null) =>
-        new(Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product ?? _plasters, 0, true)]);
+        new(Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product ?? _plasters, 0, true)], []);
 
     private Task<SaveCallResult> SaveAsync(CallSubmission call) => _store.SaveAsync(_shop.Id, Colm, call);
 
