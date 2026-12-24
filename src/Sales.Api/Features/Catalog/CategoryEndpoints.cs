@@ -1,7 +1,8 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Category service registration and the endpoints Head Office uses to browse and add categories.
+///     Category service registration and the endpoints Head Office uses to browse categories and to add
+///     categories and products.
 /// </summary>
 internal static class CategoryEndpoints
 {
@@ -20,6 +21,7 @@ internal static class CategoryEndpoints
         categories.MapGet("/{categoryId:int}", FindAsync);
         categories.MapGet("/search", SearchAsync);
         categories.MapPost("/", CreateAsync);
+        categories.MapPost("/{categoryId:int}/products", CreateProductAsync);
     }
 
     private static async Task<IResult> FindTopAsync(CategoryStore store, CancellationToken cancellationToken) =>
@@ -28,7 +30,7 @@ internal static class CategoryEndpoints
     private static async Task<IResult> FindAsync(
         int categoryId, string? after, CategoryStore store, CancellationToken cancellationToken)
     {
-        if (after?.Length > CatalogItem.MaxSkuLength)
+        if (after?.Length > CatalogLimits.MaxSkuLength)
             return Results.BadRequest();
 
         return await store.FindAsync(categoryId, after, cancellationToken) is { } category
@@ -55,4 +57,14 @@ internal static class CategoryEndpoints
             _ => Results.Created((string?)null, result.Category)
         };
     }
+
+    private static async Task<IResult> CreateProductAsync(
+        int categoryId,
+        CreateCatalogItemRequest request,
+        CategoryStore categories,
+        CatalogStore catalog,
+        CancellationToken cancellationToken) =>
+        await categories.ExistsAsync(categoryId, cancellationToken)
+            ? await CatalogEndpoints.CreateItemAsync(request, categoryId, catalog, cancellationToken)
+            : Results.NotFound();
 }

@@ -1,0 +1,44 @@
+@page "/head-office/categories/{categoryId:int}/products/new"
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.AddProductModel
+@{
+    ViewData["Title"] = $"Add a product to {Model.CategoryPath[^1].Name}";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Categories" asp-route-categoryId="">Categories</a>
+    @foreach (CategoryLinkDto category in Model.CategoryPath)
+    {
+        <a asp-page="./Categories" asp-route-categoryId="@category.Id">@category.Name</a>
+    }
+    <span aria-current="page">Add a product</span>
+</nav>
+<h1>Add a product to @Model.CategoryPath[^1].Name</h1>
+<section class="card">
+    <p>The product goes on sale as soon as you add it. It is sold in whole units (Each).</p>
+    <form method="post" class="form-row" asp-route-categoryId="@Model.CategoryId">
+        <div class="field">
+            <label asp-for="Code">Product code</label>
+            <input asp-for="Code" required maxlength="@CatalogLimits.MaxSkuLength" autocomplete="off"
+                   aria-describedby="code-error" aria-invalid="@InvalidField(nameof(Model.Code))" />
+            <span id="code-error" asp-validation-for="Code"></span>
+        </div>
+        <div class="field">
+            <label asp-for="Name">Product name</label>
+            <input asp-for="Name" required maxlength="@CatalogLimits.MaxNameLength" autocomplete="off"
+                   aria-describedby="name-error" aria-invalid="@InvalidField(nameof(Model.Name))" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <div class="field">
+            <label asp-for="BasePrice">Base price without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
+            <input asp-for="BasePrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
+                   aria-describedby="price-error" aria-invalid="@InvalidField(nameof(Model.BasePrice))" />
+            <span id="price-error" asp-validation-for="BasePrice"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add product</button>
+    </form>
+</section>

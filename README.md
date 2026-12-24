@@ -214,9 +214,11 @@ For staff with several roles, the first matching row opens and the header links 
 
 **CD-003A** is available by opening a location from its customer's page. Add a new contact, or link someone who is already a contact at the same customer. A location's first contact becomes its main contact, and replacing them asks for confirmation. A contact's name must be unique within its customer. Development applies the `AddContacts` migration on startup.
 
-**PM-005A** is available under **Worklist → Browse categories**. Add categories to any depth, open one to see its subcategories and the products directly in it, or search for one by name. "180 products beneath · 12 here" counts the category together with every level below it, then the category alone. A category's name must be unique under its parent. Counts stay at zero until **PM-001** lets Head Office put products in categories. Development applies the `AddCategories` migration on startup.
+**PM-005A** is available under **Worklist → Browse categories**. Add categories to any depth, open one to see its subcategories and the products directly in it, or search for one by name. "180 products beneath · 12 here" counts the category together with every level below it, then the category alone. A category's name must be unique under its parent. Development applies the `AddCategories` migration on startup.
 
-The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **PM-001**, creating a product.
+**PM-001** is available by opening a category and choosing **Add product**. Enter a code, a name and a base price. The code must be unique across all categories. The product is in the catalogue at once, including the public catalogue at `/`, which anyone can read without signing in. Every product is sold as Each until **PM-003** adds other units, and ranges arrive with **RL-001**.
+
+The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **PM-002A**, changing a base price.
 <!-- samples:end -->
 
 ---

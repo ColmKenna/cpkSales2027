@@ -67,8 +67,16 @@ public static class CatalogEndpoints
         return item is null ? Results.NotFound() : Results.Ok(item);
     }
 
-    private static async Task<IResult> CreateCatalogItemAsync(
+    private static Task<IResult> CreateCatalogItemAsync(
         CreateCatalogItemRequest request,
+        CatalogStore store,
+        CancellationToken cancellationToken) =>
+        CreateItemAsync(request, categoryId: null, store, cancellationToken);
+
+    /// <summary>Adds an item, in an existing category when one is given.</summary>
+    internal static async Task<IResult> CreateItemAsync(
+        CreateCatalogItemRequest request,
+        int? categoryId,
         CatalogStore store,
         CancellationToken cancellationToken)
     {
@@ -80,6 +88,7 @@ public static class CatalogEndpoints
             request.Sku,
             request.Name,
             request.UnitPrice,
+            categoryId,
             cancellationToken);
         if (result.IsDuplicateSku)
             return Results.Problem(
@@ -96,17 +105,17 @@ public static class CatalogEndpoints
         string sku = request.Sku?.Trim() ?? string.Empty;
         string name = request.Name?.Trim() ?? string.Empty;
 
-        if (sku.Length is 0 or > CatalogItem.MaxSkuLength)
-            errors[nameof(request.Sku)] = [$"SKU must be between 1 and {CatalogItem.MaxSkuLength} characters."];
+        if (sku.Length is 0 or > CatalogLimits.MaxSkuLength)
+            errors[nameof(request.Sku)] = [$"SKU must be between 1 and {CatalogLimits.MaxSkuLength} characters."];
 
-        if (name.Length is 0 or > CatalogItem.MaxNameLength)
-            errors[nameof(request.Name)] = [$"Name must be between 1 and {CatalogItem.MaxNameLength} characters."];
+        if (name.Length is 0 or > CatalogLimits.MaxNameLength)
+            errors[nameof(request.Name)] = [$"Name must be between 1 and {CatalogLimits.MaxNameLength} characters."];
 
         if (request.UnitPrice <= 0m)
             errors[nameof(request.UnitPrice)] = ["Unit price must be greater than zero."];
-        else if (request.UnitPrice > CatalogItem.MaxUnitPrice || decimal.Round(request.UnitPrice, 2) != request.UnitPrice)
+        else if (!CatalogLimits.IsPrice(request.UnitPrice))
             errors[nameof(request.UnitPrice)] =
-                [$"Unit price must be at most {CatalogItem.MaxUnitPrice:0} and have no more than two decimal places."];
+                [$"Unit price must be at most {CatalogLimits.MaxUnitPrice:0} and have no more than two decimal places."];
 
         return errors;
     }

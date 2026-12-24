@@ -203,14 +203,21 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     internal Task<ApiCallResult<CategoryPageDto>> GetCategoryAsync(
         int? categoryId, string? afterSku, CancellationToken cancellationToken)
     {
-        string path = categoryId is { } id
-            ? string.Create(CultureInfo.InvariantCulture, $"{CategoriesPath}/{id}")
-            : CategoriesPath;
+        string path = categoryId is { } id ? CategoryPath(id) : CategoriesPath;
         return _sender.SendForValueAsync<CategoryPageDto>(
             new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
                 path, new Dictionary<string, string?> { ["after"] = afterSku })),
             cancellationToken);
     }
+
+    internal Task<ApiCallResult<CatalogItemDto>> AddProductAsync(
+        int categoryId, string sku, string name, decimal unitPrice, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CatalogItemDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/products")
+            {
+                Content = JsonContent.Create(new { sku, name, unitPrice })
+            },
+            cancellationToken);
 
     internal Task<ApiCallResult<CategoryMatchesDto>> SearchCategoriesAsync(
         string name, CancellationToken cancellationToken) =>
@@ -227,6 +234,9 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(new { name, parentId })
             },
             cancellationToken);
+
+    private static string CategoryPath(int categoryId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{CategoriesPath}/{categoryId}");
 
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");

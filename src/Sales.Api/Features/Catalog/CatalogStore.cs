@@ -53,6 +53,7 @@ internal sealed class CatalogStore(OrderingDbContext db) : ICatalogItemLookup
         string sku,
         string name,
         decimal unitPrice,
+        int? categoryId = null,
         CancellationToken cancellationToken = default)
     {
         string normalizedSku = sku.Trim().ToUpperInvariant();
@@ -61,7 +62,8 @@ internal sealed class CatalogStore(OrderingDbContext db) : ICatalogItemLookup
             Id = Guid.CreateVersion7(),
             Sku = normalizedSku,
             Name = name.Trim(),
-            UnitPrice = unitPrice
+            UnitPrice = unitPrice,
+            CategoryId = categoryId
         };
         db.CatalogItems.Add(item);
 

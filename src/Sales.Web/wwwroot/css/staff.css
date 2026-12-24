@@ -70,6 +70,10 @@ h1 {
     gap: .75rem;
 }
 
+h2 + .actions {
+    margin-block: 1rem;
+}
+
 .form-row + .form-row, .places + .form-row {
     margin-top: 1.25rem;
 }

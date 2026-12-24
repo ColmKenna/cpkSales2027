@@ -93,6 +93,9 @@
 {
     <section class="card">
         <h2 id="products-heading">In @current.Name</h2>
+        <div class="actions">
+            <a class="btn btn-primary" asp-page="./AddProduct" asp-route-categoryId="@current.Id">Add product</a>
+        </div>
         @if (Model.Category.Products.Length == 0)
         {
             <p>No products directly in this category.</p>
@@ -101,7 +104,7 @@
         {
             <partial name="_DataTable" model='new DataTableModel(
                 "Products directly in this category",
-                ["SKU", "Name", "Unit Price"],
+                ["Code", "Name", "Base price"],
                 Model.Category.Products
                     .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
                     .ToArray(),

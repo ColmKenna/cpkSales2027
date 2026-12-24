@@ -92,11 +92,14 @@ internal sealed class CategoryStore(OrderingDbContext db)
         return new CategoryMatches(matches, hasMore);
     }
 
+    public Task<bool> ExistsAsync(int categoryId, CancellationToken cancellationToken = default) =>
+        db.Categories.AnyAsync(c => c.Id == categoryId, cancellationToken);
+
     /// <summary>Adds a category under a parent, or at the top of the tree when the parent is null.</summary>
     public async Task<AddCategoryResult> AddAsync(
         string name, int? parentId, CancellationToken cancellationToken = default)
     {
-        if (parentId.HasValue && !await db.Categories.AnyAsync(c => c.Id == parentId, cancellationToken))
+        if (parentId is { } id && !await ExistsAsync(id, cancellationToken))
             return new AddCategoryResult(AddCategoryStatus.ParentNotFound);
 
         var category = new Category { ParentId = parentId, Name = name, NormalizedName = NameRules.Normalize(name) };

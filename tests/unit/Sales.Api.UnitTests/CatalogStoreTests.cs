@@ -57,6 +57,22 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_CountItemInItsCategoryAndRefuseItsSkuElsewhere_When_CategoryIsGiven()
+    {
+        var categories = new CategoryStore(_db);
+        int suncare = (await categories.AddAsync("Suncare", null)).Category!.Id;
+        int skincare = (await categories.AddAsync("Skincare", null)).Category!.Id;
+
+        CatalogCreateResult created = await _store.TryAddAsync("SUN-200", "SPF30 Sun Lotion 200ml", 12m, suncare);
+        CatalogCreateResult elsewhere = await _store.TryAddAsync("sun-200", "Another", 10m, skincare);
+
+        Assert.True(elsewhere.IsDuplicateSku);
+        Assert.Equal([created.Item!], (await categories.FindAsync(suncare, null))!.Products);
+        Assert.Equal(0, (await categories.FindAsync(skincare, null))!.ProductsHere);
+        Assert.Equal(created.Item, await _store.FindByIdAsync(created.Item!.Id));
+    }
+
+    [Fact]
     public async Task Should_ReportConflictingSku_When_SkuDiffersOnlyByCaseOrSpaces()
     {
         CatalogCreateResult duplicate = await _store.TryAddAsync(" sku-100 ", "Another", 10m);

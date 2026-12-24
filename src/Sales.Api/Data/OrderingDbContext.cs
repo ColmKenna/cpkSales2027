@@ -106,8 +106,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<CatalogItem>(item =>
         {
-            UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogItem.MaxSkuLength));
-            item.Property(i => i.Name).HasMaxLength(CatalogItem.MaxNameLength);
+            UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogLimits.MaxSkuLength));
+            item.Property(i => i.Name).HasMaxLength(CatalogLimits.MaxNameLength);
             item.Property(i => i.UnitPrice).HasPrecision(18, 2);
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice });
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
@@ -120,7 +120,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.HasKey(o => o.Sequence);
             order.HasIndex(o => o.Id).IsUnique();
             UseCaseSensitiveCollation(order.Property(o => o.CustomerSubjectId).HasMaxLength(Order.MaxSubjectIdLength));
-            order.Property(o => o.ItemName).HasMaxLength(CatalogItem.MaxNameLength);
+            order.Property(o => o.ItemName).HasMaxLength(CatalogLimits.MaxNameLength);
             order.Property(o => o.UnitPrice).HasPrecision(18, 2);
             order.Property(o => o.TotalPrice).HasPrecision(18, 2);
             order.Property(o => o.CreatedAtUtc).HasConversion(
