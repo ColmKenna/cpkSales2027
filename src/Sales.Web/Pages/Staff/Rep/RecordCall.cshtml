@@ -1,0 +1,158 @@
+@page "/rep/locations/{locationId:int}/calls/new"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.RecordCallModel
+@{
+    LocationDto location = Model.Hub.Location;
+    ViewData["Title"] = $"{(Model.IsReview ? "Check" : "Record")} a Call at {location.Name}";
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
+    <span aria-current="page">Record a Call</span>
+</nav>
+<h1>@(Model.IsReview ? "Check your Call" : "Record a Call")</h1>
+<p>@location.Name, @location.Town.Name</p>
+@if (!Model.Hub.IsAssigned)
+{
+    <div class="alert alert-warning" role="alert">
+        <strong>No longer assigned to you</strong><br />
+        You cannot record a Call here. Nothing on this page has been saved.
+    </div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.IsReview)
+{
+    <form method="post" class="card" asp-route-locationId="@location.Id">
+        <input type="hidden" asp-for="SubmissionId" />
+        <input type="hidden" asp-for="Channel" />
+        <input type="hidden" asp-for="PitchNotes" />
+        <p>The Call is not saved yet.</p>
+        <dl class="summary">
+            <dt>Channel</dt>
+            <dd>In person</dd>
+            <dt>Pitch notes</dt>
+            <dd class="typed">@Model.PitchNotes?.Trim()</dd>
+        </dl>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
+            <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
+                    asp-route-locationId="@location.Id">Change</button>
+        </div>
+    </form>
+}
+else
+{
+    <form method="post" class="call-form" asp-route-locationId="@location.Id">
+        @* Enter in a text box uses the first button, which must not save the Call or remove a product. *@
+        <button type="submit" hidden formnovalidate asp-page-handler="Edit" asp-route-locationId="@location.Id"
+                asp-fragment="stock"></button>
+        <input type="hidden" asp-for="SubmissionId" />
+        <section class="card">
+            <fieldset class="choices" aria-describedby="channel-error">
+                <legend>How did you make contact?</legend>
+                <label><input type="radio" asp-for="Channel" id="channel-in-person" value="@RecordCallModel.InPerson" required /> In person</label>
+                <label><input type="radio" asp-for="Channel" id="channel-phone" value="@RecordCallModel.Phone" required /> Phone</label>
+                <span id="channel-error" asp-validation-for="Channel"></span>
+            </fieldset>
+            <div class="field">
+                <label asp-for="PitchNotes">Pitch notes</label>
+                <textarea asp-for="PitchNotes" rows="5" maxlength="@CallLimits.MaxPitchNotesLength"
+                          aria-describedby="pitch-error" aria-invalid="@Invalid(nameof(Model.PitchNotes))"></textarea>
+                <span id="pitch-error" asp-validation-for="PitchNotes"></span>
+            </div>
+            <p class="in-person-only">Counting stock on an in-person Call is not available yet.</p>
+        </section>
+        @* Products that are on the Call already stay in sight when the rep switches to In person. *@
+        <section class="card @(Model.Stock.Count == 0 ? "phone-only" : null)" id="stock">
+            <h2>Stock mentioned</h2>
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="ProductSearch">Product name or code</label>
+                    <input asp-for="ProductSearch" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+                </div>
+                <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit"
+                        asp-route-locationId="@location.Id" asp-fragment="stock">Search</button>
+            </div>
+            @if (Model.Found is { } found)
+            {
+                <p role="status">@(found.Items.Length == 0 ? $"No products match '{Model.ProductSearch}'"
+                    : found.HasMore ? $"Showing the first {found.Items.Length} products. Search for more of the name to narrow them."
+                    : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
+                <ul class="products" role="list">
+                    @foreach (RepProductDto product in found.Items)
+                    {
+                        <li>
+                            <div><strong>@product.Name</strong> @product.Sku</div>
+                            @if (Model.Products.ContainsKey(product.Id))
+                            {
+                                <span>On this Call</span>
+                            }
+                            else
+                            {
+                                <div class="actions">
+                                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Add"
+                                            asp-route-locationId="@location.Id" asp-route-productId="@product.Id"
+                                            asp-route-mention="@RecordCallModel.Mention.Low" asp-fragment="stock"
+                                            aria-label="Low: @product.Name">Low</button>
+                                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Add"
+                                            asp-route-locationId="@location.Id" asp-route-productId="@product.Id"
+                                            asp-route-mention="@RecordCallModel.Mention.Out" asp-fragment="stock"
+                                            aria-label="Out: @product.Name">Out</button>
+                                    @* The browser moves to the new count, ready to type. *@
+                                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Add"
+                                            asp-route-locationId="@location.Id" asp-route-productId="@product.Id"
+                                            asp-route-mention="@RecordCallModel.Mention.Count" asp-fragment="count-@product.Id"
+                                            aria-label="Add count: @product.Name">Add count</button>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            @if (Model.Stock.Count > 0)
+            {
+                <h3>On this Call</h3>
+                <ul class="products" role="list">
+                    @for (int i = 0; i < Model.Stock.Count; i++)
+                    {
+                        RecordCallModel.StockLine line = Model.Stock[i];
+                        RepProductDto? product = Model.Products.GetValueOrDefault(line.ProductId);
+                        string name = product?.Name ?? "Unavailable product";
+                        <li>
+                            <input type="hidden" asp-for="Stock[i].ProductId" />
+                            <div>
+                                <strong>@name</strong> @product?.Sku
+                                @if (product is null)
+                                {
+                                    <span class="field-validation-error">No longer available to you</span>
+                                }
+                            </div>
+                            <div class="stock-line">
+                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
+                                <div class="field">
+                                    <label for="count-@line.ProductId">Count</label>
+                                    <input asp-for="Stock[i].Count" id="count-@line.ProductId" type="number" min="0" step="1"
+                                           inputmode="numeric" aria-label="Count: @name" aria-describedby="count-error-@i"
+                                           aria-invalid="@Invalid(RecordCallModel.CountField(i))" />
+                                </div>
+                                <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Remove"
+                                        asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
+                                        asp-fragment="stock" aria-label="Remove @name">Remove</button>
+                            </div>
+                            <span id="count-error-@i" asp-validation-for="Stock[i].Count"></span>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+        <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
+        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned)">Save Call</button>
+    </form>
+}

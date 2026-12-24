@@ -1,0 +1,208 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.UnitTests;
+
+public sealed class CallStoreTests : IAsyncLifetime
+{
+    private const string Colm = "rep-colm";
+    private const string Aoife = "rep-aoife";
+
+    private OrderingTestDatabase _database = null!;
+    private OrderingDbContext _db = null!;
+    private CoverageStore _coverage = null!;
+    private CallStore _store = null!;
+    private PlaceKey _shop;
+    private PlaceKey _otherShop;
+    private Guid _plasters;
+    private Guid _codeine;
+    private int _group;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await OrderingTestDatabase.CreateAsync();
+        _db = _database.CreateContext();
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        _shop = await AddLocationAsync("Murphy's Pharmacy");
+        _otherShop = await AddLocationAsync("Murphy's Annex");
+
+        _coverage = new CoverageStore(_db, geography, new RepStore(_db), TimeProvider.System);
+        _store = new CallStore(_db, _coverage, new RepProductStore(_db), TimeProvider.System);
+        await AssignAsync(_shop, Colm);
+        await AssignAsync(_otherShop, Colm);
+
+        var catalog = new CatalogStore(_db, TimeProvider.System);
+        _plasters = (await catalog.TryAddAsync("PLA-1", "Fabric Plasters", 2m)).Item!.Id;
+        _codeine = (await catalog.TryAddAsync("COD-1", "Codeine Tablets", 5m)).Item!.Id;
+        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        _group = group.Id;
+        await new ProductStore(_db, TimeProvider.System).SetRestrictionGroupAsync(_codeine, _group);
+        _db.ChangeTracker.Clear();
+
+        async Task<PlaceKey> AddLocationAsync(string name) => new(
+            CoverageLevel.Location, (await customers.AddLocationAsync(customer, name, town)).Location!.Id);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_KeepWhatWasRecorded_When_TheCallIsSaved()
+    {
+        DateTimeOffset before = DateTimeOffset.UtcNow;
+
+        SaveCallResult result = await SaveAsync(PhoneCall());
+
+        Assert.Equal(SaveCallStatus.Saved, result.Status);
+        Call call = await _db.Calls.AsNoTracking().Include(c => c.StockLines).SingleAsync();
+        Assert.Equal((result.CallId, _shop.Id, Colm), (call.Id, call.LocationId, call.RepId));
+        Assert.Equal((CallChannel.Phone, "New range"), (call.Channel, call.PitchNotes));
+        Assert.InRange(call.CapturedAtUtc, before, DateTimeOffset.UtcNow);
+        CallStockLine line = Assert.Single(call.StockLines);
+        Assert.Equal((_plasters, 0, true), (line.ProductId, line.Count, line.IsLow));
+    }
+
+    [Fact]
+    public async Task Should_ReturnTheFirstCall_When_ItIsSubmittedAgainAfterTheLocationMoved()
+    {
+        CallSubmission call = PhoneCall();
+        SaveCallResult first = await SaveAsync(call);
+        await AssignAsync(_shop, Aoife);
+
+        Assert.Equal(first, await SaveAsync(call));
+        Assert.Equal(1, await _db.Calls.CountAsync());
+        Assert.Equal(SaveCallStatus.NotAssigned, (await SaveAsync(PhoneCall())).Status);
+    }
+
+    [Fact]
+    public async Task Should_RefuseToLoseAChange_When_TheSubmissionIdWasUsedForSomethingElse()
+    {
+        CallSubmission call = PhoneCall();
+        await SaveAsync(call);
+
+        CallSubmission[] changed =
+        [
+            call with { PitchNotes = "Something else" },
+            call with { Channel = CallChannel.InPerson },
+            call with { Stock = [] },
+            call with { Stock = [new StockEntry(_plasters, 1, true)] }
+        ];
+        foreach (CallSubmission submission in changed)
+            Assert.Equal(SaveCallStatus.SavedDifferently, (await SaveAsync(submission)).Status);
+        Assert.Equal(SaveCallStatus.SavedDifferently, (await _store.SaveAsync(_otherShop.Id, Colm, call)).Status);
+        Assert.Equal(1, await _db.Calls.CountAsync());
+
+        // Ids are each rep's own, so another rep who sends the same one is not affected.
+        await AssignAsync(_shop, Aoife);
+        Assert.Equal(SaveCallStatus.Saved, (await _store.SaveAsync(_shop.Id, Aoife, call)).Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_FindTheOtherCopy_When_ItIsSavedFirst(bool isChanged)
+    {
+        CallSubmission call = PhoneCall();
+        CallSubmission winner = isChanged ? call with { PitchNotes = "Something else" } : call;
+        await using OrderingDbContext late = _database.CreateContext(
+            new BeforeSaveInterceptor(() => SaveAsync(winner)));
+        var store = new CallStore(
+            late,
+            new CoverageStore(late, new GeographyStore(late), new RepStore(late), TimeProvider.System),
+            new RepProductStore(late),
+            TimeProvider.System);
+
+        SaveCallResult result = await store.SaveAsync(_shop.Id, Colm, call);
+
+        int saved = (await _db.Calls.AsNoTracking().SingleAsync()).Id;
+        Assert.Equal(
+            isChanged ? new SaveCallResult(SaveCallStatus.SavedDifferently) : new(SaveCallStatus.Saved, saved), result);
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheCall_When_AProductIsRestrictedOrUnknown()
+    {
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(PhoneCall(_codeine))).Status);
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(PhoneCall(Guid.NewGuid()))).Status);
+        Assert.Equal(0, await _db.Calls.CountAsync());
+
+        await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
+        Assert.Equal(SaveCallStatus.Saved, (await SaveAsync(PhoneCall(_codeine))).Status);
+    }
+
+    [Fact]
+    public async Task Should_FindARestrictedProduct_When_ThePermissionIsActiveAndTheGroupIsNotArchived()
+    {
+        var products = new RepProductStore(_db);
+        Assert.Empty((await products.SearchAsync(Colm, "codeine")).Items);
+        await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
+
+        Assert.Equal("Codeine Tablets", Assert.Single((await products.SearchAsync(Colm, "codeine")).Items).Name);
+        Assert.Single(await products.ReadAsync(Colm, [_codeine]));
+        Assert.Empty((await products.SearchAsync(Aoife, "codeine")).Items);
+
+        await _db.RestrictionPermissions.ExecuteUpdateAsync(p => p.SetProperty(r => r.IsActive, false));
+        Assert.Empty((await products.SearchAsync(Colm, "codeine")).Items);
+        await _db.RestrictionPermissions.ExecuteUpdateAsync(p => p.SetProperty(r => r.IsActive, true));
+        await _db.RestrictionGroups.ExecuteUpdateAsync(g => g.SetProperty(r => r.IsArchived, true));
+        Assert.Empty((await products.SearchAsync(Colm, "codeine")).Items);
+        Assert.Empty(await products.ReadAsync(Colm, [_codeine]));
+    }
+
+    [Theory]
+    [InlineData("plasters", 1)]
+    [InlineData("  PLAST fabric ", 1)]
+    [InlineData("pla-1", 1)]
+    [InlineData("fabric pla-1", 1)]
+    [InlineData("plasters blue", 0)]
+    [InlineData("%", 0)]
+    public async Task Should_FindTheProduct_When_EveryWordIsInItsNameOrCode(string search, int expected) =>
+        Assert.Equal(expected, (await new RepProductStore(_db).SearchAsync(Colm, search)).Items.Count);
+
+    [Fact]
+    public async Task Should_SayThatThereAreMore_When_TheSearchIsTooBroad()
+    {
+        for (int i = 0; i <= RepProductStore.SearchLimit; i++)
+            _db.CatalogItems.Add(CatalogItem.Create(Guid.NewGuid(), $"BAN-{i:D2}", $"Bandage {i:D2}", 1m));
+        await _db.SaveChangesAsync();
+        var products = new RepProductStore(_db);
+
+        RepProductMatches broad = await products.SearchAsync(Colm, "bandage");
+
+        Assert.True(broad.HasMore);
+        Assert.Equal(
+            Enumerable.Range(0, RepProductStore.SearchLimit).Select(i => $"Bandage {i:D2}"),
+            broad.Items.Select(item => item.Name));
+        Assert.False((await products.SearchAsync(Colm, "bandage 07")).HasMore);
+    }
+
+    private CallSubmission PhoneCall(Guid? product = null) =>
+        new(Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product ?? _plasters, 0, true)]);
+
+    private Task<SaveCallResult> SaveAsync(CallSubmission call) => _store.SaveAsync(_shop.Id, Colm, call);
+
+    private async Task AssignAsync(PlaceKey place, string repId)
+    {
+        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            place,
+            new StaffMember(repId, repId, null),
+            "manager",
+            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+    }
+}

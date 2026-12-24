@@ -10,6 +10,8 @@ internal static class RepHomeEndpoints
         services.AddSingleton<BusinessCalendar>();
         services.AddScoped<RepHomeStore>();
         services.AddScoped<RepLocationStore>();
+        services.AddScoped<RepProductStore>();
+        services.AddScoped<CallStore>();
         return services;
     }
 

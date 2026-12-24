@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
@@ -16,10 +17,36 @@ internal enum CallChannel
 internal sealed class Call
 {
     public int Id { get; init; }
+
+    /// <summary>
+    ///     Chosen by whoever submits the call, and unique for the rep. Submitting it again, after a lost reply for
+    ///     example, finds this call instead of recording another.
+    /// </summary>
+    public required Guid SubmissionId { get; init; }
+
     public required int LocationId { get; init; }
     public Location Location { get; init; } = null!;
     public required string RepId { get; init; }
     public Rep Rep { get; init; } = null!;
     public required CallChannel Channel { get; init; }
     public required DateTimeOffset CapturedAtUtc { get; init; }
+
+    /// <summary>What the rep pitched, or null when they pitched nothing.</summary>
+    public string? PitchNotes { get; init; }
+
+    public ICollection<CallStockLine> StockLines { get; init; } = [];
+}
+
+/// <summary>What a rep learnt about the stock of one product on a call.</summary>
+internal sealed class CallStockLine
+{
+    public int CallId { get; init; }
+    public required Guid ProductId { get; init; }
+    public CatalogItem Product { get; init; } = null!;
+
+    /// <summary>How many the location has, or null when nobody counted.</summary>
+    public required int? Count { get; init; }
+
+    /// <summary>The rep's own judgement that the location should reorder. Low with a count of 0 means out of stock.</summary>
+    public required bool IsLow { get; init; }
 }

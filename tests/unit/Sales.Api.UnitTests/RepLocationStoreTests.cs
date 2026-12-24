@@ -237,6 +237,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     {
         var call = new Call
         {
+            SubmissionId = Guid.NewGuid(),
             LocationId = location.Id, RepId = repId, Channel = CallChannel.InPerson, CapturedAtUtc = at
         };
         _db.Calls.Add(call);

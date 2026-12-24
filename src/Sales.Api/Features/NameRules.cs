@@ -17,4 +17,13 @@ internal static class NameRules
 
     /// <summary>The form in which names are compared and sorted, so that letter case makes no difference.</summary>
     public static string Normalize(string name) => name.ToUpperInvariant();
+
+    /// <summary>
+    ///     The normalized words of a search. An apostrophe separates words, because phones type a curly one where
+    ///     the saved name has a straight one.
+    /// </summary>
+    public static IEnumerable<string> SplitWords(string? search) =>
+        Normalize(search ?? string.Empty)
+            .Split([' ', '\t', '\u00A0', '\'', '\u2018', '\u2019'], StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.Ordinal);
 }

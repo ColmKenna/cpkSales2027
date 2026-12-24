@@ -41,6 +41,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<Call> Calls => Set<Call>();
+    public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -147,6 +148,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(call.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             call.Property(c => c.CapturedAtUtc).HasConversion(UtcDateTime);
             call.HasIndex(c => new { c.RepId, c.CapturedAtUtc });
+            call.HasIndex(c => new { c.RepId, c.SubmissionId }).IsUnique();
+            call.Property(c => c.PitchNotes).HasMaxLength(CallLimits.MaxPitchNotesLength);
+            call.HasMany(c => c.StockLines).WithOne().HasForeignKey(l => l.CallId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CallStockLine>(line =>
+        {
+            line.HasKey(l => new { l.CallId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<LocationOrder>(order =>

@@ -74,6 +74,7 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
         DateTimeOffset now = DateTimeOffset.UtcNow;
         var visit = new Call
         {
+            SubmissionId = Guid.NewGuid(),
             LocationId = location, RepId = repId, Channel = CallChannel.InPerson, CapturedAtUtc = now
         };
         LocationOrder visitOrder = Order(LocationOrderState.Pending, visit);

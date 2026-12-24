@@ -214,6 +214,102 @@ h2 + .actions {
     margin-top: .25rem;
 }
 
+/* Recording a call. */
+.choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem 1.5rem;
+    border: 0;
+    margin: 0 0 1.25rem;
+    padding: 0;
+}
+
+.choices legend {
+    padding: 0;
+    margin-bottom: .5rem;
+    font-weight: 600;
+}
+
+.choices label, .stock-line > label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+}
+
+.choices input, .stock-line > label input {
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.choices .field-validation-error {
+    flex-basis: 100%;
+}
+
+.field textarea {
+    width: 100%;
+    padding: .5rem .65rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    font: inherit;
+    resize: vertical;
+}
+
+.call-form:not(:has([value="Phone"]:checked)) .phone-only,
+.call-form:not(:has([value="InPerson"]:checked)) .in-person-only {
+    display: none;
+}
+
+.call-form h3 {
+    margin: 1.5rem 0 .5rem;
+    font-size: 1rem;
+}
+
+.products {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.products li {
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem 1rem;
+}
+
+.products li > .field-validation-error {
+    flex-basis: 100%;
+}
+
+.stock-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: .5rem 1rem;
+}
+
+.stock-line .field {
+    flex: 0 0 6rem;
+}
+
+.summary dt {
+    font-weight: 600;
+}
+
+.summary dd {
+    margin: 0 0 1rem;
+}
+
+/* Keeps the line breaks that the rep typed. */
+.typed {
+    white-space: pre-line;
+}
+
 @media (max-width: 46rem) {
     /* A date and time are too wide to share a phone's width with what happened then. */
     .dated li {

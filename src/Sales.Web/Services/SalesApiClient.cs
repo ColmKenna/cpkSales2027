@@ -145,6 +145,15 @@ public sealed record LocationActivityDto(
 public sealed record RepLocationDto(
     LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
+public sealed record RepProductDto(Guid Id, string Sku, string Name);
+public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
+public sealed record StockEntryDto(Guid ProductId, int? Count, bool IsLow);
+
+/// <param name="Channel">InPerson or Phone.</param>
+public sealed record SaveCallDto(Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock);
+
+public sealed record SavedCallDto(int Id, string Channel);
+
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
 {
@@ -188,6 +197,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string RepHomePath = "/api/v1/staff/rep/home";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
+    private const string RepProductsPath = "/api/v1/staff/rep/products";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -417,6 +427,36 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
         _sender.SendForValueAsync<RepLocationDto>(
             new HttpRequestMessage(
                 HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}")),
+            cancellationToken);
+
+    /// <summary>
+    ///     Records a call at a location that the signed-in rep owns. Sending the same call again is safe: it is
+    ///     recorded once.
+    /// </summary>
+    internal Task<ApiCallResult<SavedCallDto>> SaveCallAsync(
+        int locationId, SaveCallDto call, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<SavedCallDto>(
+            new HttpRequestMessage(
+                HttpMethod.Post, string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls"))
+            {
+                Content = JsonContent.Create(call)
+            },
+            cancellationToken);
+
+    /// <summary>Searches the products that the signed-in rep may see.</summary>
+    internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
+        string search, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepProductMatchesDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(RepProductsPath, "search", search)),
+            cancellationToken);
+
+    /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
+    internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
+        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepProductDto[]>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                $"{RepProductsPath}/named",
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString())))),
             cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
