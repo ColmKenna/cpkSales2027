@@ -37,7 +37,7 @@ internal static class ContactEndpoints
         ContactStore store,
         CancellationToken cancellationToken)
     {
-        if (DirectoryName.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
+        if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
             return problem;
 
         AddContactResult result = await store.AddAsync(customerId, locationId, name, cancellationToken);

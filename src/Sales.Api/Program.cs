@@ -55,6 +55,7 @@ builder.AddSqlServerDbContext<OrderingDbContext>("OrderingDb");
 builder.Services.AddHostedService<OrderingDatabaseInitializer>();
 
 builder.Services.AddCatalogFeature();
+builder.Services.AddCategoryFeature();
 builder.Services.AddGeographyFeature();
 builder.Services.AddCustomerFeature();
 builder.Services.AddContactFeature();
@@ -106,6 +107,7 @@ RouteGroupBuilder headOffice = staff.MapGroup("/head-office").RequireStaffRole(S
 headOffice.MapGeographyEndpoints();
 headOffice.MapCustomerEndpoints();
 headOffice.MapContactEndpoints();
+headOffice.MapCategoryEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

@@ -1,7 +1,7 @@
-namespace Sales.Api.Features.Directory;
+namespace Sales.Api.Features;
 
-/// <summary>The rules that every name in the customer directory follows.</summary>
-internal static class DirectoryName
+/// <summary>The rules that names of places, customers, contacts and categories follow.</summary>
+internal static class NameRules
 {
     /// <summary>Trims the name. Returns the problem to send back when it is blank or too long.</summary>
     public static IResult? Validate(string? input, int maxLength, out string name)

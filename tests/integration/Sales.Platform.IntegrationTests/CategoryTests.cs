@@ -1,0 +1,204 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using static Sales.Platform.IntegrationTests.StaffForms;
+
+namespace Sales.Platform.IntegrationTests;
+
+public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffSite>
+{
+    private const string Categories = "/api/v1/staff/head-office/categories";
+    private const string Page = "/head-office/categories";
+
+    [Fact]
+    public async Task Should_ShowCountsBothWaysWithSubcategoriesAndProducts_When_OpeningACategory()
+    {
+        int skincare = await AddPathAsync("Health", "Skincare");
+        int suncare = await AddPathAsync("Health", "Skincare", "Suncare");
+        int kids = await AddPathAsync("Health", "Skincare", "Suncare", "Kids");
+        await AddProductsAsync(skincare, "SKIN", 12);
+        await AddProductsAsync(suncare, "SUN", 100);
+        await AddProductsAsync(kids, "KIDS", 68);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+
+        string top = await ReadAsync(browser, Page);
+        string health = await ReadAsync(browser, CategoryLink(top, "Health"));
+        string html = await ReadAsync(browser, CategoryLink(health, "Skincare"));
+
+        Assert.Contains("<h1>Skincare</h1>", html);
+        Assert.Contains("<p>180 products beneath · 12 here</p>", html);
+        Assert.Matches(@"Suncare <span>168 products →</span>", html);
+        Assert.DoesNotContain("Kids <span>", html);
+        Assert.Contains(">In Skincare</h2>", html);
+        Assert.Equal(12, ProductSku().Count(html));
+        Assert.Contains(">SKIN-001</td>", html);
+        Assert.DoesNotContain("SUN-001", html);
+        Assert.Contains(@"<a href=""/head-office/categories"">Categories</a>", html);
+        Assert.Matches(@"<a href=""/head-office/categories/\d+"">Health</a>", html);
+    }
+
+    [Fact]
+    public async Task Should_ShowWhereEachCategoryIs_When_SearchFindsTheSameNameTwice()
+    {
+        int hair = await AddPathAsync("Personal", "Haircare", "Accessories");
+        int nails = await AddPathAsync("Beauty", "Nails", "Accessories");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+
+        string found = await ReadAsync(browser, $"{Page}?search=accessories");
+        string none = await ReadAsync(browser, $"{Page}?search=Atlantis");
+
+        Assert.Contains($@"<a href=""{Page}/{hair}"">Personal > Haircare > Accessories</a>", found);
+        Assert.Contains($@"<a href=""{Page}/{nails}"">Beauty > Nails > Accessories</a>", found);
+        Assert.Contains("No category name contains “Atlantis”.", none);
+    }
+
+    [Fact]
+    public async Task Should_AddToTheOpenCategoryAndExplainRefusals_When_FollowingTheForm()
+    {
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        Assert.Contains($@"href=""{Page}""", await browser.GetStringAsync("/head-office/worklist"));
+        string top = await browser.GetStringAsync(Page);
+
+        using HttpResponseMessage added = await PostAsync(browser, FormAction(top), top, ("Name", " Household "));
+        Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+        Assert.Equal(Page, added.Headers.Location!.OriginalString);
+        string topAfter = await ReadAsync(browser, Page);
+        Assert.Contains("Added Household.", topAfter);
+
+        string householdPage = CategoryLink(topAfter, "Household");
+        string household = await browser.GetStringAsync(householdPage);
+        Assert.Contains("0 products beneath · 0 here", WebUtility.HtmlDecode(household));
+        Assert.Contains("No subcategories.", household);
+        Assert.Contains("No products directly in this category.", household);
+        using HttpResponseMessage child = await PostAsync(
+            browser, FormAction(household), household, ("Name", "Cleaning"));
+        Assert.Equal(householdPage, child.Headers.Location!.OriginalString);
+        Assert.NotEmpty(CategoryLink(await ReadAsync(browser, householdPage), "Cleaning"));
+
+        using HttpResponseMessage duplicate = await PostAsync(
+            browser, FormAction(household), household, ("Name", "CLEANING"));
+        using HttpResponseMessage blank = await PostAsync(browser, FormAction(household), household, ("Name", " "));
+        string duplicateHtml = await duplicate.Content.ReadAsStringAsync();
+        Assert.Contains("A category with this name already exists here.", duplicateHtml);
+        Assert.Contains(@"value=""CLEANING""", duplicateHtml);
+        Assert.Contains("<h1>Household</h1>", duplicateHtml);
+        Assert.Contains("Enter a name.", await blank.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Should_KeepTheCategoryAndShowTheRest_When_FollowingProductPages()
+    {
+        int category = await AddPathAsync("Paged");
+        await AddProductsAsync(category, "PAGE", 51);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+
+        string first = await browser.GetStringAsync($"{Page}/{category}");
+        string last = await browser.GetStringAsync(
+            WebUtility.HtmlDecode(NextPageLink().Match(first).Groups[1].Value));
+
+        Assert.Equal(50, ProductSku().Count(first));
+        Assert.Contains("<h1>Paged</h1>", last);
+        Assert.Equal(["PAGE-051"], ProductSku().Matches(last).Select(match => match.Groups[1].Value));
+        Assert.DoesNotContain("Next page", last);
+    }
+
+    [Theory]
+    [InlineData(StaffRoles.Rep)]
+    [InlineData(StaffRoles.Manager)]
+    [InlineData("SysAdmin")]
+    public async Task Should_ReturnAndSaveNothing_When_CallerIsNotHeadOffice(string role)
+    {
+        string secret = $"Hidden {Guid.NewGuid():N}";
+        int category = await AddPathAsync(secret);
+        StaffSite.Account user = site.CreateAccount([role]);
+        using HttpClient browser = site.Browser(user);
+        using HttpClient api = site.Api(user);
+
+        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}?search=Hidden" })
+        {
+            using HttpResponseMessage response = await browser.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.DoesNotContain(secret, await response.Content.ReadAsStringAsync());
+        }
+
+        foreach (string path in new[] { Categories, $"{Categories}/{category}", $"{Categories}/search?name=Hidden" })
+            await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(path));
+        string refusedName = $"Refused {Guid.NewGuid():N}";
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(Categories, new { name = refusedName }));
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        Assert.False(await db.Categories.AnyAsync(c => c.Name == refusedName));
+    }
+
+    [Fact]
+    public async Task Should_RefuseInvalidRequests_When_CallingTheApiDirectly()
+    {
+        int category = await AddPathAsync("Direct");
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string tooLong = new('a', ProductCategory.MaxNameLength + 1);
+
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(Categories, new { name = " " }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(Categories, new { name = tooLong }));
+        await AssertStatusAsync(HttpStatusCode.Conflict, api.PostAsJsonAsync(Categories, new { name = "DIRECT" }));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PostAsJsonAsync(Categories, new { name = "Child", parentId = 999999 }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Categories}/999999"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Categories}/{category}?after={tooLong}"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Categories}/search"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Categories}/search?name={tooLong}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/999999"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, browser.GetAsync($"{Page}?search={tooLong}"));
+    }
+
+    [GeneratedRegex(@"<a href=""([^""]+)"">\s*([^<]*?)\s*<span>")]
+    private static partial Regex ChildLink();
+
+    [GeneratedRegex(@"<form method=""post""[^>]*action=""(/head-office/categories[^""]*)""")]
+    private static partial Regex AddForm();
+
+    [GeneratedRegex(@"<td class=""cell-wrap"">([A-Z]+-\d{3})</td>")]
+    private static partial Regex ProductSku();
+
+    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
+    private static partial Regex NextPageLink();
+
+    private static string CategoryLink(string html, string name) =>
+        Assert.Single(ChildLink().Matches(html), link => link.Groups[2].Value == name).Groups[1].Value;
+
+    private static string FormAction(string html) => Assert.Single(AddForm().Matches(html)).Groups[1].Value;
+
+    /// <summary>Adds the categories on the path that do not exist yet and returns the id of the last one.</summary>
+    private async Task<int> AddPathAsync(params string[] names)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<CategoryStore>();
+        int? parentId = null;
+        foreach (string name in names)
+        {
+            CategoryPage siblings = (await store.FindAsync(parentId, null))!;
+            parentId = siblings.Subcategories.SingleOrDefault(category => category.Name == name)?.Id
+                       ?? (await store.AddAsync(name, parentId)).Category!.Id;
+        }
+
+        return parentId!.Value;
+    }
+
+    private async Task AddProductsAsync(int categoryId, string prefix, int count)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        db.CatalogItems.AddRange(Enumerable.Range(1, count).Select(index => new CatalogItem
+        {
+            Id = Guid.CreateVersion7(),
+            Sku = $"{prefix}-{index:D3}",
+            Name = $"{prefix} product {index}",
+            UnitPrice = 1m,
+            CategoryId = categoryId
+        }));
+        await db.SaveChangesAsync();
+    }
+}

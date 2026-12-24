@@ -93,7 +93,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
     /// <summary>Returns null when another customer already has the name.</summary>
     public async Task<CustomerSummary?> AddAsync(string name, CancellationToken cancellationToken = default)
     {
-        var customer = new Customer { Name = name, NormalizedName = DirectoryName.Normalize(name) };
+        var customer = new Customer { Name = name, NormalizedName = NameRules.Normalize(name) };
         bool added = await db.TryInsertAsync(
             customer,
             () => db.Customers.AnyAsync(c => c.NormalizedName == customer.NormalizedName, cancellationToken),
@@ -120,7 +120,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
             CustomerId = customerId,
             TownId = townId,
             Name = name,
-            NormalizedName = DirectoryName.Normalize(name)
+            NormalizedName = NameRules.Normalize(name)
         };
         bool added = await db.TryInsertAsync(
             location,

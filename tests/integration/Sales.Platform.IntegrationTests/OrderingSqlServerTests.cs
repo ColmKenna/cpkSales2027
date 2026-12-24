@@ -255,6 +255,48 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(rivalCount + 1, saved.Contacts.Count);
     }
 
+    [Fact]
+    public async Task Should_KeepCategoryNamesUniqueAndCountEveryLevel_When_TreeHasSeveralLevels()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var categories = new CategoryStore(db);
+        int health = (await categories.AddAsync("Health", null)).Category!.Id;
+        int skincare = (await categories.AddAsync("Skincare", health)).Category!.Id;
+        int suncare = (await categories.AddAsync("Suncare", skincare)).Category!.Id;
+        db.CatalogItems.AddRange(new[] { health, skincare, skincare, suncare }.Select((category, index) => new CatalogItem
+        {
+            Id = Guid.CreateVersion7(),
+            Sku = $"TREE-{index}",
+            Name = "Item",
+            UnitPrice = 1m,
+            CategoryId = category
+        }));
+        await db.SaveChangesAsync();
+
+        // Separate indexes guard the top level and the levels below it.
+        AddCategoryResult[] top = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => AddAsync("Beauty", null)));
+        AddCategoryResult[] below = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => AddAsync("Nails", health)));
+
+        foreach (AddCategoryResult[] results in new[] { top, below })
+        {
+            Assert.Single(results, result => result.Status == AddCategoryStatus.Added);
+            Assert.Equal(3, results.Count(result => result.Status == AddCategoryStatus.DuplicateName));
+        }
+
+        Assert.Equal(AddCategoryStatus.DuplicateName, (await categories.AddAsync("HEALTH", null)).Status);
+        Assert.Equal(AddCategoryStatus.DuplicateName, (await categories.AddAsync("SKINCARE", health)).Status);
+        CategoryPage page = (await categories.FindAsync(skincare, "TREE-1"))!;
+        Assert.Equal((3, 2), (page.ProductsBeneath, page.ProductsHere));
+        Assert.Equal("TREE-2", Assert.Single(page.Products).Sku);
+
+        async Task<AddCategoryResult> AddAsync(string name, int? parentId)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new CategoryStore(own).AddAsync(name, parentId);
+        }
+    }
+
     [Theory]
     [InlineData("catalog", "IX_CatalogItems_Sku")]
     [InlineData("own orders", "IX_Orders_CustomerSubjectId_CreatedAtUtc_Sequence")]

@@ -1,0 +1,33 @@
+using System.Net;
+using System.Text.RegularExpressions;
+
+namespace Sales.Platform.IntegrationTests;
+
+/// <summary>Reads staff pages and sends their forms the way a browser does.</summary>
+internal static partial class StaffForms
+{
+    [GeneratedRegex(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""")]
+    private static partial Regex AntiforgeryToken();
+
+    // Apostrophes are encoded in the page, so compare what the reader sees.
+    public static async Task<string> ReadAsync(HttpClient browser, string path) =>
+        WebUtility.HtmlDecode(await browser.GetStringAsync(path));
+
+    /// <param name="html">The page that the form is on, which holds the token that the site expects back.</param>
+    public static async Task<HttpResponseMessage> PostAsync(
+        HttpClient browser, string action, string html, params (string Name, string Value)[] fields)
+    {
+        string token = AntiforgeryToken().Match(html).Groups[1].Value;
+        Assert.NotEmpty(token);
+        using var form = new FormUrlEncodedContent(fields
+            .Append(("__RequestVerificationToken", token))
+            .Select(field => KeyValuePair.Create(field.Item1, field.Item2)));
+        return await browser.PostAsync(action, form);
+    }
+
+    public static async Task AssertStatusAsync(HttpStatusCode expected, Task<HttpResponseMessage> request)
+    {
+        using HttpResponseMessage response = await request;
+        Assert.Equal(expected, response.StatusCode);
+    }
+}

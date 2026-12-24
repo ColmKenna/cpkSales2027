@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 

@@ -58,7 +58,7 @@ internal sealed class GeographyStore(OrderingDbContext db)
         if (await FindParentsAsync(regionId, countyId, cancellationToken) is null)
             return new AddPlaceResult(AddPlaceStatus.ParentNotFound);
 
-        string normalizedName = DirectoryName.Normalize(name);
+        string normalizedName = NameRules.Normalize(name);
         IPlace place = CreatePlace(name, normalizedName, regionId, countyId);
         bool added = await db.TryInsertAsync(
             place,
@@ -74,7 +74,7 @@ internal sealed class GeographyStore(OrderingDbContext db)
     /// <summary>Finds towns in any county by the start of their name, ignoring case.</summary>
     public async Task<TownMatches> FindTownsAsync(string startsWith, CancellationToken cancellationToken = default)
     {
-        string prefix = DirectoryName.Normalize(startsWith);
+        string prefix = NameRules.Normalize(startsWith);
         const int limit = CursorPagination.DefaultPageLimit;
         List<TownSummary> towns = await db.Towns.AsNoTracking()
             .Where(t => t.NormalizedName.StartsWith(prefix))

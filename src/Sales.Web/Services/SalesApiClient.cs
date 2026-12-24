@@ -47,6 +47,18 @@ public sealed record ContactDto(int Id, string Name);
 public sealed record LocationDetailsDto(
     CustomerDto Customer, LocationDto Location, int? MainContactId, ContactDto[] Contacts, ContactDto[] OtherContacts);
 
+public sealed record CategoryLinkDto(int Id, string Name);
+public sealed record SubcategoryDto(int Id, string Name, int ProductsBeneath);
+public sealed record CategoryPageDto(
+    CategoryLinkDto[] Path,
+    int ProductsBeneath,
+    int ProductsHere,
+    SubcategoryDto[] Subcategories,
+    CatalogItemDto[] Products,
+    string? Next);
+public sealed record CategoryMatchDto(int Id, string[] Path);
+public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
+
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
 {
@@ -83,6 +95,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
 {
     private const string GeographyPath = "/api/v1/staff/head-office/geography";
     private const string CustomersPath = "/api/v1/staff/head-office/customers";
+    private const string CategoriesPath = "/api/v1/staff/head-office/categories";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -183,6 +196,35 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(HttpMethod.Put, $"{LocationPath(customerId, locationId)}/main-contact")
             {
                 Content = JsonContent.Create(new { contactId, replacesContactId })
+            },
+            cancellationToken);
+
+    /// <summary>Reads a category, or the top of the tree when the id is null.</summary>
+    internal Task<ApiCallResult<CategoryPageDto>> GetCategoryAsync(
+        int? categoryId, string? afterSku, CancellationToken cancellationToken)
+    {
+        string path = categoryId is { } id
+            ? string.Create(CultureInfo.InvariantCulture, $"{CategoriesPath}/{id}")
+            : CategoriesPath;
+        return _sender.SendForValueAsync<CategoryPageDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                path, new Dictionary<string, string?> { ["after"] = afterSku })),
+            cancellationToken);
+    }
+
+    internal Task<ApiCallResult<CategoryMatchesDto>> SearchCategoriesAsync(
+        string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryMatchesDto>(
+            new HttpRequestMessage(
+                HttpMethod.Get, QueryHelpers.AddQueryString($"{CategoriesPath}/search", "name", name)),
+            cancellationToken);
+
+    internal Task<ApiCallResult<CategoryLinkDto>> AddCategoryAsync(
+        string name, int? parentId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryLinkDto>(
+            new HttpRequestMessage(HttpMethod.Post, CategoriesPath)
+            {
+                Content = JsonContent.Create(new { name, parentId })
             },
             cancellationToken);
 

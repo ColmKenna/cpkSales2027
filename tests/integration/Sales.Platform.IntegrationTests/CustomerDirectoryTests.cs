@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 using Sales.Web.Services;
+using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -340,9 +341,6 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]*handler=(\w+))""")]
     private static partial Regex HandlerForm();
 
-    [GeneratedRegex(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""")]
-    private static partial Regex AntiforgeryToken();
-
     private static string LocationFormAction(string html)
     {
         string action = LocationForm().Match(html).Groups[1].Value;
@@ -381,27 +379,6 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         using HttpResponseMessage added = await PostAsync(browser, FormAction(html, "Add"), html, ("Name", name));
         Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
         return await ReadAsync(browser, added.Headers.Location!.OriginalString);
-    }
-
-    // Apostrophes are encoded in the page, so compare what the reader sees.
-    private static async Task<string> ReadAsync(HttpClient browser, string path) =>
-        WebUtility.HtmlDecode(await browser.GetStringAsync(path));
-
-    private static async Task<HttpResponseMessage> PostAsync(
-        HttpClient browser, string action, string html, params (string Name, string Value)[] fields)
-    {
-        string token = AntiforgeryToken().Match(html).Groups[1].Value;
-        Assert.NotEmpty(token);
-        using var form = new FormUrlEncodedContent(fields
-            .Append(("__RequestVerificationToken", token))
-            .Select(field => KeyValuePair.Create(field.Item1, field.Item2)));
-        return await browser.PostAsync(action, form);
-    }
-
-    private static async Task AssertStatusAsync(HttpStatusCode expected, Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(expected, response.StatusCode);
     }
 
     private async Task<int> AddCustomerAsync(string name)

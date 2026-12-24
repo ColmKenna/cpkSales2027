@@ -33,13 +33,13 @@ internal static class GeographyEndpoints
 
     private static async Task<IResult> FindTownsAsync(
         string? startsWith, GeographyStore store, CancellationToken cancellationToken) =>
-        DirectoryName.Validate(startsWith, GeographyLevel.MaxNameLength, out string prefix) ??
+        NameRules.Validate(startsWith, GeographyLevel.MaxNameLength, out string prefix) ??
         Results.Ok(await store.FindTownsAsync(prefix, cancellationToken));
 
     private static async Task<IResult> CreateAsync(
         string level, CreatePlace request, GeographyStore store, CancellationToken cancellationToken)
     {
-        if (DirectoryName.Validate(request.Name, GeographyLevel.MaxNameLength, out string name) is { } problem)
+        if (NameRules.Validate(request.Name, GeographyLevel.MaxNameLength, out string name) is { } problem)
             return problem;
 
         if (GeographyLevel.Under(request.RegionId, request.CountyId)?.RouteSegment != level)

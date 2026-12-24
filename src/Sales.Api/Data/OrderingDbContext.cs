@@ -18,6 +18,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     private const string CaseSensitiveCollation = "Latin1_General_100_BIN2";
 
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
+    public DbSet<Category> Categories => Set<Category>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
     public DbSet<County> Counties => Set<County>();
@@ -91,12 +92,26 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<Category>(category =>
+        {
+            category.Property(c => c.Name).HasMaxLength(ProductCategory.MaxNameLength);
+            UseCaseSensitiveCollation(
+                category.Property(c => c.NormalizedName).HasMaxLength(ProductCategory.MaxNameLength));
+            category.HasOne(c => c.Parent).WithMany().HasForeignKey(c => c.ParentId).OnDelete(DeleteBehavior.Restrict);
+
+            // The first index leaves out categories without a parent, so the second one covers the top level.
+            category.HasIndex(c => new { c.ParentId, c.NormalizedName }).IsUnique();
+            category.HasIndex(c => c.NormalizedName).IsUnique().HasFilter("ParentId IS NULL");
+        });
+
         modelBuilder.Entity<CatalogItem>(item =>
         {
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogItem.MaxSkuLength));
             item.Property(i => i.Name).HasMaxLength(CatalogItem.MaxNameLength);
             item.Property(i => i.UnitPrice).HasPrecision(18, 2);
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice });
+            item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new { i.Name, i.UnitPrice });
         });
 
         modelBuilder.Entity<Order>(order =>

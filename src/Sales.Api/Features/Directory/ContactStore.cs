@@ -89,7 +89,7 @@ internal sealed class ContactStore(OrderingDbContext db)
         {
             CustomerId = customerId,
             Name = name,
-            NormalizedName = DirectoryName.Normalize(name)
+            NormalizedName = NameRules.Normalize(name)
         };
         bool added = await TryLinkAsync(
             location,

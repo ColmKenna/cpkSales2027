@@ -39,7 +39,7 @@ internal static class CustomerEndpoints
     private static async Task<IResult> CreateAsync(
         CreateCustomer request, CustomerStore store, CancellationToken cancellationToken)
     {
-        if (DirectoryName.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
+        if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
             return problem;
 
         return await store.AddAsync(name, cancellationToken) is { } customer
@@ -50,7 +50,7 @@ internal static class CustomerEndpoints
     private static async Task<IResult> CreateLocationAsync(
         int customerId, CreateLocation request, CustomerStore store, CancellationToken cancellationToken)
     {
-        if (DirectoryName.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
+        if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
             return problem;
 
         AddLocationResult result = await store.AddLocationAsync(customerId, name, request.TownId, cancellationToken);

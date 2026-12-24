@@ -1,0 +1,45 @@
+namespace Sales.Api.Features.Catalog;
+
+/// <summary>A category with the number of products directly in it.</summary>
+internal sealed record CategoryNode(int Id, int? ParentId, string Name, string NormalizedName, int ProductsHere);
+
+/// <summary>
+///     The whole category tree in memory, because breadcrumbs and counts need every level above or below a
+///     category and a database query reads one level at a time.
+/// </summary>
+/// <param name="nodes">Every category, in the order to list the ones that share a parent.</param>
+internal sealed class CategoryTree(IReadOnlyList<CategoryNode> nodes)
+{
+    private readonly Dictionary<int, CategoryNode> _byId = nodes.ToDictionary(node => node.Id);
+    private readonly ILookup<int?, CategoryNode> _byParent = nodes.ToLookup(node => node.ParentId);
+
+    public CategoryNode? Find(int id) => _byId.GetValueOrDefault(id);
+
+    /// <summary>The categories directly under a category, or at the top when it is null.</summary>
+    public IEnumerable<CategoryNode> ChildrenOf(int? id) => _byParent[id];
+
+    /// <summary>The categories from the top of the tree down to this one, which comes last.</summary>
+    public IReadOnlyList<CategoryNode> PathTo(CategoryNode node)
+    {
+        List<CategoryNode> path = [node];
+        while (path[^1].ParentId is { } parentId)
+            path.Add(_byId[parentId]);
+        path.Reverse();
+        return path;
+    }
+
+    /// <summary>
+    ///     The paths to the categories whose normalised names contain the text. Each branch is walked from the
+    ///     top, so the paths come out in order.
+    /// </summary>
+    public IEnumerable<IReadOnlyList<CategoryNode>> Search(string normalizedText) =>
+        InTreeOrder(null)
+            .Where(node => node.NormalizedName.Contains(normalizedText, StringComparison.Ordinal))
+            .Select(PathTo);
+
+    private IEnumerable<CategoryNode> InTreeOrder(int? parentId) =>
+        ChildrenOf(parentId).SelectMany(child => InTreeOrder(child.Id).Prepend(child));
+
+    /// <summary>The products in a category and in every category below it.</summary>
+    public int CountBeneath(CategoryNode node) => node.ProductsHere + ChildrenOf(node.Id).Sum(CountBeneath);
+}

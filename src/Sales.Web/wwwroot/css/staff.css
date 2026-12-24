@@ -70,7 +70,7 @@ h1 {
     gap: .75rem;
 }
 
-.form-row + .form-row {
+.form-row + .form-row, .places + .form-row {
     margin-top: 1.25rem;
 }
 
@@ -104,6 +104,10 @@ h1 {
 .places a {
     font-weight: 600;
     text-decoration: none;
+}
+
+.places a span {
+    white-space: nowrap;
 }
 
 .places a span, .places a:hover {

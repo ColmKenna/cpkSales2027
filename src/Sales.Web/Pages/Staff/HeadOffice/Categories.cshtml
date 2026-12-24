@@ -1,0 +1,126 @@
+@page "/head-office/categories/{categoryId:int?}"
+@model Sales.Web.Pages.Staff.HeadOffice.CategoriesModel
+@{
+    CategoryLinkDto? current = Model.Current;
+    ViewData["Title"] = current?.Name ?? "Categories";
+    string addLabel = current is null ? "category" : "subcategory";
+    string Products(int count) => count == 1 ? "1 product" : $"{count} products";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Categories" asp-route-categoryId="" aria-current="@(current is null ? "page" : null)">Categories</a>
+    @foreach (CategoryLinkDto parent in Model.Category.Path.SkipLast(1))
+    {
+        <a asp-page="./Categories" asp-route-categoryId="@parent.Id">@parent.Name</a>
+    }
+    @if (current is not null)
+    {
+        <span aria-current="page">@current.Name</span>
+    }
+</nav>
+<h1>@(current?.Name ?? "Categories")</h1>
+@if (current is not null)
+{
+    <p>@Products(Model.Category.ProductsBeneath) beneath · @Model.Category.ProductsHere here</p>
+}
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (current is null)
+{
+    <section class="card">
+        <h2>Find a category</h2>
+        <p>Search every level by name. Each result shows where the category is.</p>
+        <form method="get" class="form-row" asp-page="./Categories">
+            <div class="field">
+                <label for="category-search">Category name</label>
+                <input id="category-search" name="@nameof(Model.Search)" value="@Model.Search" required
+                       maxlength="@ProductCategory.MaxNameLength" />
+            </div>
+            <button class="btn btn-secondary" type="submit">Find category</button>
+        </form>
+        @if (Model.Matches is { Items.Length: 0 })
+        {
+            <p role="status">No category name contains “@Model.Search”.</p>
+        }
+        else if (Model.Matches is { } matches)
+        {
+            <ul class="places">
+                @foreach (CategoryMatchDto match in matches.Items)
+                {
+                    <li><a asp-page="./Categories" asp-route-categoryId="@match.Id">@string.Join(" > ", match.Path)</a></li>
+                }
+            </ul>
+            @if (matches.HasMore)
+            {
+                <p>More categories match “@Model.Search”. If yours is not listed, type more of its name.</p>
+            }
+        }
+    </section>
+}
+<section class="card">
+    <h2>@(current is null ? "Top categories" : "Subcategories")</h2>
+    @if (Model.Category.Subcategories.Length == 0)
+    {
+        <p>@(current is null ? "No categories yet." : "No subcategories.")</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (SubcategoryDto child in Model.Category.Subcategories)
+            {
+                <li>
+                    <a asp-page="./Categories" asp-route-categoryId="@child.Id">
+                        @child.Name <span>@Products(child.ProductsBeneath) →</span>
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+    <form method="post" class="form-row" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">
+        <div class="field">
+            <label asp-for="Name">New @addLabel name</label>
+            <input asp-for="Name" required maxlength="@ProductCategory.MaxNameLength" aria-describedby="name-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add @addLabel</button>
+    </form>
+</section>
+@if (current is not null)
+{
+    <section class="card">
+        <h2 id="products-heading">In @current.Name</h2>
+        @if (Model.Category.Products.Length == 0)
+        {
+            <p>No products directly in this category.</p>
+        }
+        else
+        {
+            <partial name="_DataTable" model='new DataTableModel(
+                "Products directly in this category",
+                ["SKU", "Name", "Unit Price"],
+                Model.Category.Products
+                    .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
+                    .ToArray(),
+                AriaLabelledBy: "products-heading",
+                WrapColumnIndexes: new HashSet<int> { 0, 1 })' />
+        }
+        @if (Model.After is not null || Model.Category.Next is not null)
+        {
+            <nav class="pagination" aria-label="Product pages">
+                @if (Model.After is not null)
+                {
+                    <a asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">First page</a>
+                }
+                @if (Model.Category.Next is not null)
+                {
+                    <a asp-page="./Categories" asp-route-categoryId="@Model.CategoryId"
+                       asp-route-after="@Model.Category.Next">Next page</a>
+                }
+            </nav>
+        }
+    </section>
+}

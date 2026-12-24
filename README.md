@@ -214,7 +214,9 @@ For staff with several roles, the first matching row opens and the header links 
 
 **CD-003A** is available by opening a location from its customer's page. Add a new contact, or link someone who is already a contact at the same customer. A location's first contact becomes its main contact, and replacing them asks for confirmation. A contact's name must be unique within its customer. Development applies the `AddContacts` migration on startup.
 
-The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **PM-005A**, browsing the category tree.
+**PM-005A** is available under **Worklist → Browse categories**. Add categories to any depth, open one to see its subcategories and the products directly in it, or search for one by name. "180 products beneath · 12 here" counts the category together with every level below it, then the category alone. A category's name must be unique under its parent. Counts stay at zero until **PM-001** lets Head Office put products in categories. Development applies the `AddCategories` migration on startup.
+
+The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **PM-001**, creating a product.
 <!-- samples:end -->
 
 ---
