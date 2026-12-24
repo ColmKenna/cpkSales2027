@@ -37,8 +37,7 @@ public sealed class OrderingSqlServerFixture : IAsyncLifetime
         if (!string.IsNullOrWhiteSpace(_template))
             return;
 
-        _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
-        await _container.StartAsync();
+        _container = await SqlServerContainer.StartAsync();
         _template = new SqlConnectionStringBuilder(_container.GetConnectionString())
         {
             InitialCatalog = "{database}",
