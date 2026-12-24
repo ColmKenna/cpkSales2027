@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
@@ -34,4 +35,14 @@ internal sealed class LocationOrder
     public Call? Call { get; init; }
     public required LocationOrderState State { get; set; }
     public required DateTimeOffset CapturedAtUtc { get; init; }
+    public ICollection<LocationOrderLine> Lines { get; init; } = [];
+}
+
+/// <summary>One product on an order for a location.</summary>
+internal sealed class LocationOrderLine
+{
+    public int OrderId { get; init; }
+    public required Guid ProductId { get; init; }
+    public CatalogItem Product { get; init; } = null!;
+    public required int Quantity { get; set; }
 }

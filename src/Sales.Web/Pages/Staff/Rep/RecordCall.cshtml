@@ -1,4 +1,5 @@
 @page "/rep/locations/{locationId:int}/calls/new"
+@using System.Globalization
 @using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.Rep.RecordCallModel
 @{
@@ -43,9 +44,37 @@
         <dl class="summary">
             <dt>Channel</dt>
             <dd>In person</dd>
-            <dt>Pitch notes</dt>
-            <dd class="typed">@Model.PitchNotes?.Trim()</dd>
+            @if (!string.IsNullOrWhiteSpace(Model.PitchNotes))
+            {
+                <dt>Pitch notes</dt>
+                <dd class="typed">@Model.PitchNotes.Trim()</dd>
+            }
+            @if (Model.Stock.Count > 0)
+            {
+                int notChecked = Model.Stock.Count(line => line.IsBlank);
+                <dt>Stock Check</dt>
+                <dd>
+                    @(Model.Stock.Count - notChecked) checked, @notChecked not checked
+                    <ul class="counts">
+                        @* What the rep recorded comes first, because that is what they are checking. *@
+                        @foreach (RecordCallModel.StockLine line in Model.Stock.OrderBy(line => line.IsBlank))
+                        {
+                            <li>
+                                @(Model.Products.GetValueOrDefault(line.ProductId)?.Name ?? "Unavailable product"):
+                                <strong>@SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(line), line.IsLow)</strong>
+                            </li>
+                        }
+                    </ul>
+                </dd>
+            }
         </dl>
+        @for (int i = 0; i < Model.Stock.Count; i++)
+        {
+            <input type="hidden" asp-for="Stock[i].ProductId" />
+            <input type="hidden" asp-for="Stock[i].IsSuggested" />
+            <input type="hidden" asp-for="Stock[i].IsLow" />
+            <input type="hidden" asp-for="Stock[i].Count" />
+        }
         <div class="actions">
             <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
@@ -73,41 +102,78 @@ else
                           aria-describedby="pitch-error" aria-invalid="@Invalid(nameof(Model.PitchNotes))"></textarea>
                 <span id="pitch-error" asp-validation-for="PitchNotes"></span>
             </div>
-            <p class="in-person-only">Counting stock on an in-person Call is not available yet.</p>
         </section>
-        @* Products that are on the Call already stay in sight when the rep switches to In person. *@
-        <section class="card @(Model.Stock.Count == 0 ? "phone-only" : null)" id="stock">
-            <h2>Stock mentioned</h2>
+        @* What the rep has recorded about a product stays in sight when they switch channel. *@
+        <section class="card stock" id="stock">
+            <h2>
+                <span class="in-person-only">Stock Check</span>
+                <span class="phone-only">Stock mentioned</span>
+            </h2>
+            <div class="in-person-only">
+                @if (Model.LastCheckedAt is { } checkedAt)
+                {
+                    <p>The last Stock Check here was on @checkedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture).</p>
+                }
+                @if (Model.Stock.Count > 0)
+                {
+                    <p>Leave a count empty to save the product as Not checked. It will be suggested again next time.</p>
+                }
+                else if (Model.Hub.IsAssigned && Model.Suggested.Count == 0)
+                {
+                    <p>There are no products to suggest here yet. Search by name or code, or choose a category, to add what you want to count.</p>
+                }
+                else
+                {
+                    <p>No products are on the list. Search by name or code, or choose a category, to add some.</p>
+                }
+            </div>
+            <input type="hidden" asp-for="ProductPages" />
             <div class="form-row">
                 <div class="field">
                     <label asp-for="ProductSearch">Product name or code</label>
                     <input asp-for="ProductSearch" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
                 </div>
+                @if (Model.Categories.Length > 0)
+                {
+                    <div class="field">
+                        <label asp-for="ProductCategoryId">Category</label>
+                        <select asp-for="ProductCategoryId">
+                            <option value="">All categories</option>
+                            @foreach (RepCategoryDto category in Model.Categories)
+                            {
+                                <option value="@category.Id">@string.Join(" > ", category.Path)</option>
+                            }
+                        </select>
+                    </div>
+                }
                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit"
                         asp-route-locationId="@location.Id" asp-fragment="stock">Search</button>
             </div>
             @if (Model.Found is { } found)
             {
-                <p role="status">@(found.Items.Length == 0 ? $"No products match '{Model.ProductSearch}'"
-                    : found.HasMore ? $"Showing the first {found.Items.Length} products. Search for more of the name to narrow them."
+                <p role="status">@(found.Items.Length == 0
+                        ? string.IsNullOrWhiteSpace(Model.ProductSearch) ? "No products in this category" : $"No products match '{Model.ProductSearch}'"
+                    : found.HasMore ? $"Showing the first {found.Items.Length} products."
                     : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
                 <ul class="products" role="list">
-                    @foreach (RepProductDto product in found.Items)
+                    @for (int i = 0; i < found.Items.Length; i++)
                     {
-                        <li>
+                        RepProductDto product = found.Items[i];
+                        RecordCallModel.StockLine? onCall = Model.Stock.Find(line => line.ProductId == product.Id);
+                        <li id="found-@i">
                             <div><strong>@product.Name</strong> @product.Sku</div>
-                            @if (Model.Products.ContainsKey(product.Id))
+                            @if (onCall is not null)
                             {
-                                <span>On this Call</span>
+                                <span class="@(onCall.IsOnlySuggested ? "in-person-only" : null)">On this Call</span>
                             }
-                            else
+                            @if (onCall is null or { IsOnlySuggested: true })
                             {
-                                <div class="actions">
-                                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Add"
+                                <div class="actions @(onCall is null ? null : "phone-only")">
+                                    <button class="btn btn-secondary phone-only" type="submit" formnovalidate asp-page-handler="Add"
                                             asp-route-locationId="@location.Id" asp-route-productId="@product.Id"
                                             asp-route-mention="@RecordCallModel.Mention.Low" asp-fragment="stock"
                                             aria-label="Low: @product.Name">Low</button>
-                                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Add"
+                                    <button class="btn btn-secondary phone-only" type="submit" formnovalidate asp-page-handler="Add"
                                             asp-route-locationId="@location.Id" asp-route-productId="@product.Id"
                                             asp-route-mention="@RecordCallModel.Mention.Out" asp-fragment="stock"
                                             aria-label="Out: @product.Name">Out</button>
@@ -121,31 +187,41 @@ else
                         </li>
                     }
                 </ul>
+                @if (found.HasMore && Model.ProductPages < CallLimits.MaxProductPages)
+                {
+                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="More"
+                            asp-route-locationId="@location.Id" asp-fragment="found-@found.Items.Length">Show more products</button>
+                }
             }
             @if (Model.Stock.Count > 0)
             {
-                <h3>On this Call</h3>
+                <h3 class="@(Model.Stock.All(line => line.IsOnlySuggested) ? "in-person-only" : null)">On this Call</h3>
                 <ul class="products" role="list">
                     @for (int i = 0; i < Model.Stock.Count; i++)
                     {
                         RecordCallModel.StockLine line = Model.Stock[i];
                         RepProductDto? product = Model.Products.GetValueOrDefault(line.ProductId);
                         string name = product?.Name ?? "Unavailable product";
-                        <li>
+                        <li class="@(line.IsSuggested ? "suggested" : null)">
                             <input type="hidden" asp-for="Stock[i].ProductId" />
+                            <input type="hidden" asp-for="Stock[i].IsSuggested" />
                             <div>
                                 <strong>@name</strong> @product?.Sku
                                 @if (product is null)
                                 {
                                     <span class="field-validation-error">No longer available to you</span>
                                 }
+                                else if (Model.Suggested.GetValueOrDefault(line.ProductId) is { } suggested)
+                                {
+                                    <div class="source in-person-only">@suggested.SourceText</div>
+                                }
                             </div>
                             <div class="stock-line">
                                 <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
                                 <div class="field">
                                     <label for="count-@line.ProductId">Count</label>
-                                    <input asp-for="Stock[i].Count" id="count-@line.ProductId" type="number" min="0" step="1"
-                                           inputmode="numeric" aria-label="Count: @name" aria-describedby="count-error-@i"
+                                    <input asp-for="Stock[i].Count" id="count-@line.ProductId" type="text"
+                                           inputmode="numeric" autocomplete="off" placeholder=" " aria-label="Count: @name" aria-describedby="count-error-@i"
                                            aria-invalid="@Invalid(RecordCallModel.CountField(i))" />
                                 </div>
                                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Remove"

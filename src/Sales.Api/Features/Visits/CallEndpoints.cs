@@ -12,7 +12,9 @@ internal static class CallEndpoints
     public static void MapCallEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
+        rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
         rep.MapGet("/products", SearchProductsAsync);
+        rep.MapGet("/products/categories", ReadCategoriesAsync);
         rep.MapGet("/products/named", ReadProductsAsync);
     }
 
@@ -43,14 +45,8 @@ internal static class CallEndpoints
             return (nameof(SaveCall.SubmissionId), "Give the call an id.");
         if (!Enum.IsDefined(call.Channel))
             return (nameof(SaveCall.Channel), "Choose In person or Phone.");
-        if (call.PitchNotes is null && call.Stock.Count == 0)
-            return (nameof(SaveCall.PitchNotes), "Record at least one thing from the call.");
         if (call.PitchNotes?.Length > CallLimits.MaxPitchNotesLength)
             return (nameof(SaveCall.PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-
-        // Counting stock during a visit arrives with the Stock Check in A1-006.
-        if (call.Channel == CallChannel.InPerson && call.Stock.Count > 0)
-            return (nameof(SaveCall.Stock), "Only a phone call can mention stock.");
         if (call.Stock.Count > CallLimits.MaxStockLines)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxStockLines} products.");
         if (call.Stock.Any(line => line is null))
@@ -59,17 +55,40 @@ internal static class CallEndpoints
             return (nameof(SaveCall.Stock), "Enter each product once.");
         if (call.Stock.Any(line => line.Count < 0))
             return (nameof(SaveCall.Stock), "Enter 0 or more.");
-        if (call.Stock.Any(line => line is { Count: null, IsLow: false }))
+
+        // During a visit, a line without either means that the rep did not check the product.
+        bool isBlank(StockEntry line) => line is { Count: null, IsLow: false };
+        if (call.PitchNotes is null && call.Stock.All(isBlank))
+            return (nameof(SaveCall.PitchNotes), "Record at least one thing from the call.");
+        if (call.Channel == CallChannel.Phone && call.Stock.Any(isBlank))
             return (nameof(SaveCall.Stock), "Mark each product low or enter a count.");
 
         return null;
     }
 
+    private static async Task<IResult> SuggestStockAsync(
+        int locationId, ClaimsPrincipal user, StockSuggestionStore store, CancellationToken cancellationToken) =>
+        await store.ReadAsync(locationId, user.FindFirstValue("sub")!, cancellationToken) is { } suggested
+            ? Results.Ok(suggested)
+            : Results.NotFound();
+
     private static async Task<IResult> SearchProductsAsync(
-        string? search, ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
-        string.IsNullOrWhiteSpace(search) || search.Length > CatalogLimits.MaxNameLength
+        string? search,
+        int? categoryId,
+        int? pages,
+        ClaimsPrincipal user,
+        RepProductStore store,
+        CancellationToken cancellationToken) =>
+        (string.IsNullOrWhiteSpace(search) && categoryId is null) ||
+        search?.Length > CatalogLimits.MaxNameLength ||
+        pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()
-            : Results.Ok(await store.SearchAsync(user.FindFirstValue("sub")!, search, cancellationToken));
+            : Results.Ok(await store.SearchAsync(
+                user.FindFirstValue("sub")!, search, categoryId, pages ?? 1, cancellationToken));
+
+    private static async Task<IResult> ReadCategoriesAsync(
+        ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
+        Results.Ok(await store.ReadCategoriesAsync(user.FindFirstValue("sub")!, cancellationToken));
 
     private static async Task<IResult> ReadProductsAsync(
         Guid[] id, ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

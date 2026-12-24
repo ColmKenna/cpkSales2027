@@ -92,9 +92,6 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains("Enter a count or tick Low.", await PostPageAsync(browser, page, html, [.. call]));
         call[^1] = ("Stock[2].Count", "-1");
         Assert.Contains("Enter 0 or more", await PostPageAsync(browser, page, html, [.. call]));
-        string inPerson = await PostPageAsync(
-            browser, page, html, [.. call.Select(f => f.Item1 == "Channel" ? ("Channel", "InPerson") : f)]);
-        Assert.Contains("Products can only be saved on a phone Call for now.", inPerson);
 
         string removed = await PostPageAsync(browser, $"{page}?handler=Remove&productId={products[0]}", html, [.. call]);
         Assert.Equal(2, Regex.Count(removed, @"name=""Stock\[\d\]\.ProductId"""));
@@ -110,6 +107,93 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             new (Guid, int?, bool)[] { (products[0], null, true), (products[1], 0, true), (products[2], 7, false) }.ToHashSet(),
             stored.StockLines.Select(line => (line.ProductId, line.Count, line.IsLow)).ToHashSet());
         Assert.Contains("Phone Call saved.", await ReadAsync(browser, $"/rep/locations/{location}"));
+    }
+
+    [Fact]
+    public async Task Should_SuggestWhatWasNotChecked_When_AStockCheckIsSaved()
+    {
+        (StaffSite.Account rep, int location) = await AddRepAsync();
+        Guid[] products = await AddProductsAsync("Lozenge red", "Lozenge blue", "Lozenge green");
+        using HttpClient browser = site.Browser(rep);
+        string page = PageFor(location);
+        string html = await ReadAsync(browser, page);
+        Assert.Contains("There are no products to suggest here yet.", html);
+        List<(string, string)> call = [("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "InPerson")];
+        for (int i = 0; i < products.Length; i++)
+        {
+            html = await PostPageAsync(
+                browser, $"{page}?handler=Add&productId={products[i]}&mention=Count", html, [.. call]);
+            call.Add(($"Stock[{i}].ProductId", products[i].ToString()));
+            call.Add(($"Stock[{i}].Count", ""));
+        }
+
+        Assert.Contains(
+            "Enter pitch notes, or count a product or tick Low.", await PostPageAsync(browser, page, html, [.. call]));
+        call[3] = ("Stock[0].Count", "-2");
+        call[5] = ("Stock[1].Count", "1.5");
+        string wrong = await PostPageAsync(browser, page, html, [.. call]);
+        Assert.Contains("Enter 0 or more", wrong);
+        Assert.Contains("Enter a whole number", wrong);
+
+        call[3] = ("Stock[0].Count", "6");
+        call[5] = ("Stock[1].Count", "");
+        call.Add(("Stock[1].IsLow", "true"));
+        string summary = await PostPageAsync(browser, page, html, [.. call]);
+        Assert.Contains("2 checked, 1 not checked", summary);
+        Assert.Contains(@"value=""6""", summary);
+        Assert.Empty(await ReadCallsAsync(location));
+        using HttpResponseMessage saved = await PostAsync(browser, page, summary, [.. call, ("confirmed", "true")]);
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        Assert.Equal(
+            new (Guid, int?)[] { (products[0], 6), (products[1], null), (products[2], null) }.ToHashSet(),
+            Assert.Single(await ReadCallsAsync(location)).StockLines
+                .Select(line => (line.ProductId, line.Count)).ToHashSet());
+
+        await RestrictAsync(products[2]);
+        string next = await ReadAsync(browser, page);
+        Assert.Contains("Last Stock Check: 6", next);
+        Assert.Contains("Last Stock Check: Low, not counted", next);
+        Assert.DoesNotContain("Lozenge green", next);
+        Assert.Equal(2, Regex.Count(next, @"name=""Stock\[\d\]\.ProductId"""));
+
+        // A phone call saves only the suggestions that the rep said something about.
+        (string, string)[] phone =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "Phone"),
+            ("Stock[0].ProductId", products[0].ToString()), ("Stock[0].IsSuggested", "true"),
+            ("Stock[1].ProductId", products[1].ToString()), ("Stock[1].IsSuggested", "true")
+        ];
+        Assert.Contains("Enter pitch notes or add a product.", await PostPageAsync(browser, page, next, phone));
+        using HttpResponseMessage phoned = await PostAsync(browser, page, next, [.. phone, ("Stock[1].IsLow", "true")]);
+        Assert.Equal(HttpStatusCode.Redirect, phoned.StatusCode);
+        Call mentioned = Assert.Single(await ReadCallsAsync(location), c => c.Channel == CallChannel.Phone);
+        Assert.Equal(products[1], Assert.Single(mentioned.StockLines).ProductId);
+    }
+
+    [Fact]
+    public async Task Should_ShowMoreProducts_When_ACategoryHasMoreThanOnePage()
+    {
+        (StaffSite.Account rep, int location) = await AddRepAsync();
+        int category = await AddCategoryAsync(
+            "Swabs", await AddProductsAsync([.. Enumerable.Range(0, 21).Select(i => $"Swab {i:D2}")]));
+        using HttpClient browser = site.Browser(rep);
+        string page = PageFor(location);
+        string html = await ReadAsync(browser, page);
+        (string, string)[] browse =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "InPerson"),
+            ("ProductCategoryId", category.ToString())
+        ];
+
+        string first = await PostPageAsync(browser, $"{page}?handler=Edit", html, browse);
+        Assert.Contains("Showing the first 20 products.", first);
+        Assert.Contains("Show more products", first);
+        Assert.DoesNotContain("Swab 20", first);
+
+        string all = await PostPageAsync(browser, $"{page}?handler=More", first, [.. browse, ("ProductPages", "1")]);
+        Assert.Contains("21 products", all);
+        Assert.Contains("Swab 20", all);
+        Assert.DoesNotContain("Show more products", all);
     }
 
     [Fact]
@@ -161,6 +245,10 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         await AssertStatusAsync(HttpStatusCode.Forbidden, manager.PostAsJsonAsync(endpoint, valid));
         await AssertStatusAsync(HttpStatusCode.Forbidden, manager.GetAsync("/api/v1/staff/rep/products?search=a"));
         using HttpClient stranger = site.Api(site.CreateAccount(["Field Salesperson"]));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, manager.GetAsync("/api/v1/staff/rep/products/categories"));
+        string suggested = $"/api/v1/staff/rep/locations/{location}/suggested-stock";
+        await AssertStatusAsync(HttpStatusCode.Forbidden, manager.GetAsync(suggested));
+        await AssertStatusAsync(HttpStatusCode.NotFound, stranger.GetAsync(suggested));
         await AssertStatusAsync(HttpStatusCode.NotFound, stranger.PostAsJsonAsync(endpoint, valid));
 
         using HttpClient api = site.Api(rep);
@@ -173,7 +261,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Body(7),
             Body("Phone", notes: " \r\n "),
             Body("Phone", notes: new string('a', 2001)),
-            Body("InPerson", stock: [line]),
+            Body("InPerson", notes: null, stock: [new { productId = product, isLow = false }]),
+            Body("InPerson", stock: [new { productId = product, count = -1, isLow = false }]),
             Body("Phone", stock: [line, line]),
             Body("Phone", stock: [null]),
             Body("Phone", stock: [new { productId = product, count = -1, isLow = true }]),
@@ -187,7 +276,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         // A form sends two characters for each line break, and only one of them counts.
         await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(
             endpoint, Body("Phone", notes: string.Concat(Enumerable.Repeat("a\r\n", 1000)), stock: [line])));
-        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync("/api/v1/staff/rep/products?search=+"));
+        foreach (string query in new[] { "", "search=+", "search=a&pages=0", "search=a&pages=51" })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"/api/v1/staff/rep/products?{query}"));
 
         static object Body(
             object? channel, Guid? submissionId = null, string? notes = "Notes", object?[]? stock = null) =>
@@ -248,11 +338,22 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         return [.. ids];
     }
 
+    private async Task<int> AddCategoryAsync(string name, Guid[] products)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        int category = (await scope.ServiceProvider.GetRequiredService<CategoryStore>().AddAsync(name, null)).Category!.Id;
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CatalogItems
+            .Where(item => products.Contains(item.Id))
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
+        return category;
+    }
+
     private async Task RestrictAsync(Guid product)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
-        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        string name = $"GROUP {product:N}".ToUpperInvariant();
+        var group = new RestrictionGroup { Name = name, NormalizedName = name };
         db.RestrictionGroups.Add(group);
         await db.SaveChangesAsync();
         await db.CatalogItems.Where(item => item.Id == product)

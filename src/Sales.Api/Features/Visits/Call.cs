@@ -44,7 +44,10 @@ internal sealed class CallStockLine
     public required Guid ProductId { get; init; }
     public CatalogItem Product { get; init; } = null!;
 
-    /// <summary>How many the location has, or null when nobody counted.</summary>
+    /// <summary>
+    ///     How many the location has, or null when nobody counted. A line on an in-person call that has no count
+    ///     and is not low is "Not checked", which keeps the product on the next visit's suggested list.
+    /// </summary>
     public required int? Count { get; init; }
 
     /// <summary>The rep's own judgement that the location should reorder. Low with a count of 0 means out of stock.</summary>

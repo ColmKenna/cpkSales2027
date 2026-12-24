@@ -28,6 +28,17 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         public Guid ProductId { get; set; }
         public bool IsLow { get; set; }
         public string? Count { get; set; }
+
+        /// <summary>
+        ///     Whether the page put it on the call for the rep to count. A phone call leaves out the ones that the
+        ///     rep said nothing about.
+        /// </summary>
+        public bool IsSuggested { get; set; }
+
+        /// <summary>Whether the rep has said nothing about it, which an in-person call saves as Not checked.</summary>
+        internal bool IsBlank => !IsLow && string.IsNullOrWhiteSpace(Count);
+
+        internal bool IsOnlySuggested => IsSuggested && IsBlank;
     }
 
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
@@ -44,6 +55,11 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     [BindProperty] public string? ProductSearch { get; set; }
 
+    [BindProperty] public int? ProductCategoryId { get; set; }
+
+    /// <summary>How many pages of the products found are shown.</summary>
+    [BindProperty] public int ProductPages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
+
     /// <summary>Shown on the location's page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
@@ -56,6 +72,14 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     public bool IsReview { get; private set; }
 
     public RepLocationDto Hub { get; private set; } = null!;
+
+    /// <summary>When the location last had a stock check, or null when it never did.</summary>
+    public DateTimeOffset? LastCheckedAt { get; private set; }
+
+    /// <summary>Why each product was suggested. It includes products that the rep has removed from the list.</summary>
+    public Dictionary<Guid, SuggestedProductDto> Suggested { get; private set; } = [];
+
+    public RepCategoryDto[] Categories { get; private set; } = [];
 
     /// <summary>What the search found, or null when nothing was searched for.</summary>
     public RepProductMatchesDto? Found { get; private set; }
@@ -98,7 +122,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 SubmissionId,
                 Channel!,
                 PitchNotes,
-                [.. Stock.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow))]),
+                [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow))]),
             cancellationToken));
         if (result.Value is { } saved)
         {
@@ -129,12 +153,27 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
-    public Task<IActionResult> OnPostEditAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);
+    public Task<IActionResult> OnPostEditAsync(CancellationToken cancellationToken)
+    {
+        ProductPages = 1;
+        return ShowAsync(cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostMoreAsync(CancellationToken cancellationToken)
+    {
+        ProductPages++;
+        return ShowAsync(cancellationToken);
+    }
 
     /// <summary>Puts a product on the call, or changes it when it is there already.</summary>
     public Task<IActionResult> OnPostAddAsync(Guid productId, Mention mention, CancellationToken cancellationToken)
     {
         StockLine? line = Stock.Find(l => l.ProductId == productId);
+
+        // A phone call does not show or save the suggestions, so they must not take the place of a product.
+        if (line is null && Channel == Phone && Stock.Count == CallLimits.MaxStockLines &&
+            Stock.FindLast(l => l.IsOnlySuggested) is { } unused)
+            Stock.Remove(unused);
         if (line is null && Stock.Count == CallLimits.MaxStockLines)
         {
             ErrorMessage = $"A Call can have up to {CallLimits.MaxStockLines} products.";
@@ -143,6 +182,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         if (line is null)
             Stock.Add(line = new StockLine { ProductId = productId });
+        line.IsSuggested = false;
         line.IsLow |= mention is Mention.Low or Mention.Out;
         if (mention == Mention.Out)
             line.Count = "0";
@@ -158,31 +198,44 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
+    /// <summary>The lines that saving the call would keep.</summary>
+    private IEnumerable<StockLine> Recorded =>
+        Channel == Phone ? Stock.Where(line => !line.IsOnlySuggested) : Stock;
+
     private void Validate()
     {
         if (Channel is not (InPerson or Phone))
             ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
-        else if (Channel == InPerson && Stock.Count > 0)
-            ModelState.AddModelError(
-                nameof(Channel), "Products can only be saved on a phone Call for now. Remove them, or choose Phone.");
 
         if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
             ModelState.AddModelError(
                 nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-        else if (string.IsNullOrWhiteSpace(PitchNotes) && Stock.Count == 0)
+        else if (string.IsNullOrWhiteSpace(PitchNotes) &&
+                 (Channel == InPerson ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
             ModelState.AddModelError(
-                nameof(PitchNotes), Channel == InPerson ? "Enter pitch notes." : "Enter pitch notes or add a product.");
+                nameof(PitchNotes),
+                Channel == InPerson
+                    ? "Enter pitch notes, or count a product or tick Low."
+                    : "Enter pitch notes or add a product.");
 
         for (int i = 0; i < Stock.Count; i++)
         {
-            if (string.IsNullOrWhiteSpace(Stock[i].Count) ? !Stock[i].IsLow : ReadCount(Stock[i]) is null)
-                ModelState.AddModelError(
-                    CountField(i), string.IsNullOrWhiteSpace(Stock[i].Count) ? "Enter a count or tick Low." : "Enter 0 or more");
+            if (FindCountProblem(Stock[i]) is { } problem)
+                ModelState.AddModelError(CountField(i), problem);
         }
     }
 
+    private string? FindCountProblem(StockLine line)
+    {
+        if (string.IsNullOrWhiteSpace(line.Count))
+            return Channel == Phone && line is { IsBlank: true, IsSuggested: false } ? "Enter a count or tick Low." : null;
+        if (ReadCount(line) is not null)
+            return null;
+        return line.Count.TrimStart().StartsWith('-') ? "Enter 0 or more" : "Enter a whole number";
+    }
+
     // Products are sold in whole units, so a count is a whole number.
-    private static int? ReadCount(StockLine line) =>
+    internal static int? ReadCount(StockLine line) =>
         int.TryParse(line.Count, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
             CultureInfo.InvariantCulture, out int count)
             ? count
@@ -196,6 +249,19 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
 
+        if (!IsReview && Hub.IsAssigned)
+        {
+            ApiCallResult<SuggestedStockDto> suggested = await api.GetSuggestedStockAsync(LocationId, cancellationToken);
+            if (suggested.Value is null)
+                return StaffAccessFilter.Failure(suggested.StatusCode);
+            LastCheckedAt = suggested.Value.LastCheckedAt;
+            Suggested = suggested.Value.Items.ToDictionary(product => product.Id);
+
+            // Only a new form starts with the list. After that, the form says what the rep has kept.
+            if (HttpMethods.IsGet(Request.Method))
+                Stock = [.. suggested.Value.Items.Select(p => new StockLine { ProductId = p.Id, IsSuggested = true })];
+        }
+
         if (Stock.Count > 0)
         {
             ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(
@@ -205,9 +271,18 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
             Products = products.Value.ToDictionary(product => product.Id);
         }
 
-        if (!IsReview && !string.IsNullOrWhiteSpace(ProductSearch))
+        if (!IsReview)
         {
-            ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(ProductSearch, cancellationToken);
+            ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
+            if (categories.Value is null)
+                return StaffAccessFilter.Failure(categories.StatusCode);
+            Categories = categories.Value;
+        }
+
+        if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
+        {
+            ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
+                ProductSearch, ProductCategoryId, ProductPages, cancellationToken);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;

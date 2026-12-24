@@ -33,12 +33,16 @@ internal sealed class CategoryTree(IReadOnlyList<CategoryNode> nodes)
     ///     top, so the paths come out in order.
     /// </summary>
     public IEnumerable<IReadOnlyList<CategoryNode>> Search(string normalizedText) =>
-        InTreeOrder(null)
+        InTreeOrder()
             .Where(node => node.NormalizedName.Contains(normalizedText, StringComparison.Ordinal))
             .Select(PathTo);
 
-    private IEnumerable<CategoryNode> InTreeOrder(int? parentId) =>
-        ChildrenOf(parentId).SelectMany(child => InTreeOrder(child.Id).Prepend(child));
+    /// <summary>Every category, each followed by the ones beneath it.</summary>
+    public IEnumerable<CategoryNode> InTreeOrder() => ChildrenOf(null).SelectMany(WithDescendants);
+
+    /// <summary>The category, followed by every category beneath it.</summary>
+    public IEnumerable<CategoryNode> WithDescendants(CategoryNode node) =>
+        ChildrenOf(node.Id).SelectMany(WithDescendants).Prepend(node);
 
     /// <summary>The products in a category and in every category below it.</summary>
     public int CountBeneath(CategoryNode node) => node.ProductsHere + ChildrenOf(node.Id).Sum(CountBeneath);

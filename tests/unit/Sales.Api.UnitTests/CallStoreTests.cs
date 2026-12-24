@@ -177,7 +177,7 @@ public sealed class CallStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_SayThatThereAreMore_When_TheSearchIsTooBroad()
     {
-        for (int i = 0; i <= RepProductStore.SearchLimit; i++)
+        for (int i = 0; i <= RepProductStore.PageLimit; i++)
             _db.CatalogItems.Add(CatalogItem.Create(Guid.NewGuid(), $"BAN-{i:D2}", $"Bandage {i:D2}", 1m));
         await _db.SaveChangesAsync();
         var products = new RepProductStore(_db);
@@ -186,9 +186,42 @@ public sealed class CallStoreTests : IAsyncLifetime
 
         Assert.True(broad.HasMore);
         Assert.Equal(
-            Enumerable.Range(0, RepProductStore.SearchLimit).Select(i => $"Bandage {i:D2}"),
+            Enumerable.Range(0, RepProductStore.PageLimit).Select(i => $"Bandage {i:D2}"),
             broad.Items.Select(item => item.Name));
         Assert.False((await products.SearchAsync(Colm, "bandage 07")).HasMore);
+        RepProductMatches all = await products.SearchAsync(Colm, "bandage", pages: 2);
+        Assert.Equal((RepProductStore.PageLimit + 1, false), (all.Items.Count, all.HasMore));
+    }
+
+    [Fact]
+    public async Task Should_BrowseEverythingBeneathACategory_When_TheRepMaySeeIt()
+    {
+        var categories = new CategoryStore(_db);
+        int health = (await categories.AddAsync("Health", null)).Category!.Id;
+        int firstAid = (await categories.AddAsync("First aid", health)).Category!.Id;
+        int controlled = (await categories.AddAsync("Controlled", health)).Category!.Id;
+        await categories.AddAsync("Empty", null);
+        await SetCategoryAsync(_plasters, firstAid);
+        await SetCategoryAsync(_codeine, controlled);
+        var products = new RepProductStore(_db);
+
+        // The category that holds only a restricted product is not offered, and does not give it away.
+        Assert.Equal(["Health", "Health > First aid"], await ReadPathsAsync());
+        Assert.Equal([_plasters], await BrowseAsync(health));
+        Assert.Empty(await BrowseAsync(controlled));
+        Assert.Empty(await BrowseAsync(-1));
+        Assert.Empty((await products.SearchAsync(Colm, "tablets", health)).Items);
+
+        await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
+        Assert.Equal(["Health", "Health > Controlled", "Health > First aid"], await ReadPathsAsync());
+        Assert.Equal([_codeine, _plasters], await BrowseAsync(health));
+
+        Task SetCategoryAsync(Guid product, int category) => _db.CatalogItems.Where(item => item.Id == product)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
+        async Task<IEnumerable<string>> ReadPathsAsync() =>
+            (await products.ReadCategoriesAsync(Colm)).Select(category => string.Join(" > ", category.Path));
+        async Task<IEnumerable<Guid>> BrowseAsync(int category) =>
+            (await products.SearchAsync(Colm, null, category)).Items.Select(item => item.Id);
     }
 
     private CallSubmission PhoneCall(Guid? product = null) =>
