@@ -3,11 +3,8 @@ using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
-using Sales.Api.Features.Coverage;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -21,7 +18,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_SaveOnlyAfterTheSummary_When_TheCallWasInPerson()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         Assert.Contains($@"href=""{page}""", await ReadAsync(browser, $"/rep/locations/{location}"));
@@ -67,8 +64,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_SaveTheStockMentioned_When_TheCallWasByPhone()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
-        Guid[] products = await AddProductsAsync("Ointment tube", "Ointment jar", "Ointment tub");
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid[] products = await site.AddProductsAsync("Ointment tube", "Ointment jar", "Ointment tub");
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         string html = await ReadAsync(browser, page);
@@ -112,8 +109,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_SuggestWhatWasNotChecked_When_AStockCheckIsSaved()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
-        Guid[] products = await AddProductsAsync("Lozenge red", "Lozenge blue", "Lozenge green");
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid[] products = await site.AddProductsAsync("Lozenge red", "Lozenge blue", "Lozenge green");
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         string html = await ReadAsync(browser, page);
@@ -149,7 +146,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Assert.Single(await ReadCallsAsync(location)).StockLines
                 .Select(line => (line.ProductId, line.Count)).ToHashSet());
 
-        await RestrictAsync(products[2]);
+        await site.RestrictAsync(products[2]);
         string next = await ReadAsync(browser, page);
         Assert.Contains("Last Stock Check: 6", next);
         Assert.Contains("Last Stock Check: Low, not counted", next);
@@ -173,8 +170,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_SaveADraftOrder_When_LowProductsAreAddedToIt()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
-        Guid[] products = await AddProductsAsync("Bandage wide", "Bandage slim");
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid[] products = await site.AddProductsAsync("Bandage wide", "Bandage slim");
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         (string, string)[] call =
@@ -246,12 +243,12 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_NotSaveTheOrder_When_AProductOnItIsNoLongerAvailable()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
-        Guid product = Assert.Single(await AddProductsAsync("Recalled gel"));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Recalled gel"));
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         string form = await ReadAsync(browser, page);
-        await RestrictAsync(product);
+        await site.RestrictAsync(product);
         (string, string)[] call =
         [
             ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "Phone"), ("PitchNotes", "My notes"),
@@ -271,9 +268,9 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_ShowMoreProducts_When_ACategoryHasMoreThanOnePage()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
         int category = await AddCategoryAsync(
-            "Swabs", await AddProductsAsync([.. Enumerable.Range(0, 21).Select(i => $"Swab {i:D2}")]));
+            "Swabs", await site.AddProductsAsync([.. Enumerable.Range(0, 21).Select(i => $"Swab {i:D2}")]));
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         string html = await ReadAsync(browser, page);
@@ -297,8 +294,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_KeepWhatWasTyped_When_TheCallCannotBeSaved()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
-        Guid product = Assert.Single(await AddProductsAsync("Withdrawn syrup"));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Withdrawn syrup"));
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         string form = await ReadAsync(browser, page);
@@ -308,7 +305,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains("Choose In person or Phone.", empty);
         Assert.Contains("Enter pitch notes or add a product.", empty);
 
-        await RestrictAsync(product);
+        await site.RestrictAsync(product);
         (string, string)[] call =
         [
             id, ("Channel", "Phone"), ("PitchNotes", "My notes"),
@@ -321,7 +318,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains("No products match 'syrup'", await PostPageAsync(
             browser, $"{page}?handler=Edit", form, id, ("ProductSearch", "syrup")));
 
-        await AssignAsync(location, site.CreateAccount(["Field Salesperson"]).Subject);
+        await site.AssignAsync(location, site.CreateAccount(["Field Salesperson"]).Subject);
         string moved = await PostPageAsync(browser, page, form, call[..3]);
         Assert.Contains("No longer assigned to you", moved);
         Assert.Contains("My notes", moved);
@@ -333,8 +330,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [Fact]
     public async Task Should_RefuseTheRequest_When_TheCallerOrTheCallIsInvalid()
     {
-        (StaffSite.Account rep, int location) = await AddRepAsync();
-        Guid product = Assert.Single(await AddProductsAsync("Refused cream"));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Refused cream"));
         string endpoint = $"/api/v1/staff/rep/locations/{location}/calls";
         object valid = Body("Phone");
         using HttpClient anonymous = site.Api();
@@ -381,7 +378,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         // A form sends two characters for each line break, and only one of them counts.
         await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(
             endpoint, Body("Phone", notes: string.Concat(Enumerable.Repeat("a\r\n", 1000)), stock: [line])));
-        foreach (string query in new[] { "", "search=+", "search=a&pages=0", "search=a&pages=51" })
+        foreach (string query in new[] { "pages=0", "search=a&pages=0", "search=a&pages=51" })
             await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"/api/v1/staff/rep/products?{query}"));
 
         object Ordered(int quantity) => new { productId = product, quantity };
@@ -397,58 +394,6 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
 
     private static string PageFor(int location) => $"/rep/locations/{location}/calls/new";
 
-    private static async Task<string> PostPageAsync(
-        HttpClient browser, string action, string html, params (string, string)[] fields)
-    {
-        using HttpResponseMessage response = await PostAsync(browser, action, html, fields);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
-    }
-
-    private async Task<(StaffSite.Account Rep, int Location)> AddRepAsync()
-    {
-        StaffSite.Account rep = site.CreateAccount(["Field Salesperson"]);
-        string unique = Guid.NewGuid().ToString("N");
-        int location;
-        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
-        {
-            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
-            var geography = new GeographyStore(db);
-            int region = (await geography.AddAsync($"Region {unique}", null, null)).Place!.Id;
-            int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-            int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
-            var customers = new CustomerStore(db);
-            int customer = (await customers.AddAsync($"Customer {unique}"))!.Id;
-            location = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
-        }
-
-        await AssignAsync(location, rep.Subject);
-        return (rep, location);
-    }
-
-    private async Task AssignAsync(int location, string repId)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        CoverageStore coverage = scope.ServiceProvider.GetRequiredService<CoverageStore>();
-        var place = new PlaceKey(CoverageLevel.Location, location);
-        AssignmentImpact impact = (await coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
-            place,
-            new StaffMember(repId, "Rep", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
-    }
-
-    private async Task<Guid[]> AddProductsAsync(params string[] names)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        CatalogStore catalog = scope.ServiceProvider.GetRequiredService<CatalogStore>();
-        List<Guid> ids = [];
-        foreach (string name in names)
-            ids.Add((await catalog.TryAddAsync(name.ToUpperInvariant(), name, 1m)).Item!.Id);
-        return [.. ids];
-    }
-
     private async Task<int> AddCategoryAsync(string name, Guid[] products)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
@@ -457,18 +402,6 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             .Where(item => products.Contains(item.Id))
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
         return category;
-    }
-
-    private async Task RestrictAsync(Guid product)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
-        string name = $"GROUP {product:N}".ToUpperInvariant();
-        var group = new RestrictionGroup { Name = name, NormalizedName = name };
-        db.RestrictionGroups.Add(group);
-        await db.SaveChangesAsync();
-        await db.CatalogItems.Where(item => item.Id == product)
-            .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group.Id));
     }
 
     private async Task<List<Call>> ReadCallsAsync(int location)

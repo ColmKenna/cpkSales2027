@@ -124,6 +124,7 @@ RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapRepLocationEndpoints();
 rep.MapCallEndpoints();
+rep.MapDraftOrderEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

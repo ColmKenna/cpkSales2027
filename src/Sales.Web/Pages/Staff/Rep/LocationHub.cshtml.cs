@@ -8,8 +8,11 @@ public sealed class LocationHubModel(SalesAuthorizedApiClient api) : StaffDataPa
 {
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
-    /// <summary>Set by the page that records a call.</summary>
+    /// <summary>Set by the pages that record a call or submit an order.</summary>
     [TempData] public string? StatusMessage { get; set; }
+
+    /// <summary>Set by the page that builds an order, when it can no longer be changed.</summary>
+    [TempData] public string? ProblemMessage { get; set; }
 
     public RepLocationDto Hub { get; private set; } = null!;
 

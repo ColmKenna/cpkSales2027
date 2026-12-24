@@ -44,6 +44,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
+    public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -168,13 +169,25 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             order.Property(o => o.CapturedAtUtc).HasConversion(UtcDateTime);
             order.HasIndex(o => new { o.RepId, o.CapturedAtUtc });
+            order.Property(o => o.SubmittedAtUtc).HasConversion(UtcDateTime);
+            order.Property(o => o.Revision).IsConcurrencyToken();
+            order.HasIndex(o => new { o.RepId, o.SubmissionId }).IsUnique().HasFilter("SubmissionId IS NOT NULL");
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.RemovedLines).WithOne().HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<LocationOrderLine>(line =>
         {
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.UnitPrice).HasPrecision(18, 2);
+        });
+
+        modelBuilder.Entity<RemovedOrderLine>(line =>
+        {
+            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Category>(category =>

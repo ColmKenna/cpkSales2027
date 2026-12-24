@@ -1,0 +1,210 @@
+@page "/rep/locations/{locationId:int}/orders/{orderId:int?}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.OrderEntryModel
+@{
+    LocationDto location = Model.Order.Location;
+    string heading = Model.OrderId is null ? "New Order" : $"Order {Model.OrderId}";
+    ViewData["Title"] = $"{heading} at {location.Name}";
+    int lowCount = Model.Order.Low?.Items.Length ?? 0;
+    (string Id, string Text)[] tabs =
+    [
+        (OrderEntryModel.PadTab, "Order Pad"),
+        (OrderEntryModel.LowTab, $"Low ({lowCount})"),
+        (OrderEntryModel.ReviewTab, $"Review order ({Model.Order.Lines.Length})")
+    ];
+}
+
+@functions {
+    // The button that opens the popover, which says what is on the order already.
+    private async Task WriteQuantityButtonAsync(RepProductDto product)
+    {
+        int? quantity = Model.FindLine(product.Id)?.Quantity;
+        <a class="btn btn-secondary" id="order-link-@product.Id" asp-page="./OrderEntry" asp-all-route-data="Model.Here(product.Id)"
+           aria-label="@(quantity is null ? $"Add to order: {product.Name}" : $"On order ({quantity}): {product.Name}, change quantity")">@(quantity is null ? "Add to order" : $"On order ({quantity})")</a>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
+    <span aria-current="page">@heading</span>
+</nav>
+<h1>@heading</h1>
+<p>@location.Name, @location.Town.Name</p>
+<p>@(Model.OrderId is null
+        ? "The first product that you add starts a Draft."
+        : "This Order is a Draft. Every change is saved at once, and nothing is sent until you submit it.")</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<nav class="tabs" aria-label="Order">
+    @foreach ((string id, string text) in tabs)
+    {
+        <a asp-page="./OrderEntry" asp-all-route-data="Model.AtTab(id)"
+           aria-current="@(Model.Tab == id ? "page" : null)">@text</a>
+    }
+</nav>
+@if (Model.Found is { } found)
+{
+    <section class="card">
+        <h2>Order Pad</h2>
+        <form method="get" role="search" class="form-row" asp-page="./OrderEntry" asp-route-locationId="@location.Id"
+              asp-route-orderId="@Model.OrderId">
+            <div class="field">
+                <label asp-for="Search">Product name or code</label>
+                <input asp-for="Search" name="search" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+            </div>
+            @if (Model.Categories.Length > 0)
+            {
+                <div class="field">
+                    <label asp-for="CategoryId">Category</label>
+                    <select asp-for="CategoryId" name="categoryId">
+                        <option value="">All categories</option>
+                        @foreach (RepCategoryDto category in Model.Categories)
+                        {
+                            <option value="@category.Id">@string.Join(" > ", category.Path)</option>
+                        }
+                    </select>
+                </div>
+            }
+            <button class="btn btn-secondary" type="submit">Search</button>
+        </form>
+        <p role="status">@(found.Items.Length == 0
+                ? string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'"
+            : found.HasMore ? $"Showing the first {found.Items.Length} products."
+            : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
+        <ul class="products" role="list">
+            @for (int i = 0; i < found.Items.Length; i++)
+            {
+                RepProductDto product = found.Items[i];
+                <li id="product-@product.Id">
+                    <div id="found-@i">
+                        <strong>@product.Name</strong> @product.Sku
+                        <div class="source">@product.UnitPrice.ToString("C") each (base price)</div>
+                    </div>
+                    @{ await WriteQuantityButtonAsync(product); }
+                </li>
+            }
+        </ul>
+        @if (found.HasMore && Model.Pages < CallLimits.MaxProductPages)
+        {
+            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
+               asp-fragment="found-@found.Items.Length">Show more products</a>
+        }
+    </section>
+}
+else if (Model.Tab == OrderEntryModel.LowTab)
+{
+    <section class="card">
+        <h2>Low</h2>
+        @if (Model.Order.Low is not { } low)
+        {
+            <p>No Call has been recorded here yet, so nothing is marked Low.</p>
+        }
+        else
+        {
+            string calledAt = low.CalledAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+            <p>@(low.Items.Length == 0
+                    ? $"Nothing was marked Low on the Call on {calledAt}."
+                    : $"What was marked Low on the Call on {calledAt}. Nothing is added until you choose it.")</p>
+            <ul class="products" role="list">
+                @foreach (LowProductDto item in low.Items)
+                {
+                    int? quantity = Model.FindLine(item.Product.Id)?.Quantity;
+                    <li id="product-@item.Product.Id">
+                        <div>
+                            <strong>@item.Product.Name</strong> @item.Product.Sku
+                            <div class="source">Stock: @SuggestedProductDto.DescribeStock(item.Count, isLow: true)</div>
+                            <div>@(quantity is not null ? $"Added ({quantity})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                        </div>
+                        @{ await WriteQuantityButtonAsync(item.Product); }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+else
+{
+    <section class="card">
+        <h2>Review order</h2>
+        @if (Model.Order.Lines.Length == 0)
+        {
+            <p>There are no products on this Order yet. Add some from the Order Pad or the Low tab.</p>
+        }
+        else
+        {
+            bool isBlocked = Model.Order.Lines.Any(line => line.Product is null);
+            <ul class="products" role="list">
+                @foreach (DraftOrderLineDto line in Model.Order.Lines)
+                {
+                    string name = line.Product?.Name ?? "Unavailable product";
+                    <li id="product-@line.ProductId">
+                        <div>
+                            <strong>@name</strong> @line.Product?.Sku
+                            @if (line.Product is { } product)
+                            {
+                                <div class="source">@line.Quantity at @product.UnitPrice.ToString("C") each (base price): <strong>@((line.Quantity * product.UnitPrice).ToString("C"))</strong></div>
+                            }
+                            else
+                            {
+                                <div class="field-validation-error">No longer available to you</div>
+                            }
+                            @if (line.UsualQuantity is { } usual)
+                            {
+                                <div class="notice">Usually about @usual here</div>
+                            }
+                        </div>
+                        <div class="actions">
+                            @if (line.Product is not null)
+                            {
+                                <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(line.ProductId)"
+                                   aria-label="Change quantity: @name">Change</a>
+                            }
+                            <form method="post" asp-page="./OrderEntry" asp-page-handler="Remove"
+                                  asp-all-route-data="Model.Here(line.ProductId)">
+                                <button class="btn btn-secondary" type="submit" aria-label="Remove from order: @name">Remove</button>
+                            </form>
+                        </div>
+                    </li>
+                }
+            </ul>
+            @if (isBlocked)
+            {
+                <p>Remove the products that are no longer available to you before you submit the Order.</p>
+            }
+            else
+            {
+                <p class="order-total">Total without tax: <strong>@Model.Total.ToString("C")</strong></p>
+                <p>Submitting fixes these prices. The Order is then Pending until the next order cut-off.</p>
+                <form method="post" asp-page="./OrderEntry" asp-page-handler="Submit" asp-all-route-data="Model.Here()">
+                    @for (int i = 0; i < Model.Order.Lines.Length; i++)
+                    {
+                        DraftOrderLineDto line = Model.Order.Lines[i];
+                        <input type="hidden" name="Reviewed[@i].ProductId" value="@line.ProductId" />
+                        <input type="hidden" name="Reviewed[@i].Quantity" value="@line.Quantity.ToString(CultureInfo.InvariantCulture)" />
+                        <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.Product!.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
+                    }
+                    <button class="btn btn-primary" type="submit">Submit Order</button>
+                </form>
+            }
+        }
+    </section>
+}
+@if (Model.Popover is { } popover)
+{
+    <dialog open class="quantity" id="quantity-popover" aria-labelledby="quantity-title">
+        <form method="post" asp-page="./OrderEntry" asp-page-handler="Set" asp-all-route-data="Model.Here(popover.Product.Id)">
+            <input type="hidden" asp-for="SubmissionId" />
+            <partial name="_QuantityPopover" model="popover" />
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">@(Model.FindLine(popover.Product.Id) is null ? "Add to order" : "Change quantity")</button>
+                <a class="btn btn-secondary" id="quantity-cancel" asp-page="./OrderEntry" asp-all-route-data="Model.Here()"
+                   asp-fragment="product-@popover.Product.Id">Cancel</a>
+            </div>
+        </form>
+    </dialog>
+    <script src="~/js/quantity-popover.js" asp-append-version="true" defer></script>
+}

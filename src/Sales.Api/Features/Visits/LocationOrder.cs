@@ -34,8 +34,29 @@ internal sealed class LocationOrder
 
     public Call? Call { get; init; }
     public required LocationOrderState State { get; set; }
+
+    /// <summary>When the rep started the order. It is dated by this, even when they submit it on a later day.</summary>
     public required DateTimeOffset CapturedAtUtc { get; init; }
+
+    /// <summary>
+    ///     Chosen by whoever starts an order without a call, and unique for the rep, so that starting it again
+    ///     finds this one. Null for an order taken on a call, which the call's own id protects.
+    /// </summary>
+    public Guid? SubmissionId { get; init; }
+
+    /// <summary>When the rep submitted the order, or null while it is a draft.</summary>
+    public DateTimeOffset? SubmittedAtUtc { get; set; }
+
+    /// <summary>
+    ///     Goes up with every change. Two requests that change the order at once cannot both save, so an order is
+    ///     never submitted with a line that the rep did not review.
+    /// </summary>
+    public int Revision { get; set; }
+
     public ICollection<LocationOrderLine> Lines { get; init; } = [];
+
+    /// <summary>Products that were on the draft and that the rep took off again.</summary>
+    public ICollection<RemovedOrderLine> RemovedLines { get; init; } = [];
 }
 
 /// <summary>One product on an order for a location.</summary>
@@ -45,4 +66,17 @@ internal sealed class LocationOrderLine
     public required Guid ProductId { get; init; }
     public CatalogItem Product { get; init; } = null!;
     public required int Quantity { get; set; }
+
+    /// <summary>
+    ///     The price of one, without tax, fixed when the order was submitted. Null on a draft, which always
+    ///     shows today's price.
+    /// </summary>
+    public decimal? UnitPrice { get; set; }
+}
+
+/// <summary>A product that a rep took off a draft, so that the Low tab can say so.</summary>
+internal sealed class RemovedOrderLine
+{
+    public int OrderId { get; init; }
+    public required Guid ProductId { get; init; }
 }
