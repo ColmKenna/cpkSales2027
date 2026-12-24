@@ -25,6 +25,10 @@ else
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
 <section class="card">
     <h2 id="products-heading">Products in this Range</h2>
     <p>@ProductCount.Describe(range.ProductCount)</p>
@@ -32,6 +36,12 @@ else
         @if (!range.IsArchived)
         {
             <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="@range.Id">Add products</a>
+        }
+        else
+        {
+            <form method="post" asp-page="./RangeDetails" asp-page-handler="Unarchive" asp-route-rangeId="@range.Id">
+                <button class="btn btn-primary" type="submit">Un-archive this Range</button>
+            </form>
         }
         <a class="btn btn-secondary" asp-page="./CopyRange" asp-route-rangeId="@range.Id">Copy this Range</a>
         @if (!range.IsArchived)
@@ -42,7 +52,7 @@ else
     @if (products.Items.Length > 0)
     {
         <p>@(range.IsArchived
-                ? "An archived Range can't be changed. Copy it to start a new one with the same products."
+                ? "An archived Range can't be changed. Un-archive it to put it back on the Order Pad and its products back on sale, or copy it to start a new one with the same products."
                 : "A product that is in no other active Range becomes Unavailable when you remove it. You are asked first.")</p>
         <div class="table-scroll" role="region" aria-labelledby="products-heading" tabindex="0">
             <table class="table">

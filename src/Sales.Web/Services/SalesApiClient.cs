@@ -194,6 +194,10 @@ public sealed record UnavailableProductDto(
 public sealed record RangeArchivePreviewDto(
     RangeDto Range, RangeArchiveImpactDto Impact, int OpenOrders, UnavailableProductDto[] Products);
 
+/// <param name="WasArchived">False when the Range was Active already, so that nothing changed.</param>
+/// <param name="BackOnSale">How many of its products were in no active Range before, and can be ordered again.</param>
+public sealed record UnarchivedRangeDto(int Id, string Name, bool WasArchived, int BackOnSale);
+
 /// <param name="Added">How many of the products were not in the Range before.</param>
 public sealed record AddedToRangeDto(int Id, string Name, int Added);
 
@@ -866,6 +870,12 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(expected)
             },
             cancellationToken);
+
+    /// <summary>Makes a Range active again. Answers 409 when another active Range has its name.</summary>
+    internal Task<ApiCallResult<UnarchivedRangeDto>> UnarchiveRangeAsync(
+        int rangeId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<UnarchivedRangeDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{RangePath(rangeId)}/unarchive"), cancellationToken);
 
     /// <summary>Takes a product out of a Range.</summary>
     /// <param name="allowUnavailable">

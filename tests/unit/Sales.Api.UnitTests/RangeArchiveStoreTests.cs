@@ -90,6 +90,41 @@ public sealed class RangeArchiveStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_PutItsProductsBackOnSale_When_ARangeIsUnarchived()
+    {
+        int summer = await CreateAsync("Summer 2026", "Aspirin", "Bandage", "Cream");
+        int core = await CreateAsync("Core stock", "Cream", "Drops");
+        await _ranges.RemoveProductAsync(core, _products["Drops"], allowUnavailable: true);
+        await ArchiveAsync(summer, new RangeArchiveImpact(2, 1));
+
+        var active = new UnarchivedRange(summer, "Summer 2026", true, 2);
+        Assert.Equal(new UnarchiveRangeResult(UnarchiveRangeStatus.Active, active), await _store.UnarchiveAsync(summer));
+
+        Assert.Equal(new RangeSummary(summer, "Summer 2026", 3), await _ranges.FindAsync(summer));
+        Assert.Equal(["Aspirin", "Bandage", "Cream"], (await _db.OrderableItems().ToListAsync())
+            .Select(item => item.Name).Where(_products.ContainsKey).Order());
+
+        // Repeating it changes nothing.
+        Assert.Equal(active with { WasArchived = false, BackOnSale = 0 }, (await _store.UnarchiveAsync(summer)).Range);
+        Assert.Equal(UnarchiveRangeStatus.NotFound, (await _store.UnarchiveAsync(-1)).Status);
+    }
+
+    [Fact]
+    public async Task Should_StayArchived_When_AnotherActiveRangeHasItsName()
+    {
+        int first = await CreateAsync("Summer 2026", "Aspirin");
+        await ArchiveAsync(first, new RangeArchiveImpact(1, 0));
+        int second = await CreateAsync("SUMMER 2026", "Bandage");
+
+        Assert.Equal(new UnarchiveRangeResult(UnarchiveRangeStatus.DuplicateName), await _store.UnarchiveAsync(first));
+        Assert.True((await _ranges.FindAsync(first))!.IsArchived);
+
+        // The name is free again once that one is archived too.
+        await ArchiveAsync(second, new RangeArchiveImpact(1, 0));
+        Assert.Equal(UnarchiveRangeStatus.Active, (await _store.UnarchiveAsync(first)).Status);
+    }
+
+    [Fact]
     public async Task Should_RankProductsByLocationsThenRecentOrders_When_ShowingTheImpact()
     {
         int summer = await CreateAsync("Summer 2026", "Aspirin", "Bandage", "Cream", "Drops");

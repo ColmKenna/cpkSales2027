@@ -735,6 +735,36 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_MakeOneRangeActive_When_RangesWithTheSameNameAreUnarchivedAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var ranges = new ProductRangeStore(db);
+        List<int> ids = [];
+        for (int i = 0; i < 4; i++)
+        {
+            ids.Add((await ranges.CreateAsync("Summer 2026", new HashSet<Guid> { product })).Range!.Id);
+            await db.ProductRanges.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
+        }
+
+        UnarchiveRangeResult[] results = await Task.WhenAll(ids.Select(async id =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new RangeArchiveStore(own, TimeProvider.System).UnarchiveAsync(id);
+        }));
+
+        UnarchivedRange active = Assert.Single(results, result => result.Status == UnarchiveRangeStatus.Active).Range!;
+        Assert.Equal(1, active.BackOnSale);
+        Assert.Equal(3, results.Count(result => result.Status == UnarchiveRangeStatus.DuplicateName));
+        Assert.Equal(active.Id, Assert.Single(await ranges.ListAsync()).Id);
+        Assert.Equal(ProductAvailability.Active,
+            (await new ProductStore(db, TimeProvider.System).FindAsync(product))!.Availability);
+    }
+
+    [Fact]
     public async Task Should_LeaveTheProductInOneRange_When_ItIsRemovedFromEachAtOnceWithoutConsent()
     {
         await MigrateAsync();
