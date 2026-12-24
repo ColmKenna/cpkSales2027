@@ -177,4 +177,9 @@
             <button class="btn btn-secondary" type="submit">Rename category</button>
         </form>
     </section>
+    <section class="card">
+        <h2>Move this category</h2>
+        <p>Its subcategories and products move with it. You see how many before anything changes.</p>
+        <a class="btn btn-secondary" asp-page="./MoveCategory" asp-route-categoryId="@current.Id">Choose where to move it</a>
+    </section>
 }

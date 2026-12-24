@@ -1,7 +1,7 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Category service registration and the endpoints Head Office uses to browse, add and rename
+///     Category service registration and the endpoints Head Office uses to browse, add, rename and move
 ///     categories, to add products to them, and to move products between them.
 /// </summary>
 internal static class CategoryEndpoints
@@ -9,6 +9,20 @@ internal static class CategoryEndpoints
     private sealed record CreateCategory(string? Name, int? ParentId);
 
     private sealed record RenameCategory(string? Name);
+
+    private sealed record MoveCategory(int? ParentId, int Subcategories, int Products);
+
+    /// <summary>A move as the API describes it, with the status as text.</summary>
+    private sealed record CategoryMoveResponse(
+        IReadOnlyList<CategoryLink> Path,
+        IReadOnlyList<CategoryLink> Destination,
+        string Status,
+        int Subcategories,
+        int Products)
+    {
+        public static CategoryMoveResponse From(CategoryMovePreview move) =>
+            new(move.Path, move.Destination, move.Status.ToString(), move.Impact.Subcategories, move.Impact.Products);
+    }
 
     private sealed record MoveProducts(int DestinationId, Guid[]? ProductIds);
 
@@ -26,6 +40,8 @@ internal static class CategoryEndpoints
         categories.MapGet("/search", SearchAsync);
         categories.MapPost("/", CreateAsync);
         categories.MapPut("/{categoryId:int}/name", RenameAsync);
+        categories.MapGet("/{categoryId:int}/move", PreviewMoveAsync);
+        categories.MapPost("/{categoryId:int}/move", MoveAsync);
         categories.MapPost("/{categoryId:int}/products", CreateProductAsync);
         categories.MapPost("/{categoryId:int}/products/move", MoveProductsAsync);
     }
@@ -76,6 +92,28 @@ internal static class CategoryEndpoints
             RenameCategoryStatus.NotFound => Results.NotFound(),
             RenameCategoryStatus.DuplicateName => Results.Conflict(),
             _ => Results.Ok(result.Category)
+        };
+    }
+
+    private static async Task<IResult> PreviewMoveAsync(
+        int categoryId, int? parentId, CategoryStore store, CancellationToken cancellationToken) =>
+        await store.PreviewMoveAsync(categoryId, parentId, cancellationToken) is { } move
+            ? Results.Ok(CategoryMoveResponse.From(move))
+            : Results.NotFound();
+
+    private static async Task<IResult> MoveAsync(
+        int categoryId, MoveCategory request, CategoryStore store, CancellationToken cancellationToken)
+    {
+        MoveCategoryResult result = await store.MoveAsync(
+            categoryId,
+            request.ParentId,
+            new CategoryMoveImpact(request.Subcategories, request.Products),
+            cancellationToken);
+        return result.Status switch
+        {
+            MoveCategoryStatus.NotFound => Results.NotFound(),
+            MoveCategoryStatus.Refused => Results.Conflict(),
+            _ => Results.Ok(CategoryMoveResponse.From(result.Move!))
         };
     }
 

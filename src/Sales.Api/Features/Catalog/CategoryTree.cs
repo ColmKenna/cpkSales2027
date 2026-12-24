@@ -44,6 +44,9 @@ internal sealed class CategoryTree(IReadOnlyList<CategoryNode> nodes)
     public IEnumerable<CategoryNode> WithDescendants(CategoryNode node) =>
         ChildrenOf(node.Id).SelectMany(WithDescendants).Prepend(node);
 
+    /// <summary>Whether a category is the other one, or is anywhere beneath it.</summary>
+    public bool IsWithin(CategoryNode node, CategoryNode other) => PathTo(node).Contains(other);
+
     /// <summary>The products in a category and in every category below it.</summary>
     public int CountBeneath(CategoryNode node) => node.ProductsHere + ChildrenOf(node.Id).Sum(CountBeneath);
 }

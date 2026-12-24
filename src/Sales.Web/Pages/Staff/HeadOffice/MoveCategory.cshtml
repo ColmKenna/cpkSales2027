@@ -1,0 +1,114 @@
+@page "/head-office/categories/{categoryId:int}/move"
+@model Sales.Web.Pages.Staff.HeadOffice.MoveCategoryModel
+@{
+    CategoryMoveDto move = Model.Move;
+    string name = Model.Category.Name;
+    CategoryLinkDto? destination = move.Destination.LastOrDefault();
+    string destinationName = destination?.Name ?? "the top level";
+    ViewData["Title"] = $"Move {name}";
+    string Path(IEnumerable<CategoryLinkDto> links) => string.Join(" > ", links.Select(link => link.Name));
+    string Subcategories(int count) => count == 1 ? "1 subcategory" : $"{count} subcategories";
+    string Products(int count) => count == 1 ? "1 product" : $"{count} products";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Categories" asp-route-categoryId="">Categories</a>
+    @foreach (CategoryLinkDto link in move.Path)
+    {
+        <a asp-page="./Categories" asp-route-categoryId="@link.Id">@link.Name</a>
+    }
+    <span aria-current="page">Move</span>
+</nav>
+<h1>Move @name</h1>
+<p>Now at: <strong>@Path(move.Path)</strong></p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.HasDestination)
+{
+    <section class="card" aria-labelledby="move-heading">
+        @switch (move.Status)
+        {
+            case "Allowed":
+                <h2 id="move-heading">Move @name to @destinationName?</h2>
+                <ul class="impact">
+                    @if (move is { Subcategories: 0, Products: 0 })
+                    {
+                        <li>Only the category itself moves, because it is empty</li>
+                    }
+                    else
+                    {
+                        <li><strong>@Subcategories(move.Subcategories) and @Products(move.Products) move</strong> with it</li>
+                    }
+                    <li>Its new place is @Path(move.Destination.Append(Model.Category))</li>
+                </ul>
+                <form method="post" class="actions" asp-page="./MoveCategory" asp-route-categoryId="@Model.CategoryId">
+                    @if (destination is null)
+                    {
+                        <input type="hidden" name="ToTop" value="true" />
+                    }
+                    else
+                    {
+                        <input type="hidden" name="DestinationId" value="@destination.Id" />
+                    }
+                    <input type="hidden" name="Subcategories" value="@move.Subcategories" />
+                    <input type="hidden" name="Products" value="@move.Products" />
+                    <button class="btn btn-primary" type="submit">Move to @destinationName</button>
+                    <a class="btn btn-secondary" asp-page="./Categories" asp-route-categoryId="@Model.CategoryId">Cancel</a>
+                </form>
+                break;
+            case "AlreadyThere":
+                <h2 id="move-heading">@name is already @(destination is null ? "at the top level" : $"in {destinationName}")</h2>
+                <p>There is nothing to change.</p>
+                break;
+            case "InsideItself":
+                <h2 id="move-heading">@name can't move there</h2>
+                <p>@(destination!.Id == Model.CategoryId
+                       ? "A category can't move into itself."
+                       : $"{destinationName} is inside {name}, so it would move too.") Choose a category outside @name.</p>
+                break;
+            default:
+                <h2 id="move-heading">@name can't move there</h2>
+                <p>There is already a category called @name @(destination is null ? "at the top level" : $"in {destinationName}").
+                    Rename one of them first, or choose another place.</p>
+                break;
+        }
+    </section>
+}
+<section class="card">
+    <h2>@(Model.HasDestination ? "Choose another place" : "Choose where it goes")</h2>
+    <p>Search every level by name. Choosing a category shows what would move, and nothing changes until you confirm.</p>
+    <form method="get" class="form-row" asp-page="./MoveCategory" asp-route-categoryId="@Model.CategoryId">
+        <div class="field">
+            <label for="destination-search">Category to move it to</label>
+            <input id="destination-search" name="@nameof(Model.Search)" value="@Model.Search" required
+                   maxlength="@ProductCategory.MaxNameLength" />
+        </div>
+        <button class="btn btn-secondary" type="submit">Find category</button>
+    </form>
+    @if (Model.Matches is { Items.Length: 0 })
+    {
+        <p role="status">No category name contains “@Model.Search”.</p>
+    }
+    else if (Model.Matches is { } matches)
+    {
+        <ul class="places">
+            @foreach (CategoryMatchDto match in matches.Items)
+            {
+                <li><a asp-page="./MoveCategory" asp-route-categoryId="@Model.CategoryId" asp-route-destinationId="@match.Id"
+                       asp-route-search="@Model.Search">@string.Join(" > ", match.Path)</a></li>
+            }
+        </ul>
+        @if (matches.HasMore)
+        {
+            <p>More categories match “@Model.Search”. If yours is not listed, type more of its name.</p>
+        }
+    }
+    @if (move.Path.Length > 1)
+    {
+        <p>Or <a asp-page="./MoveCategory" asp-route-categoryId="@Model.CategoryId" asp-route-toTop="true">move it to the
+            top level</a>, beside the other top categories.</p>
+    }
+</section>

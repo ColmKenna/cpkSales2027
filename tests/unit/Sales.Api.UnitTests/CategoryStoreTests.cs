@@ -188,6 +188,71 @@ public sealed class CategoryStoreTests : IAsyncLifetime
         Assert.Null(await _store.MoveProductsAsync(skincare.Id, 999, skin));
     }
 
+    [Fact]
+    public async Task Should_MoveEverythingBeneath_When_TheMoveIsWhatWasExpected()
+    {
+        CategoryLink health = await AddAsync("Health");
+        CategoryLink suncare = await AddAsync("Suncare", health);
+        CategoryLink kids = await AddAsync("Kids", suncare);
+        CategoryLink sprays = await AddAsync("Sprays", kids);
+        CategoryLink seasonal = await AddAsync("Seasonal");
+        await AddProductsAsync(suncare, "SUN", 2);
+        await AddProductsAsync(sprays, "SPRAY", 3);
+
+        CategoryMovePreview preview = (await _store.PreviewMoveAsync(suncare.Id, seasonal.Id))!;
+        Assert.Equal([health, suncare], preview.Path);
+        Assert.Equal([seasonal], preview.Destination);
+        Assert.Equal((CategoryMoveStatus.Allowed, new CategoryMoveImpact(2, 5)), (preview.Status, preview.Impact));
+
+        // A preview changes nothing, and neither does a move that expects something else.
+        Assert.Equal(MoveCategoryStatus.Refused, await MoveAsync(suncare, seasonal, new CategoryMoveImpact(2, 4)));
+        Assert.Equal(MoveCategoryStatus.Refused, await MoveAsync(suncare, seasonal, new CategoryMoveImpact(1, 5)));
+        Assert.Equal([health, suncare], await _store.FindPathAsync(suncare.Id));
+
+        Assert.Equal(MoveCategoryStatus.Moved, await MoveAsync(suncare, seasonal, preview.Impact));
+        Assert.Equal([seasonal, suncare, kids, sprays], await _store.FindPathAsync(sprays.Id));
+        Assert.Equal(5, (await _store.FindAsync(seasonal.Id, null))!.ProductsBeneath);
+        Assert.Equal(0, (await _store.FindAsync(health.Id, null))!.ProductsBeneath);
+
+        Assert.Equal(MoveCategoryStatus.Moved, await MoveAsync(kids, null, new CategoryMoveImpact(1, 3)));
+        Assert.Equal([kids, sprays], await _store.FindPathAsync(sprays.Id));
+    }
+
+    [Fact]
+    public async Task Should_SayWhyAndMoveNothing_When_TheDestinationIsNotAllowed()
+    {
+        CategoryLink health = await AddAsync("Health");
+        CategoryLink suncare = await AddAsync("Suncare", health);
+        CategoryLink kids = await AddAsync("Kids", suncare);
+        CategoryLink sprays = await AddAsync("Sprays", kids);
+        CategoryLink seasonal = await AddAsync("Seasonal");
+        await AddAsync("SUNCARE", seasonal);
+        await AddAsync("KIDS");
+
+        await AssertRefusedAsync(CategoryMoveStatus.InsideItself, suncare, suncare);
+        await AssertRefusedAsync(CategoryMoveStatus.InsideItself, suncare, kids);
+        await AssertRefusedAsync(CategoryMoveStatus.InsideItself, health, sprays);
+        await AssertRefusedAsync(CategoryMoveStatus.AlreadyThere, suncare, health);
+        await AssertRefusedAsync(CategoryMoveStatus.AlreadyThere, health, null);
+        await AssertRefusedAsync(CategoryMoveStatus.DuplicateName, suncare, seasonal);
+        await AssertRefusedAsync(CategoryMoveStatus.DuplicateName, kids, null);
+        Assert.Null(await _store.PreviewMoveAsync(999, null));
+        Assert.Null(await _store.PreviewMoveAsync(suncare.Id, 999));
+        Assert.Equal(MoveCategoryStatus.NotFound, await MoveAsync(suncare, new CategoryLink(999, ""), new(2, 0)));
+        Assert.Equal([health, suncare, kids, sprays], await _store.FindPathAsync(sprays.Id));
+
+        async Task AssertRefusedAsync(CategoryMoveStatus why, CategoryLink category, CategoryLink? parent)
+        {
+            CategoryMovePreview preview = (await _store.PreviewMoveAsync(category.Id, parent?.Id))!;
+            Assert.Equal(why, preview.Status);
+            Assert.Equal(MoveCategoryStatus.Refused, await MoveAsync(category, parent, preview.Impact));
+        }
+    }
+
+    private async Task<MoveCategoryStatus> MoveAsync(
+        CategoryLink category, CategoryLink? parent, CategoryMoveImpact expected) =>
+        (await _store.MoveAsync(category.Id, parent?.Id, expected)).Status;
+
     private async Task<CategoryLink> AddAsync(string name, CategoryLink? parent = null)
     {
         AddCategoryResult result = await _store.AddAsync(name, parent?.Id);

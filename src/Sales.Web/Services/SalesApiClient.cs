@@ -56,6 +56,12 @@ public sealed record LocationDetailsDto(
 
 public sealed record CategoryLinkDto(int Id, string Name);
 public sealed record MovedProductsDto(int Count, CategoryLinkDto Destination);
+
+/// <param name="Path">From the top of the tree to the category that moves.</param>
+/// <param name="Destination">From the top of the tree to the new parent. Empty for the top itself.</param>
+/// <param name="Status">Allowed, AlreadyThere, InsideItself or DuplicateName.</param>
+public sealed record CategoryMoveDto(
+    CategoryLinkDto[] Path, CategoryLinkDto[] Destination, string Status, int Subcategories, int Products);
 public sealed record SubcategoryDto(int Id, string Name, int ProductsBeneath);
 public sealed record CategoryPageDto(
     CategoryLinkDto[] Path,
@@ -853,6 +859,25 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(HttpMethod.Put, $"{CategoryPath(categoryId)}/name")
             {
                 Content = JsonContent.Create(new { name })
+            },
+            cancellationToken);
+
+    /// <summary>Reads what moving a category under a parent would do, or to the top of the tree when it is null.</summary>
+    internal Task<ApiCallResult<CategoryMoveDto>> PreviewCategoryMoveAsync(
+        int categoryId, int? parentId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryMoveDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                $"{CategoryPath(categoryId)}/move",
+                new Dictionary<string, string?> { ["parentId"] = parentId?.ToString(CultureInfo.InvariantCulture) })),
+            cancellationToken);
+
+    /// <summary>Moves a category if that still moves as many subcategories and products as the preview said.</summary>
+    internal Task<ApiCallResult<CategoryMoveDto>> MoveCategoryAsync(
+        int categoryId, int? parentId, int subcategories, int products, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryMoveDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/move")
+            {
+                Content = JsonContent.Create(new { parentId, subcategories, products })
             },
             cancellationToken);
 
