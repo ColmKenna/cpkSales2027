@@ -9,16 +9,21 @@ internal sealed record BasePriceEntry(decimal Price, UnitOfMeasure Unit, DateTim
 /// <summary>A base price that starts when a day begins in Ireland, for the unit that the product has then.</summary>
 internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
 
+/// <param name="Remaining">What has not been ordered since run-out began. Below zero when more was ordered than there was.</param>
+internal sealed record RunOutDetails(decimal Quantity, decimal Remaining, DateTimeOffset Since);
+
 /// <summary>
 ///     A product with every base price it has had, newest first, and the ones that are still to start, soonest first.
 /// </summary>
 /// <param name="MarkedAs">What Head Office has marked it as, which shows only while the product can be ordered.</param>
+/// <param name="RunOut">Null unless the product is marked as in run-out.</param>
 internal sealed record ProductRecord(
     CatalogItemSummary Item,
     int? CategoryId,
     int? RestrictionGroupId,
     ProductAvailability Availability,
     ProductAvailability MarkedAs,
+    RunOutDetails? RunOut,
     IReadOnlyList<BasePriceEntry> Prices,
     IReadOnlyList<ScheduledPrice> ScheduledPrices);
 
@@ -39,6 +44,26 @@ internal enum SchedulePriceStatus
     DuplicateDate
 }
 
+internal enum SetMeasureStatus
+{
+    Set,
+    NotFound,
+
+    /// <summary>The unit cannot change during run-out, because what remains is counted in it.</summary>
+    InRunOut
+}
+
+internal readonly record struct SetMeasureResult(SetMeasureStatus Status, CatalogItemSummary? Item = null);
+
+internal enum SetRunOutStatus
+{
+    Set,
+    NotFound,
+
+    /// <summary>The product is not sold in the unit that the quantity is in.</summary>
+    UnitChanged
+}
+
 internal enum SetRestrictionGroupStatus
 {
     Set,
@@ -55,6 +80,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<RunOutStock> runOut = db.RunOutStocks();
         var product = await db.CatalogItems.AsNoTracking()
             .Where(item => item.Id == productId)
             .Select(item => new
@@ -66,7 +92,12 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 item.MarkedAs,
                 Availability = orderable.Any(other => other.Id == item.Id)
                     ? item.MarkedAs
-                    : ProductAvailability.Unavailable
+                    : ProductAvailability.Unavailable,
+                item.RunOutQuantity,
+                item.RunOutSinceUtc,
+                RunOutRemaining = item.MarkedAs == ProductAvailability.RunOut
+                    ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
+                    : null
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (product is null)
@@ -85,6 +116,10 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             product.RestrictionGroupId,
             product.Availability,
             product.MarkedAs,
+            product.RunOutRemaining is { } remaining
+                ? new RunOutDetails(
+                    product.RunOutQuantity!.Value, remaining, BusinessCalendar.ToLocal(product.RunOutSinceUtc!.Value))
+                : null,
             [
                 .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
                     price.Price,
@@ -135,7 +170,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         }
         catch (DbUpdateConcurrencyException)
         {
-            // Another request changed the price or the unit after it was read above. Saving over it would leave a history
+            // Another request changed the price, the unit or the availability after it was read above. Saving over it would leave a history
             // whose last entry is not the current price.
             db.ChangeTracker.Clear();
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
@@ -213,11 +248,11 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
     }
 
     /// <summary>
-    ///     Changes how a product is sold, or returns null when there is no such product. Submitted orders hold their own
+    ///     Changes how a product is sold, except for its unit while it is in run-out. Submitted orders hold their own
     ///     copy of the unit, so they do not change. The base price keeps its amount and is for the new unit from this
     ///     moment, which the price history shows.
     /// </summary>
-    public async Task<CatalogItemSummary?> SetMeasureAsync(
+    public async Task<SetMeasureResult> SetMeasureAsync(
         Guid productId, ProductMeasure measure, CancellationToken cancellationToken = default)
     {
         while (true)
@@ -228,7 +263,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             db.ChangeTracker.Clear();
             CatalogItem? item = await db.CatalogItems.SingleOrDefaultAsync(i => i.Id == productId, cancellationToken);
             if (item is null)
-                return null;
+                return new SetMeasureResult(SetMeasureStatus.NotFound);
+            if (item.Unit != measure.Unit && item.MarkedAs == ProductAvailability.RunOut)
+                return new SetMeasureResult(SetMeasureStatus.InRunOut);
 
             if (item.Unit != measure.Unit)
                 item.BasePrices.Add(new BasePrice
@@ -241,24 +278,72 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
-                return new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice, measure);
+                return new SetMeasureResult(
+                    SetMeasureStatus.Set, new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice, measure));
             }
             catch (DbUpdateConcurrencyException)
             {
-                // The price or the unit changed after it was read above, and the history must follow from both.
+                // The price, the unit or the availability changed after it was read above, and this depends on them all.
             }
         }
     }
 
     /// <summary>
-    ///     Marks a product as active or discontinuing, which shows at once while it can be ordered. Returns false when
-    ///     there is no such product.
+    ///     Marks a product as active or discontinuing, which shows at once while it can be ordered, and ends its
+    ///     run-out. Returns false when there is no such product.
     /// </summary>
     public async Task<bool> MarkAsync(
         Guid productId, ProductAvailability markedAs, CancellationToken cancellationToken = default) =>
         await db.CatalogItems
             .Where(item => item.Id == productId)
-            .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, markedAs), cancellationToken) > 0;
+            .ExecuteUpdateAsync(
+                item => item
+                    .SetProperty(i => i.MarkedAs, markedAs)
+                    .SetProperty(i => i.RunOutQuantity, (decimal?)null)
+                    .SetProperty(i => i.RunOutSinceUtc, (DateTimeOffset?)null),
+                cancellationToken) > 0;
+
+    /// <summary>
+    ///     Puts a product in run-out with what there is left to sell. Orders submitted from this moment come out of the
+    ///     quantity, and those submitted before do not. When the product is in run-out already, this only corrects the
+    ///     quantity that it began with, so what was ordered since still counts.
+    /// </summary>
+    /// <param name="unit">The unit that the quantity is in, which must be the product's.</param>
+    public Task<SetRunOutStatus> SetRunOutAsync(
+        Guid productId, decimal quantity, UnitOfMeasure unit, CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(
+            async cancellation =>
+            {
+                IQueryable<CatalogItem> stored = db.CatalogItems.Where(item => item.Id == productId);
+                var product = await stored.Select(item => new { item.Unit, item.MarkedAs })
+                    .SingleOrDefaultAsync(cancellation);
+                if (product is null)
+                    return SetRunOutStatus.NotFound;
+                if (product.Unit != unit)
+                    return SetRunOutStatus.UnitChanged;
+
+                if (product.MarkedAs != ProductAvailability.RunOut)
+                {
+                    // A pending order can still change, and then only what is added to it comes out of the quantity.
+                    await db.LocationOrderLines
+                        .Where(line => line.ProductId == productId && db.LocationOrders.Any(order =>
+                            order.Id == line.OrderId &&
+                            (order.State == LocationOrderState.Pending || order.State == LocationOrderState.Accepted)))
+                        .ExecuteUpdateAsync(
+                            line => line.SetProperty(l => l.QuantityBeforeRunOut, l => l.Quantity), cancellation);
+                    DateTimeOffset now = timeProvider.GetUtcNow();
+                    await stored.ExecuteUpdateAsync(
+                        item => item
+                            .SetProperty(i => i.MarkedAs, ProductAvailability.RunOut)
+                            .SetProperty(i => i.RunOutSinceUtc, now),
+                        cancellation);
+                }
+
+                await stored.ExecuteUpdateAsync(
+                    item => item.SetProperty(i => i.RunOutQuantity, quantity), cancellation);
+                return SetRunOutStatus.Set;
+            },
+            cancellationToken);
 
     /// <summary>
     ///     Puts a product in an active restriction group, or in none when the id is null. A product whose group

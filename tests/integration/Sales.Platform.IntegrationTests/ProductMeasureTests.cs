@@ -262,7 +262,8 @@ public sealed class ProductMeasureTests(StaffSite site) : IClassFixture<StaffSit
     private async Task SetMeasureAsync(Guid product, ProductMeasure measure)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        Assert.NotNull(await scope.ServiceProvider.GetRequiredService<ProductStore>().SetMeasureAsync(product, measure));
+        Assert.Equal(SetMeasureStatus.Set,
+            (await scope.ServiceProvider.GetRequiredService<ProductStore>().SetMeasureAsync(product, measure)).Status);
     }
 
     private async Task<List<LocationOrder>> ReadOrdersAsync(int location)

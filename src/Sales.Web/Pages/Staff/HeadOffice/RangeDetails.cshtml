@@ -78,7 +78,7 @@ else
                             <td class="cell-wrap">@match.Item.Name</td>
                             <td class="cell-wrap">@(match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath))</td>
                             <td class="cell-wrap">@(match.PrimaryBrand ?? "None")</td>
-                            <td>@match.Availability</td>
+                            <td>@match.AvailabilityText</td>
                             @if (!range.IsArchived)
                             {
                                 <td class="cell-action">

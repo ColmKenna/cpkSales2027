@@ -128,8 +128,11 @@ internal sealed class RangeArchiveStore(OrderingDbContext db, TimeProvider timeP
                         other => other.NormalizedName == range.NormalizedName && !other.IsArchived, cancellation))
                     return new UnarchiveRangeResult(UnarchiveRangeStatus.DuplicateName);
 
-                int backOnSale = await OnlyIn(rangeId).CountAsync(cancellation);
+                // Counted once the range is active, because a product in run-out can have sold out meanwhile.
                 await stored.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, false), cancellation);
+                IQueryable<CatalogItem> orderable = db.OrderableItems();
+                int backOnSale = await OnlyIn(rangeId)
+                    .CountAsync(item => orderable.Any(other => other.Id == item.Id), cancellation);
                 return new UnarchiveRangeResult(
                     UnarchiveRangeStatus.Active, new UnarchivedRange(range.Id, range.Name, true, backOnSale));
             },

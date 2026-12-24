@@ -22,6 +22,13 @@ internal static class Quantities
     public static bool IsCount(decimal count, bool isWhole) =>
         count is >= 0m and <= int.MaxValue && (isWhole ? decimal.IsInteger(count) : IsPrecise(count));
 
+    /// <summary>The most of a product that can be put in run-out. It catches typing mistakes.</summary>
+    public const int MaxRunOut = 9_999_999;
+
+    /// <summary>Whether there can be this much left to sell of a product when its run-out begins.</summary>
+    public static bool IsRunOut(decimal quantity, bool isWhole) =>
+        quantity is > 0m and <= MaxRunOut && IsCount(quantity, isWhole);
+
     /// <summary>What a quantity costs, in whole cents, so that the lines of an order add up to its total.</summary>
     public static decimal Cost(decimal quantity, decimal unitPrice) =>
         decimal.Round(quantity * unitPrice, 2, MidpointRounding.AwayFromZero);

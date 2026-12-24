@@ -21,13 +21,21 @@
 </nav>
 <h1>@product.Name</h1>
 <p>@product.Sku · Base price @product.PriceText without tax</p>
-@if (Model.Product.IsUnavailable)
+@if (Model.Product.IsSoldOut)
+{
+    <p><strong>Unavailable</strong>: the Run-out Quantity is used up, so it can't be ordered.</p>
+}
+else if (Model.Product.IsUnavailable)
 {
     <p><strong>Unavailable</strong>: no longer in an active Range, so it can't be ordered.</p>
 }
 else if (Model.Product.Availability == AvailabilityNames.Discontinuing)
 {
     <p><strong>Discontinuing</strong>: reps and customers can still order it, and see that it is being discontinued.</p>
+}
+else if (Model.Product.Availability == AvailabilityNames.RunOut)
+{
+    <p><strong>Run-out</strong>: reps and customers can still order it, and see that stock is limited.</p>
 }
 @if (Model.StatusMessage is not null)
 {
@@ -96,18 +104,41 @@ else if (Model.Product.Availability == AvailabilityNames.Discontinuing)
 </section>
 <section class="card">
     <h2>Availability</h2>
-    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
-    @if (Model.Product.IsUnavailable)
+    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
+    @if (Model.Product.RunOut is { } runOut)
+    {
+        <p>
+            <strong>Remaining: @Units.Describe(Math.Max(runOut.Remaining, 0m), unit)</strong> of @Units.Describe(runOut.Quantity, unit) since @runOut.Since.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture).
+            Pending and Accepted Orders and customers' orders since then count. Cancelling an Order gives its quantity back.
+        </p>
+        @if (runOut.Remaining < 0m)
+        {
+            <p class="alert alert-error">Oversold by @Units.Describe(-runOut.Remaining, unit). The Orders still go through, so decide who goes short.</p>
+        }
+    }
+    @if (Model.Product is { IsUnavailable: true, IsSoldOut: false })
     {
         <p>This product is Unavailable now. What you choose here shows once it is back on sale.</p>
     }
     <form method="post" class="form-row" asp-page-handler="Availability" asp-route-productId="@Model.ProductId">
+        <input type="hidden" name="@nameof(Model.RunOutUnit)" value="@unit" />
         <div class="field">
             <label asp-for="MarkedAs">Mark as</label>
             <select asp-for="MarkedAs">
                 <option value="@AvailabilityNames.Active">Active</option>
                 <option value="@AvailabilityNames.Discontinuing">Discontinuing</option>
+                <option value="@AvailabilityNames.RunOut">Run-out</option>
             </select>
+        </div>
+        <div class="field for-run-out">
+            <label for="RunOutQuantity">Run-out Quantity@(Units.LabelSuffix(unit))</label>
+            <input name="@nameof(Model.RunOutQuantity)" id="RunOutQuantity" value="@Model.RunOutQuantity" type="text"
+                   inputmode="@Units.InputMode(unit)" autocomplete="off" aria-describedby="run-out-hint run-out-error"
+                   aria-invalid="@InvalidField(nameof(Model.RunOutQuantity))" />
+            <span id="run-out-hint" class="source">@(Model.Product.RunOut is null
+                ? "What is left to sell to new Orders"
+                : "What there was when Run-out began")</span>
+            <span id="run-out-error" asp-validation-for="RunOutQuantity"></span>
         </div>
         <button class="btn btn-primary" type="submit">Save availability</button>
     </form>

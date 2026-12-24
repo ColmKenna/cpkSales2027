@@ -6,7 +6,7 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable can be counted
-///     but not ordered.
+///     but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 /// </summary>
 internal sealed record RepProduct(
     Guid Id,
@@ -14,7 +14,8 @@ internal sealed record RepProduct(
     string Name,
     decimal UnitPrice,
     ProductMeasure Measure,
-    ProductAvailability Availability = ProductAvailability.Active)
+    ProductAvailability Availability = ProductAvailability.Active,
+    decimal? RunOutRemaining = null)
 {
     internal bool IsOrderable => Availability != ProductAvailability.Unavailable;
 }
@@ -140,6 +141,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
     private IQueryable<RepProduct> Describe(IQueryable<CatalogItem> products)
     {
         IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<RunOutStock> runOut = db.RunOutStocks();
         return products.Select(item => new RepProduct(
             item.Id,
             item.Sku,
@@ -148,7 +150,10 @@ internal sealed class RepProductStore(OrderingDbContext db)
             new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep),
             orderable.Any(other => other.Id == item.Id)
                 ? item.MarkedAs
-                : ProductAvailability.Unavailable));
+                : ProductAvailability.Unavailable,
+            item.MarkedAs == ProductAvailability.RunOut
+                ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
+                : null));
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

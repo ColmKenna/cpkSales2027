@@ -36,26 +36,37 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
             query = query.Where(item => string.Compare(item.Sku, position.Sku) > 0);
         }
 
+        IQueryable<RunOutStock> runOut = db.RunOutStocks();
+
         // One extra row shows whether another page follows, without a separate count.
         List<PublicCatalogItem> items = await query
             .OrderBy(item => item.Sku)
             .Take(effectiveLimit + 1)
             .Select(item => new PublicCatalogItem(
                 item.Id, item.Sku, item.Name, item.UnitPrice,
-                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs))
+                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs,
+                item.MarkedAs == ProductAvailability.RunOut
+                    ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
+                    : null))
             .ToListAsync(cancellationToken);
 
         bool hasMore = CursorPagination.TrimLookahead(items, effectiveLimit);
         return new CatalogPage(items, hasMore ? EncodeCursor(items[^1].Sku) : null);
     }
 
-    public Task<PublicCatalogItem?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
-        PublicItems
+    public Task<PublicCatalogItem?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        IQueryable<RunOutStock> runOut = db.RunOutStocks();
+        return PublicItems
             .Where(item => item.Id == id)
             .Select(item => new PublicCatalogItem(
                 item.Id, item.Sku, item.Name, item.UnitPrice,
-                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs))
+                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs,
+                item.MarkedAs == ProductAvailability.RunOut
+                    ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
+                    : null))
             .FirstOrDefaultAsync(cancellationToken);
+    }
 
     public async Task<CatalogCreateResult> TryAddAsync(
         string sku,

@@ -93,7 +93,7 @@ public sealed class DiscontinuingProductTests(StaffSite site) : IClassFixture<St
         using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
         string page = $"/head-office/products/{product}";
 
-        foreach (string? choice in new[] { "Unavailable", "Retired", "", null })
+        foreach (string? choice in new[] { "Unavailable", "RunOut", "Retired", "", null })
             await AssertStatusAsync(HttpStatusCode.BadRequest, MarkAsync(api, product, choice));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(
             headOffice, $"{page}?handler=Availability", await ReadAsync(headOffice, page), ("MarkedAs", "Unavailable")));

@@ -4,6 +4,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Orders;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
 
@@ -476,6 +477,99 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         int order = (await StartKilogramsAsync(20m, _plasters)).OrderId!.Value;
 
         Assert.Null(Assert.Single((await ReadAsync(order)).Lines).UsualQuantity);
+    }
+
+    [Fact]
+    public async Task Should_CountWhatIsOrderedSinceRunOutBegan_When_ItSaysWhatRemains()
+    {
+        int earlier = await SubmitPlastersAsync();
+        int draft = await StartAsync(Guid.NewGuid(), _plasters, 30);
+        await AddSubmittedAsync(50, LocationOrderState.Accepted);
+        ProductStore products = new(_db, TimeProvider.System);
+        Assert.Null((await products.FindAsync(_plasters))!.RunOut);
+
+        // What was submitted before does not come out of the quantity, and a draft takes nothing yet.
+        await SetRunOutAsync(40);
+        await AssertRemainingAsync(40m, ProductAvailability.RunOut);
+
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(draft, [new(_plasters, 30, 2m)]));
+        await AssertRemainingAsync(10m, ProductAvailability.RunOut);
+
+        // Only what is added to the earlier order counts, and taking some off it gives nothing back.
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(earlier, _plasters, 9, null));
+        await AssertRemainingAsync(7m, ProductAvailability.RunOut);
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(earlier, _plasters, 1, null));
+        await AssertRemainingAsync(10m, ProductAvailability.RunOut);
+
+        await new OrderStore(_db, TimeProvider.System).CreateAsync("customer", _plasters, "Fabric Plasters", 10m, 2m);
+        await AssertRemainingAsync(0m, ProductAvailability.Unavailable);
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, (await _store.StartAsync(
+            _shop, Colm, Guid.NewGuid(), new OrderEntry(_plasters, 1))).Status);
+
+        // Accepting an order changes nothing, and cancelling one gives its quantity back.
+        await SetStateAsync(draft, LocationOrderState.Accepted);
+        await AssertRemainingAsync(0m, ProductAvailability.Unavailable);
+        await SetStateAsync(draft, LocationOrderState.Cancelled);
+        await AssertRemainingAsync(30m, ProductAvailability.RunOut);
+
+        // A corrected quantity keeps what was ordered. Leaving run-out and starting again does not.
+        await SetRunOutAsync(15);
+        await AssertRemainingAsync(5m, ProductAvailability.RunOut);
+        Assert.True(await products.MarkAsync(_plasters, ProductAvailability.Active));
+        Assert.Null((await products.FindAsync(_plasters))!.RunOut);
+        await Task.Delay(20);
+        await SetRunOutAsync(15);
+        await AssertRemainingAsync(15m, ProductAvailability.RunOut);
+    }
+
+    [Fact]
+    public async Task Should_TakeBothOrders_When_TogetherTheyAskForMoreThanRemains()
+    {
+        int first = await StartAsync(Guid.NewGuid(), _plasters, 30);
+        int second = await StartAsync(Guid.NewGuid(), _plasters, 30);
+        await SetRunOutAsync(40);
+
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(first, [new(_plasters, 30, 2m)]));
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(second, [new(_plasters, 30, 2m)]));
+
+        await AssertRemainingAsync(-20m, ProductAvailability.Unavailable);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheUnit_When_TheProductIsInRunOut()
+    {
+        await SellByKilogramAsync(_gauze, 1m, 0.5m);
+        int order = (await StartKilogramsAsync(2.5m)).OrderId!.Value;
+        await SubmitAsync(order, [new(_gauze, 2.5m, 3.5m)]);
+        var products = new ProductStore(_db, TimeProvider.System);
+        await products.SetMeasureAsync(_gauze, ProductMeasure.Each);
+
+        Assert.Equal(SetRunOutStatus.UnitChanged, await products.SetRunOutAsync(_gauze, 4m, UnitOfMeasure.Kilogram));
+        Assert.Equal(SetRunOutStatus.NotFound, await products.SetRunOutAsync(Guid.NewGuid(), 4m, UnitOfMeasure.Each));
+        Assert.Equal(SetRunOutStatus.Set, await products.SetRunOutAsync(_gauze, 4m, UnitOfMeasure.Each));
+
+        Assert.Equal(SetMeasureStatus.InRunOut, (await products.SetMeasureAsync(
+            _gauze, new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 1m))).Status);
+        Assert.Equal(SetMeasureStatus.Set, (await products.SetMeasureAsync(_gauze, ProductMeasure.Each)).Status);
+
+        // A line that is still in the old unit does not show or change what remains in the new one.
+        Assert.Equal(DraftOrderStatus.Done, await SetKilogramsAsync(order, 2m, LocationOrderState.Pending));
+        Assert.Equal(4m, (await products.FindAsync(_gauze))!.RunOut!.Remaining);
+        RepProduct shown = Assert.Single((await ReadAsync(order)).Lines).Product!;
+        Assert.Equal((ProductAvailability.RunOut, null), (shown.Availability, shown.RunOutRemaining));
+    }
+
+    private async Task SetRunOutAsync(decimal quantity) => Assert.Equal(SetRunOutStatus.Set,
+        await new ProductStore(_db, TimeProvider.System).SetRunOutAsync(_plasters, quantity, UnitOfMeasure.Each));
+
+    private async Task AssertRemainingAsync(decimal remaining, ProductAvailability availability)
+    {
+        ProductRecord read = (await new ProductStore(_db, TimeProvider.System).FindAsync(_plasters))!;
+        Assert.Equal((remaining, availability), (read.RunOut!.Remaining, read.Availability));
+        RepProduct seen = Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_plasters]));
+        Assert.Equal((remaining, availability), (seen.RunOutRemaining!.Value, seen.Availability));
+        PublicCatalogItem? listed = await new CatalogStore(_db, TimeProvider.System).FindByIdAsync(_plasters);
+        Assert.Equal(remaining > 0m ? remaining : null, listed?.RunOutRemaining);
     }
 
     private Task SellByKilogramAsync(Guid product, decimal minimum, decimal step) =>

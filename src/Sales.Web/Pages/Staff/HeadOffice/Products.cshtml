@@ -50,7 +50,7 @@
                     match.Item.Name,
                     match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath),
                     match.PrimaryBrand ?? "None",
-                    match.Availability,
+                    match.AvailabilityText,
                     match.Item.PriceText
                 ])
                 .ToArray(),

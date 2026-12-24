@@ -137,7 +137,7 @@
                         <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
                         @if (!product.IsOrderable)
                         {
-                            <div class="notice">Unavailable: @RepProductDto.UnavailableReason</div>
+                            <div class="notice">Unavailable: @product.UnavailableReason</div>
                         }
                         else if (product.Notice is not null)
                         {
@@ -183,7 +183,7 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                                 <div class="notice">@item.Product.Notice</div>
                             }
                             <div>@(quantity is not null ? $"Added ({quantity})"
-                                : !item.Product.IsOrderable ? $"Can't add: {RepProductDto.UnavailableReason}"
+                                : !item.Product.IsOrderable ? $"Can't add: {item.Product.UnavailableReason}"
                                 : item.WasRemoved ? "Removed" : "Not added")</div>
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
@@ -224,9 +224,9 @@ else if (!isEmpty || !isConfirming)
                             {
                                 <div class="field-validation-error">No longer available to you@(isPending ? ". It stays on the Order unless you remove it." : "")</div>
                             }
-                            @if (line.Product is { IsOrderable: false })
+                            @if (line.Product is { IsOrderable: false } gone)
                             {
-                                <div class="notice">Unavailable since you added it: @RepProductDto.UnavailableReason. @(line.NeedsNewQuantity
+                                <div class="notice">Unavailable since you added it: @gone.UnavailableReason. @(line.NeedsNewQuantity
                                     ? "It is also sold differently now, so remove it."
                                     : "It stays on the Order, but you can only lower its quantity or remove it.")</div>
                             }

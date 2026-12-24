@@ -133,8 +133,8 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         IActionResult failure = await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
         if (failure is PageResult && result.StatusCode == HttpStatusCode.UnprocessableEntity &&
             FindLine(productId)?.Product is { IsOrderable: false } product)
-            ErrorMessage = $"Nothing was saved. {product.Name} is {RepProductDto.UnavailableReason}, " +
-                "so you can lower its quantity but not raise it.";
+            ErrorMessage = $"Nothing was saved. {product.Name} is Unavailable: {product.UnavailableReason}. " +
+                "You can lower its quantity but not raise it.";
         return failure;
     }
 
