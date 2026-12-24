@@ -916,7 +916,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         // What a follow-up counts is the current reading, and the first call keeps what it said.
         var visit = new CallSubmission(
-            Guid.NewGuid(), CallChannel.InPerson, "Visit", [new StockEntry(product.Id, null, false)], []);
+            Guid.NewGuid(), CallChannel.InPerson, "Visit", [new StockEntry(product.Id, null, false)], [])
+        {
+            CompetitorNotes =
+            [
+                new CompetitorNoteEntry("Cheaper", CompetitorNoteLink.Products, [product.Id], null),
+                new CompetitorNoteEntry("New stand", CompetitorNoteLink.Category, [], category)
+            ]
+        };
         var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db), TimeProvider.System);
         int visited = (await calls.SaveAsync(location, "rep-a", visit)).CallId!.Value;
         var suggestions = new StockSuggestionStore(db, CoverageOn(db), new RepProductStore(db));
@@ -929,6 +936,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         SavedCallRecord followedUp = (await records.ReadCallAsync(location, "rep-a", visited))!;
         Assert.Null(Assert.Single(followedUp.Stock).Count);
         Assert.Equal(added, Assert.Single(followedUp.FollowUps).Id);
+        Assert.Equal(["Cheaper", "New stand"], followedUp.CompetitorNotes.Select(note => note.Text));
+        Assert.Equal(product.Name, Assert.Single(followedUp.CompetitorNotes[0].Products)!.Name);
+        Assert.Equal(["First aid"], followedUp.CompetitorNotes[1].CategoryPath);
+        Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, new RepProductStore(db)).CorrectAsync(
+            location, "rep-a", visited, new CallCorrection(0, CallChannel.InPerson, "Visit", [])
+            {
+                CompetitorNotes = [new CompetitorNoteText(2, "Bigger stand")]
+            }));
+        Assert.Equal("Bigger stand", (await db.CompetitorNotes.AsNoTracking().SingleAsync()).Text);
 
         // One of several different corrections is saved whole, and the others are told.
         CorrectCallStatus[] corrections = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>

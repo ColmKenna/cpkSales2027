@@ -40,7 +40,7 @@ public sealed class FollowUpCallTests(StaffSite site) : IClassFixture<StaffSite>
             ("Stock[1].ProductId", products[1].ToString()), ("Stock[1].IsSuggested", "true"), ("Stock[1].Count", "")
         ];
         Assert.Contains(
-            "Enter pitch notes, or count a product or tick Low.", await PostPageAsync(browser, page, form, [.. call]));
+            "Enter pitch notes or a competitor note, or count a product or tick Low.", await PostPageAsync(browser, page, form, [.. call]));
         call[^1] = ("Stock[1].Count", "6");
         string summary = await PostPageAsync(browser, page, form, [.. call]);
         Assert.Contains("<h1>Check your follow-up Call</h1>", summary);

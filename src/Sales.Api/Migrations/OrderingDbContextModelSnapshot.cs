@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224193659_AddCategoryArchiving";
+    public override string LastMigrationId => "20261224215003_AddCompetitorNotes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -793,6 +793,50 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("CallStockLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
+            {
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int>("Number")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CategoryId")
+                    .HasColumnType("int");
+
+                b.Property<int>("Link")
+                    .HasColumnType("int");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("nvarchar(1000)");
+
+                b.HasKey("CallId", "Number");
+
+                b.HasIndex("CategoryId");
+
+                b.ToTable("CompetitorNotes");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNoteProduct", b =>
+            {
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int>("NoteNumber")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("CallId", "NoteNumber", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("CompetitorNoteProducts");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Despatch", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1212,6 +1256,39 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany("CompetitorNotes")
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.Category", "Category")
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("Category");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNoteProduct", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.CompetitorNote", null)
+                    .WithMany("Products")
+                    .HasForeignKey("CallId", "NoteNumber")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Despatch", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -1303,9 +1380,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
+                b.Navigation("CompetitorNotes");
+
                 b.Navigation("Orders");
 
                 b.Navigation("StockLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
+            {
+                b.Navigation("Products");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Despatch", b =>

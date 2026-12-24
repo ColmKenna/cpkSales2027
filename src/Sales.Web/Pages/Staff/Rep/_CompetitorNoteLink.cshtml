@@ -1,0 +1,9 @@
+@model Sales.Web.Services.SavedCompetitorNoteDto
+@if (Model.Link == CompetitorNoteLink.Category)
+{
+    <p class="source">Category: @(Model.CategoryPath is { } path ? string.Join(" > ", path) : "Not available to you")</p>
+}
+else if (Model.Link == CompetitorNoteLink.Products)
+{
+    <p class="source">Products: @string.Join(", ", Model.Products.Select(product => product?.Name ?? "Unavailable product"))</p>
+}

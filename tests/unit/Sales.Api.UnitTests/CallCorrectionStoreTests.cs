@@ -118,6 +118,36 @@ public sealed class CallCorrectionStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_OnlyChangeTheTextOrRemove_When_TheCallHasCompetitorNotes()
+    {
+        int call = await AddCallAsync(null, hasStock: false);
+        _db.CompetitorNotes.AddRange(
+            new CompetitorNote { CallId = call, Number = 1, Text = "Mistake", Link = CompetitorNoteLink.None },
+            new CompetitorNote
+            {
+                // The rep may not see the product any more, but the words are still theirs to correct.
+                CallId = call, Number = 2, Text = "Half pirce", Link = CompetitorNoteLink.Products,
+                Products = [new CompetitorNoteProduct { ProductId = _codeine }]
+            });
+        await _db.SaveChangesAsync();
+        var correction = new CallCorrection(0, CallChannel.InPerson, null, [])
+        {
+            CompetitorNotes = [new CompetitorNoteText(2, "Half price")]
+        };
+
+        Assert.Equal(CorrectCallStatus.NothingLeft, await CorrectAsync(call, correction with { CompetitorNotes = [] }));
+        Assert.Equal(CorrectCallStatus.AddsSomething, await CorrectAsync(
+            call, correction with { CompetitorNotes = [new CompetitorNoteText(3, "Forgotten")] }));
+        Assert.Equal(CorrectCallStatus.Corrected, await CorrectAsync(call, correction));
+        Assert.Equal(CorrectCallStatus.Corrected, await CorrectAsync(call, correction));
+
+        CompetitorNote kept = await _db.CompetitorNotes.AsNoTracking().Include(note => note.Products).SingleAsync();
+        Assert.Equal((2, "Half price"), (kept.Number, kept.Text));
+        Assert.Equal(_codeine, Assert.Single(kept.Products).ProductId);
+        Assert.Equal(1, (await ReadAsync(call)).Revision);
+    }
+
+    [Fact]
     public async Task Should_OnlyKeepOrRemove_When_TheProductIsRestricted()
     {
         int call = await AddCallAsync();

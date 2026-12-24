@@ -303,19 +303,28 @@ public sealed record StockEntryDto(Guid ProductId, decimal? Count, bool IsLow, s
 /// <param name="Unit">What the quantity is in, as the rep saw it.</param>
 public sealed record OrderEntryDto(Guid ProductId, decimal Quantity, string Unit);
 
+/// <param name="ProductIds">Empty unless the note is linked to products.</param>
+/// <param name="CategoryId">Null unless the note is linked to a category.</param>
+public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Link, Guid[] ProductIds, int? CategoryId);
+
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    int? FollowUpOf);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf);
 
 public sealed record SavedCallDto(int Id, string Channel);
+
+/// <param name="Number">Which of the notes on the call it is.</param>
+public sealed record CompetitorNoteTextDto(int Number, string? Text);
 
 /// <param name="Revision">The one that the rep was shown. The correction is refused if there is a later one.</param>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
-public sealed record CorrectCallDto(int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock);
+/// <param name="CompetitorNotes">The notes that stay on the Call. One that is left out is removed.</param>
+public sealed record CorrectCallDto(
+    int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes);
 
 /// <param name="Product">
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
@@ -395,6 +404,12 @@ public sealed record SavedStockLineDto(
     public bool IsNotChecked => Count is null && !IsLow;
 }
 
+/// <param name="Number">Tells the notes of one call apart. It stays the same when another note is removed.</param>
+/// <param name="Products">Has a null for each product that the signed-in rep may not see.</param>
+/// <param name="CategoryPath">Null when the note is not linked to a category, or the rep may not see it.</param>
+public sealed record SavedCompetitorNoteDto(
+    int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath);
+
 /// <param name="Revision">Goes up with every correction.</param>
 /// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
 /// <param name="Channel">InPerson or Phone.</param>
@@ -411,6 +426,7 @@ public sealed record SavedCallRecordDto(
     string? RepName,
     string? PitchNotes,
     SavedStockLineDto[] Stock,
+    SavedCompetitorNoteDto[] CompetitorNotes,
     RecordedOrderDto[] Orders,
     bool IsFollowUp,
     LinkedCallDto? Original,

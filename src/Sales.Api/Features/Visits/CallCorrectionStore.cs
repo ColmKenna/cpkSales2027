@@ -3,12 +3,19 @@ using Sales.Api.Data;
 
 namespace Sales.Api.Features.Visits;
 
+/// <summary>What the text of a saved competitor note should be. What it is linked to stays as it is.</summary>
+internal sealed record CompetitorNoteText(int Number, string Text);
+
 /// <summary>
 ///     What a saved call should say, already checked by <see cref="CallEndpoints" />. Revision is the one that the
 ///     rep was looking at. A product that Stock leaves out is removed from the call.
 /// </summary>
 internal sealed record CallCorrection(
-    int Revision, CallChannel Channel, string? PitchNotes, IReadOnlyList<StockEntry> Stock);
+    int Revision, CallChannel Channel, string? PitchNotes, IReadOnlyList<StockEntry> Stock)
+{
+    /// <summary>The competitor notes that stay on the call. One that is left out is removed.</summary>
+    public IReadOnlyList<CompetitorNoteText> CompetitorNotes { get; init; } = [];
+}
 
 internal enum CorrectCallStatus
 {
@@ -20,7 +27,7 @@ internal enum CorrectCallStatus
     /// <summary>The call has been corrected since the rep opened it, or a count is not in the unit it was recorded in.</summary>
     Changed,
 
-    /// <summary>The correction adds pitch notes, a product, or a count or low mark for one that was not checked.</summary>
+    /// <summary>The correction adds pitch notes, a competitor note, a product, or a count or low mark for one that was not checked.</summary>
     AddsSomething,
 
     /// <summary>The correction would leave nothing that the rep did, which would amount to deleting the call.</summary>
@@ -50,8 +57,10 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
         while (true)
         {
             db.ChangeTracker.Clear();
-            Call? call = await db.Calls.Include(c => c.StockLines).SingleOrDefaultAsync(
-                c => c.Id == callId && c.LocationId == locationId && c.RepId == repId, cancellationToken);
+            // One query, so that the lines and notes are the ones that the revision has.
+            Call? call = await db.Calls.Include(c => c.StockLines).Include(c => c.CompetitorNotes).AsSingleQuery()
+                .SingleOrDefaultAsync(
+                    c => c.Id == callId && c.LocationId == locationId && c.RepId == repId, cancellationToken);
             if (call is null)
                 return CorrectCallStatus.NotFound;
             if (IsAlreadyMade(correction, call))
@@ -78,12 +87,16 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
         call.Channel == correction.Channel &&
         call.PitchNotes == correction.PitchNotes &&
         call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
-            .ToHashSet().SetEquals(correction.Stock);
+            .ToHashSet().SetEquals(correction.Stock) &&
+        call.CompetitorNotes.Select(note => new CompetitorNoteText(note.Number, note.Text))
+            .ToHashSet().SetEquals(correction.CompetitorNotes);
 
     private async Task<CorrectCallStatus?> FindRefusalAsync(
         CallCorrection correction, Call call, string repId, CancellationToken cancellationToken)
     {
         if (call.PitchNotes is null && correction.PitchNotes is not null)
+            return CorrectCallStatus.AddsSomething;
+        if (correction.CompetitorNotes.ExceptBy(call.CompetitorNotes.Select(note => note.Number), note => note.Number).Any())
             return CorrectCallStatus.AddsSomething;
 
         Dictionary<Guid, CallStockLine> saved = call.StockLines.ToDictionary(line => line.ProductId);
@@ -102,9 +115,9 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
         }
 
         // Calls from before their contents were recorded have nothing to lose.
-        bool hadSomething = call.PitchNotes is not null ||
+        bool hadSomething = call.PitchNotes is not null || call.CompetitorNotes.Count > 0 ||
             call.StockLines.Any(line => line is not { Count: null, IsLow: false });
-        if (hadSomething && correction.PitchNotes is null &&
+        if (hadSomething && correction.PitchNotes is null && correction.CompetitorNotes.Count == 0 &&
             correction.Stock.All(entry => entry is { Count: null, IsLow: false }))
             return CorrectCallStatus.NothingLeft;
 
@@ -124,6 +137,15 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
                 (line.Count, line.IsLow) = (entry.Count, entry.IsLow);
             else
                 call.StockLines.Remove(line);
+        }
+
+        Dictionary<int, string> notes = correction.CompetitorNotes.ToDictionary(note => note.Number, note => note.Text);
+        foreach (CompetitorNote note in call.CompetitorNotes.ToArray())
+        {
+            if (notes.TryGetValue(note.Number, out string? text))
+                note.Text = text;
+            else
+                call.CompetitorNotes.Remove(note);
         }
 
         call.Revision++;

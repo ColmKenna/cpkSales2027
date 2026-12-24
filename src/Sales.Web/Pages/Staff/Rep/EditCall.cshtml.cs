@@ -23,6 +23,17 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         public bool Remove { get; set; }
     }
 
+    /// <summary>A competitor note on the call. What it is linked to cannot be changed.</summary>
+    public sealed class CompetitorNote
+    {
+        public int Number { get; set; }
+
+        // The browser counts a line break as one character but sends two.
+        public string? Text { get; set => field = value?.ReplaceLineEndings("\n"); }
+
+        public bool Remove { get; set; }
+    }
+
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
     [BindProperty(SupportsGet = true)] public int CallId { get; set; }
 
@@ -35,6 +46,8 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
     [BindProperty] public string? PitchNotes { get; set => field = value?.ReplaceLineEndings("\n"); }
 
     [BindProperty] public List<StockLine> Stock { get; set; } = [];
+
+    [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
 
     /// <summary>Shown on the call's own page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
@@ -75,7 +88,8 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         ApiCallResult<SavedCallDto> result = await ReadAccessAsync(api.CorrectCallAsync(
             LocationId,
             CallId,
-            new CorrectCallDto(Revision, Channel!, PitchNotes, [.. Kept.Select(ToEntry)]),
+            new CorrectCallDto(Revision, Channel!, PitchNotes, [.. Kept.Select(ToEntry)],
+                [.. KeptNotes.Select(note => new CompetitorNoteTextDto(note.Number, note.Text))]),
             cancellationToken));
         if (result.Value is not null)
         {
@@ -111,6 +125,12 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
 
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
+    internal static string NoteField(int index) => $"{nameof(CompetitorNotes)}[{index}].{nameof(CompetitorNote.Text)}";
+
+    /// <summary>The note as it is saved now, or null when it was removed after the form was made.</summary>
+    internal SavedCompetitorNoteDto? FindSaved(CompetitorNote note) =>
+        Array.Find(Call.CompetitorNotes, saved => saved.Number == note.Number);
+
     /// <summary>The product as it is saved now, or null when it was removed after the form was made.</summary>
     internal SavedStockLineDto? FindSaved(StockLine line) =>
         Array.Find(Call.Stock, saved => saved.ProductId == line.ProductId);
@@ -128,6 +148,8 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
     private IEnumerable<StockLine> Kept => Stock.Where(line => !line.Remove &&
         !(Channel == RecordCallModel.Phone &&
             (FindSaved(line)?.IsNotChecked ?? (!line.IsLow && string.IsNullOrWhiteSpace(line.Count)))));
+
+    private IEnumerable<CompetitorNote> KeptNotes => CompetitorNotes.Where(note => !note.Remove);
 
     private StockEntryDto ToEntry(StockLine line)
     {
@@ -153,12 +175,22 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
                 ModelState.AddModelError(CountField(Stock.IndexOf(line)), problem);
         }
 
+        foreach (CompetitorNote note in KeptNotes)
+        {
+            string? problem = string.IsNullOrWhiteSpace(note.Text) ? "Enter the note or tick Remove."
+                : note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength
+                    ? $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters."
+                    : null;
+            if (problem is not null)
+                ModelState.AddModelError(NoteField(CompetitorNotes.IndexOf(note)), problem);
+        }
+
         // Calls from before their contents were recorded have nothing to lose.
-        bool hadSomething = Call.PitchNotes is not null || Call.Stock.Any(line => !line.IsNotChecked);
-        if (ModelState.IsValid && hadSomething && string.IsNullOrWhiteSpace(PitchNotes) &&
+        bool hadSomething = Call.PitchNotes is not null || Call.CompetitorNotes.Length > 0 || Call.Stock.Any(line => !line.IsNotChecked);
+        if (ModelState.IsValid && hadSomething && string.IsNullOrWhiteSpace(PitchNotes) && !KeptNotes.Any() &&
             kept.Select(ToEntry).All(entry => entry is { Count: null, IsLow: false }))
             ErrorMessage = "Nothing is saved yet. A saved Call cannot be deleted, so keep at least one thing that " +
-                "you recorded: pitch notes, a count or a Low mark.";
+                "you recorded: pitch notes, a competitor note, a count or a Low mark.";
     }
 
     private string? FindCountProblem(StockLine line, string unit)
@@ -196,6 +228,10 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
                 IsLow = line.IsLow,
                 Count = line.Count is { } count ? Units.Format(count) : null
             })
+        ];
+        CompetitorNotes =
+        [
+            .. Call.CompetitorNotes.Select(note => new CompetitorNote { Number = note.Number, Text = note.Text })
         ];
     }
 

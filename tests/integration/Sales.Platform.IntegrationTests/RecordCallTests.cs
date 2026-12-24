@@ -125,7 +125,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         }
 
         Assert.Contains(
-            "Enter pitch notes, or count a product or tick Low.", await PostPageAsync(browser, page, html, [.. call]));
+            "Enter pitch notes or a competitor note, or count a product or tick Low.", await PostPageAsync(browser, page, html, [.. call]));
         call[3] = ("Stock[0].Count", "-2");
         call[5] = ("Stock[1].Count", "1.5");
         string wrong = await PostPageAsync(browser, page, html, [.. call]);
@@ -160,7 +160,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             ("Stock[0].ProductId", products[0].ToString()), ("Stock[0].IsSuggested", "true"),
             ("Stock[1].ProductId", products[1].ToString()), ("Stock[1].IsSuggested", "true")
         ];
-        Assert.Contains("Enter pitch notes or add a product.", await PostPageAsync(browser, page, next, phone));
+        Assert.Contains("Enter pitch notes, or add a competitor note or a product.", await PostPageAsync(browser, page, next, phone));
         using HttpResponseMessage phoned = await PostAsync(browser, page, next, [.. phone, ("Stock[1].IsLow", "true")]);
         Assert.Equal(HttpStatusCode.Redirect, phoned.StatusCode);
         Call mentioned = Assert.Single(await ReadCallsAsync(location), c => c.Channel == CallChannel.Phone);
@@ -303,7 +303,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
 
         string empty = await PostPageAsync(browser, page, form, id);
         Assert.Contains("Choose In person or Phone.", empty);
-        Assert.Contains("Enter pitch notes or add a product.", empty);
+        Assert.Contains("Enter pitch notes, or add a competitor note or a product.", empty);
 
         await site.RestrictAsync(product);
         (string, string)[] call =

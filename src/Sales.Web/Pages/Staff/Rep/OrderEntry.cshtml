@@ -257,7 +257,7 @@ else if (!isEmpty || !isConfirming)
 }
 @if (Model.Popover is { } popover)
 {
-    <dialog open class="quantity" id="quantity-popover" aria-labelledby="quantity-title">
+    <dialog open class="popover" id="popover" aria-labelledby="quantity-title">
         <form method="post" asp-page="./OrderEntry" asp-page-handler="Set" asp-all-route-data="Model.Here(popover.Product.Id)">
             <input type="hidden" asp-for="SubmissionId" />
             <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
@@ -265,10 +265,10 @@ else if (!isEmpty || !isConfirming)
             <partial name="_QuantityPopover" model="popover" />
             <div class="actions">
                 <button class="btn btn-primary" type="submit">@(Model.FindLine(popover.Product.Id) is null ? "Add to order" : "Change quantity")</button>
-                <a class="btn btn-secondary" id="quantity-cancel" asp-page="./OrderEntry" asp-all-route-data="Model.Here()"
+                <a class="btn btn-secondary" id="popover-close" asp-page="./OrderEntry" asp-all-route-data="Model.Here()"
                    asp-fragment="product-@popover.Product.Id">Cancel</a>
             </div>
         </form>
     </dialog>
-    <script src="~/js/quantity-popover.js" asp-append-version="true" defer></script>
+    <script src="~/js/popover.js" asp-append-version="true" defer></script>
 }

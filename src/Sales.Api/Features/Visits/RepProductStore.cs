@@ -35,7 +35,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
         IQueryable<CatalogItem> products = VisibleTo(repId);
         if (categoryId is { } id)
         {
-            CategoryTree tree = await LoadTreeAsync(repId, cancellationToken);
+            CategoryTree tree = await LoadTreeAsync(products, cancellationToken);
             int?[] categoryIds = tree.Find(id) is { } category
                 ? [.. tree.WithDescendants(category).Select(node => (int?)node.Id)]
                 : [];
@@ -70,7 +70,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
     public async Task<IReadOnlyList<CategoryMatch>> ReadCategoriesAsync(
         string repId, CancellationToken cancellationToken = default)
     {
-        CategoryTree tree = await LoadTreeAsync(repId, cancellationToken);
+        CategoryTree tree = await LoadTreeAsync(VisibleTo(repId), cancellationToken);
         return
         [
             .. tree.InTreeOrder()
@@ -79,13 +79,32 @@ internal sealed class RepProductStore(OrderingDbContext db)
         ];
     }
 
-    private async Task<CategoryTree> LoadTreeAsync(string repId, CancellationToken cancellationToken)
+    /// <summary>
+    ///     Reads the paths of categories that a record is linked to already. Unlike <see cref="ReadCategoriesAsync" />,
+    ///     it includes ones that are empty or archived now. It leaves out any whose path has a category that holds
+    ///     only products that the rep may not see.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<int, IReadOnlyList<string>>> ReadCategoryPathsAsync(
+        string repId, IReadOnlyCollection<int> categoryIds, CancellationToken cancellationToken = default)
     {
-        IQueryable<CatalogItem> visible = VisibleTo(repId);
-        return new CategoryTree(await db.Categories.AsNoTracking()
+        if (categoryIds.Count == 0)
+            return new Dictionary<int, IReadOnlyList<string>>();
+
+        CategoryTree all = await LoadTreeAsync(db.CatalogItems, cancellationToken);
+        CategoryTree visible = await LoadTreeAsync(VisibleTo(repId), cancellationToken);
+        return categoryIds.Distinct()
+            .Select(id => all.PathTo(all.Find(id)!))
+            .Where(path => path.All(step =>
+                all.CountBeneath(step) == 0 || visible.CountBeneath(visible.Find(step.Id)!) > 0))
+            .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
+    }
+
+    /// <summary>Reads every category, counting only these products.</summary>
+    private async Task<CategoryTree> LoadTreeAsync(
+        IQueryable<CatalogItem> products, CancellationToken cancellationToken) =>
+        new(await db.Categories.AsNoTracking()
             .OrderBy(c => c.NormalizedName)
             .Select(c => new CategoryNode(
-                c.Id, c.ParentId, c.Name, c.NormalizedName, c.IsArchived, visible.Count(item => item.CategoryId == c.Id)))
+                c.Id, c.ParentId, c.Name, c.NormalizedName, c.IsArchived, products.Count(item => item.CategoryId == c.Id)))
             .ToListAsync(cancellationToken));
-    }
 }

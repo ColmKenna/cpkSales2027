@@ -48,6 +48,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
+    public DbSet<CompetitorNote> CompetitorNotes => Set<CompetitorNote>();
+    public DbSet<CompetitorNoteProduct> CompetitorNoteProducts => Set<CompetitorNoteProduct>();
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
@@ -164,6 +166,23 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             call.Property(c => c.Revision).IsConcurrencyToken();
             call.Property(c => c.PitchNotes).HasMaxLength(CallLimits.MaxPitchNotesLength);
             call.HasMany(c => c.StockLines).WithOne().HasForeignKey(l => l.CallId).OnDelete(DeleteBehavior.Cascade);
+            call.HasMany(c => c.CompetitorNotes).WithOne().HasForeignKey(n => n.CallId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CompetitorNote>(note =>
+        {
+            note.HasKey(n => new { n.CallId, n.Number });
+            note.Property(n => n.Number).ValueGeneratedNever();
+            note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
+            note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.CallId, p.NoteNumber })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CompetitorNoteProduct>(link =>
+        {
+            link.HasKey(p => new { p.CallId, p.NoteNumber, p.ProductId });
+            link.HasOne(p => p.Product).WithMany().HasForeignKey(p => p.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CallStockLine>(line =>
