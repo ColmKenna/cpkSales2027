@@ -39,9 +39,9 @@
                     {
                         <option value="@Guid.Empty">Select a catalog item...</option>
                     }
-                    @foreach (CatalogItemDto item in Model.CatalogItems)
+                    @foreach (PublicCatalogItemDto item in Model.CatalogItems)
                     {
-                        <option value="@item.Id">@item.Sku - @item.Name (@item.PriceText@(item.Measure.IsEach ? null : $", {item.Measure.RuleText}"))</option>
+                        <option value="@item.Id">@item.Sku - @item.Label (@item.PriceText@(item.Measure.IsEach ? null : $", {item.Measure.RuleText}"))</option>
                     }
                 </select>
                 <span asp-validation-for="SelectedCatalogItemId" id="SelectedCatalogItemId-error"></span>

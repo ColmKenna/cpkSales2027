@@ -27,9 +27,13 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_FindSampleItem_When_CatalogIsSeeded()
     {
-        CatalogItemSummary? found = await _store.FindByIdAsync(SampleCatalog.StarterPackId);
+        PublicCatalogItem? found = await _store.FindByIdAsync(SampleCatalog.StarterPackId);
 
-        Assert.Equal(new CatalogItemSummary(SampleCatalog.StarterPackId, "SKU-100", "Sales Starter Pack", 49m, ProductMeasure.Each), found);
+        Assert.Equal(
+            new PublicCatalogItem(
+                SampleCatalog.StarterPackId, "SKU-100", "Sales Starter Pack", 49m, ProductMeasure.Each,
+                ProductAvailability.Active),
+            found);
         Assert.Null(await _store.FindByIdAsync(Guid.Empty));
     }
 
@@ -53,7 +57,8 @@ public sealed class CatalogStoreTests : IAsyncLifetime
         Assert.Equal("New Item", created.Item.Name);
 
         await using OrderingDbContext otherContext = _database.CreateContext();
-        Assert.Equal(created.Item, await new CatalogStore(otherContext, TimeProvider.System).FindByIdAsync(created.Item.Id));
+        Assert.Equal(AsPublic(created.Item),
+            await new CatalogStore(otherContext, TimeProvider.System).FindByIdAsync(created.Item.Id));
     }
 
     [Fact]
@@ -69,7 +74,7 @@ public sealed class CatalogStoreTests : IAsyncLifetime
         Assert.True(elsewhere.IsDuplicateSku);
         Assert.Equal([created.Item!], (await categories.FindAsync(suncare, null))!.Products);
         Assert.Equal(0, (await categories.FindAsync(skincare, null))!.ProductsHere);
-        Assert.Equal(created.Item, await _store.FindByIdAsync(created.Item!.Id));
+        Assert.Equal(AsPublic(created.Item!), await _store.FindByIdAsync(created.Item!.Id));
     }
 
     [Fact]
@@ -188,6 +193,9 @@ public sealed class CatalogStoreTests : IAsyncLifetime
 
     private async Task<string[]> ReadAllSkusAsync(int limit) =>
         (await ReadPagesAsync(limit)).SelectMany(page => page.Items).Select(item => item.Sku).ToArray();
+
+    private static PublicCatalogItem AsPublic(CatalogItemSummary item) =>
+        new(item.Id, item.Sku, item.Name, item.UnitPrice, item.Measure, ProductAvailability.Active);
 
     private async Task<List<CatalogPage>> ReadPagesAsync(int limit)
     {

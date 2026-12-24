@@ -5,6 +5,10 @@
     bool isInvalid = ViewData.ModelState.GetFieldValidationState(QuantityPopover.FieldName) == ModelValidationState.Invalid;
 }
 <h2 id="quantity-title">@Model.Product.Name</h2>
+@if (Model.Product.Notice is not null)
+{
+    <p><strong>@Model.Product.Notice</strong></p>
+}
 @if (Model.Stock is not null)
 {
     <p>Stock: <strong>@Model.Stock</strong></p>

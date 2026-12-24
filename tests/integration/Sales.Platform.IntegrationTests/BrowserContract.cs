@@ -48,8 +48,8 @@ internal static class BrowserContract
             "null" => value.ValueKind == JsonValueKind.Null,
             "string[]" => value.ValueKind == JsonValueKind.Array &&
                           value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String),
-            "UnitOfMeasure" => value.ValueKind == JsonValueKind.String &&
-                               Regex.IsMatch(Source, $@"export type UnitOfMeasure = [^;]*'{Regex.Escape(value.GetString()!)}'"),
+            "UnitOfMeasure" or "Availability" => value.ValueKind == JsonValueKind.String &&
+                                                 Regex.IsMatch(Source, $@"export type {option} = [^;]*'{Regex.Escape(value.GetString()!)}'"),
             "Measure" => MatchesInterface(option, value),
             _ => throw new InvalidOperationException($"Teach BrowserContract about the TypeScript type '{option}'.")
         });

@@ -249,6 +249,10 @@ else
                                 {
                                     <div class="notice">Unavailable: @RepProductDto.UnavailableReason. You can still count it.</div>
                                 }
+                                else if (product.Notice is not null)
+                                {
+                                    <div class="notice">@product.Notice</div>
+                                }
                             </div>
                             @if (onCall is not null)
                             {
@@ -307,6 +311,10 @@ else
                                 @if (product is { IsOrderable: false })
                                 {
                                     <div class="notice">Unavailable: @RepProductDto.UnavailableReason. You can still count it.</div>
+                                }
+                                else if (product?.Notice is { } notice)
+                                {
+                                    <div class="notice">@notice</div>
                                 }
                             </div>
                             <div class="stock-line">
@@ -370,6 +378,10 @@ else
                                 else
                                 {
                                     <div class="source">Quantity: @line.QuantityText. This product is now sold @product.Measure.RuleText.</div>
+                                }
+                                @if (product?.Notice is { } notice)
+                                {
+                                    <div class="notice">@notice</div>
                                 }
                             </div>
                             <div class="actions">

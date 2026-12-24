@@ -12,11 +12,13 @@ internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
 /// <summary>
 ///     A product with every base price it has had, newest first, and the ones that are still to start, soonest first.
 /// </summary>
+/// <param name="MarkedAs">What Head Office has marked it as, which shows only while the product can be ordered.</param>
 internal sealed record ProductRecord(
     CatalogItemSummary Item,
     int? CategoryId,
     int? RestrictionGroupId,
     ProductAvailability Availability,
+    ProductAvailability MarkedAs,
     IReadOnlyList<BasePriceEntry> Prices,
     IReadOnlyList<ScheduledPrice> ScheduledPrices);
 
@@ -44,7 +46,10 @@ internal enum SetRestrictionGroupStatus
     GroupNotAvailable
 }
 
-/// <summary>Reads one product for Head Office, and changes its base prices, how it is sold and its restriction group.</summary>
+/// <summary>
+///     Reads one product for Head Office, and changes its base prices, how it is sold, what it is marked as and its
+///     restriction group.
+/// </summary>
 internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
@@ -58,8 +63,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                     item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
                 item.CategoryId,
                 item.RestrictionGroupId,
+                item.MarkedAs,
                 Availability = orderable.Any(other => other.Id == item.Id)
-                    ? ProductAvailability.Active
+                    ? item.MarkedAs
                     : ProductAvailability.Unavailable
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -78,6 +84,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             product.CategoryId,
             product.RestrictionGroupId,
             product.Availability,
+            product.MarkedAs,
             [
                 .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
                     price.Price,
@@ -242,6 +249,16 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             }
         }
     }
+
+    /// <summary>
+    ///     Marks a product as active or discontinuing, which shows at once while it can be ordered. Returns false when
+    ///     there is no such product.
+    /// </summary>
+    public async Task<bool> MarkAsync(
+        Guid productId, ProductAvailability markedAs, CancellationToken cancellationToken = default) =>
+        await db.CatalogItems
+            .Where(item => item.Id == productId)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, markedAs), cancellationToken) > 0;
 
     /// <summary>
     ///     Puts a product in an active restriction group, or in none when the id is null. A product whose group

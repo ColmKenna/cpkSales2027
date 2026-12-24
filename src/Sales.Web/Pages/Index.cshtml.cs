@@ -7,7 +7,7 @@ namespace Sales.Web.Pages;
 [AllowAnonymous]
 public sealed class IndexModel(SalesPublicApiClient apiClient) : PageModel
 {
-    public IReadOnlyList<CatalogItemDto> Items { get; private set; } = [];
+    public IReadOnlyList<PublicCatalogItemDto> Items { get; private set; } = [];
     public ApiInfoDto? ApiInfo { get; private set; }
     public string? ErrorMessage { get; private set; }
     public string? CurrentCursor { get; private set; }

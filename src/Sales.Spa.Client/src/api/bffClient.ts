@@ -28,12 +28,16 @@ export interface Measure {
   step: number;
 }
 
+/** Only products that can be ordered are in the public catalog. */
+export type Availability = 'Active' | 'Discontinuing';
+
 export interface CatalogItem {
   id: string;
   sku: string;
   name: string;
   unitPrice: number;
   measure: Measure;
+  availability: Availability;
 }
 
 export interface OrderSummary {

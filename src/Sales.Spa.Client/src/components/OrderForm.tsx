@@ -1,5 +1,6 @@
 import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, CatalogItem, OrderSummary, createOrder } from '../api/bffClient';
+import { describeItem } from '../utils/catalogHelpers';
 import { getErrorMessage } from '../utils/errorHelpers';
 import { describeRule, formatQuantity, formatUnitPrice } from '../utils/measures';
 import { AsyncActionButton } from './AsyncActionButton';
@@ -84,7 +85,7 @@ function OrderFormComponent({
     () =>
       catalog.map((item) => (
         <option key={item.id} value={item.id}>
-          {item.sku} - {item.name} ({formatUnitPrice(item.unitPrice, item.measure.unit)}
+          {item.sku} - {describeItem(item)} ({formatUnitPrice(item.unitPrice, item.measure.unit)}
           {item.measure.unit === 'Each' ? '' : `, ${describeRule(item.measure)}`})
         </option>
       )),

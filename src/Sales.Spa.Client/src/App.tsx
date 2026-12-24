@@ -7,11 +7,12 @@ import { SkipLink } from './components/SkipLink';
 import { StatusAnnouncer, StatusAnnouncerHandle } from './components/StatusAnnouncer';
 import { useCatalogFocusHandoff } from './hooks/useCatalogFocusHandoff';
 import { useSalesAppData } from './hooks/useSalesAppData';
+import { describeItem } from './utils/catalogHelpers';
 import { formatQuantity, formatUnitPrice } from './utils/measures';
 
 const catalogColumns: readonly DataTableColumn<CatalogItem>[] = [
   { header: 'SKU', cellClassName: 'cell-wrap', render: (item) => item.sku },
-  { header: 'Name', cellClassName: 'cell-wrap', render: (item) => item.name },
+  { header: 'Name', cellClassName: 'cell-wrap', render: describeItem },
   { header: 'Unit Price', render: (item) => formatUnitPrice(item.unitPrice, item.measure.unit) }
 ];
 
