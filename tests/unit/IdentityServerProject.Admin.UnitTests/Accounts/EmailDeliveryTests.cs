@@ -143,6 +143,7 @@ public sealed class EmailDeliveryTests
     {
         private readonly SemaphoreSlim _attempted = new(0);
         private int _attempts;
+        private int _finished;
 
         public int FailuresBeforeSuccess { get; set; }
         public string? FailingAddress { get; set; }
@@ -160,6 +161,9 @@ public sealed class EmailDeliveryTests
             bool isFailure = Interlocked.Increment(ref _attempts) <= FailuresBeforeSuccess || message.To == FailingAddress;
             if (!isFailure)
                 Delivered.Enqueue(message);
+
+            // Counted only now, so that a test that waits for the attempt also sees what it delivered.
+            Interlocked.Increment(ref _finished);
             _attempted.Release();
             if (isFailure)
                 throw new IOException("The server is unavailable.");
@@ -167,7 +171,7 @@ public sealed class EmailDeliveryTests
 
         public async Task WaitForAttemptsAsync(int total)
         {
-            while (_attempts < total)
+            while (Volatile.Read(ref _finished) < total)
                 Assert.True(await _attempted.WaitAsync(TimeSpan.FromSeconds(10)), "No further attempt was made.");
         }
     }
