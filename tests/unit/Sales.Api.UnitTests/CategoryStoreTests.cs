@@ -189,6 +189,30 @@ public sealed class CategoryStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ListOnlyTheCategorysOwnMatchingProducts_When_FilteringThem()
+    {
+        CategoryLink health = await AddAsync("Health");
+        CategoryLink skincare = await AddAsync("Skincare", health);
+        CategoryLink suncare = await AddAsync("Suncare", skincare);
+        await AddProductsAsync(skincare, "SPF", 3);
+        await AddProductsAsync(skincare, "WASH", 2);
+        await AddProductsAsync(suncare, "SPFKIDS", 1);
+
+        CategoryProducts all = (await _store.FindProductsAsync(skincare.Id, null, null))!;
+        CategoryProducts sun = (await _store.FindProductsAsync(skincare.Id, " product spf", null))!;
+        CategoryProducts later = (await _store.FindProductsAsync(skincare.Id, "spf", "SPF-02"))!;
+
+        Assert.Equal([health, skincare], all.Path);
+        Assert.Equal(["SPF-01", "SPF-02", "SPF-03", "WASH-01", "WASH-02"], all.Products.Select(p => p.Sku));
+        Assert.Equal((3, null), (sun.Matching, sun.Next));
+        Assert.Equal(["SPF-01", "SPF-02", "SPF-03"], sun.Products.Select(p => p.Sku));
+        Assert.Equal(3, later.Matching); // Counts the pages before this one too.
+        Assert.Equal(["SPF-03"], later.Products.Select(p => p.Sku));
+        Assert.Empty((await _store.FindProductsAsync(skincare.Id, "spf wash", null))!.Products);
+        Assert.Null(await _store.FindProductsAsync(999, null, null));
+    }
+
+    [Fact]
     public async Task Should_MoveEverythingBeneath_When_TheMoveIsWhatWasExpected()
     {
         CategoryLink health = await AddAsync("Health");

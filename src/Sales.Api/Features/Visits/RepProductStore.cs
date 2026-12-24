@@ -42,11 +42,8 @@ internal sealed class RepProductStore(OrderingDbContext db)
             products = products.Where(item => categoryIds.Contains(item.CategoryId));
         }
 
-        // A code is stored in upper case already.
-        foreach (string word in NameRules.SplitWords(search))
-            products = products.Where(item => item.Name.ToUpper().Contains(word) || item.Sku.Contains(word));
-
         List<RepProduct> rows = await products
+            .Matching(search)
             .OrderBy(item => item.Name)
             .ThenBy(item => item.Sku)
             .Take(pages * PageLimit + 1)

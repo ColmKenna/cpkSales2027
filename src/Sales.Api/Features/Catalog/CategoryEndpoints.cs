@@ -42,6 +42,7 @@ internal static class CategoryEndpoints
         categories.MapPut("/{categoryId:int}/name", RenameAsync);
         categories.MapGet("/{categoryId:int}/move", PreviewMoveAsync);
         categories.MapPost("/{categoryId:int}/move", MoveAsync);
+        categories.MapGet("/{categoryId:int}/products", FindProductsAsync);
         categories.MapPost("/{categoryId:int}/products", CreateProductAsync);
         categories.MapPost("/{categoryId:int}/products/move", MoveProductsAsync);
     }
@@ -117,13 +118,29 @@ internal static class CategoryEndpoints
         };
     }
 
+    private static async Task<IResult> FindProductsAsync(
+        int categoryId, string? search, string? after, CategoryStore store, CancellationToken cancellationToken)
+    {
+        if (search?.Length > CatalogLimits.MaxNameLength || after?.Length > CatalogLimits.MaxSkuLength)
+            return Results.BadRequest();
+
+        return await store.FindProductsAsync(categoryId, search, after, cancellationToken) is { } products
+            ? Results.Ok(products)
+            : Results.NotFound();
+    }
+
     private static async Task<IResult> MoveProductsAsync(
         int categoryId, MoveProducts request, CategoryStore store, CancellationToken cancellationToken)
     {
-        if (request.ProductIds is not { Length: > 0 and <= CursorPagination.MaxPageLimit } productIds)
+        if (request.ProductIds is not { Length: > 0 and <= CategoryStore.MoveProductsLimit } productIds)
             return Results.ValidationProblem(new Dictionary<string, string[]>
             {
-                [nameof(request.ProductIds)] = [$"Choose from 1 to {CursorPagination.MaxPageLimit} products."]
+                [nameof(request.ProductIds)] = [$"Choose from 1 to {CategoryStore.MoveProductsLimit} products."]
+            });
+        if (request.DestinationId == categoryId)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.DestinationId)] = ["Choose a different category."]
             });
 
         return await store.MoveProductsAsync(categoryId, request.DestinationId, productIds, cancellationToken) is { } moved
