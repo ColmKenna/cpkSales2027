@@ -402,6 +402,10 @@ h2 + .actions {
     margin: 0 0 1rem;
 }
 
+.summary a {
+    color: var(--accent);
+}
+
 /* Keeps the line breaks that the rep typed. */
 .typed {
     white-space: pre-line;

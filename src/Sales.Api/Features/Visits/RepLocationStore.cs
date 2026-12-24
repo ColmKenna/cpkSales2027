@@ -11,11 +11,11 @@ internal sealed record RepLocationMatch(int Id, string Name, string Customer, st
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
 
 /// <summary>
-///     A call with the orders taken on it, or one order taken without a call, which has no Channel. RepName is
+///     A call with the orders taken on it, or one order taken without a call, which has no CallId or Channel. RepName is
 ///     who recorded it, or null when the reader did. At is in the reps' local time.
 /// </summary>
 internal sealed record LocationActivity(
-    DateTimeOffset At, string? RepName, CallChannel? Channel, IReadOnlyList<RecordedOrder> Orders);
+    DateTimeOffset At, string? RepName, int? CallId, CallChannel? Channel, IReadOnlyList<RecordedOrder> Orders);
 
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
@@ -141,11 +141,13 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                 .Select(call => new LocationActivity(
                     BusinessCalendar.ToLocal(call.CapturedAtUtc),
                     call.RepId == repId ? null : call.RepName,
+                    call.Id,
                     call.Channel,
                     [.. ordersByCall[call.Id]]))
                 .Concat(onTheirOwn.Select(order => new LocationActivity(
                     BusinessCalendar.ToLocal(order.CapturedAtUtc),
                     order.RepId == repId ? null : order.RepName,
+                    null,
                     null,
                     [new RecordedOrder(order.Id, order.State)])))
                 .OrderByDescending(activity => activity.At)

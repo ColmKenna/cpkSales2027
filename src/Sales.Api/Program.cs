@@ -125,6 +125,7 @@ rep.MapRepHomeEndpoints();
 rep.MapRepLocationEndpoints();
 rep.MapCallEndpoints();
 rep.MapDraftOrderEndpoints();
+rep.MapSavedRecordEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

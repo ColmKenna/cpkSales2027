@@ -1,0 +1,58 @@
+@page "/rep/locations/{locationId:int}/calls/{callId:int}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.SavedCallModel
+@{
+    SavedCallRecordDto call = Model.Call;
+    LocationDto location = call.Location;
+    ViewData["Title"] = $"{call.CallText} at {location.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
+    <span aria-current="page">@call.CallText</span>
+</nav>
+<h1>@call.CallText</h1>
+<p>@location.Name, @location.Town.Name</p>
+<section class="card">
+    <h2>Details</h2>
+    <dl class="summary">
+        <dt>Recorded</dt>
+        <dd><time datetime="@call.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@call.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time> by @(call.RepName ?? "you")</dd>
+        <dt>Pitch notes</dt>
+        <dd class="typed">@(call.PitchNotes ?? "None")</dd>
+    </dl>
+    <p>Editing a saved Call and recording a follow-up Call are not available yet.</p>
+</section>
+<section class="card">
+    <h2>@call.StockHeading</h2>
+    @if (call.Stock.Length == 0)
+    {
+        <p>No products were recorded.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @foreach (SavedStockLineDto line in call.Stock)
+            {
+                <li>
+                    <partial name="_SavedProduct" model="line.Product" />
+                    <strong>@SuggestedProductDto.DescribeStock(line.Count, line.IsLow)</strong>
+                </li>
+            }
+        </ul>
+    }
+</section>
+<section class="card">
+    <h2>Order</h2>
+    @if (call.Orders.Length == 0)
+    {
+        <p>There is no Order to show from this Call.</p>
+    }
+    @foreach (RecordedOrderDto order in call.Orders)
+    {
+        <partial name="_RecordedOrder"
+                 model="new RecordedOrderRow(location.Id, order, call.RepName is null ? order.DescribeAction(call.IsAssigned) : null)" />
+    }
+</section>

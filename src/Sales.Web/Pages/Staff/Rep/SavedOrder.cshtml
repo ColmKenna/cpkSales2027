@@ -1,0 +1,70 @@
+@page "/rep/locations/{locationId:int}/orders/{orderId:int}/details"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.SavedOrderModel
+@{
+    SavedOrderRecordDto order = Model.Order;
+    LocationDto location = order.Location;
+    ViewData["Title"] = $"Order {order.Id} at {location.Name}";
+}
+
+@functions {
+    private void WriteTime(DateTimeOffset at)
+    {
+        <time datetime="@at.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@at.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
+    <span aria-current="page">Order @order.Id</span>
+</nav>
+<h1>Order @order.Id</h1>
+<p>@location.Name, @location.Town.Name</p>
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
+}
+<section class="card">
+    <h2>@order.State</h2>
+    <p>@order.StateText</p>
+    @if (order.CanEdit)
+    {
+        <p><a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id" asp-route-orderId="@order.Id"
+              asp-route-tab="review">Edit or cancel Order</a></p>
+    }
+    <dl class="summary">
+        <dt>Taken</dt>
+        <dd>@{ WriteTime(order.TakenAt); } by @(order.RepName ?? "you")</dd>
+        @if (order.SubmittedAt is { } submittedAt)
+        {
+            <dt>Submitted</dt>
+            <dd>@{ WriteTime(submittedAt); }</dd>
+        }
+        <dt>Call</dt>
+        <dd>
+            @if (order.Call is { } call)
+            {
+                <a asp-page="./SavedCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">@call.CallText</a>
+            }
+            else
+            {
+                @:Taken without a Call
+            }
+        </dd>
+    </dl>
+</section>
+<section class="card">
+    <h2>Products</h2>
+    <ul class="products" role="list">
+        @foreach (SavedOrderLineDto line in order.Lines)
+        {
+            <li>
+                <partial name="_SavedProduct" model="line.Product" />
+                <span>@line.Quantity at @line.UnitPrice.ToString("C") each: <strong>@line.Total.ToString("C")</strong></span>
+            </li>
+        }
+    </ul>
+    <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+</section>

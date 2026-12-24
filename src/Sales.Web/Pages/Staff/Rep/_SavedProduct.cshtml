@@ -1,0 +1,12 @@
+@model Sales.Web.Services.SavedProductDto?
+@if (Model is { } product)
+{
+    <div><strong>@product.Name</strong> @product.Sku</div>
+}
+else
+{
+    <div>
+        <strong>Unavailable product</strong>
+        <div class="source">Not available to you</div>
+    </div>
+}
