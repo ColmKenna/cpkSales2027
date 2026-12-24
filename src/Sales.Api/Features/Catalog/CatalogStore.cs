@@ -5,7 +5,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Reads and adds catalog items. Sibling features read them through <see cref="ICatalogItemLookup" />.
+///     Reads and adds the public catalog's items. Nobody needs permission to read it, so a restricted item is never
+///     in it. Reps find those through <see cref="Visits.RepProductStore" />. Sibling features read them through <see cref="ICatalogItemLookup" />.
 /// </summary>
 internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvider) : ICatalogItemLookup
 {
@@ -16,6 +17,9 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    private IQueryable<CatalogItem> PublicItems =>
+        db.CatalogItems.AsNoTracking().Where(item => item.RestrictionGroupId == null);
+
     public async Task<CatalogPage> ListAsync(
         int? limit,
         string? cursor = null,
@@ -23,7 +27,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
     {
         int effectiveLimit = CursorPagination.ResolveLimit(limit);
 
-        IQueryable<CatalogItem> query = db.CatalogItems.AsNoTracking();
+        IQueryable<CatalogItem> query = PublicItems;
         if (cursor is not null)
         {
             if (!TryParseCursor(cursor, out CatalogCursor position))
@@ -44,7 +48,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
     }
 
     public Task<CatalogItemSummary?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
-        db.CatalogItems.AsNoTracking()
+        PublicItems
             .Where(item => item.Id == id)
             .Select(item => new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice))
             .FirstOrDefaultAsync(cancellationToken);

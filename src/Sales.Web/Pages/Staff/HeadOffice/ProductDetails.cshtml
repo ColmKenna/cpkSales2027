@@ -40,7 +40,7 @@
 </section>
 <section class="card">
     <h2>Restriction group</h2>
-    <p>This records which restriction the product is under. For now, it hides the product only while a rep records a Call.</p>
+    <p>A product in a group is hidden from the public catalogue and from every rep without permission for the group. Changes apply at once.</p>
     @if (Model.Product.RestrictionGroups.Length == 0)
     {
         <p>There are no restriction groups to choose. <a asp-page="./RestrictionGroups">Add one first</a>.</p>

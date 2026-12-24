@@ -2,6 +2,8 @@ using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
@@ -115,6 +117,40 @@ public sealed class RestrictionPermissionStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_CountOnlyTheRepsDraftLinesInTheGroup()
+    {
+        int pharmacy = await AddGroupAsync("Pharmacy-only");
+        int adults = await AddGroupAsync("Adults");
+        await _permissions.GrantAsync(Colm, pharmacy);
+        Guid codeine = await AddProductAsync("COD-1", pharmacy);
+        Guid syrup = await AddProductAsync("SYR-1", pharmacy);
+        Guid razors = await AddProductAsync("RAZ-1", adults);
+        Guid gauze = await AddProductAsync("GAU-1", null);
+        int shop = await AddLocationAsync();
+        AddOrder(Colm, LocationOrderState.Draft, codeine, syrup, razors, gauze);
+        AddOrder(Colm, LocationOrderState.Draft, codeine);
+        AddOrder(Colm, LocationOrderState.Pending, codeine);
+        AddOrder(Colm, LocationOrderState.Accepted, codeine);
+        AddOrder(Colm, LocationOrderState.Cancelled, codeine);
+        AddOrder(Aoife, LocationOrderState.Draft, syrup);
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(new GroupPermission(pharmacy, "Pharmacy-only", false, true, 3), await FindAsync(Colm, pharmacy));
+        Assert.Equal(new GroupPermission(adults, "Adults", false, null, 1), await FindAsync(Colm, adults));
+        Assert.Equal(new GroupPermission(pharmacy, "Pharmacy-only", false, null, 1), await FindAsync(Aoife, pharmacy));
+
+        void AddOrder(string repId, LocationOrderState state, params Guid[] products) =>
+            _db.LocationOrders.Add(new LocationOrder
+            {
+                LocationId = shop,
+                RepId = repId,
+                State = state,
+                CapturedAtUtc = DateTimeOffset.UtcNow,
+                Lines = [.. products.Select(product => new LocationOrderLine { ProductId = product, Quantity = 2 })]
+            });
+    }
+
+    [Fact]
     public async Task Should_ReportAMissingGroup_When_TheIdIsUnknown()
     {
         Assert.Equal(GrantPermissionStatus.GroupNotFound, (await _permissions.GrantAsync(Colm, 999999)).Status);
@@ -122,6 +158,24 @@ public sealed class RestrictionPermissionStoreTests : IAsyncLifetime
     }
 
     private async Task<int> AddGroupAsync(string name) => (await _groups.AddAsync(name))!.Id;
+
+    private async Task<Guid> AddProductAsync(string sku, int? groupId)
+    {
+        Guid product = (await new CatalogStore(_db, TimeProvider.System).TryAddAsync(sku, sku, 1m)).Item!.Id;
+        await new ProductStore(_db, TimeProvider.System).SetRestrictionGroupAsync(product, groupId);
+        return product;
+    }
+
+    private async Task<int> AddLocationAsync()
+    {
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        return (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
+    }
 
     private async Task<GroupPermission?> FindAsync(string repId, int groupId) =>
         (await _permissions.ListForRepAsync(repId)).SingleOrDefault(group => group.Id == groupId);

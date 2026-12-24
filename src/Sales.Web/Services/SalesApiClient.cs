@@ -65,7 +65,7 @@ public sealed record RepPermissionsDto(string Id, string Name, string? Email, st
 public sealed record PermissionChangeDto(string Rep, string Group);
 
 /// <param name="IsActive">Null when the rep has no permission for the group.</param>
-public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive);
+public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
 public sealed record ProductDetailsDto(

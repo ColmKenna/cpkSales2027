@@ -227,7 +227,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogLimits.MaxSkuLength));
             item.Property(i => i.Name).HasMaxLength(CatalogLimits.MaxNameLength);
             item.Property(i => i.UnitPrice).HasPrecision(18, 2).IsConcurrencyToken();
-            item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice });
+            item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice, i.RestrictionGroupId });
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
             item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new { i.Name, i.UnitPrice });
             item.HasOne(i => i.RestrictionGroup).WithMany().HasForeignKey(i => i.RestrictionGroupId)
