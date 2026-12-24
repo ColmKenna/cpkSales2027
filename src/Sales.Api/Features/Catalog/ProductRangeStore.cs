@@ -21,7 +21,7 @@ internal readonly record struct CreateRangeResult(ChangeRangeStatus Status, Rang
 internal readonly record struct AddToRangeResult(ChangeRangeStatus Status, AddedToRange? Range = null);
 
 /// <summary>
-///     Lists and creates active ranges, and adds products to them. A name is unique, ignoring case, among active
+///     Lists, creates and copies ranges, and adds products to them. A name is unique, ignoring case, among active
 ///     ranges.
 /// </summary>
 internal sealed class ProductRangeStore(OrderingDbContext db)
@@ -43,6 +43,28 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
         if (!await AllExistAsync(productIds, cancellationToken))
             return new CreateRangeResult(ChangeRangeStatus.UnknownProduct);
 
+        return await InsertAsync(name, productIds, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Creates an active range with the products that another one has now. The other one may be archived, and is
+    ///     not changed. The two are not linked, so a later change to either leaves the other as it is.
+    /// </summary>
+    public async Task<CreateRangeResult> CopyAsync(
+        int sourceId, string name, CancellationToken cancellationToken = default)
+    {
+        List<Guid>? productIds = await db.ProductRanges.AsNoTracking()
+            .Where(range => range.Id == sourceId)
+            .Select(range => range.Products.Select(link => link.ProductId).ToList())
+            .SingleOrDefaultAsync(cancellationToken);
+        return productIds is null
+            ? new CreateRangeResult(ChangeRangeStatus.NotFound)
+            : await InsertAsync(name, productIds, cancellationToken);
+    }
+
+    private async Task<CreateRangeResult> InsertAsync(
+        string name, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+    {
         var range = new ProductRange
         {
             Name = name,

@@ -686,6 +686,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal([new RepRange(range.Id, range.Name)], await repProducts.ReadRangesAsync("rep-a"));
         Assert.Equal(6, (await repProducts.SearchAsync("rep-a", "lotion", rangeId: range.Id)).Items.Count);
 
+        CreateRangeResult[] copied = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new ProductRangeStore(own).CopyAsync(range.Id, "Summer 2028");
+        }));
+        Assert.Equal(6, Assert.Single(copied, result => result.Status == ChangeRangeStatus.Done).Range!.ProductCount);
+        Assert.Equal(5, copied.Count(result => result.Status == ChangeRangeStatus.DuplicateName));
+        Assert.Equal([6, 6], (await ranges.ListAsync()).Select(r => r.ProductCount));
+
         // An archived range gives its name back.
         await db.ProductRanges.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
         Assert.Equal(ChangeRangeStatus.Done, (await ranges.CreateAsync(range.Name, products.ToHashSet())).Status);

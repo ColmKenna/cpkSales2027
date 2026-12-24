@@ -1,12 +1,14 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Range service registration and the endpoints Head Office uses to see ranges, create them and add products.
+///     Range service registration and the endpoints Head Office uses to see ranges, create or copy them and add products.
 ///     The products to choose from come from the product search.
 /// </summary>
 internal static class ProductRangeEndpoints
 {
     private sealed record CreateRange(string? Name, Guid[]? ProductIds);
+
+    private sealed record CopyRange(string? Name);
 
     private sealed record AddProducts(Guid[]? ProductIds);
 
@@ -25,6 +27,7 @@ internal static class ProductRangeEndpoints
         ranges.MapPost("/", CreateAsync);
         ranges.MapGet("/{rangeId:int}", FindAsync);
         ranges.MapPost("/{rangeId:int}/products", AddProductsAsync);
+        ranges.MapPost("/{rangeId:int}/copies", CopyAsync);
     }
 
     private static async Task<IResult> ListAsync(ProductRangeStore store, CancellationToken cancellationToken) =>
@@ -83,6 +86,21 @@ internal static class ProductRangeEndpoints
             ChangeRangeStatus.NotFound => Results.NotFound(),
             ChangeRangeStatus.UnknownProduct => UnknownProduct(),
             _ => Results.Ok(result.Range)
+        };
+    }
+
+    private static async Task<IResult> CopyAsync(
+        int rangeId, CopyRange request, ProductRangeStore store, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, CatalogLimits.MaxRangeNameLength, out string name) is { } invalid)
+            return invalid;
+
+        CreateRangeResult result = await store.CopyAsync(rangeId, name, cancellationToken);
+        return result.Status switch
+        {
+            ChangeRangeStatus.NotFound => Results.NotFound(),
+            ChangeRangeStatus.DuplicateName => Results.Conflict(),
+            _ => Results.Created((string?)null, result.Range)
         };
     }
 
