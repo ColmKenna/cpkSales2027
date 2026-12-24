@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Sales.Api.Data;
@@ -16,7 +17,9 @@ internal enum SetClassificationStatus
 {
     Set,
     ProductNotFound,
-    EntryNotFound
+
+    /// <summary>An entry is not in its list, or is archived and not one that the product already has.</summary>
+    EntryNotAvailable
 }
 
 /// <summary>Reads and replaces a product's profile, attributes, brands and supplier.</summary>
@@ -38,6 +41,7 @@ internal sealed class ProductClassificationStore(OrderingDbContext db)
     /// <summary>
     ///     Replaces all of it at once, so that brands saved by two people at the same moment are one person's choice
     ///     and never a mixture. The brands must satisfy <see cref="BrandRules" />, and no id may be repeated.
+    ///     The product can keep archived entries that it has, but takes no new ones.
     /// </summary>
     public Task<SetClassificationStatus> SetAsync(
         Guid productId, ProductClassification classification, CancellationToken cancellationToken = default)
@@ -49,25 +53,47 @@ internal sealed class ProductClassificationStore(OrderingDbContext db)
             {
                 // An earlier attempt may have left its rows behind.
                 db.ChangeTracker.Clear();
-                await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellation);
-                SetClassificationStatus status = await ReplaceAsync(productId, classification, cancellation);
-                if (status == SetClassificationStatus.Set)
-                    await transaction.CommitAsync(cancellation);
-                return status;
+                try
+                {
+                    return await ReplaceInTransactionAsync(productId, classification, cancellation);
+                }
+                catch (Exception exception) when (exception is DbException or DbUpdateException)
+                {
+                    // The foreign keys refuse an entry that is deleted after it was checked.
+                    db.ChangeTracker.Clear();
+                    if (await FindAsync(productId, cancellation) is { } own &&
+                        !await AreAvailableAsync(classification, own, cancellation))
+                        return SetClassificationStatus.EntryNotAvailable;
+                    throw;
+                }
             },
             cancellationToken);
+    }
+
+    private async Task<SetClassificationStatus> ReplaceInTransactionAsync(
+        Guid productId, ProductClassification classification, CancellationToken cancellationToken)
+    {
+        await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        SetClassificationStatus status = await ReplaceAsync(productId, classification, cancellationToken);
+        if (status == SetClassificationStatus.Set)
+            await transaction.CommitAsync(cancellationToken);
+        return status;
     }
 
     private async Task<SetClassificationStatus> ReplaceAsync(
         Guid productId, ProductClassification classification, CancellationToken cancellationToken)
     {
-        if (!await EntriesExistAsync(classification, cancellationToken))
-            return await db.CatalogItems.AnyAsync(item => item.Id == productId, cancellationToken)
-                ? SetClassificationStatus.EntryNotFound
-                : SetClassificationStatus.ProductNotFound;
+        // Changes nothing, but makes another request for the product wait until this one has finished, so that
+        // what the product has is still true when it is saved below.
+        await db.CatalogItems
+            .Where(item => item.Id == productId)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.ProfileId, i => i.ProfileId), cancellationToken);
+        if (await FindAsync(productId, cancellationToken) is not { } own)
+            return SetClassificationStatus.ProductNotFound;
+        if (!await AreAvailableAsync(classification, own, cancellationToken))
+            return SetClassificationStatus.EntryNotAvailable;
 
-        // Updating the product first makes another request for it wait until this one has finished.
-        int saved = await db.CatalogItems
+        await db.CatalogItems
             .Where(item => item.Id == productId)
             .ExecuteUpdateAsync(
                 item => item
@@ -75,8 +101,6 @@ internal sealed class ProductClassificationStore(OrderingDbContext db)
                     .SetProperty(i => i.PrimaryBrandId, classification.PrimaryBrandId)
                     .SetProperty(i => i.SupplierId, classification.SupplierId),
                 cancellationToken);
-        if (saved == 0)
-            return SetClassificationStatus.ProductNotFound;
 
         await db.ProductAttributeLinks.Where(link => link.ProductId == productId).ExecuteDeleteAsync(cancellationToken);
         await db.AlternativeBrands.Where(link => link.ProductId == productId).ExecuteDeleteAsync(cancellationToken);
@@ -88,21 +112,29 @@ internal sealed class ProductClassificationStore(OrderingDbContext db)
         return SetClassificationStatus.Set;
     }
 
-    private async Task<bool> EntriesExistAsync(
-        ProductClassification classification, CancellationToken cancellationToken)
+    private async Task<bool> AreAvailableAsync(
+        ProductClassification classification, ProductClassification own, CancellationToken cancellationToken)
     {
-        return await ContainsAllAsync(db.ProductProfiles, [classification.ProfileId]) &&
-               await ContainsAllAsync(db.ProductAttributes, [.. classification.AttributeIds]) &&
+        return await ContainsAllAsync(db.ProductProfiles, [classification.ProfileId], [own.ProfileId]) &&
                await ContainsAllAsync(
-                   db.Brands, [classification.PrimaryBrandId, .. classification.AlternativeBrandIds]) &&
-               await ContainsAllAsync(db.Suppliers, [classification.SupplierId]);
+                   db.ProductAttributes, [.. classification.AttributeIds], [.. own.AttributeIds]) &&
+               await ContainsAllAsync(
+                   db.Brands,
+                   [classification.PrimaryBrandId, .. classification.AlternativeBrandIds],
+                   [own.PrimaryBrandId, .. own.AlternativeBrandIds]) &&
+               await ContainsAllAsync(db.Suppliers, [classification.SupplierId], [own.SupplierId]);
 
         // Compared here and not in the query, so that the size of a request does not matter to the database.
-        async Task<bool> ContainsAllAsync(IQueryable<ProductListEntry> list, int?[] ids)
+        async Task<bool> ContainsAllAsync(IQueryable<ProductListEntry> list, int?[] ids, int?[] ownIds)
         {
             int[] chosen = [.. ids.OfType<int>()];
-            return chosen.Length == 0 ||
-                   !chosen.Except(await list.Select(entry => entry.Id).ToListAsync(cancellationToken)).Any();
+            if (chosen.Length == 0)
+                return true;
+
+            var entries = await list.Select(entry => new { entry.Id, entry.IsArchived }).ToListAsync(cancellationToken);
+            return !chosen
+                .Except(entries.Where(entry => !entry.IsArchived || ownIds.Contains(entry.Id)).Select(entry => entry.Id))
+                .Any();
         }
     }
 }

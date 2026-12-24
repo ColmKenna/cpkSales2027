@@ -540,6 +540,69 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepUsedListEntries_When_DeletingAndArchiving()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var lists = new ProductListStore(db);
+        var classifications = new ProductClassificationStore(db);
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        int primary = await AddAsync(ProductListKind.Brands, "SunCo"), other = await AddAsync(ProductListKind.Brands, "OldCo");
+        int supplier = await AddAsync(ProductListKind.Suppliers, "Uniphar");
+        int profile = await AddAsync(ProductListKind.Profiles, "Sun care"), vegan = await AddAsync(ProductListKind.Attributes, "Vegan");
+        var chosen = new ProductClassification(profile, [vegan], primary, [other], supplier);
+        Assert.Equal(SetClassificationStatus.Set, await classifications.SetAsync(product, chosen));
+
+        (ProductListKind Kind, int Id)[] used =
+        [
+            (ProductListKind.Brands, primary), (ProductListKind.Brands, other), (ProductListKind.Suppliers, supplier),
+            (ProductListKind.Profiles, profile), (ProductListKind.Attributes, vegan)
+        ];
+        foreach ((ProductListKind kind, int id) in used)
+        {
+            Assert.Equal(DeleteListEntryStatus.InUse, (await lists.DeleteAsync(kind, id)).Status);
+            ProductListSummary archived = (await lists.SetArchivedAsync(kind, id, true))!;
+            Assert.True(archived is { IsArchived: true, ProductCount: 1 });
+        }
+
+        Assert.Equal(SetClassificationStatus.Set, await classifications.SetAsync(product, chosen));
+
+        async Task<int> AddAsync(ProductListKind kind, string name) => (await lists.AddAsync(kind, name))!.Id;
+    }
+
+    [Fact]
+    public async Task Should_SaveNothing_When_AChosenEntryIsDeletedAfterItWasChecked()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var lists = new ProductListStore(db);
+        int supplier = (await lists.AddAsync(ProductListKind.Suppliers, "Uniphar"))!.Id;
+        int vegan = (await lists.AddAsync(ProductListKind.Attributes, "Vegan"))!.Id;
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+            .AddInterceptors(new DeleteBeforeSave(() => lists.DeleteAsync(ProductListKind.Attributes, vegan)))
+            .Options);
+
+        SetClassificationStatus status = await new ProductClassificationStore(own)
+            .SetAsync(product, new ProductClassification(null, [vegan], null, [], supplier));
+
+        Assert.Equal(SetClassificationStatus.EntryNotAvailable, status);
+        Assert.Empty(await lists.ListAsync(ProductListKind.Attributes));
+        Assert.Null((await new ProductClassificationStore(db).FindAsync(product))!.SupplierId);
+    }
+
+    private sealed class DeleteBeforeSave(Func<Task> delete) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            await delete();
+            return result;
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepPermissionsPerRepAndInactive_When_AGroupIsArchivedAndRestored()
     {
         await MigrateAsync();

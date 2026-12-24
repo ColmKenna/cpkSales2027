@@ -1,4 +1,5 @@
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
+@using System.Globalization
 @{
     ClassificationChoicesDto choices = Model.Product.Choices;
     const string error = "alternative-brands-error";
@@ -36,7 +37,7 @@
         <div class="options">
             @foreach (ProductListItemDto brand in choices.Brands)
             {
-                <label><input type="checkbox" name="Classification.AlternativeBrandIds" value="@brand.Id" checked="@Model.Classification.AlternativeBrandIds.Contains(brand.Id)" /> @brand.Name</label>
+                <label><input type="checkbox" name="Classification.AlternativeBrandIds" value="@brand.Id" checked="@Model.Classification.AlternativeBrandIds.Contains(brand.Id)" /> @Label(brand)</label>
             }
         </div>
         <span id="@error" asp-validation-for="Classification.AlternativeBrandIds"></span>
@@ -49,13 +50,15 @@
         <div class="options">
             @foreach (ProductListItemDto trait in choices.Attributes)
             {
-                <label><input type="checkbox" name="Classification.AttributeIds" value="@trait.Id" checked="@Model.Classification.AttributeIds.Contains(trait.Id)" /> @trait.Name</label>
+                <label><input type="checkbox" name="Classification.AttributeIds" value="@trait.Id" checked="@Model.Classification.AttributeIds.Contains(trait.Id)" /> @Label(trait)</label>
             }
         </div>
     </fieldset>
 }
 
 @functions {
-    private static SelectList Options(ProductListItemDto[] items) =>
-        new(items, nameof(ProductListItemDto.Id), nameof(ProductListItemDto.Name));
+    private static string Label(ProductListItemDto item) => item.IsArchived ? $"{item.Name} (archived)" : item.Name;
+
+    private static IEnumerable<SelectListItem> Options(ProductListItemDto[] items) =>
+        items.Select(item => new SelectListItem(Label(item), item.Id.ToString(CultureInfo.InvariantCulture)));
 }

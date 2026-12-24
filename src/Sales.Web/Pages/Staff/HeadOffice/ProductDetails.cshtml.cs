@@ -120,7 +120,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             api.SetClassificationAsync(ProductId, Classification.ToDto(), cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = "Something you chose is no longer in its list, so nothing was saved. Choose again.";
+            ErrorMessage = "Something you chose has just been archived or deleted, so nothing was saved. Choose again.";
             return RedirectToPage(new { ProductId });
         }
 

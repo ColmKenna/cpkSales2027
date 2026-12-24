@@ -9,7 +9,7 @@ internal static class ProductEndpoints
     /// <summary>
     ///     CategoryPath runs from the top of the tree, and is empty for a product without a category.
     ///     RestrictionGroups are the ones to choose from: every active group, and the product's own. Choices are the
-    ///     entries of each list that a classification can use.
+    ///     same for each list that a classification uses.
     /// </summary>
     private sealed record ProductDetails(
         CatalogItemSummary Item,
@@ -83,10 +83,17 @@ internal static class ProductEndpoints
             [.. groups.Where(group => !group.IsArchived || group.Id == product.RestrictionGroupId)],
             classification,
             new ClassificationChoices(
-                await lists.ListAsync(ProductListKind.Profiles, cancellationToken),
-                await lists.ListAsync(ProductListKind.Attributes, cancellationToken),
-                await lists.ListAsync(ProductListKind.Brands, cancellationToken),
-                await lists.ListAsync(ProductListKind.Suppliers, cancellationToken))));
+                await ChoicesAsync(ProductListKind.Profiles, [classification.ProfileId]),
+                await ChoicesAsync(ProductListKind.Attributes, [.. classification.AttributeIds]),
+                await ChoicesAsync(
+                    ProductListKind.Brands, [classification.PrimaryBrandId, .. classification.AlternativeBrandIds]),
+                await ChoicesAsync(ProductListKind.Suppliers, [classification.SupplierId]))));
+
+        async Task<IReadOnlyList<ProductListItem>> ChoicesAsync(ProductListKind kind, int?[] own) =>
+        [
+            .. (await lists.ListAsync(kind, cancellationToken))
+                .Where(entry => !entry.IsArchived || own.Contains(entry.Id))
+        ];
     }
 
     private static async Task<IResult> SetClassificationAsync(
@@ -107,7 +114,7 @@ internal static class ProductEndpoints
         return await classifications.SetAsync(productId, classification, cancellationToken) switch
         {
             SetClassificationStatus.ProductNotFound => Results.NotFound(),
-            SetClassificationStatus.EntryNotFound => Results.Conflict(),
+            SetClassificationStatus.EntryNotAvailable => Results.Conflict(),
             _ => Results.Ok(classification)
         };
     }
