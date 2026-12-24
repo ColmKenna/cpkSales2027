@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224181021_AddProductMeasures";
+    public override string LastMigrationId => "20261224182839_AddProductClassification";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.AlternativeBrand", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("BrandId")
+                    .HasColumnType("int");
+
+                b.HasKey("ProductId", "BrandId");
+
+                b.HasIndex("BrandId");
+
+                b.ToTable("AlternativeBrands");
+            });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.BasePrice", b =>
             {
@@ -62,6 +77,33 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("BasePrices");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Catalog.Brand", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("Brands");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>
             {
                 b.Property<Guid>("Id")
@@ -80,6 +122,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(120)
                     .HasColumnType("nvarchar(120)");
 
+                b.Property<int?>("PrimaryBrandId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("ProfileId")
+                    .HasColumnType("int");
+
                 b.Property<decimal>("QuantityStep")
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
@@ -93,6 +141,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(32)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int?>("SupplierId")
+                    .HasColumnType("int");
+
                 b.Property<int>("Unit")
                     .IsConcurrencyToken()
                     .HasColumnType("int");
@@ -104,12 +155,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("PrimaryBrandId");
+
+                b.HasIndex("ProfileId");
+
                 b.HasIndex("RestrictionGroupId");
 
                 var index = b.HasIndex("Sku")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId" });
+
+                b.HasIndex("SupplierId");
 
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
@@ -153,6 +210,75 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Categories");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductAttribute", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("ProductAttributes");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductAttributeLink", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("AttributeId")
+                    .HasColumnType("int");
+
+                b.HasKey("ProductId", "AttributeId");
+
+                b.HasIndex("AttributeId");
+
+                b.ToTable("ProductAttributeLinks");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductProfile", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("ProductProfiles");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.RestrictionGroup", b =>
             {
                 var id = b.Property<int>("Id")
@@ -181,6 +307,33 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("RestrictionGroups");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.Supplier", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("Suppliers");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.Rep", b =>
@@ -778,6 +931,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("RemovedOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Catalog.AlternativeBrand", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.Brand", null)
+                    .WithMany()
+                    .HasForeignKey("BrandId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.BasePrice", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
@@ -794,14 +962,35 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("CategoryId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Catalog.Brand", "PrimaryBrand")
+                    .WithMany()
+                    .HasForeignKey("PrimaryBrandId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductProfile", "Profile")
+                    .WithMany()
+                    .HasForeignKey("ProfileId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Catalog.RestrictionGroup", "RestrictionGroup")
                     .WithMany()
                     .HasForeignKey("RestrictionGroupId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Catalog.Supplier", "Supplier")
+                    .WithMany()
+                    .HasForeignKey("SupplierId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Category");
 
+                b.Navigation("PrimaryBrand");
+
+                b.Navigation("Profile");
+
                 b.Navigation("RestrictionGroup");
+
+                b.Navigation("Supplier");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.Category", b =>
@@ -812,6 +1001,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("Parent");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductAttributeLink", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.ProductAttribute", null)
+                    .WithMany()
+                    .HasForeignKey("AttributeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>

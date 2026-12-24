@@ -1,0 +1,52 @@
+@page "/head-office/product-lists/{list?}"
+@model Sales.Web.Pages.Staff.HeadOffice.ProductListsModel
+@{
+    ProductList current = Model.Current;
+    ViewData["Title"] = current.Title;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">@current.Title</span>
+</nav>
+<h1>@current.Title</h1>
+<nav class="tabs" aria-label="Product lists">
+    @foreach (ProductList list in ProductListsModel.All)
+    {
+        <a asp-page="./ProductLists" asp-route-list="@list.Path"
+           aria-current="@(list == current ? "page" : null)">@list.Title</a>
+    }
+</nav>
+<p>@current.Description Open a product to choose from this list.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Add to this list</h2>
+    <form method="post" class="form-row" asp-route-list="@current.Path">
+        <div class="field">
+            <label asp-for="Name">New @current.Singular name</label>
+            <input asp-for="Name" required maxlength="@CatalogLimits.MaxListEntryNameLength"
+                   aria-describedby="name-error" aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add @current.Singular</button>
+    </form>
+</section>
+<section class="card">
+    <h2>In this list</h2>
+    @if (Model.Items.Length == 0)
+    {
+        <p>Nothing yet.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (ProductListItemDto item in Model.Items)
+            {
+                <li><div><span>@item.Name</span></div></li>
+            }
+        </ul>
+    }
+</section>

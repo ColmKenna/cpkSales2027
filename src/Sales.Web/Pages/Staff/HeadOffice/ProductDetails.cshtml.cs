@@ -8,8 +8,8 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     One product, with the forms that change or schedule its base price, say how it is sold and choose its
-///     restriction group, and every price it has had.
+///     One product, with the forms that change or schedule its base price, say how it is sold, and choose its
+///     brands, supplier, profile, attributes and restriction group, and every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -26,6 +26,9 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     /// <summary>How the product is sold.</summary>
     [BindProperty] public MeasureForm Measure { get; set; } = new();
+
+    /// <summary>The product's brands, supplier, profile and attributes.</summary>
+    [BindProperty] public ClassificationForm Classification { get; set; } = new();
 
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
@@ -98,6 +101,36 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         return RedirectToPage(new { ProductId });
     }
 
+    public async Task<IActionResult> OnPostClassificationAsync(CancellationToken cancellationToken)
+    {
+        // A value that cannot be read must not pass for "None", which would remove what is saved.
+        if (HasErrorsIn(nameof(Classification)))
+            return BadRequest();
+
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        const string alternatives = $"{nameof(Classification)}.{nameof(ClassificationForm.AlternativeBrandIds)}";
+        if (BrandRules.FindProblem(Classification.PrimaryBrandId, Classification.AlternativeBrandIds) is { } problem)
+        {
+            ModelState.AddModelError(alternatives, problem);
+            return await LoadAsync(cancellationToken);
+        }
+
+        ApiCallResult<ProductClassificationDto> result = await ReadAccessAsync(
+            api.SetClassificationAsync(ProductId, Classification.ToDto(), cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = "Something you chose is no longer in its list, so nothing was saved. Choose again.";
+            return RedirectToPage(new { ProductId });
+        }
+
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = "The product details are saved.";
+        return RedirectToPage(new { ProductId });
+    }
+
     public async Task<IActionResult> OnPostRestrictionGroupAsync(CancellationToken cancellationToken)
     {
         // A value that cannot be read must not pass for "None", which would lift the restriction.
@@ -161,9 +194,14 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         RestrictionGroupId = Product.RestrictionGroupId;
 
         // What was typed stays only when it has to be corrected.
-        if (!ModelState.Keys.Any(key => key.StartsWith($"{nameof(Measure)}.", StringComparison.Ordinal) &&
-                ModelState[key]!.Errors.Count > 0))
+        if (!HasErrorsIn(nameof(Measure)))
             Measure = MeasureForm.For(Product.Item.Measure);
+        if (!HasErrorsIn(nameof(Classification)))
+            Classification = ClassificationForm.For(Product.Classification);
         return Page();
     }
+
+    private bool HasErrorsIn(string form) =>
+        ModelState.Any(entry => entry.Key.StartsWith($"{form}.", StringComparison.Ordinal) &&
+                                entry.Value!.Errors.Count > 0);
 }

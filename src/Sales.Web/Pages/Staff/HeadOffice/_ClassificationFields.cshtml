@@ -1,0 +1,61 @@
+@model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
+@{
+    ClassificationChoicesDto choices = Model.Product.Choices;
+    const string error = "alternative-brands-error";
+
+    // The form is far down the page, so a refusal takes the reader to the field that corrects it.
+    bool isRefused =
+        ViewData.ModelState["Classification.AlternativeBrandIds"]?.Errors.Count > 0;
+}
+
+<div class="form-row">
+    <div class="field">
+        <label asp-for="Classification.PrimaryBrandId">Primary brand</label>
+        <select asp-for="Classification.PrimaryBrandId" asp-items="@Options(choices.Brands)" autofocus="@isRefused"
+                aria-describedby="@(isRefused ? error : null)">
+            <option value="">None</option>
+        </select>
+    </div>
+    <div class="field">
+        <label asp-for="Classification.SupplierId">Supplier</label>
+        <select asp-for="Classification.SupplierId" asp-items="@Options(choices.Suppliers)">
+            <option value="">None</option>
+        </select>
+    </div>
+    <div class="field">
+        <label asp-for="Classification.ProfileId">Profile</label>
+        <select asp-for="Classification.ProfileId" asp-items="@Options(choices.Profiles)">
+            <option value="">None</option>
+        </select>
+    </div>
+</div>
+@if (choices.Brands.Length > 0)
+{
+    <fieldset class="choices" aria-describedby="@error">
+        <legend>Alternative brands</legend>
+        <div class="options">
+            @foreach (ProductListItemDto brand in choices.Brands)
+            {
+                <label><input type="checkbox" name="Classification.AlternativeBrandIds" value="@brand.Id" checked="@Model.Classification.AlternativeBrandIds.Contains(brand.Id)" /> @brand.Name</label>
+            }
+        </div>
+        <span id="@error" asp-validation-for="Classification.AlternativeBrandIds"></span>
+    </fieldset>
+}
+@if (choices.Attributes.Length > 0)
+{
+    <fieldset class="choices">
+        <legend>Attributes</legend>
+        <div class="options">
+            @foreach (ProductListItemDto trait in choices.Attributes)
+            {
+                <label><input type="checkbox" name="Classification.AttributeIds" value="@trait.Id" checked="@Model.Classification.AttributeIds.Contains(trait.Id)" /> @trait.Name</label>
+            }
+        </div>
+    </fieldset>
+}
+
+@functions {
+    private static SelectList Options(ProductListItemDto[] items) =>
+        new(items, nameof(ProductListItemDto.Id), nameof(ProductListItemDto.Name));
+}
