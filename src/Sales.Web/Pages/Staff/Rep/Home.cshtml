@@ -27,20 +27,18 @@
                     <div>
                         <h3><a asp-page="./LocationHub" asp-route-locationId="@activity.LocationId">@activity.Location</a></h3>
                         <p>@activity.Customer, @activity.Town</p>
-                        @if (activity.CallText is not null)
+                        @if (activity.CallId is { } callId)
                         {
-                            <p>@activity.CallText</p>
+                            <p>
+                                @activity.CallText
+                                <a asp-page="./SavedCall" asp-route-locationId="@activity.LocationId" asp-route-callId="@callId"
+                                   aria-label="View Call at @activity.Location">View Call</a>
+                            </p>
                         }
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
-                            <p>
-                                Order @order.Id: <strong>@order.State</strong>
-                                @if (order.DescribeAction(isAssigned: true) is { } action)
-                                {
-                                    <a asp-page="./OrderEntry" asp-route-locationId="@activity.LocationId" asp-route-orderId="@order.Id"
-                                       asp-route-tab="review" aria-label="@action Order @order.Id">@action</a>
-                                }
-                            </p>
+                            <partial name="_RecordedOrder"
+                                     model="new RecordedOrderRow(activity.LocationId, order, order.DescribeAction(isAssigned: true))" />
                         }
                     </div>
                 </li>

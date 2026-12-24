@@ -1,0 +1,17 @@
+@model Sales.Web.Pages.Staff.Rep.RecordedOrderRow
+@{
+    RecordedOrderDto order = Model.Order;
+}
+<p>
+    Order @order.Id: <strong>@order.State</strong>
+    @if (order.IsSubmitted)
+    {
+        <a asp-page="./SavedOrder" asp-route-locationId="@Model.LocationId" asp-route-orderId="@order.Id"
+           aria-label="View Order @order.Id">View</a>
+    }
+    @if (Model.Action is { } action)
+    {
+        <a asp-page="./OrderEntry" asp-route-locationId="@Model.LocationId" asp-route-orderId="@order.Id"
+           asp-route-tab="review" aria-label="@action Order @order.Id">@action</a>
+    }
+</p>

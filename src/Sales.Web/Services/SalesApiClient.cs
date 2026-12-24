@@ -107,6 +107,8 @@ public sealed record ExpectedMoveDto(string? RepId, int Count);
 /// <param name="State">Draft, Pending, Accepted or Cancelled.</param>
 public sealed record RecordedOrderDto(int Id, string State)
 {
+    public bool IsSubmitted => State != "Draft";
+
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
     /// <param name="isAssigned">Whether the location is the rep's now. A draft elsewhere can only be deleted.</param>
     public string? DescribeAction(bool isAssigned) => State switch
@@ -117,13 +119,15 @@ public sealed record RecordedOrderDto(int Id, string State)
     };
 }
 
-/// <param name="Channel">InPerson or Phone for a call. Null for an order that was not taken on a call today.</param>
+/// <param name="CallId">Null for an order that was not taken on a call today.</param>
+/// <param name="Channel">InPerson or Phone for a call, and null without one.</param>
 public sealed record RecordedActivityDto(
     DateTimeOffset At,
     int LocationId,
     string Location,
     string Customer,
     string Town,
+    int? CallId,
     string? Channel,
     RecordedOrderDto[] Orders)
 {
@@ -145,7 +149,7 @@ public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Nex
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
 public sealed record LocationActivityDto(
-    DateTimeOffset At, string? RepName, string? Channel, RecordedOrderDto[] Orders)
+    DateTimeOffset At, string? RepName, int? CallId, string? Channel, RecordedOrderDto[] Orders)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
     public string? CallText => RecordedActivityDto.DescribeCall(Channel);
@@ -221,6 +225,70 @@ internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
 
 public sealed record ReviewedLineDto(Guid ProductId, int Quantity, decimal UnitPrice);
 public sealed record ChangedOrderDto(int Id);
+
+public sealed record SavedProductDto(string Sku, string Name);
+
+/// <param name="Product">Null when the signed-in rep may not see it.</param>
+public sealed record SavedStockLineDto(SavedProductDto? Product, int? Count, bool IsLow);
+
+/// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record SavedCallRecordDto(
+    int Id,
+    LocationDto Location,
+    bool IsAssigned,
+    string Channel,
+    DateTimeOffset At,
+    string? RepName,
+    string? PitchNotes,
+    SavedStockLineDto[] Stock,
+    RecordedOrderDto[] Orders)
+{
+    public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
+    public string StockHeading => Channel == "Phone" ? "Stock mentioned" : "Stock Check";
+}
+
+/// <param name="Product">Null when the signed-in rep may not see it.</param>
+/// <param name="UnitPrice">Without tax, as it was fixed for the order.</param>
+public sealed record SavedOrderLineDto(SavedProductDto? Product, int Quantity, decimal UnitPrice)
+{
+    public decimal Total => Quantity * UnitPrice;
+}
+
+/// <param name="Channel">InPerson or Phone.</param>
+public sealed record OrderCallDto(int Id, string Channel)
+{
+    public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
+}
+
+/// <param name="State">Pending, Accepted or Cancelled.</param>
+/// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
+/// <param name="Call">Null when the order was taken without a call.</param>
+public sealed record SavedOrderRecordDto(
+    int Id,
+    LocationDto Location,
+    string State,
+    DateTimeOffset TakenAt,
+    DateTimeOffset? SubmittedAt,
+    string? RepName,
+    OrderCallDto? Call,
+    SavedOrderLineDto[] Lines)
+{
+    /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
+    public bool CanEdit => RepName is null && State == "Pending";
+
+    /// <summary>What the state means for the location.</summary>
+    public string? StateText => State switch
+    {
+        "Pending" => "Submitted, and waiting for the next order cut-off.",
+        "Accepted" => "Accepted at the order cut-off. It can no longer be changed.",
+        "Cancelled" => "Nothing on this Order will be supplied.",
+        _ => null
+    };
+
+    public decimal Total => Lines.Sum(line => line.Total);
+}
 
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
@@ -510,6 +578,24 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(call)
             },
             cancellationToken);
+
+    /// <summary>Reads a call that the signed-in rep recorded, or anyone's at a location that is theirs now.</summary>
+    internal Task<ApiCallResult<SavedCallRecordDto>> GetSavedCallAsync(
+        int locationId, int callId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<SavedCallRecordDto>(
+            new HttpRequestMessage(
+                HttpMethod.Get,
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}")),
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads a submitted order that the signed-in rep took, or anyone's at a location that is theirs now. A
+    ///     draft is not found.
+    /// </summary>
+    internal Task<ApiCallResult<SavedOrderRecordDto>> GetSavedOrderAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<SavedOrderRecordDto>(
+            new HttpRequestMessage(HttpMethod.Get, $"{RepOrderPath(locationId, orderId)}/details"), cancellationToken);
 
     /// <summary>Reads the signed-in rep's draft or pending order, or what a new order starts from when there is no order id.</summary>
     internal Task<ApiCallResult<DraftOrderDto>> GetDraftOrderAsync(

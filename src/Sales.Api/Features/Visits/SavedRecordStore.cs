@@ -1,0 +1,166 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>What identifies a product on a saved call or order.</summary>
+internal sealed record SavedProduct(string Sku, string Name);
+
+/// <summary>A product on a saved call. Product is null when the reader may not see it.</summary>
+internal sealed record SavedStockLine(SavedProduct? Product, int? Count, bool IsLow);
+
+/// <summary>
+///     A call as it was saved, with the orders taken on it and their states now. RepName is who recorded it, or
+///     null when the reader did. IsAssigned says whether the location is the reader's now. At is in the reps'
+///     local time.
+/// </summary>
+internal sealed record SavedCallRecord(
+    int Id,
+    LocationSummary Location,
+    bool IsAssigned,
+    CallChannel Channel,
+    DateTimeOffset At,
+    string? RepName,
+    string? PitchNotes,
+    IReadOnlyList<SavedStockLine> Stock,
+    IReadOnlyList<RecordedOrder> Orders);
+
+/// <summary>A line on a submitted order at its fixed price. Product is null when the reader may not see it.</summary>
+internal sealed record SavedOrderLine(SavedProduct? Product, int Quantity, decimal UnitPrice);
+
+/// <summary>The call that an order was taken on.</summary>
+internal sealed record OrderCall(int Id, CallChannel Channel);
+
+/// <summary>
+///     A submitted order and its state now. RepName is who took it, or null when the reader did. Call is null when
+///     it was taken without one. The times are in the reps' local time.
+/// </summary>
+internal sealed record SavedOrderRecord(
+    int Id,
+    LocationSummary Location,
+    LocationOrderState State,
+    DateTimeOffset TakenAt,
+    DateTimeOffset? SubmittedAt,
+    string? RepName,
+    OrderCall? Call,
+    IReadOnlyList<SavedOrderLine> Lines);
+
+/// <summary>
+///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
+///     other reps while they own the location, which is what the location's page lists.
+/// </summary>
+internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore coverage, RepProductStore products)
+{
+    /// <summary>Reads a call, or returns null when the rep may not see it.</summary>
+    public async Task<SavedCallRecord?> ReadCallAsync(
+        int locationId, string repId, int callId, CancellationToken cancellationToken = default)
+    {
+        bool isAssigned = await IsAssignedAsync(locationId, repId, cancellationToken);
+        var call = await db.Calls.AsNoTracking()
+            .Where(c => c.Id == callId && c.LocationId == locationId && (isAssigned || c.RepId == repId))
+            .Select(c => new
+            {
+                c.Channel,
+                c.CapturedAtUtc,
+                c.RepId,
+                RepName = c.Rep.Name,
+                c.PitchNotes,
+                Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.IsLow }).ToList()
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (call is null)
+            return null;
+
+        // A draft is still being written, so only the rep who is writing it sees it.
+        List<RecordedOrder> orders = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.CallId == callId &&
+                (order.RepId == repId || order.State != LocationOrderState.Draft))
+            .OrderBy(order => order.Id)
+            .Select(order => new RecordedOrder(order.Id, order.State))
+            .ToListAsync(cancellationToken);
+        Dictionary<Guid, SavedProduct> visible =
+            await ReadProductsAsync(repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
+
+        // What the rep found out comes before what nobody checked.
+        return new SavedCallRecord(
+            callId,
+            await ReadLocationAsync(locationId, cancellationToken),
+            isAssigned,
+            call.Channel,
+            BusinessCalendar.ToLocal(call.CapturedAtUtc),
+            call.RepId == repId ? null : call.RepName,
+            call.PitchNotes,
+            [
+                .. InNameOrder(
+                        call.Stock.Select(line => new SavedStockLine(
+                            visible.GetValueOrDefault(line.ProductId), line.Count, line.IsLow)),
+                        line => line.Product)
+                    .OrderBy(line => line is { Count: null, IsLow: false })
+            ],
+            orders);
+    }
+
+    /// <summary>Reads a submitted order, or returns null when it is a draft or the rep may not see it.</summary>
+    public async Task<SavedOrderRecord?> ReadOrderAsync(
+        int locationId, string repId, int orderId, CancellationToken cancellationToken = default)
+    {
+        bool isAssigned = await IsAssignedAsync(locationId, repId, cancellationToken);
+        var order = await db.LocationOrders.AsNoTracking()
+            .Where(o => o.Id == orderId && o.LocationId == locationId && o.State != LocationOrderState.Draft &&
+                (isAssigned || o.RepId == repId))
+            .Select(o => new
+            {
+                o.State,
+                o.CapturedAtUtc,
+                o.SubmittedAtUtc,
+                o.RepId,
+                RepName = o.Rep.Name,
+                Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
+                Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.UnitPrice }).ToList()
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (order is null)
+            return null;
+
+        Dictionary<Guid, SavedProduct> visible =
+            await ReadProductsAsync(repId, [.. order.Lines.Select(line => line.ProductId)], cancellationToken);
+        return new SavedOrderRecord(
+            orderId,
+            await ReadLocationAsync(locationId, cancellationToken),
+            order.State,
+            BusinessCalendar.ToLocal(order.CapturedAtUtc),
+            order.SubmittedAtUtc is { } submittedAt ? BusinessCalendar.ToLocal(submittedAt) : null,
+            order.RepId == repId ? null : order.RepName,
+            order.Call,
+            [
+                // Submitting an order fixes the price of every line.
+                .. InNameOrder(
+                    order.Lines.Select(line => new SavedOrderLine(
+                        visible.GetValueOrDefault(line.ProductId), line.Quantity, line.UnitPrice!.Value)),
+                    line => line.Product)
+            ]);
+    }
+
+    private async Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken) =>
+        await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current;
+
+    private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
+        db.Locations.AsNoTracking()
+            .Where(l => l.Id == locationId)
+            .Select(l => new LocationSummary(
+                l.Id, l.Name, new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+            .SingleAsync(cancellationToken);
+
+    private async Task<Dictionary<Guid, SavedProduct>> ReadProductsAsync(
+        string repId, Guid[] productIds, CancellationToken cancellationToken) =>
+        (await products.ReadAsync(repId, productIds, cancellationToken))
+        .ToDictionary(product => product.Id, product => new SavedProduct(product.Sku, product.Name));
+
+    // Products that the reader may not see have no name to sort by, so they come last.
+    private static IEnumerable<T> InNameOrder<T>(IEnumerable<T> lines, Func<T, SavedProduct?> product) =>
+        lines.OrderBy(line => product(line) is null)
+            .ThenBy(line => product(line)?.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(line => product(line)?.Sku, StringComparer.Ordinal);
+}

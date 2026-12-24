@@ -139,9 +139,12 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains($"Order {order}: <strong>Cancelled</strong>", cancelled);
         Assert.DoesNotContain("Edit</a>", cancelled);
 
-        // Going back to it leads to the location, which says why.
-        Assert.Equal(hub, await RedirectAsync(browser.GetAsync($"{page}?tab=review")));
-        Assert.Contains($"You can no longer change Order {order}", await ReadAsync(browser, hub));
+        // Going back to it leads to the page that only shows it, which says why.
+        Assert.Equal($"{page}/details", await RedirectAsync(browser.GetAsync($"{page}?tab=review")));
+        string closed = await ReadAsync(browser, $"{page}/details");
+        Assert.Contains($"You can no longer change Order {order}", closed);
+        Assert.Contains("<h2>Cancelled</h2>", closed);
+        Assert.DoesNotContain("Edit or cancel Order", closed);
     }
 
     [Fact]

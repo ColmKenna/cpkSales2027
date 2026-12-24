@@ -559,6 +559,16 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(DraftOrderStatus.Done, Assert.Single(starts.Distinct()).Status);
         Assert.NotNull((await StoreOn(db).ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
 
+        // What was saved reads back, with the state that each order settled in.
+        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db));
+        SavedCallRecord savedCall = (await records.ReadCallAsync(location, "rep-a", call.Id))!;
+        Assert.Equal("New range", savedCall.PitchNotes);
+        Assert.Equal([new RecordedOrder(draft, settled.State)], savedCall.Orders);
+        Assert.Equal(new SavedProduct(product.Sku, product.Name), Assert.Single(savedCall.Stock).Product);
+        SavedOrderRecord savedOrder = (await records.ReadOrderAsync(location, "rep-a", pending))!;
+        Assert.Equal((LocationOrderState.Cancelled, null), (savedOrder.State, savedOrder.Call));
+        Assert.Equal(2m, Assert.Single(savedOrder.Lines).UnitPrice);
+
         // The suggested list and the category filter use queries that only SQL Server can prove.
         db.LocationOrders.Add(new LocationOrder
         {

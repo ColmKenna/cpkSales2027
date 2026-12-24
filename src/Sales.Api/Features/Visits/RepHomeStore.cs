@@ -8,7 +8,7 @@ internal sealed record RecordedOrder(int Id, LocationOrderState State);
 
 /// <summary>
 ///     A call with the orders taken on it, or one order that was not taken on a call today, which has no
-///     Channel. At is in the reps' local time.
+///     CallId or Channel. At is in the reps' local time.
 /// </summary>
 internal sealed record RecordedActivity(
     DateTimeOffset At,
@@ -16,6 +16,7 @@ internal sealed record RecordedActivity(
     string Location,
     string Customer,
     string Town,
+    int? CallId,
     CallChannel? Channel,
     IReadOnlyList<RecordedOrder> Orders);
 
@@ -76,6 +77,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 call.Location,
                 call.Customer,
                 call.Town,
+                call.Id,
                 call.Channel,
                 [.. ordersByCall[call.Id]]));
         IEnumerable<RecordedActivity> onTheirOwn = orders
@@ -86,6 +88,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 order.Location,
                 order.Customer,
                 order.Town,
+                null,
                 null,
                 [new RecordedOrder(order.Id, order.State)]));
 

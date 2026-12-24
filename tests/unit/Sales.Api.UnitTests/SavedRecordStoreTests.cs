@@ -1,0 +1,192 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.UnitTests;
+
+public sealed class SavedRecordStoreTests : IAsyncLifetime
+{
+    private const string Colm = "rep-colm";
+    private const string Aoife = "rep-aoife";
+    private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
+
+    private OrderingTestDatabase _database = null!;
+    private OrderingDbContext _db = null!;
+    private CoverageStore _coverage = null!;
+    private SavedRecordStore _store = null!;
+    private int _shop;
+    private int _otherShop;
+    private Guid _plasters;
+    private Guid _gauze;
+    private Guid _codeine;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await OrderingTestDatabase.CreateAsync();
+        _db = _database.CreateContext();
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
+        _otherShop = (await customers.AddLocationAsync(customer, "Murphy's Annex", town)).Location!.Id;
+        _coverage = new CoverageStore(_db, geography, new RepStore(_db), TimeProvider.System);
+        await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
+        await AssignAsync(_shop, Aoife);
+        await AssignAsync(_otherShop, Aoife);
+        var catalog = new CatalogStore(_db, TimeProvider.System);
+        _plasters = (await catalog.TryAddAsync("PLA-1", "Fabric Plasters", 2m)).Item!.Id;
+        _gauze = (await catalog.TryAddAsync("GAU-1", "Gauze", 3.5m)).Item!.Id;
+        _codeine = (await catalog.TryAddAsync("COD-1", "Codeine", 5m)).Item!.Id;
+        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await _db.CatalogItems.Where(item => item.Id == _codeine)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group.Id));
+        _store = new SavedRecordStore(_db, _coverage, new RepProductStore(_db));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_ListWhatWasFoundFirst_When_TheCallIsRead()
+    {
+        int call = await AddCallAsync();
+
+        SavedCallRecord saved = (await _store.ReadCallAsync(_shop, Colm, call))!;
+
+        // Colm does not own the shop now, so only his own record is open to him.
+        Assert.Equal(
+            (call, false, CallChannel.InPerson, null, "Spring range", TimeSpan.FromHours(1)),
+            (saved.Id, saved.IsAssigned, saved.Channel, saved.RepName, saved.PitchNotes, saved.At.Offset));
+        Assert.Equal(Morning, saved.At);
+        Assert.Equal("Murphy's Pharmacy", saved.Location.Name);
+        Assert.Equal(
+            [
+                new SavedStockLine(new SavedProduct("GAU-1", "Gauze"), 0, true),
+                new SavedStockLine(null, 4, false),
+                new SavedStockLine(new SavedProduct("PLA-1", "Fabric Plasters"), null, false)
+            ],
+            saved.Stock);
+    }
+
+    [Fact]
+    public async Task Should_HideTheDraft_When_AnotherRepReadsTheCall()
+    {
+        int call = await AddCallAsync();
+        int draft = await AddOrderAsync(LocationOrderState.Draft, call);
+        int cancelled = await AddOrderAsync(LocationOrderState.Cancelled, call);
+
+        Assert.Equal(
+            [new RecordedOrder(draft, LocationOrderState.Draft), new(cancelled, LocationOrderState.Cancelled)],
+            (await _store.ReadCallAsync(_shop, Colm, call))!.Orders);
+        SavedCallRecord other = (await _store.ReadCallAsync(_shop, Aoife, call))!;
+        Assert.Equal((true, "Colm"), (other.IsAssigned, other.RepName));
+        Assert.Equal([new RecordedOrder(cancelled, LocationOrderState.Cancelled)], other.Orders);
+    }
+
+    [Theory]
+    [InlineData(nameof(LocationOrderState.Pending))]
+    [InlineData(nameof(LocationOrderState.Accepted))]
+    [InlineData(nameof(LocationOrderState.Cancelled))]
+    public async Task Should_KeepTheFixedPrices_When_ASubmittedOrderIsRead(string stateName)
+    {
+        LocationOrderState state = Enum.Parse<LocationOrderState>(stateName);
+        int call = await AddCallAsync();
+        int order = await AddOrderAsync(state, call);
+
+        SavedOrderRecord saved = (await _store.ReadOrderAsync(_shop, Colm, order))!;
+
+        Assert.Equal((state, null, new OrderCall(call, CallChannel.InPerson)), (saved.State, saved.RepName, saved.Call));
+        Assert.Equal((Morning, Morning.AddMinutes(5)), (saved.TakenAt, saved.SubmittedAt!.Value));
+        Assert.Equal(
+            [new SavedOrderLine(new SavedProduct("PLA-1", "Fabric Plasters"), 6, 1.5m), new SavedOrderLine(null, 2, 4m)],
+            saved.Lines);
+        Assert.Equal("Colm", (await _store.ReadOrderAsync(_shop, Aoife, order))!.RepName);
+    }
+
+    [Fact]
+    public async Task Should_FindNothing_When_TheRecordIsNotTheReadersToSee()
+    {
+        int call = await AddCallAsync();
+        int order = await AddOrderAsync(LocationOrderState.Pending, null);
+        int draft = await AddOrderAsync(LocationOrderState.Draft, null);
+        Assert.Null((await _store.ReadOrderAsync(_shop, Colm, order))!.Call);
+
+        Assert.Null(await _store.ReadOrderAsync(_shop, Colm, draft));
+        Assert.Null(await _store.ReadOrderAsync(_shop, Aoife, draft));
+
+        // Aoife owns the other shop too, but nothing was recorded there.
+        Assert.Null(await _store.ReadCallAsync(_otherShop, Aoife, call));
+        Assert.Null(await _store.ReadOrderAsync(_otherShop, Aoife, order));
+
+        await AssignAsync(_shop, Colm);
+        Assert.Null(await _store.ReadCallAsync(_shop, Aoife, call));
+        Assert.Null(await _store.ReadOrderAsync(_shop, Aoife, order));
+    }
+
+    private async Task AssignAsync(int location, string repId)
+    {
+        var place = new PlaceKey(CoverageLevel.Location, location);
+        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            place,
+            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
+            "manager",
+            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+    }
+
+    private async Task<int> AddCallAsync()
+    {
+        var call = new Call
+        {
+            SubmissionId = Guid.NewGuid(),
+            LocationId = _shop,
+            RepId = Colm,
+            Channel = CallChannel.InPerson,
+            CapturedAtUtc = Morning,
+            PitchNotes = "Spring range",
+            StockLines =
+            [
+                new CallStockLine { ProductId = _plasters, Count = null, IsLow = false },
+                new CallStockLine { ProductId = _codeine, Count = 4, IsLow = false },
+                new CallStockLine { ProductId = _gauze, Count = 0, IsLow = true }
+            ]
+        };
+        _db.Calls.Add(call);
+        await _db.SaveChangesAsync();
+        return call.Id;
+    }
+
+    private async Task<int> AddOrderAsync(LocationOrderState state, int? callId)
+    {
+        bool isSubmitted = state != LocationOrderState.Draft;
+        var order = new LocationOrder
+        {
+            LocationId = _shop,
+            RepId = Colm,
+            CallId = callId,
+            State = state,
+            CapturedAtUtc = Morning,
+            SubmittedAtUtc = isSubmitted ? Morning.AddMinutes(5) : null,
+            Lines =
+            [
+                new LocationOrderLine { ProductId = _codeine, Quantity = 2, UnitPrice = isSubmitted ? 4m : null },
+                new LocationOrderLine { ProductId = _plasters, Quantity = 6, UnitPrice = isSubmitted ? 1.5m : null }
+            ]
+        };
+        _db.LocationOrders.Add(order);
+        await _db.SaveChangesAsync();
+        return order.Id;
+    }
+}

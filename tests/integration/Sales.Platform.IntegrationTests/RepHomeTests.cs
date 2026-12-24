@@ -28,7 +28,7 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
         using HttpClient browser = site.Browser(colm);
         string html = Text(await browser.GetStringAsync(Page));
         Assert.Contains(
-            $"Murphy's Rathdrum Murphy Group, Rathdrum In-person Call Order {visitOrder}: Pending", html);
+            $"Murphy's Rathdrum Murphy Group, Rathdrum In-person Call View Call Order {visitOrder}: Pending", html);
         Assert.Contains($"Murphy's Rathdrum Murphy Group, Rathdrum Order {phoneOrder}: Draft", html);
         Assert.DoesNotContain("You have no Calls or Orders today", html);
 

@@ -58,9 +58,10 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
-    /// <summary>Shown on the location's page, which reads the same entries.</summary>
+    /// <summary>Shown on the location's page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
+    /// <summary>Shown on the location's page, or on the order's own when that can no longer be changed.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
@@ -258,13 +259,9 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     // The location's own page says whose it is now and what state its orders are in.
-    private RedirectToPageResult Close(string? whatFailed)
+    private RedirectToPageResult Close(string whatFailed)
     {
-        ProblemMessage = whatFailed is not null
-            ? $"{whatFailed} It was submitted, accepted or cancelled after the page opened, or this Location is no longer assigned to you."
-            : OrderId is { } orderId
-                ? $"You can no longer change Order {orderId}, because it was accepted or cancelled."
-                : "You can take a new Order only at a Location that is assigned to you.";
+        ProblemMessage = $"{whatFailed} It was submitted, accepted or cancelled after the page opened, or this Location is no longer assigned to you.";
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
@@ -277,8 +274,18 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         ApiCallResult<DraftOrderDto> order = await ReadAccessAsync(
             api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken));
+        if (order.StatusCode == HttpStatusCode.Conflict && OrderId is { } closedId)
+        {
+            ProblemMessage = $"You can no longer change Order {closedId}, because it was accepted or cancelled.";
+            return RedirectToPage("./SavedOrder", new { LocationId, orderId = closedId });
+        }
+
         if (order.StatusCode == HttpStatusCode.Conflict)
-            return Close(null);
+        {
+            ProblemMessage = "You can take a new Order only at a Location that is assigned to you.";
+            return RedirectToPage("./LocationHub", new { LocationId });
+        }
+
         if (order.Value is null)
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;

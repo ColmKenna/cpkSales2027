@@ -60,16 +60,17 @@ else
                         }
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
-                            <p>
-                                Order @order.Id: <strong>@order.State</strong>
-                                @if ((activity.RepName is null ? order.DescribeAction(Model.Hub.IsAssigned) : null) is { } action)
-                                {
-                                    <a asp-page="./OrderEntry" asp-route-locationId="@location.Id" asp-route-orderId="@order.Id"
-                                       asp-route-tab="review" aria-label="@action Order @order.Id">@action</a>
-                                }
-                            </p>
+                            <partial name="_RecordedOrder"
+                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.IsAssigned) : null)" />
                         }
-                        <p>Recorded by @(activity.RepName ?? "you")</p>
+                        <p>
+                            Recorded by @(activity.RepName ?? "you")
+                            @if (activity.CallId is { } callId)
+                            {
+                                <a asp-page="./SavedCall" asp-route-locationId="@location.Id" asp-route-callId="@callId"
+                                   aria-label="View Call on @activity.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)">View Call</a>
+                            }
+                        </p>
                     </div>
                 </li>
             }
