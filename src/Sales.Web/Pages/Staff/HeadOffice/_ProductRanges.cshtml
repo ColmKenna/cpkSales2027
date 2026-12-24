@@ -13,7 +13,9 @@
     <p>Every rep can choose an active Range on the Order Pad. Adding the product to one applies at once.</p>
     @if (own.Length == 0)
     {
-        <p>@(Model.Product.IsUnavailable
+        <p>@(Model.Product.IsSoldOut
+                ? "This product is not in an active Range."
+                : Model.Product.IsUnavailable
                 ? "This product was in a Range and is no longer in an active one, so reps and customers can't order it. Add it to an active Range to put it back on sale."
                 : "This product is not in an active Range. It was never in one, so it is on sale without it.")</p>
     }

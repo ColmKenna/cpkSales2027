@@ -1183,7 +1183,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             .UseSqlServer(_connectionString)
             .AddInterceptors(capture)
             .Options);
-        await SeedLargeListsAsync(db);
+        await using (OrderingDbContext seed = CreateContext())
+            await SeedLargeListsAsync(seed);
 
         Func<string?, Task<string?>> readPage = list == "catalog"
             ? async cursor => (await new CatalogStore(db, TimeProvider.System).ListAsync(CatalogStore.MaxPageLimit, cursor)).NextCursor
@@ -1200,10 +1201,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .Select(access => access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Index")?.Value)
                 .ToArray();
 
-            // Whether an item can be ordered depends on its ranges, which are looked up one item at a time.
+            // Whether an item can be ordered depends on its ranges and, in run-out, on what was ordered of it. Those are
+            // looked up one item at a time.
             if (list == "catalog")
             {
-                indexes = [.. indexes.Where(used => used is not ("[IX_RangeProducts_ProductId]" or "[PK_ProductRanges]"))];
+                indexes = [.. indexes.Where(used => used is not (
+                    "[IX_RangeProducts_ProductId]" or "[PK_ProductRanges]" or "[PK_CatalogItems]" or
+                    "[IX_LocationOrderLines_ProductId]" or "[PK_LocationOrders]" or
+                    "[IX_LocationOrders_State_SubmittedAtUtc]" or
+                    "[IX_Orders_CatalogItemId_CreatedAtUtc]"))];
                 Assert.InRange(reads, 1, 1000);
             }
 
@@ -1214,6 +1220,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
     private static async Task SeedLargeListsAsync(OrderingDbContext db)
     {
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town);
+        await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
         await db.Database.ExecuteSqlRawAsync("""
             INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice)
             SELECT NEWID(), CONCAT('SKU-', FORMAT(value, '00000')), CONCAT('Item number ', value), 9.99
@@ -1230,8 +1244,23 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             INSERT INTO RangeProducts (RangeId, ProductId)
             SELECT r.Id, i.Id FROM ProductRanges r CROSS JOIN CatalogItems i WHERE i.Sku LIKE '%[0-6]';
 
+            UPDATE Orders SET CatalogItemId = item.Id
+            FROM Orders JOIN CatalogItems item ON item.Sku = CONCAT('SKU-', FORMAT(Orders.Sequence % 5000 + 1, '00000'));
+
+            INSERT INTO LocationOrders (LocationId, RepId, State, CapturedAtUtc, SubmittedAtUtc, Despatched, Revision)
+            SELECT (SELECT Id FROM Locations), 'rep-a', 2 + value % 3, '2026-01-01', '2026-01-01', 0, 1
+            FROM GENERATE_SERIES(1, 5000);
+
+            INSERT INTO LocationOrderLines (OrderId, ProductId, Quantity, Unit)
+            SELECT o.Id, i.Id, 2, 0
+            FROM LocationOrders o JOIN CatalogItems i ON CAST(RIGHT(i.Sku, 5) AS int) % 500 = o.Id % 500;
+
+            UPDATE CatalogItems SET MarkedAs = 3, RunOutQuantity = 1000, RunOutSinceUtc = '2026-01-01' WHERE Sku LIKE '%50';
+
             UPDATE STATISTICS CatalogItems WITH FULLSCAN;
             UPDATE STATISTICS RangeProducts WITH FULLSCAN;
+            UPDATE STATISTICS LocationOrders WITH FULLSCAN;
+            UPDATE STATISTICS LocationOrderLines WITH FULLSCAN;
             UPDATE STATISTICS Orders WITH FULLSCAN;
             """);
     }
@@ -1252,6 +1281,62 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         using HttpClient client = migrated.CreateClient();
         List<CatalogItemSummary>? items = await client.GetFromJsonAsync<List<CatalogItemSummary>>("/api/v1/catalog/items");
         Assert.Empty(items!);
+    }
+
+    [Fact]
+    public async Task Should_TakeEveryOrder_When_TheyAreSubmittedAtOnceForMoreThanRemains()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
+        var place = new PlaceKey(CoverageLevel.Location, location);
+        AssignmentImpact impact = (await coverage.PreviewAsync(place, "rep-a"))!;
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            place, new StaffMember("rep-a", "Colm", null), "manager",
+            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Plasters", 2m)).Item!.Id;
+        List<int> drafts = [];
+        for (int i = 0; i < 4; i++)
+            drafts.Add((await StoreOn(db).StartAsync(
+                location, "rep-a", Guid.NewGuid(), new OrderEntry(product, 15m))).OrderId!.Value);
+        var products = new ProductStore(db, TimeProvider.System);
+        Assert.Equal(SetRunOutStatus.Set, await products.SetRunOutAsync(product, 40m, UnitOfMeasure.Each));
+        Assert.Equal((ProductAvailability.RunOut, 40m), await ReadStateAsync());
+
+        DraftOrderResult[] submitted = await Task.WhenAll(drafts.Select(async draft =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await StoreOn(own).SubmitAsync(location, "rep-a", draft, [new ReviewedLine(product, 15m, 2m)]);
+        }));
+
+        Assert.All(submitted, result => Assert.Equal(DraftOrderStatus.Done, result.Status));
+        Assert.Equal((ProductAvailability.Unavailable, -20m), await ReadStateAsync());
+        CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
+        Assert.Equal(0, (await new ProductSearchStore(db).SearchAsync(new ProductSearch("PLA-1"), null, tree)).Matching);
+
+        await StoreOn(db).CancelAsync(location, "rep-a", drafts[0]);
+        await StoreOn(db).CancelAsync(location, "rep-a", drafts[1]);
+        Assert.Equal((ProductAvailability.RunOut, 10m), await ReadStateAsync());
+
+        static DraftOrderStore StoreOn(OrderingDbContext own) => new(
+            own,
+            new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),
+            new RepProductStore(own),
+            TestCutOff.FarAway(),
+            TimeProvider.System);
+
+        async Task<(ProductAvailability, decimal)> ReadStateAsync()
+        {
+            ProductRecord read = (await products.FindAsync(product))!;
+            return (read.Availability, read.RunOut!.Remaining);
+        }
     }
 
     [Fact]

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224232448_MarkProductsDiscontinuing";
+    public override string LastMigrationId => "20261224234129_SellOffRunOutStock";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -120,6 +120,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bit");
 
                 b.Property<int>("MarkedAs")
+                    .IsConcurrencyToken()
                     .HasColumnType("int");
 
                 b.Property<decimal>("MinimumQuantity")
@@ -143,6 +144,13 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int?>("RestrictionGroupId")
                     .HasColumnType("int");
+
+                b.Property<decimal?>("RunOutQuantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTime?>("RunOutSinceUtc")
+                    .HasColumnType("datetime2");
 
                 b.Property<string>("Sku")
                     .IsRequired()
@@ -758,13 +766,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Id")
                     .IsUnique();
 
-                var index = b.HasIndex("CreatedAtUtc", "Sequence");
+                var index = b.HasIndex("CatalogItemId", "CreatedAtUtc");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Id", "CustomerSubjectId", "CatalogItemId", "ItemName", "Quantity", "Unit", "UnitPrice", "TotalPrice" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Quantity", "Unit" });
 
-                var index0 = b.HasIndex("CustomerSubjectId", "CreatedAtUtc", "Sequence");
+                var index0 = b.HasIndex("CreatedAtUtc", "Sequence");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Id", "CatalogItemId", "ItemName", "Quantity", "Unit", "UnitPrice", "TotalPrice" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Id", "CustomerSubjectId", "CatalogItemId", "ItemName", "Quantity", "Unit", "UnitPrice", "TotalPrice" });
+
+                var index1 = b.HasIndex("CustomerSubjectId", "CreatedAtUtc", "Sequence");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "Id", "CatalogItemId", "ItemName", "Quantity", "Unit", "UnitPrice", "TotalPrice" });
 
                 b.ToTable("Orders");
             });
@@ -1013,6 +1025,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
 
+                b.Property<decimal>("QuantityBeforeRunOut")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
                 b.Property<int>("Unit")
                     .HasColumnType("int");
 
@@ -1022,7 +1038,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("OrderId", "ProductId");
 
-                b.HasIndex("ProductId");
+                var index = b.HasIndex("ProductId");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Quantity", "Unit", "QuantityBeforeRunOut" });
 
                 b.ToTable("LocationOrderLines");
             });

@@ -37,10 +37,16 @@ internal sealed class CatalogItem
     public bool HasLeftRange { get; init; }
 
     /// <summary>
-    ///     What Head Office has marked the product as, Active or Discontinuing. A product that cannot be ordered is
+    ///     What Head Office has marked the product as: Active, Discontinuing or RunOut. A product that cannot be ordered is
     ///     Unavailable whatever this says, so read it together with <see cref="ProductAvailabilityQueries.OrderableItems" />.
     /// </summary>
     public ProductAvailability MarkedAs { get; init; }
+
+    /// <summary>How much there was to sell when run-out began, in the product's unit. Null unless it is in run-out.</summary>
+    public decimal? RunOutQuantity { get; init; }
+
+    /// <summary>When run-out began. Null unless the product is in run-out.</summary>
+    public DateTimeOffset? RunOutSinceUtc { get; init; }
 
     public int? ProfileId { get; init; }
     public ProductProfile? Profile { get; init; }

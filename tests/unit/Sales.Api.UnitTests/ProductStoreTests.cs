@@ -218,7 +218,7 @@ public sealed class ProductStoreTests : IAsyncLifetime
         ProductStore store = StoreAt(Changed);
         var kilograms = new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 0.5m);
 
-        CatalogItemSummary saved = (await store.SetMeasureAsync(product, kilograms))!;
+        CatalogItemSummary saved = (await store.SetMeasureAsync(product, kilograms)).Item!;
 
         Assert.Equal((12m, kilograms), (saved.UnitPrice, saved.Measure));
         ProductRecord read = await ReadAsync(product);
@@ -229,9 +229,9 @@ public sealed class ProductStoreTests : IAsyncLifetime
 
         // Another minimum or step is no new price.
         var tenths = new ProductMeasure(UnitOfMeasure.Kilogram, 0.2m, 0.1m);
-        Assert.Equal(tenths, (await store.SetMeasureAsync(product, tenths))!.Measure);
+        Assert.Equal(tenths, (await store.SetMeasureAsync(product, tenths)).Item!.Measure);
         Assert.Equal(2, (await ReadAsync(product)).Prices.Count);
-        Assert.Null(await store.SetMeasureAsync(Guid.NewGuid(), tenths));
+        Assert.Equal(SetMeasureStatus.NotFound, (await store.SetMeasureAsync(Guid.NewGuid(), tenths)).Status);
     }
 
     [Fact]

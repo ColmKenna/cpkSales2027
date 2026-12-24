@@ -302,6 +302,11 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+/* The quantity is only for a product that is marked as Run-out. */
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out {
+    display: none;
+}
+
 /* A product that is about to be removed from a saved Call stays in sight until the Call is saved. */
 .products li:has(.remove:checked) > div:first-child {
     text-decoration: line-through;

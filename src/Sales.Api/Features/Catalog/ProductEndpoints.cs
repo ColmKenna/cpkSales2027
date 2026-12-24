@@ -2,7 +2,7 @@ namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
-///     a price, mark a product as discontinuing, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
+///     a price, mark a product as discontinuing or in run-out, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -15,6 +15,7 @@ internal static class ProductEndpoints
         CatalogItemSummary Item,
         ProductAvailability Availability,
         ProductAvailability MarkedAs,
+        RunOutDetails? RunOut,
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
@@ -48,7 +49,12 @@ internal static class ProductEndpoints
 
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
 
-    private sealed record MarkProduct(ProductAvailability? MarkedAs);
+    /// <summary>
+    ///     RunOutQuantity is what there is left to sell, and Unit is what it is in, as the caller saw the product. They
+    ///     are for RunOut only.
+    /// </summary>
+    private sealed record MarkProduct(
+        ProductAvailability? MarkedAs, decimal? RunOutQuantity = null, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
@@ -123,6 +129,7 @@ internal static class ProductEndpoints
             product.Item,
             product.Availability,
             product.MarkedAs,
+            product.RunOut,
             path,
             product.Prices,
             product.ScheduledPrices,
@@ -174,18 +181,36 @@ internal static class ProductEndpoints
         if (request.Read(errors) is not { } measure)
             return Results.ValidationProblem(errors);
 
-        return await products.SetMeasureAsync(productId, measure, cancellationToken) is { } item
-            ? Results.Ok(item)
-            : Results.NotFound();
+        SetMeasureResult result = await products.SetMeasureAsync(productId, measure, cancellationToken);
+        return result.Status switch
+        {
+            SetMeasureStatus.NotFound => Results.NotFound(),
+            SetMeasureStatus.InRunOut => Results.Conflict(),
+            _ => Results.Ok(result.Item)
+        };
     }
 
     private static async Task<IResult> MarkAsync(
         Guid productId, MarkProduct request, ProductStore products, CancellationToken cancellationToken)
     {
-        // Unavailable is not a choice here: it follows from the product's ranges.
+        if (request.MarkedAs == ProductAvailability.RunOut)
+        {
+            if (request.RunOutQuantity is not { } quantity ||
+                !Quantities.IsRunOut(quantity, isWhole: request.Unit == UnitOfMeasure.Each))
+                return Problem(nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
+
+            return await products.SetRunOutAsync(productId, quantity, request.Unit, cancellationToken) switch
+            {
+                SetRunOutStatus.NotFound => Results.NotFound(),
+                SetRunOutStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+                _ => Results.Ok(request)
+            };
+        }
+
+        // Unavailable is not a choice here: it follows from the product's ranges and what is left of it.
         if (request.MarkedAs is not { } markedAs ||
             markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing))
-            return Problem(nameof(request.MarkedAs), "A product can be marked as Active or Discontinuing.");
+            return Problem(nameof(request.MarkedAs), "A product can be marked as Active, Discontinuing or RunOut.");
 
         return await products.MarkAsync(productId, markedAs, cancellationToken)
             ? Results.Ok(request)

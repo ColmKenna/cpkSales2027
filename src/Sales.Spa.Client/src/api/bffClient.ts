@@ -29,7 +29,7 @@ export interface Measure {
 }
 
 /** Only products that can be ordered are in the public catalog. */
-export type Availability = 'Active' | 'Discontinuing';
+export type Availability = 'Active' | 'Discontinuing' | 'RunOut';
 
 export interface CatalogItem {
   id: string;
@@ -38,6 +38,8 @@ export interface CatalogItem {
   unitPrice: number;
   measure: Measure;
   availability: Availability;
+  /** How much is left of an item in run-out, in its unit. Null for any other. */
+  runOutRemaining: number | null;
 }
 
 export interface OrderSummary {

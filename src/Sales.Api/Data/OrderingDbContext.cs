@@ -220,6 +220,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+            line.Property(l => l.QuantityBeforeRunOut).HasPrecision(9, Quantities.MaxDecimals);
+
+            // Adds up what was ordered of a product in run-out.
+            line.HasIndex(l => l.ProductId).IncludeProperties(l => new { l.Quantity, l.Unit, l.QuantityBeforeRunOut });
         });
 
         modelBuilder.Entity<RemovedOrderLine>(line =>
@@ -322,6 +326,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId, i.HasLeftRange,
                 i.MarkedAs
             });
+            item.Property(i => i.MarkedAs).IsConcurrencyToken();
+            item.Property(i => i.RunOutQuantity).HasPrecision(12, Quantities.MaxDecimals);
+            item.Property(i => i.RunOutSinceUtc).HasConversion(UtcDateTime);
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
             item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new
             {
@@ -360,6 +367,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.Property(o => o.UnitPrice).HasPrecision(18, 2);
             order.Property(o => o.TotalPrice).HasPrecision(18, 2);
             order.Property(o => o.CreatedAtUtc).HasConversion(UtcDateTime);
+
+            // Adds up what customers ordered of a product in run-out.
+            order.HasIndex(o => new { o.CatalogItemId, o.CreatedAtUtc }).IncludeProperties(o => new { o.Quantity, o.Unit });
 
             // One index for each list: a customer's own orders, and every order for administrators. Both
             // include the other columns shown, because SQL Server otherwise reads the table for each page.

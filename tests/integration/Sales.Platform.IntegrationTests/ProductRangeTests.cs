@@ -308,7 +308,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         string review = await ReadAsync(browser, $"{order}?tab=review");
         Assert.Contains("Unavailable since you added it: no longer in an active Range.", review);
         Assert.Contains("Submit Order</button>", review);
-        Assert.Contains($"{key}-1 is no longer in an active Range, so you can lower its quantity but not raise it.",
+        Assert.Contains($"{key}-1 is Unavailable: no longer in an active Range. You can lower its quantity but not raise it.",
             await PostPageAsync(browser, $"{order}?handler=Set&tab=review&productId={products[0]}", review, ("OrderQuantity", "5")));
         await RedirectAsync(PostAsync(
             browser, $"{order}?handler=Set&tab=review&productId={products[0]}", review, ("OrderQuantity", "3")));

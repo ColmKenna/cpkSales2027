@@ -97,6 +97,12 @@ internal sealed class LocationOrderLine
     ///     that. Null on a draft, which always shows today's price.
     /// </summary>
     public decimal? UnitPrice { get; set; }
+
+    /// <summary>
+    ///     How much of the quantity was ordered before the product's latest run-out began, and so does not come out of
+    ///     what was left then. Zero on a line that was submitted later.
+    /// </summary>
+    public decimal QuantityBeforeRunOut { get; init; }
 }
 
 /// <summary>A product that a rep took off an order, so that the Low tab can say so.</summary>

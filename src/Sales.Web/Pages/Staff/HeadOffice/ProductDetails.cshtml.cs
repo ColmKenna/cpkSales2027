@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
 ///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
-///     supplier, profile, attributes and restriction group, mark it as Discontinuing, and add it to Ranges, and every price it has had.
+///     supplier, profile, attributes and restriction group, mark it as Discontinuing or Run-out, and add it to Ranges, and every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -33,8 +33,14 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
 
-    /// <summary>Active or Discontinuing.</summary>
+    /// <summary>Active, Discontinuing or RunOut.</summary>
     [BindProperty] public string? MarkedAs { get; set; }
+
+    /// <summary>What there was to sell when run-out began, as text with a decimal point.</summary>
+    [BindProperty] public string? RunOutQuantity { get; set; }
+
+    /// <summary>The unit that the form asked for the Run-out Quantity in.</summary>
+    [BindProperty] public string? RunOutUnit { get; set; }
 
     /// <summary>The Range to add the product to.</summary>
     [BindProperty] public int? RangeId { get; set; }
@@ -101,6 +107,14 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
         ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
             api.SetMeasureAsync(ProductId, measure, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ModelState.AddModelError($"{nameof(Measure)}.{nameof(MeasureForm.Unit)}",
+                "This product is in Run-out, and what remains is counted in the unit it has now. " +
+                "Mark it as Active or Discontinuing before you change the unit.");
+            return await LoadAsync(cancellationToken);
+        }
+
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -142,15 +156,37 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     public async Task<IActionResult> OnPostAvailabilityAsync(CancellationToken cancellationToken)
     {
-        if (MarkedAs is not (AvailabilityNames.Active or AvailabilityNames.Discontinuing))
+        bool isRunOut = MarkedAs == AvailabilityNames.RunOut;
+        if (MarkedAs is not (AvailabilityNames.Active or AvailabilityNames.Discontinuing or AvailabilityNames.RunOut) ||
+            (isRunOut && !Array.Exists(Units.All, option => option.Unit == RunOutUnit)))
             return BadRequest();
 
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        bool isEach = RunOutUnit == Units.Each;
+        decimal? quantity = isRunOut ? Units.Read(RunOutQuantity) : null;
+        if (isRunOut && (quantity is not { } entered || !Quantities.IsRunOut(entered, isWhole: isEach)))
+        {
+            ModelState.AddModelError(nameof(RunOutQuantity), isEach
+                ? $"Enter a whole number from 1 to {Quantities.MaxRunOut}."
+                : $"Enter a number above zero and up to {Quantities.MaxRunOut}, such as 12.5.");
+            return await LoadAsync(cancellationToken);
+        }
+
         ApiCallResult<MarkedProductDto> result = await ReadAccessAsync(
-            api.MarkProductAsync(ProductId, MarkedAs, cancellationToken));
+            api.MarkProductAsync(ProductId, MarkedAs, quantity, RunOutUnit ?? Units.Each, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
+        {
+            ModelState.AddModelError(nameof(RunOutQuantity),
+                "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
+                "Enter the quantity in the unit shown now.");
+            return await LoadAsync(cancellationToken);
+        }
+
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"The product is marked as {saved.MarkedAs}.";
+        StatusMessage = $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
         return RedirectToPage(new { ProductId });
     }
 
@@ -273,9 +309,14 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
         Product = result.Value;
         RestrictionGroupId = Product.RestrictionGroupId;
-        MarkedAs = Product.MarkedAs;
 
         // What was typed stays only when it has to be corrected.
+        if (ModelState.GetFieldValidationState(nameof(RunOutQuantity)) != ModelValidationState.Invalid)
+        {
+            MarkedAs = Product.MarkedAs;
+            RunOutQuantity = Product.RunOut is { } runOut ? Units.Format(runOut.Quantity) : null;
+        }
+
         if (!HasErrorsIn(nameof(Measure)))
             Measure = MeasureForm.For(Product.Item.Measure);
         if (!HasErrorsIn(nameof(Classification)))

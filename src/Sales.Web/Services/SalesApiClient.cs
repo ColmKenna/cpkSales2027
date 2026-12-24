@@ -14,22 +14,41 @@ public static class AvailabilityNames
 {
     public const string Active = "Active";
     public const string Discontinuing = "Discontinuing";
+    public const string RunOut = "RunOut";
     public const string Unavailable = "Unavailable";
 
+    /// <summary>What pages call a state.</summary>
+    public static string Text(string availability) => availability == RunOut ? "Run-out" : availability;
+
     /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
-    public static string? Notice(string availability) =>
-        availability == Discontinuing ? "Being discontinued" : null;
+    /// <param name="runOutRemaining">How much is left of a product in run-out, in the unit, when that is known.</param>
+    internal static string? Notice(string availability, decimal? runOutRemaining, string unit) => availability switch
+    {
+        Discontinuing => "Being discontinued",
+        RunOut => "Limited stock, no restock — not guaranteed until confirmed by head office" +
+            (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null),
+        _ => null
+    };
 }
 
 /// <summary>A product as the public catalogue shows it.</summary>
-/// <param name="Availability">Active or Discontinuing.</param>
+/// <param name="Availability">Active, Discontinuing or RunOut.</param>
+/// <param name="RunOutRemaining">How much is left of a product in run-out. Null for any other.</param>
 public sealed record PublicCatalogItemDto(
-    Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure, string Availability)
+    Guid Id,
+    string Sku,
+    string Name,
+    decimal UnitPrice,
+    MeasureDto Measure,
+    string Availability,
+    decimal? RunOutRemaining = null)
 {
     public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
 
     /// <summary>The name, and what customers should know before they order the product.</summary>
-    public string Label => AvailabilityNames.Notice(Availability) is { } notice ? $"{Name} ({notice})" : Name;
+    public string Label => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit) is { } notice
+        ? $"{Name} ({notice})"
+        : Name;
 }
 
 public sealed record OrderDto(
@@ -155,12 +174,17 @@ public sealed record ClassificationChoicesDto(
     ProductListItemDto[] Attributes,
     ProductListItemDto[] Brands,
     ProductListItemDto[] Suppliers);
-/// <param name="Availability">Active, Discontinuing or Unavailable.</param>
-/// <param name="MarkedAs">Active or Discontinuing, as Head Office chose. It shows only while the product can be ordered.</param>
+/// <param name="Quantity">What there was to sell when run-out began.</param>
+/// <param name="Remaining">What has not been ordered since. Below zero when more was ordered than there was.</param>
+public sealed record RunOutDto(decimal Quantity, decimal Remaining, DateTimeOffset Since);
+/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
+/// <param name="MarkedAs">Active, Discontinuing or RunOut, as Head Office chose. It shows only while the product can be ordered.</param>
+/// <param name="RunOut">Null unless the product is marked as RunOut.</param>
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
     string Availability,
     string MarkedAs,
+    RunOutDto? RunOut,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
@@ -171,6 +195,9 @@ public sealed record ProductDetailsDto(
     ProductRangeChoiceDto[] Ranges)
 {
     public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
+
+    /// <summary>Whether nothing is left of a product in run-out, which makes it unavailable whatever its Ranges are.</summary>
+    public bool IsSoldOut => RunOut is { Remaining: <= 0m };
 }
 public sealed record MarkedProductDto(string MarkedAs);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
@@ -184,9 +211,12 @@ internal sealed record ProductSearchDto(
     string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
-/// <param name="Availability">Active, Discontinuing or Unavailable.</param>
+/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
 public sealed record ProductMatchDto(
-    CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability);
+    CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability)
+{
+    public string AvailabilityText => AvailabilityNames.Text(Availability);
+}
 
 /// <param name="Matching">How many products match the search, on every page.</param>
 /// <param name="Next">The SKU to continue after. Null on the last page.</param>
@@ -320,16 +350,27 @@ public sealed record RepLocationDto(
     LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
-/// <param name="Availability">Active, Discontinuing, or Unavailable for a product that can be counted but not ordered.</param>
+/// <param name="Availability">
+///     Active, Discontinuing, RunOut, or Unavailable for a product that can be counted but not ordered.
+/// </param>
+/// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
 public sealed record RepProductDto(
-    Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure, string Availability)
+    Guid Id,
+    string Sku,
+    string Name,
+    decimal UnitPrice,
+    MeasureDto Measure,
+    string Availability,
+    decimal? RunOutRemaining = null)
 {
-    public const string UnavailableReason = "no longer in an active Range";
+    /// <summary>Why a product that is Unavailable cannot be ordered.</summary>
+    public string UnavailableReason =>
+        RunOutRemaining <= 0m ? "none left to order, and no restock" : "no longer in an active Range";
 
     public bool IsOrderable => Availability != AvailabilityNames.Unavailable;
 
     /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
-    public string? Notice => AvailabilityNames.Notice(Availability);
+    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
 }
 
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
@@ -962,13 +1003,20 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
-    /// <summary>Marks a product as Active or Discontinuing.</summary>
+    /// <summary>
+    ///     Marks a product as Active, Discontinuing or RunOut. RunOut needs the quantity that is left and its unit, and
+    ///     answers 412 when the product is sold in another one now.
+    /// </summary>
     internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
-        Guid productId, string markedAs, CancellationToken cancellationToken) =>
+        Guid productId,
+        string markedAs,
+        decimal? runOutQuantity,
+        string unit,
+        CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<MarkedProductDto>(
             new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/availability")
             {
-                Content = JsonContent.Create(new { markedAs })
+                Content = JsonContent.Create(new { markedAs, runOutQuantity, unit })
             },
             cancellationToken);
 

@@ -209,7 +209,15 @@ internal sealed class DraftOrderStore(
             line.ProductId,
             state == LocationOrderState.Draft || product is null
                 ? product
-                : product with { Measure = MeasureOf(line, product) },
+                : product with
+                {
+                    Measure = MeasureOf(line, product),
+
+                    // What is left is in the product's unit now, which would be wrong beside a line in an older one.
+                    RunOutRemaining = product.RunOutRemaining > 0m && line.Unit != product.Measure.Unit
+                        ? null
+                        : product.RunOutRemaining
+                },
             line.Quantity,
             line.Unit,
             line.UnitPrice ?? product?.UnitPrice,
