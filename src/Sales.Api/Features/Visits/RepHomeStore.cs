@@ -3,8 +3,9 @@ using Sales.Api.Data;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>An order and its state now.</summary>
-internal sealed record RecordedOrder(int Id, LocationOrderState State);
+/// <summary>An order, its state now, and how much of it has been sent.</summary>
+internal sealed record RecordedOrder(
+    int Id, LocationOrderState State, DespatchProgress Despatched = DespatchProgress.None);
 
 /// <summary>
 ///     A call with the orders taken on it, or one order that was not taken on a call today, which has no
@@ -61,6 +62,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 order.CapturedAtUtc,
                 order.CallId,
                 order.State,
+                order.Despatched,
                 order.LocationId,
                 Location = order.Location.Name,
                 Customer = order.Location.Customer.Name,
@@ -70,7 +72,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
 
         HashSet<int> callIds = [.. calls.Select(call => call.Id)];
         ILookup<int?, RecordedOrder> ordersByCall = orders
-            .ToLookup(order => order.CallId, order => new RecordedOrder(order.Id, order.State));
+            .ToLookup(order => order.CallId, order => new RecordedOrder(order.Id, order.State, order.Despatched));
         IEnumerable<RecordedActivity> onCalls = calls
             .OrderBy(call => call.Id)
             .Select(call => new RecordedActivity(
@@ -94,7 +96,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 null,
                 null,
                 false,
-                [new RecordedOrder(order.Id, order.State)]));
+                [new RecordedOrder(order.Id, order.State, order.Despatched)]));
 
         return new RepDay(today, [.. onCalls.Concat(onTheirOwn).OrderBy(activity => activity.At)]);
     }

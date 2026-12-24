@@ -46,7 +46,7 @@ public sealed class HeadOfficeOrderTests(StaffSite site) : IClassFixture<StaffSi
         AssertReadOnly(accepted);
 
         // Head Office sees the names of restricted products.
-        Assert.Matches(@"(?s)Cut-off cream</strong> CUT-OFF CREAM</div>\s*<span>3 at .1\.00 each: <strong>.3\.00</strong>", accepted);
+        Assert.Matches(@"(?s)Cut-off cream</strong> CUT-OFF CREAM\s*<div class=""source"">\s*3 outstanding\s*</div>\s*</div>\s*<span>3 at .1\.00 each: <strong>.3\.00</strong>", accepted);
 
         using HttpResponseMessage edit = await browser.GetAsync(editPage);
         Assert.Equal($"{editPage}/details", edit.Headers.Location?.OriginalString);

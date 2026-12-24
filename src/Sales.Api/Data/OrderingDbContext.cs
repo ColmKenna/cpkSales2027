@@ -45,6 +45,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
+    public DbSet<Despatch> Despatches => Set<Despatch>();
+    public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -195,6 +197,22 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Despatch>(despatch =>
+        {
+            despatch.HasOne<LocationOrder>().WithMany(o => o.Despatches).HasForeignKey(d => d.OrderId)
+                .OnDelete(DeleteBehavior.Restrict);
+            despatch.HasIndex(d => new { d.OrderId, d.SubmissionId }).IsUnique();
+            despatch.Property(d => d.RecordedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(despatch.Property(d => d.RecordedById).HasMaxLength(Order.MaxSubjectIdLength));
+            despatch.HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.DespatchId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DespatchLine>(line =>
+        {
+            line.HasKey(l => new { l.DespatchId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Category>(category =>

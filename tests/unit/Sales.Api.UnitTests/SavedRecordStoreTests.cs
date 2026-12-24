@@ -151,8 +151,9 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
         Assert.Equal((Morning, Morning.AddMinutes(5)), (saved.TakenAt, saved.SubmittedAt!.Value));
         Assert.Equal(state == LocationOrderState.Pending, saved.CutOffAt is not null);
         Assert.Equal(
-            [new SavedOrderLine(new SavedProduct("PLA-1", "Fabric Plasters"), 6, 1.5m), new SavedOrderLine(null, 2, 4m)],
-            saved.Lines);
+            [(new SavedProduct("PLA-1", "Fabric Plasters"), 6, 1.5m), (null, 2, 4m)],
+            saved.Lines.Select(line => (line.Product, line.Quantity, line.UnitPrice)));
+        Assert.All(saved.Lines, line => Assert.Empty(line.Despatches));
         Assert.Equal("Colm", (await _store.ReadOrderAsync(_shop, Aoife, order))!.RepName);
     }
 

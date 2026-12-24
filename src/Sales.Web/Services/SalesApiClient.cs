@@ -105,8 +105,11 @@ public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
 
 /// <param name="State">Draft, Pending, Accepted or Cancelled.</param>
-public sealed record RecordedOrderDto(int Id, string State)
+/// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
+public sealed record RecordedOrderDto(int Id, string State, string Despatched)
 {
+    public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
+
     public bool IsSubmitted => State != "Draft";
 
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
@@ -294,10 +297,40 @@ public sealed record SavedCallRecordDto(
     public string StockHeading => Channel == "Phone" ? "Stock mentioned" : "Stock Check";
 }
 
+/// <summary>How much of an order the warehouse has sent, as the API names it.</summary>
+internal static class DespatchProgressNames
+{
+    public const string Part = "Part";
+    public const string All = "All";
+
+    /// <summary>What an order's state is called on the page.</summary>
+    public static string DescribeState(string state, string despatched) => despatched switch
+    {
+        Part => $"{state}, partly despatched",
+        All => $"{state} (all despatched)",
+        _ => state
+    };
+
+    /// <summary>What to add to an order in a list of one state, or null when nothing was sent.</summary>
+    public static string? Describe(string despatched) => despatched switch
+    {
+        Part => "Partly despatched",
+        All => "All despatched",
+        _ => null
+    };
+}
+
+public sealed record LineDespatchDto(DateOnly On, int Quantity);
+
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
 /// <param name="UnitPrice">Without tax, as it was fixed for the order.</param>
-public sealed record SavedOrderLineDto(SavedProductDto? Product, int Quantity, decimal UnitPrice)
+/// <param name="Despatches">What was sent of it, earliest first, with one entry for each day.</param>
+public sealed record SavedOrderLineDto(
+    Guid ProductId, SavedProductDto? Product, int Quantity, decimal UnitPrice, LineDespatchDto[] Despatches)
 {
+    /// <summary>How many were not sent yet.</summary>
+    public int Outstanding => Quantity - Despatches.Sum(despatch => despatch.Quantity);
+
     public decimal Total => Quantity * UnitPrice;
 }
 
@@ -308,6 +341,7 @@ public sealed record OrderCallDto(int Id, string Channel)
 }
 
 /// <param name="State">Pending, Accepted or Cancelled.</param>
+/// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
@@ -315,6 +349,7 @@ public sealed record SavedOrderRecordDto(
     int Id,
     LocationDto Location,
     string State,
+    string Despatched,
     DateTimeOffset TakenAt,
     DateTimeOffset? SubmittedAt,
     DateTimeOffset? AcceptedAt,
@@ -326,12 +361,16 @@ public sealed record SavedOrderRecordDto(
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
 
+    public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
+
     /// <summary>What the state means for the location.</summary>
-    public string? StateText => State switch
+    public string? StateText => (State, Despatched) switch
     {
-        "Pending" => "Submitted, and waiting for the order cut-off.",
-        "Accepted" => "Accepted at the order cut-off. It can no longer be changed.",
-        "Cancelled" => "Nothing on this Order will be supplied.",
+        ("Pending", _) => "Submitted, and waiting for the order cut-off.",
+        (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
+        (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
+        ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
+        ("Cancelled", _) => "Nothing on this Order will be supplied.",
         _ => null
     };
 
@@ -339,25 +378,42 @@ public sealed record SavedOrderRecordDto(
 }
 
 public sealed record HeadOfficeOrderDto(
-    int Id, string Customer, string Location, string Town, string RepName, DateTimeOffset SubmittedAt);
+    int Id, string Customer, string Location, string Town, string RepName, DateTimeOffset SubmittedAt,
+    string Despatched);
 public sealed record HeadOfficeOrderListDto(HeadOfficeOrderDto[] Items, int? Next);
 
+/// <summary>The first and last day that a despatch recorded now can be for.</summary>
+public sealed record DespatchWindowDto(DateOnly First, DateOnly Last);
+
+public sealed record DespatchEntryDto(Guid ProductId, int Quantity);
+
+/// <param name="Despatched">How much of the order was sent now, as in <see cref="DespatchProgressNames" />.</param>
+public sealed record RecordedDespatchDto(string Despatched);
+
+/// <param name="Revision">Goes up with every change. A despatch says which one it is for.</param>
 /// <param name="State">Pending, Accepted or Cancelled.</param>
+/// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
+/// <param name="DespatchWindow">Null when there is nothing to despatch.</param>
 /// <param name="Lines">Head Office sees every product, so each line has one.</param>
 public sealed record HeadOfficeOrderDetailsDto(
     int Id,
+    int Revision,
     CustomerDto Customer,
     LocationDto Location,
     string State,
+    string Despatched,
     string RepName,
     DateTimeOffset TakenAt,
     DateTimeOffset SubmittedAt,
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
+    DespatchWindowDto? DespatchWindow,
     SavedOrderLineDto[] Lines)
 {
     public decimal Total => Lines.Sum(line => line.Total);
+
+    public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
     /// <summary>What a state means for Head Office.</summary>
     internal static string? DescribeState(string state) => state switch
@@ -604,6 +660,26 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
         _sender.SendForValueAsync<HeadOfficeOrderDetailsDto>(
             new HttpRequestMessage(
                 HttpMethod.Get, string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}")),
+            cancellationToken);
+
+    /// <summary>
+    ///     Records what the warehouse sent of an accepted order. Sending the same submission id again records nothing
+    ///     more.
+    /// </summary>
+    internal Task<ApiCallResult<RecordedDespatchDto>> RecordDespatchAsync(
+        int orderId,
+        Guid submissionId,
+        int revision,
+        DateOnly despatchedOn,
+        IReadOnlyList<DespatchEntryDto> lines,
+        CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RecordedDespatchDto>(
+            new HttpRequestMessage(
+                HttpMethod.Post,
+                string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}/despatches"))
+            {
+                Content = JsonContent.Create(new { submissionId, revision, despatchedOn, lines })
+            },
             cancellationToken);
 
     internal Task<ApiCallResult<RepPermissionsDto[]>> GetRepPermissionsAsync(CancellationToken cancellationToken) =>

@@ -808,12 +808,37 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await Task.Delay(100);
         Assert.Equal(LocationOrderState.Accepted, (await ReadAsync(waiting)).State);
 
-        var headOffice = new HeadOfficeOrderStore(db, TestCutOff.FarAway());
+        var headOffice = new HeadOfficeOrderStore(
+            db, TestCutOff.FarAway(), new BusinessCalendar(TimeProvider.System));
         HeadOfficeOrderList list = (await headOffice.ListAsync(LocationOrderState.Accepted, null))!;
         Assert.Equal([raced, waiting, missed], list.Items.Select(order => order.Id));
         Assert.Equal([waiting, missed],
             (await headOffice.ListAsync(LocationOrderState.Accepted, raced))!.Items.Select(order => order.Id));
         Assert.Equal("Plasters", Assert.Single((await headOffice.FindAsync(raced))!.Lines).Product!.Name);
+
+        // Copies of one despatch are recorded once, and a different one that races them is refused or comes first.
+        int revision = (await headOffice.FindAsync(waiting))!.Revision;
+        NewDespatch report = Report();
+        RecordDespatchResult[] results = await Task.WhenAll(
+            new[] { report, report, Report(), report, Report() }.Select(async despatch =>
+            {
+                await using OrderingDbContext own = CreateContext();
+                return await new DespatchStore(own, new BusinessCalendar(TimeProvider.System), TimeProvider.System)
+                    .RecordAsync(waiting, "office", despatch);
+            }));
+        Assert.Contains(results, result => result.Status == RecordDespatchStatus.Done);
+        Assert.All(results, result =>
+            Assert.Contains(result.Status, new[] { RecordDespatchStatus.Done, RecordDespatchStatus.OrderChanged }));
+        Assert.Single(await db.Despatches.AsNoTracking().ToListAsync());
+        HeadOfficeOrderDetails sent = (await headOffice.FindAsync(waiting))!;
+        Assert.Equal((DespatchProgress.All, revision + 1, null), (sent.Despatched, sent.Revision, sent.DespatchWindow));
+        Assert.Equal([new LineDespatch(new BusinessCalendar(TimeProvider.System).Today, 1)],
+            Assert.Single(sent.Lines).Despatches);
+        Assert.Equal([DespatchProgress.None, DespatchProgress.All, DespatchProgress.None],
+            (await headOffice.ListAsync(LocationOrderState.Accepted, null))!.Items.Select(order => order.Despatched));
+
+        NewDespatch Report() => new(
+            Guid.NewGuid(), revision, new BusinessCalendar(TimeProvider.System).Today, [new DespatchEntry(product, 1)]);
 
         async Task<int> AddPendingAsync(DateTimeOffset at)
         {

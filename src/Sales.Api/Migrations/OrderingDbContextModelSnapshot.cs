@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224171204_AddOrderAcceptance";
+    public override string LastMigrationId => "20261224172811_AddDespatches";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -595,6 +595,58 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("CallStockLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.Despatch", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateOnly>("DespatchedOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RecordedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RecordedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OrderId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("Despatches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.DespatchLine", b =>
+            {
+                b.Property<int>("DespatchId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Quantity")
+                    .HasColumnType("int");
+
+                b.HasKey("DespatchId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("DespatchLines");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
                 var id = b.Property<int>("Id")
@@ -611,6 +663,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTime>("CapturedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<int>("Despatched")
+                    .HasColumnType("int");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
@@ -903,6 +958,32 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.Despatch", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("Despatches")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.DespatchLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Despatch", null)
+                    .WithMany("Lines")
+                    .HasForeignKey("DespatchId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
@@ -973,8 +1054,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("StockLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.Despatch", b =>
+            {
+                b.Navigation("Lines");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
+                b.Navigation("Despatches");
+
                 b.Navigation("Lines");
 
                 b.Navigation("RemovedLines");

@@ -58,6 +58,12 @@ internal sealed class LocationOrder
     public DateTimeOffset? AcceptedAtUtc { get; set; }
 
     /// <summary>
+    ///     How much of the order has been sent. It follows from <see cref="Despatches" />, and is stored so that lists
+    ///     of orders need not add them up.
+    /// </summary>
+    public DespatchProgress Despatched { get; set; }
+
+    /// <summary>
     ///     Goes up with every change. Two requests that change the order at once cannot both save, so an order is
     ///     never submitted with a line that the rep did not review.
     /// </summary>
@@ -67,6 +73,9 @@ internal sealed class LocationOrder
 
     /// <summary>Products that were on the order and that the rep took off again.</summary>
     public ICollection<RemovedOrderLine> RemovedLines { get; init; } = [];
+
+    /// <summary>What the warehouse has sent. Only an accepted order has any.</summary>
+    public ICollection<Despatch> Despatches { get; init; } = [];
 }
 
 /// <summary>One product on an order for a location.</summary>

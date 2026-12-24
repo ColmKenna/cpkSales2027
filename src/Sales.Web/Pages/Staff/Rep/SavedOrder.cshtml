@@ -27,7 +27,7 @@
     <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
 }
 <section class="card">
-    <h2>@order.State</h2>
+    <h2>@order.StateName</h2>
     <p>@order.StateText</p>
     @if (order.CanEdit)
     {
@@ -71,7 +71,13 @@
         @foreach (SavedOrderLineDto line in order.Lines)
         {
             <li>
-                <partial name="_SavedProduct" model="line.Product" />
+                <div>
+                    <partial name="_SavedProduct" model="line.Product" />
+                    @if (order.State == "Accepted")
+                    {
+                        <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                    }
+                </div>
                 <span>@line.Quantity at @line.UnitPrice.ToString("C") each: <strong>@line.Total.ToString("C")</strong></span>
             </li>
         }

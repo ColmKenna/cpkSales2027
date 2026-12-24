@@ -20,9 +20,23 @@
     <span aria-current="page">Order @order.Id</span>
 </nav>
 <h1>Order @order.Id</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
+}
 <section class="card">
-    <h2>@order.State</h2>
+    <h2>@order.StateName</h2>
     <p>@HeadOfficeOrderDetailsDto.DescribeState(order.State)</p>
+    @if (order.DespatchWindow is not null)
+    {
+        <div class="actions despatch">
+            <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+        </div>
+    }
     <dl class="summary">
         <dt>Location</dt>
         <dd>
@@ -53,7 +67,13 @@
         @foreach (SavedOrderLineDto line in order.Lines)
         {
             <li>
-                <div><strong>@line.Product!.Name</strong> @line.Product.Sku</div>
+                <div>
+                    <strong>@line.Product!.Name</strong> @line.Product.Sku
+                    @if (order.State == "Accepted")
+                    {
+                        <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                    }
+                </div>
                 <span>@line.Quantity at @line.UnitPrice.ToString("C") each: <strong>@line.Total.ToString("C")</strong></span>
             </li>
         }

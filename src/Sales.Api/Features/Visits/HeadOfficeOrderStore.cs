@@ -6,32 +6,42 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>A submitted order in Head Office's list. The time is in the reps' local time.</summary>
 internal sealed record HeadOfficeOrder(
-    int Id, string Customer, string Location, string Town, string RepName, DateTimeOffset SubmittedAt);
+    int Id,
+    string Customer,
+    string Location,
+    string Town,
+    string RepName,
+    DateTimeOffset SubmittedAt,
+    DespatchProgress Despatched);
 
 /// <summary>One page of orders. Next is the id of the last order shown, or null on the last page.</summary>
 internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items, int? Next);
 
 /// <summary>
-///     A submitted order as Head Office sees it, which is read-only. The times are in the reps' local time. CutOffAt
-///     is when a pending order is accepted, and null for any other.
+///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
+///     is for. The times are in the reps' local time. CutOffAt is when a pending order is accepted, and null for any
+///     other. DespatchWindow is null when there is nothing to despatch.
 /// </summary>
 internal sealed record HeadOfficeOrderDetails(
     int Id,
+    int Revision,
     CustomerSummary Customer,
     LocationSummary Location,
     LocationOrderState State,
+    DespatchProgress Despatched,
     string RepName,
     DateTimeOffset TakenAt,
     DateTimeOffset SubmittedAt,
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
+    DespatchWindow? DespatchWindow,
     IReadOnlyList<SavedOrderLine> Lines);
 
 /// <summary>
 ///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
 ///     so it is never found.
 /// </summary>
-internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cutOff)
+internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cutOff, BusinessCalendar calendar)
 {
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
@@ -68,7 +78,8 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 Location = order.Location.Name,
                 Town = order.Location.Town.Name,
                 RepName = order.Rep.Name,
-                order.SubmittedAtUtc
+                order.SubmittedAtUtc,
+                order.Despatched
             })
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
@@ -79,7 +90,8 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 row.Location,
                 row.Town,
                 row.RepName,
-                BusinessCalendar.ToLocal(row.SubmittedAtUtc!.Value))),
+                BusinessCalendar.ToLocal(row.SubmittedAtUtc!.Value),
+                row.Despatched)),
             next);
     }
 
@@ -90,7 +102,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             .Where(o => o.Id == orderId)
             .Select(o => new
             {
+                o.Revision,
                 o.State,
+                o.Despatched,
                 Customer = new CustomerSummary(o.Location.CustomerId, o.Location.Customer.Name),
                 Location = new LocationSummary(
                     o.LocationId,
@@ -105,19 +119,23 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
                 Lines = o.Lines
-                    .Select(line => new { line.Product.Sku, line.Product.Name, line.Quantity, line.UnitPrice })
+                    .Select(line => new { line.ProductId, line.Product.Sku, line.Product.Name, line.Quantity, line.UnitPrice })
                     .ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (order is null)
             return null;
 
+        // The order was read first, so a despatch recorded since then makes its revision out of date.
+        ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
         return new HeadOfficeOrderDetails(
             orderId,
+            order.Revision,
             order.Customer,
             order.Location,
             order.State,
+            order.Despatched,
             order.RepName,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             BusinessCalendar.ToLocal(submittedAt),
@@ -125,13 +143,18 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             order.State == LocationOrderState.Pending
                 ? BusinessCalendar.ToLocal(cutOff.NextAfter(submittedAt))
                 : null,
+            DespatchWindow.For(order.State, order.Despatched, order.AcceptedAtUtc, submittedAt, calendar.Today),
             [
                 // Submitting an order fixes the price of every line.
                 .. order.Lines
                     .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Sku, StringComparer.Ordinal)
                     .Select(line => new SavedOrderLine(
-                        new SavedProduct(line.Sku, line.Name), line.Quantity, line.UnitPrice!.Value))
+                        line.ProductId,
+                        new SavedProduct(line.Sku, line.Name),
+                        line.Quantity,
+                        line.UnitPrice!.Value,
+                        [.. despatches[line.ProductId]]))
             ]);
     }
 

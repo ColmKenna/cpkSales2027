@@ -3,7 +3,7 @@
     RecordedOrderDto order = Model.Order;
 }
 <p>
-    Order @order.Id: <strong>@order.State</strong>
+    Order @order.Id: <strong>@order.StateName</strong>
     @if (order.IsSubmitted)
     {
         <a asp-page="./SavedOrder" asp-route-locationId="@Model.LocationId" asp-route-orderId="@order.Id"

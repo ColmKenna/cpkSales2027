@@ -348,6 +348,20 @@ h2 + .actions {
     font-size: 1.1rem;
 }
 
+/* Recording a despatch. */
+.actions.despatch {
+    margin-bottom: 1.25rem;
+}
+
+.despatch-date {
+    max-width: 14rem;
+    margin-bottom: 1.25rem;
+}
+
+.despatch-form .actions {
+    margin-top: 1.25rem;
+}
+
 .give-up {
     border-top: 1px solid var(--border);
     margin: 1rem 0 0;
