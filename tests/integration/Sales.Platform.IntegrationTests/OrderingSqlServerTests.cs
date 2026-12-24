@@ -620,6 +620,35 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_FindTheProduct_When_SearchingByEveryPart()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var lists = new ProductListStore(db);
+        var categories = new CategoryStore(db);
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        int skincare = (await categories.AddAsync("Skincare", null)).Category!.Id;
+        int suncare = (await categories.AddAsync("Suncare", skincare)).Category!.Id;
+        int primary = (await lists.AddAsync(ProductListKind.Brands, "OldCo"))!.Id;
+        int other = (await lists.AddAsync(ProductListKind.Brands, "SunCo"))!.Id;
+        int supplier = (await lists.AddAsync(ProductListKind.Suppliers, "Uniphar"))!.Id;
+        Guid product = (await catalog.TryAddAsync("SUN-200", "SPF30 Lotion", 12m, suncare)).Item!.Id;
+        await catalog.TryAddAsync("SUN-300", "SPF50 Lotion", 14m);
+        Assert.Equal(SetClassificationStatus.Set, await new ProductClassificationStore(db).SetAsync(
+            product, new ProductClassification(null, [], primary, [other], supplier)));
+        var products = new ProductSearchStore(db);
+        CategoryTree tree = await categories.LoadTreeAsync(CancellationToken.None);
+
+        ProductMatch found = Assert.Single((await products.SearchAsync(
+            new ProductSearch("spf30 sun", other, supplier, skincare), null, tree)).Items);
+        Assert.Equal(("SUN-200", "OldCo"), (found.Item.Sku, found.PrimaryBrand));
+        Assert.Equal(["Skincare", "Suncare"], found.CategoryPath);
+
+        ProductMatches rest = await products.SearchAsync(new ProductSearch("lotion"), "SUN-200", tree);
+        Assert.Equal((2, "SUN-300"), (rest.Matching, Assert.Single(rest.Items).Item.Sku));
+    }
+
+    [Fact]
     public async Task Should_SaveNothing_When_AChosenEntryIsDeletedAfterItWasChecked()
     {
         await MigrateAsync();

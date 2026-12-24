@@ -1,8 +1,8 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Product service registration and the endpoints Head Office uses to open a product, change or schedule its
-///     price, choose how it is sold, and choose its restriction group, brands, supplier, profile and attributes.
+///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
+///     a price, and choose how a product is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -27,6 +27,14 @@ internal static class ProductEndpoints
         IReadOnlyList<ProductListItem> Brands,
         IReadOnlyList<ProductListItem> Suppliers);
 
+    /// <summary>The products found, and what to narrow the search by. Archived brands and suppliers are in it too.</summary>
+    private sealed record FoundProducts(ProductMatches Products, SearchChoices Choices);
+
+    private sealed record SearchChoices(
+        IReadOnlyList<ProductListItem> Brands,
+        IReadOnlyList<ProductListItem> Suppliers,
+        IReadOnlyList<CategoryMatch> Categories);
+
     /// <summary>A classification as Head Office enters it. A list that is left out is empty.</summary>
     private sealed record SetClassification(
         int? ProfileId, int[]? AttributeIds, int? PrimaryBrandId, int[]? AlternativeBrandIds, int? SupplierId);
@@ -40,6 +48,7 @@ internal static class ProductEndpoints
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
         services.AddScoped<ProductStore>();
+        services.AddScoped<ProductSearchStore>();
         services.AddScoped<ProductClassificationStore>();
         services.AddHostedService<ScheduledPriceService>();
         return services;
@@ -47,6 +56,7 @@ internal static class ProductEndpoints
 
     public static void MapProductEndpoints(this RouteGroupBuilder headOffice)
     {
+        headOffice.MapGet("/products", SearchAsync);
         RouteGroupBuilder product = headOffice.MapGroup("/products/{productId:guid}");
         product.MapGet("/", FindAsync);
         product.MapPut("/base-price", ChangeBasePriceAsync);
@@ -55,6 +65,31 @@ internal static class ProductEndpoints
         product.MapPut("/measure", SetMeasureAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
         product.MapPut("/classification", SetClassificationAsync);
+    }
+
+    private static async Task<IResult> SearchAsync(
+        [AsParameters] ProductSearch search,
+        string? after,
+        ProductSearchStore products,
+        CategoryStore categories,
+        ProductListStore lists,
+        CancellationToken cancellationToken)
+    {
+        if (search.Text?.Length > CatalogLimits.MaxNameLength || after?.Length > CatalogLimits.MaxSkuLength)
+            return Results.BadRequest();
+
+        CategoryTree tree = await categories.LoadTreeAsync(cancellationToken);
+        return Results.Ok(new FoundProducts(
+            await products.SearchAsync(search, after, tree, cancellationToken),
+            new SearchChoices(
+                await lists.ListAsync(ProductListKind.Brands, cancellationToken),
+                await lists.ListAsync(ProductListKind.Suppliers, cancellationToken),
+                [
+                    .. tree.InTreeOrder()
+                        .Where(node => !node.IsArchived || search.IncludeUnavailable || node.Id == search.CategoryId)
+                        .Select(node => new CategoryMatch(
+                            node.Id, [.. tree.PathTo(node).Select(step => step.Name)], node.IsArchived))
+                ])));
     }
 
     private static async Task<IResult> FindAsync(

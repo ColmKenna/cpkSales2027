@@ -1,0 +1,100 @@
+@page "/head-office/products"
+@model Sales.Web.Pages.Staff.HeadOffice.ProductsModel
+@{
+    ProductMatchesDto found = Model.Products;
+    ViewData["Title"] = "Find products";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Find products</span>
+</nav>
+<h1>Find products</h1>
+<section class="card">
+    <h2>Search the catalogue</h2>
+    <p>Fill in as much as you know. Products must match everything you choose.</p>
+    <form method="get" asp-page="./Products">
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Search">Name or code contains</label>
+                <input asp-for="Search" maxlength="@CatalogLimits.MaxNameLength" />
+            </div>
+            <div class="field">
+                <label asp-for="BrandId">Brand (primary or alternative)</label>
+                <select asp-for="BrandId" asp-items="ProductsModel.Options(Model.Choices.Brands)">
+                    <option value="">Any brand</option>
+                </select>
+            </div>
+            <div class="field">
+                <label asp-for="SupplierId">Supplier</label>
+                <select asp-for="SupplierId" asp-items="ProductsModel.Options(Model.Choices.Suppliers)">
+                    <option value="">Any supplier</option>
+                </select>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="CategoryId">Category, with everything beneath it</label>
+                <select asp-for="CategoryId" asp-items="ProductsModel.Options(Model.Choices.Categories)">
+                    <option value="">Any category</option>
+                </select>
+            </div>
+        </div>
+        <div class="choices">
+            <label><input type="checkbox" name="@nameof(Model.IncludeUnavailable)" value="true" checked="@Model.IncludeUnavailable" /> Include unavailable and archived-category products</label>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Find products</button>
+            @if (Model.IsFiltered || Model.IncludeUnavailable)
+            {
+                <a class="btn btn-secondary" asp-page="./Products">Clear search</a>
+            }
+        </div>
+    </form>
+</section>
+<section class="card">
+    <h2 id="products-heading">@(Model.IsFiltered ? "Matching products" : "All products")</h2>
+    <p role="status">
+        @(found.Matching switch
+        {
+            0 when Model.IsFiltered => "No product matches. Try fewer words, or leave out one of your choices.",
+            0 => "No products yet.",
+            1 => "1 product",
+            var count => $"{count} products"
+        })
+    </p>
+    @if (found.Items.Length > 0)
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Products found",
+            ["Code", "Name", "Category", "Primary brand", "Availability", "Base price"],
+            found.Items
+                .Select(match => (IReadOnlyList<string>)[
+                    match.Item.Sku,
+                    match.Item.Name,
+                    match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath),
+                    match.PrimaryBrand ?? "None",
+                    match.Availability,
+                    match.Item.PriceText
+                ])
+                .ToArray(),
+            AriaLabelledBy: "products-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1, 2, 3 },
+            RowLinks: found.Items
+                .Select(match => Url.Page("./ProductDetails", new { productId = match.Item.Id }))
+                .ToArray())' />
+    }
+    @if (Model.After is not null || found.Next is not null)
+    {
+        <nav class="pagination" aria-label="Product pages">
+            @if (Model.After is not null)
+            {
+                <a href="@Model.LinkTo(null)">First page</a>
+            }
+            @if (found.Next is not null)
+            {
+                <a href="@Model.LinkTo(found.Next)">Next page</a>
+            }
+        </nav>
+    }
+</section>
