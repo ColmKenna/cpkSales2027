@@ -54,7 +54,10 @@ internal enum SaveCallStatus
     /// <summary>The submission id was used already, for a call that recorded something else.</summary>
     SavedDifferently,
 
-    /// <summary>A product or a category does not exist, or the rep may not see it now.</summary>
+    /// <summary>
+    ///     A product or a category does not exist, or the rep may not see it now, or a product on the order is not on
+    ///     sale now.
+    /// </summary>
     ProductUnavailable
 }
 
@@ -92,7 +95,10 @@ internal sealed class CallStore(
                 .Union(submission.Order.Select(line => line.ProductId))
                 .Union(submission.CompetitorNotes.SelectMany(note => note.ProductIds))
         ];
-        if ((await products.ReadAsync(repId, productIds, cancellationToken)).Count != productIds.Length ||
+        Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
+            .ToDictionary(product => product.Id);
+        if (visible.Count != productIds.Length ||
+            submission.Order.Any(line => !visible[line.ProductId].IsOrderable) ||
             !await CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
 

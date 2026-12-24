@@ -197,6 +197,17 @@ public sealed class CallStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_CountButNotOrderAProduct_When_ItIsUnavailable()
+    {
+        await _db.CatalogItems.Where(item => item.Id == _plasters)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true));
+        CallSubmission ordering = PhoneCall(_plasters) with { Order = [new OrderEntry(_plasters, 1)] };
+
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(ordering)).Status);
+        Assert.Equal(SaveCallStatus.Saved, (await SaveAsync(PhoneCall(_plasters))).Status);
+    }
+
+    [Fact]
     public async Task Should_RefuseTheCall_When_AProductIsRestrictedOrUnknown()
     {
         Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(PhoneCall(_codeine))).Status);

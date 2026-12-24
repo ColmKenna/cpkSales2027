@@ -22,10 +22,13 @@
 }
 
 @functions {
-    // The button that opens the popover, which says what is on the order already.
+    // The button that opens the popover, which says what is on the order already. A product that cannot be ordered
+    // has it only to change what is there.
     private async Task WriteQuantityButtonAsync(RepProductDto product)
     {
         string? quantity = Model.FindLine(product.Id)?.QuantityText;
+        if (quantity is null && !product.IsOrderable)
+            return;
         <a class="btn btn-secondary" id="order-link-@product.Id" asp-page="./OrderEntry" asp-all-route-data="Model.Here(product.Id)"
            aria-label="@(quantity is null ? $"Add to order: {product.Name}" : $"On order ({quantity}): {product.Name}, change quantity")">@(quantity is null ? "Add to order" : $"On order ({quantity})")</a>
     }
@@ -132,6 +135,10 @@
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
                         <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
+                        @if (!product.IsOrderable)
+                        {
+                            <div class="notice">Unavailable: @RepProductDto.UnavailableReason</div>
+                        }
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
                 </li>
@@ -167,7 +174,9 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                         <div>
                             <strong>@item.Product.Name</strong> @item.Product.Sku
                             <div class="source">Stock: @item.StockText</div>
-                            <div>@(quantity is not null ? $"Added ({quantity})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                            <div>@(quantity is not null ? $"Added ({quantity})"
+                                : !item.Product.IsOrderable ? $"Can't add: {RepProductDto.UnavailableReason}"
+                                : item.WasRemoved ? "Removed" : "Not added")</div>
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
                     </li>
@@ -207,7 +216,13 @@ else if (!isEmpty || !isConfirming)
                             {
                                 <div class="field-validation-error">No longer available to you@(isPending ? ". It stays on the Order unless you remove it." : "")</div>
                             }
-                            @if (line is { NeedsNewQuantity: true, Product: { } changed })
+                            @if (line.Product is { IsOrderable: false })
+                            {
+                                <div class="notice">Unavailable since you added it: @RepProductDto.UnavailableReason. @(line.NeedsNewQuantity
+                                    ? "It is also sold differently now, so remove it."
+                                    : "It stays on the Order, but you can only lower its quantity or remove it.")</div>
+                            }
+                            else if (line is { NeedsNewQuantity: true, Product: { } changed })
                             {
                                 <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.</div>
                             }
@@ -217,7 +232,7 @@ else if (!isEmpty || !isConfirming)
                             }
                         </div>
                         <div class="actions">
-                            @if (line.Product is not null)
+                            @if (line.Product is { } sold && (sold.IsOrderable || !line.NeedsNewQuantity))
                             {
                                 <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(line.ProductId)"
                                    aria-label="Change quantity: @name">Change</a>

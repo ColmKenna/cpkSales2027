@@ -4,8 +4,20 @@ using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>A product as a rep sees it. UnitPrice is its base price now, without tax.</summary>
-internal sealed record RepProduct(Guid Id, string Sku, string Name, decimal UnitPrice, ProductMeasure Measure);
+/// <summary>
+///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable can be counted
+///     but not ordered.
+/// </summary>
+internal sealed record RepProduct(
+    Guid Id,
+    string Sku,
+    string Name,
+    decimal UnitPrice,
+    ProductMeasure Measure,
+    ProductAvailability Availability = ProductAvailability.Active)
+{
+    internal bool IsOrderable => Availability != ProductAvailability.Unavailable;
+}
 
 /// <summary>The first products that match a search. HasMore says that others match too.</summary>
 internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool HasMore);
@@ -28,12 +40,14 @@ internal sealed class RepProductStore(OrderingDbContext db)
     ///     Lists products by name: those whose name and code together contain every word of the search, that are
     ///     in the category or beneath it when one is given, and that are in the active range when one is given. The answer has every page up to the last one asked for.
     /// </summary>
+    /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
         string? search,
         int? categoryId = null,
         int? rangeId = null,
         int pages = 1,
+        bool orderableOnly = false,
         CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> products = VisibleTo(repId);
@@ -50,13 +64,17 @@ internal sealed class RepProductStore(OrderingDbContext db)
             products = products.Where(item => db.ProductRanges.Any(r =>
                 r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
 
-        List<RepProduct> rows = await products
-            .Matching(search)
-            .OrderBy(item => item.Name)
-            .ThenBy(item => item.Sku)
-            .Take(pages * PageLimit + 1)
-            .Select(item => new RepProduct(
-                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+        if (orderableOnly)
+        {
+            IQueryable<CatalogItem> orderable = db.OrderableItems();
+            products = products.Where(item => orderable.Any(other => other.Id == item.Id));
+        }
+
+        List<RepProduct> rows = await Describe(products
+                .Matching(search)
+                .OrderBy(item => item.Name)
+                .ThenBy(item => item.Sku)
+                .Take(pages * PageLimit + 1))
             .ToListAsync(cancellationToken);
         bool hasMore = CursorPagination.TrimLookahead(rows, pages * PageLimit);
         return new RepProductMatches(rows, hasMore);
@@ -65,11 +83,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
     /// <summary>Reads the products with these ids. It leaves out any that the rep may not see now.</summary>
     public async Task<IReadOnlyList<RepProduct>> ReadAsync(
         string repId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
-        await VisibleTo(repId)
-            .Where(item => productIds.Contains(item.Id))
-            .Select(item => new RepProduct(
-                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
-            .ToListAsync(cancellationToken);
+        await Describe(VisibleTo(repId).Where(item => productIds.Contains(item.Id))).ToListAsync(cancellationToken);
 
     /// <summary>
     ///     Lists the categories with at least one product that the rep may see, in the category or beneath it. One
@@ -121,6 +135,20 @@ internal sealed class RepProductStore(OrderingDbContext db)
             .Where(path => path.All(step =>
                 all.CountBeneath(step) == 0 || visible.CountBeneath(visible.Find(step.Id)!) > 0))
             .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
+    }
+
+    private IQueryable<RepProduct> Describe(IQueryable<CatalogItem> products)
+    {
+        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        return products.Select(item => new RepProduct(
+            item.Id,
+            item.Sku,
+            item.Name,
+            item.UnitPrice,
+            new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep),
+            orderable.Any(other => other.Id == item.Id)
+                ? ProductAvailability.Active
+                : ProductAvailability.Unavailable));
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

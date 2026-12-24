@@ -6,7 +6,7 @@ namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Reads and adds the public catalog's items. Nobody needs permission to read it, so a restricted item is never
-///     in it. Reps find those through <see cref="Visits.RepProductStore" />. Sibling features read them through <see cref="ICatalogItemLookup" />.
+///     in it, and neither is one that cannot be ordered now. Reps find those through <see cref="Visits.RepProductStore" />. Sibling features read them through <see cref="ICatalogItemLookup" />.
 /// </summary>
 internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvider) : ICatalogItemLookup
 {
@@ -18,7 +18,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private IQueryable<CatalogItem> PublicItems =>
-        db.CatalogItems.AsNoTracking().Where(item => item.RestrictionGroupId == null);
+        db.OrderableItems().AsNoTracking().Where(item => item.RestrictionGroupId == null);
 
     public async Task<CatalogPage> ListAsync(
         int? limit,

@@ -166,6 +166,80 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
             (await products.SearchAsync(Colm, null, rangeId: range)).Items.Select(item => item.Id);
     }
 
+    [Fact]
+    public async Task Should_RemoveAtOnce_When_AnotherActiveRangeHasTheProduct()
+    {
+        RangeSummary summer = await CreateAsync("Summer 2027", _lotion, _spray);
+        RangeSummary core = await CreateAsync("Core stock", _lotion);
+
+        Assert.Equal(new RemovedFromRange(summer.Id, "Summer 2027", true, false), await RemoveAsync(summer.Id));
+
+        Assert.Equal(Set(_spray), await ReadProductsAsync(summer.Id));
+        Assert.Equal(Set(_lotion), await ReadProductsAsync(core.Id));
+        Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
+
+        // Sending it again finds nothing to remove.
+        Assert.Equal(new RemovedFromRange(summer.Id, "Summer 2027", false, false), await RemoveAsync(summer.Id));
+    }
+
+    [Fact]
+    public async Task Should_NeedConsent_When_ItIsTheLastActiveRange()
+    {
+        RangeSummary summer = await CreateAsync("Summer 2027", _lotion);
+        await ArchiveAsync((await CreateAsync("Summer 2026", _lotion)).Id);
+
+        Assert.Equal(ChangeRangeStatus.WouldBecomeUnavailable,
+            (await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: false)).Status);
+        Assert.Equal(Set(_lotion), await ReadProductsAsync(summer.Id));
+        Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
+
+        Assert.Equal(new RemovedFromRange(summer.Id, "Summer 2027", true, true),
+            (await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: true)).Range);
+        Assert.Equal(ProductAvailability.Unavailable, await ReadAvailabilityAsync());
+    }
+
+    [Fact]
+    public async Task Should_TellAProductThatLeftItsRangesFromOneNeverInAny_When_ReadingAvailability()
+    {
+        Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
+        RangeSummary summer = await CreateAsync("Summer 2027", _lotion);
+        await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: true);
+
+        Assert.Equal(ProductAvailability.Unavailable, await ReadAvailabilityAsync());
+        CategoryTree tree = await new CategoryStore(_db).LoadTreeAsync(CancellationToken.None);
+        var search = new ProductSearchStore(_db);
+        Assert.Equal("SUN-2", Assert.Single((await search.SearchAsync(new ProductSearch("SUN-"), null, tree)).Items).Item.Sku);
+        Assert.Equal([ProductAvailability.Unavailable, ProductAvailability.Active],
+            (await search.SearchAsync(new ProductSearch("SUN-", IncludeUnavailable: true), null, tree))
+            .Items.Select(match => match.Availability));
+        var catalog = new CatalogStore(_db, TimeProvider.System);
+        Assert.Null(await catalog.FindByIdAsync(_lotion));
+        Guid[] listed = [.. (await catalog.ListAsync(null)).Items.Select(item => item.Id)];
+        Assert.Contains(_spray, listed);
+        Assert.DoesNotContain(_lotion, listed);
+
+        // Any active range puts it back on sale, and archiving that one takes it off again.
+        Assert.Equal(1, (await _ranges.AddProductsAsync(summer.Id, Set(_lotion))).Range!.Added);
+        Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
+        Assert.NotNull(await catalog.FindByIdAsync(_lotion));
+        await ArchiveAsync(summer.Id);
+        Assert.Equal(ProductAvailability.Unavailable, await ReadAvailabilityAsync());
+        Assert.Equal(ChangeRangeStatus.NotFound,
+            (await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: true)).Status);
+    }
+
+    private async Task<RemovedFromRange?> RemoveAsync(int rangeId) =>
+        (await _ranges.RemoveProductAsync(rangeId, _lotion, allowUnavailable: false)).Range;
+
+    private async Task<ProductAvailability> ReadAvailabilityAsync()
+    {
+        ProductAvailability availability =
+            (await new ProductStore(_db, TimeProvider.System).FindAsync(_lotion))!.Availability;
+        Assert.Equal(availability,
+            Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_lotion])).Availability);
+        return availability;
+    }
+
     private async Task<HashSet<Guid>> ReadProductsAsync(int rangeId) =>
         await _db.RangeProducts.Where(link => link.RangeId == rangeId).Select(link => link.ProductId).ToHashSetAsync();
 

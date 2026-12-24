@@ -135,6 +135,30 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepButNotRaiseALine_When_TheProductBecomesUnavailable()
+    {
+        Guid submission = Guid.NewGuid();
+        int order = await StartAsync(submission, _plasters, 6);
+        await MakeUnavailableAsync(_plasters);
+        await MakeUnavailableAsync(_gauze);
+
+        // What was ordered while it was on sale goes through. Nothing more can be ordered.
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, await SetAsync(order, _gauze, 1));
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, await SetAsync(order, _plasters, 7));
+        Assert.Equal(DraftOrderStatus.ProductUnavailable,
+            (await _store.StartAsync(_shop, Colm, Guid.NewGuid(), new OrderEntry(_gauze, 1))).Status);
+        Assert.Equal(order, await StartAsync(submission, _plasters, 6));
+        Assert.Equal(DraftOrderStatus.Done, await SetAsync(order, _plasters, 5));
+        Assert.False(Assert.Single((await ReadAsync(order)).Lines).Product!.IsOrderable);
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_plasters, 5, 2m)]));
+
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, await SetPendingAsync(order, _gauze, 1, 3.5m));
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, await SetPendingAsync(order, _plasters, 6, null));
+        Assert.Equal(DraftOrderStatus.Done, await SetPendingAsync(order, _plasters, 4, null));
+        Assert.Equal(4, Assert.Single((await ReadStoredAsync(order)).Lines).Quantity);
+    }
+
+    [Fact]
     public async Task Should_RememberARemovedProduct_When_ItIsLow()
     {
         await AddCallAsync(DateTimeOffset.UtcNow, (_plasters, true));
@@ -507,6 +531,9 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
 
     private Task<LocationOrder> ReadStoredAsync(int order) =>
         _db.LocationOrders.AsNoTracking().Include(o => o.Lines).SingleAsync(o => o.Id == order);
+
+    private Task MakeUnavailableAsync(Guid product) => _db.CatalogItems.Where(item => item.Id == product)
+        .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true));
 
     private Task SetPriceAsync(Guid product, decimal price) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.UnitPrice, price));

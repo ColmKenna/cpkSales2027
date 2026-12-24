@@ -19,6 +19,6 @@ public sealed record CatalogPage(IReadOnlyList<CatalogItemSummary> Items, string
 /// </summary>
 public interface ICatalogItemLookup
 {
-    /// <summary>Finds an item that anyone may order, or returns null. A restricted item is not found.</summary>
+    /// <summary>Finds an item that anyone may order, or returns null. A restricted or unavailable item is not found.</summary>
     Task<CatalogItemSummary?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default);
 }

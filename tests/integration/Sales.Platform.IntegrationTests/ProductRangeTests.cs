@@ -161,7 +161,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         string add = $"{product}?handler=AddToRange", create = $"{product}?handler=CreateRange";
 
         string page = await ReadAsync(browser, product);
-        Assert.Contains("This product is not in an active Range.", page);
+        Assert.Contains("This product is not in an active Range. It was never in one", page);
         Assert.Contains($@"action=""{add}""", page);
         Assert.Contains($@"action=""{create}""", page);
         Assert.Contains($@"<option value=""{summer}"">Summer {key}</option>", page);
@@ -222,6 +222,117 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_WarnOnlyForTheLastActiveRange_When_AProductIsRemoved()
+    {
+        string key = NewKey();
+        Guid product = Assert.Single(await site.AddProductsAsync($"{key}-1"));
+        using HttpClient browser = HeadOffice();
+        using HttpClient api = HeadOfficeApi();
+        int summer = await CreateAsync(api, $"Summer {key}", product), core = await CreateAsync(api, $"Core {key}", product);
+        string productPage = $"/head-office/products/{product}";
+        string fromSummer = $"{List}/{summer}/products/{product}/remove", fromCore = $"{List}/{core}/products/{product}/remove";
+
+        string range = await ReadAsync(browser, $"{List}/{summer}");
+        Assert.Contains($@"action=""{fromSummer}""", range);
+        Assert.Contains($"{key}-1 stays on sale, because it is also in Core {key}.", await ReadAsync(browser, fromSummer));
+        Assert.Equal($"{List}/{summer}", await RedirectAsync(PostAsync(browser, fromSummer, range)));
+        string emptied = await ReadAsync(browser, $"{List}/{summer}");
+        Assert.Contains($"Removed from Summer {key}. {key}-1 stays on sale in another Range.", emptied);
+        Assert.Contains("<p>0 products</p>", emptied);
+
+        string details = await ReadAsync(browser, productPage);
+        Assert.Contains($@"action=""{fromCore}?fromProduct=true""", details);
+        string warning = await PostPageAsync(browser, $"{fromCore}?fromProduct=true", details);
+        Assert.Contains($"{key}-1 will become Unavailable immediately.", warning);
+        Assert.Contains($@"action=""{fromCore}?fromProduct=true""", warning);
+        Assert.Contains($@"href=""{productPage}"">Keep it in Core {key}</a>", warning);
+        Assert.Contains($"Core {key}</a>", await ReadAsync(browser, productPage));
+
+        Assert.Equal(productPage, await RedirectAsync(
+            PostAsync(browser, $"{fromCore}?fromProduct=true", warning, ("confirmed", "true"))));
+        string unavailable = await ReadAsync(browser, productPage);
+        Assert.Contains($"Removed from Core {key}. The product is now Unavailable.", unavailable);
+        Assert.Contains("<strong>Unavailable</strong>", unavailable);
+        Assert.Contains("This product was in a Range and is no longer in an active one", unavailable);
+        string find = $"/head-office/products?Search={key}-1";
+        Assert.DoesNotContain($"{key}-1</a>", await ReadAsync(browser, find));
+        Assert.Contains("<td>Unavailable</td>", await ReadAsync(browser, $"{find}&IncludeUnavailable=true"));
+
+        // Coming back to the page, or sending it again, changes nothing.
+        Assert.Equal($"{List}/{core}", await RedirectAsync(browser.GetAsync(fromCore)));
+        await RedirectAsync(PostAsync(browser, fromCore, warning, ("confirmed", "true")));
+        Assert.Contains($"{key}-1 is not in Core {key}, so nothing changed.", await ReadAsync(browser, $"{List}/{core}"));
+
+        await RedirectAsync(PostAsync(
+            browser, $"{productPage}?handler=AddToRange", unavailable, ("RangeId", $"{summer}")));
+        Assert.Contains($"{key}-1</a>", await ReadAsync(browser, find));
+    }
+
+    [Fact]
+    public async Task Should_LetTheRepCountButNotOrder_When_TheProductIsUnavailable()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-1", $"{key}-2");
+        using HttpClient api = HeadOfficeApi();
+        int summer = await CreateAsync(api, $"Summer {key}", products[0]);
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        using HttpClient customer = site.Api(site.CreateAccount([]));
+        string orders = $"/rep/locations/{location}/orders", call = $"/rep/locations/{location}/calls/new";
+        string started = await RedirectAsync(PostAsync(
+            browser, $"{orders}?handler=Set&productId={products[0]}", await ReadAsync(browser, orders),
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("OrderQuantity", "4")));
+        string order = started.Split('?')[0];
+
+        string callForm = await ReadAsync(browser, call);
+        (string, string)[] recorded =
+        [
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("Channel", "Phone"),
+            ("Stock[0].ProductId", $"{products[0]}"), ("Stock[0].IsLow", "true"),
+            ("Order[0].ProductId", $"{products[0]}"), ("Order[0].Quantity", "2")
+        ];
+        await AssertStatusAsync(HttpStatusCode.OK,
+            api.DeleteAsync($"{Api}/{summer}/products/{products[0]}?allowUnavailable=true"));
+
+        // The order pad leaves it out until the rep looks for it.
+        Assert.DoesNotContain($"{key}-1", await ReadAsync(browser, $"{orders}?pages=5"));
+        string pad = await ReadAsync(browser, $"{orders}?search={key}");
+        Assert.Contains("Unavailable: no longer in an active Range", pad);
+        Assert.DoesNotContain($"Add to order: {key}-1", pad);
+        Assert.Contains($"Add to order: {key}-2", pad);
+        Assert.DoesNotContain("<dialog", await ReadAsync(browser, $"{orders}?search={key}&productId={products[0]}"));
+        Assert.Contains("Something on this page is no longer available to you.", await PostPageAsync(
+            browser, $"{orders}?handler=Set&search={key}&productId={products[0]}", pad,
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("OrderQuantity", "1")));
+
+        string review = await ReadAsync(browser, $"{order}?tab=review");
+        Assert.Contains("Unavailable since you added it: no longer in an active Range.", review);
+        Assert.Contains("Submit Order</button>", review);
+        Assert.Contains($"{key}-1 is no longer in an active Range, so you can lower its quantity but not raise it.",
+            await PostPageAsync(browser, $"{order}?handler=Set&tab=review&productId={products[0]}", review, ("OrderQuantity", "5")));
+        await RedirectAsync(PostAsync(
+            browser, $"{order}?handler=Set&tab=review&productId={products[0]}", review, ("OrderQuantity", "3")));
+
+        // On a Call it can still be counted, but its order line has to go.
+        string refused = await PostPageAsync(browser, call, callForm, recorded);
+        Assert.Contains("Remove what can no longer be ordered from the Draft Order too.", refused);
+        Assert.Contains("You can still count it.", refused);
+        Assert.Contains("Remove it before you save the Call.", refused);
+        Assert.DoesNotContain($"Add to order: {key}-1", refused);
+        Assert.DoesNotContain("<dialog", await PostPageAsync(
+            browser, $"{call}?handler=Order&productId={products[0]}", callForm, recorded));
+        await RedirectAsync(PostAsync(browser, call, callForm, recorded[..4]));
+        Assert.Contains("Can't add: no longer in an active Range", await ReadAsync(browser, $"{orders}?tab=low"));
+
+        foreach ((Guid product, HttpStatusCode expected) in new[]
+                 {
+                     (products[0], HttpStatusCode.BadRequest), (products[1], HttpStatusCode.Created)
+                 })
+            await AssertStatusAsync(
+                expected, customer.PostAsJsonAsync("/api/v1/orders", new { catalogItemId = product, quantity = 1 }));
+    }
+
+    [Fact]
     public async Task Should_ListEveryProduct_When_TheRangeHasMoreThanOnePage()
     {
         string key = NewKey();
@@ -262,6 +373,8 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{Api}/{id}/products", new { }));
         await AssertStatusAsync(HttpStatusCode.NotFound,
             api.PostAsJsonAsync($"{Api}/999999/products", new { productIds = new[] { product } }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.DeleteAsync($"{Api}/999999/products/{product}"));
+        await AssertStatusAsync(HttpStatusCode.Conflict, api.DeleteAsync($"{Api}/{id}/products/{product}"));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Api}/999999"));
         await AssertStatusAsync(
             HttpStatusCode.NotFound, api.PostAsJsonAsync($"{Api}/999999/copies", new { name = $"Copy {key}" }));
@@ -272,20 +385,27 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         foreach (int limit in new[] { 0, CatalogLimits.MaxRangeSelection + 1 })
             await AssertStatusAsync(HttpStatusCode.BadRequest,
                 api.GetAsync($"/api/v1/staff/head-office/products?limit={limit}"));
-        foreach (string page in new[] { $"{List}/999999", $"{List}/999999/copy", $"{Build}/999999" })
+        foreach (string page in new[] { $"{List}/999999", $"{List}/999999/copy", $"{Build}/999999",
+                     $"{List}/999999/products/{product}/remove", $"{List}/{id}/products/{Guid.NewGuid()}/remove"
+                 })
             await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(page));
 
         foreach (string role in new[] { StaffRoles.Rep, StaffRoles.Manager, "SysAdmin" })
         {
             StaffSite.Account other = site.CreateAccount([role]);
             using HttpClient otherBrowser = site.Browser(other), otherApi = site.Api(other);
-            foreach (string page in new[] { List, Build, $"{List}/{id}", $"{List}/{id}/copy" })
+            foreach (string page in new[]
+                     {
+                         List, Build, $"{List}/{id}", $"{List}/{id}/copy", $"{List}/{id}/products/{product}/remove"
+                     })
                 await AssertStatusAsync(HttpStatusCode.Forbidden, otherBrowser.GetAsync(page));
             await AssertStatusAsync(HttpStatusCode.Forbidden, otherApi.GetAsync(Api));
             await AssertStatusAsync(HttpStatusCode.Forbidden,
                 otherApi.PostAsJsonAsync(Api, new { name = "Other", productIds = new[] { product } }));
             await AssertStatusAsync(HttpStatusCode.Forbidden,
                 otherApi.PostAsJsonAsync($"{Api}/{id}/copies", new { name = "Other" }));
+            await AssertStatusAsync(HttpStatusCode.Forbidden,
+                otherApi.DeleteAsync($"{Api}/{id}/products/{product}?allowUnavailable=true"));
         }
     }
 

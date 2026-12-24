@@ -1,0 +1,40 @@
+@page "/head-office/ranges/{rangeId:int}/products/{productId:guid}/remove"
+@model Sales.Web.Pages.Staff.HeadOffice.RemoveFromRangeModel
+@{
+    string product = Model.Product.Item.Name;
+    string range = Model.Range.Name;
+    ViewData["Title"] = $"Remove {product} from {range}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Ranges">Ranges</a>
+    <a asp-page="./RangeDetails" asp-route-rangeId="@Model.RangeId">@range</a>
+    <span aria-current="page">Remove a product</span>
+</nav>
+<h1>Remove @product from @range?</h1>
+<section class="card">
+    @if (Model.StaysOnSaleIn.Length > 0)
+    {
+        <p>@product stays on sale, because it is also in @string.Join(", ", Model.StaysOnSaleIn).</p>
+    }
+    else
+    {
+        <div class="alert alert-warning" role="alert">
+            <strong>@product will become Unavailable immediately.</strong><br />
+            @range is the only active Range it is in.
+        </div>
+        <ul class="impact">
+            <li>Reps and customers can't order it any more</li>
+            <li>Orders that already have it, Drafts too, keep it</li>
+            <li>Reps can still count it in a Stock Check</li>
+            <li>To put it back on sale, add it to an active Range on its own page</li>
+        </ul>
+    }
+    <form method="post" class="actions" asp-page="./RemoveFromRange" asp-route-rangeId="@Model.RangeId"
+          asp-route-productId="@Model.ProductId" asp-route-fromProduct="@(Model.FromProduct ? "true" : "false")">
+        <input type="hidden" name="confirmed" value="true" />
+        <button class="btn btn-primary" type="submit">@(Model.StaysOnSaleIn.Length > 0 ? "Remove from Range" : "Remove and make Unavailable")</button>
+        <a class="btn btn-secondary" href="@Model.BackUrl">Keep it in @range</a>
+    </form>
+</section>

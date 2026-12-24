@@ -243,7 +243,13 @@ else
                         RepProductDto product = found.Items[i];
                         RecordCallModel.StockLine? onCall = Model.Stock.Find(line => line.ProductId == product.Id);
                         <li id="found-@i">
-                            <div><strong>@product.Name</strong> @product.Sku</div>
+                            <div>
+                                <strong>@product.Name</strong> @product.Sku
+                                @if (!product.IsOrderable)
+                                {
+                                    <div class="notice">Unavailable: @RepProductDto.UnavailableReason. You can still count it.</div>
+                                }
+                            </div>
                             @if (onCall is not null)
                             {
                                 <span class="@(onCall.IsOnlySuggested ? "in-person-only" : null)">On this Call</span>
@@ -298,6 +304,10 @@ else
                                 {
                                     <div class="source in-person-only">@suggested.SourceText</div>
                                 }
+                                @if (product is { IsOrderable: false })
+                                {
+                                    <div class="notice">Unavailable: @RepProductDto.UnavailableReason. You can still count it.</div>
+                                }
                             </div>
                             <div class="stock-line">
                                 <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
@@ -307,7 +317,7 @@ else
                                            inputmode="@Units.InputMode(line.CountUnit)" autocomplete="off" placeholder=" " aria-label="Count@(Units.LabelSuffix(line.CountUnit)): @name" aria-describedby="count-error-@i"
                                            aria-invalid="@Invalid(RecordCallModel.CountField(i))" />
                                 </div>
-                                @if (product is not null)
+                                @if (product is { IsOrderable: true })
                                 {
                                     @* A product that is on the Order says so even when it is no longer Low. *@
                                     RecordCallModel.OrderLine? ordered = Model.FindOrdered(line.ProductId);
@@ -349,6 +359,10 @@ else
                                 {
                                     <span class="field-validation-error">No longer available to you</span>
                                 }
+                                else if (!product.IsOrderable)
+                                {
+                                    <div class="field-validation-error">@line.QuantityText. Unavailable since you added it: @RepProductDto.UnavailableReason. Remove it before you save the Call.</div>
+                                }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
                                     <div class="source">@line.QuantityText at @Units.RateText(product.UnitPrice, line.Unit) (base price)</div>
@@ -359,7 +373,7 @@ else
                                 }
                             </div>
                             <div class="actions">
-                                @if (product is not null)
+                                @if (product is { IsOrderable: true })
                                 {
                                     <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Order"
                                             asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"

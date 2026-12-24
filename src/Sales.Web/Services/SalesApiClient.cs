@@ -132,8 +132,10 @@ public sealed record ClassificationChoicesDto(
     ProductListItemDto[] Attributes,
     ProductListItemDto[] Brands,
     ProductListItemDto[] Suppliers);
+/// <param name="Availability">Active or Unavailable.</param>
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
+    string Availability,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
@@ -141,7 +143,10 @@ public sealed record ProductDetailsDto(
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,
     ClassificationChoicesDto Choices,
-    ProductRangeChoiceDto[] Ranges);
+    ProductRangeChoiceDto[] Ranges)
+{
+    public bool IsUnavailable => Availability == "Unavailable";
+}
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -153,7 +158,7 @@ internal sealed record ProductSearchDto(
     string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
-/// <param name="Availability">Active is the only one there is so far.</param>
+/// <param name="Availability">Active or Unavailable.</param>
 public sealed record ProductMatchDto(
     CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability);
 
@@ -175,6 +180,10 @@ public sealed record RangeDetailsDto(RangeDto Range, ProductMatchesDto Products)
 
 /// <param name="Added">How many of the products were not in the Range before.</param>
 public sealed record AddedToRangeDto(int Id, string Name, int Added);
+
+/// <param name="WasRemoved">False when the product was not in the Range.</param>
+/// <param name="IsUnavailable">Whether removing it left the product in no active Range.</param>
+public sealed record RemovedFromRangeDto(int Id, string Name, bool WasRemoved, bool IsUnavailable);
 
 public sealed record RepDto(string Id, string Name, string? Email)
 {
@@ -265,7 +274,15 @@ public sealed record RepLocationDto(
     LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
-public sealed record RepProductDto(Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure);
+/// <param name="Availability">Active, or Unavailable for a product that can be counted but not ordered.</param>
+public sealed record RepProductDto(
+    Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure, string Availability)
+{
+    public const string UnavailableReason = "no longer in an active Range";
+
+    public bool IsOrderable => Availability != "Unavailable";
+}
+
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
 public sealed record RepCategoryDto(int Id, string[] Path);
 public sealed record RepRangeDto(int Id, string Name);
@@ -818,6 +835,18 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
+    /// <summary>Takes a product out of a Range.</summary>
+    /// <param name="allowUnavailable">
+    ///     Whether the product may become unavailable. Without it, removing one from its last active Range answers 409.
+    /// </param>
+    internal Task<ApiCallResult<RemovedFromRangeDto>> RemoveFromRangeAsync(
+        int rangeId, Guid productId, bool allowUnavailable, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RemovedFromRangeDto>(
+            new HttpRequestMessage(
+                HttpMethod.Delete,
+                $"{RangePath(rangeId)}/products/{productId}?allowUnavailable={(allowUnavailable ? "true" : "false")}"),
+            cancellationToken);
+
     internal Task<ApiCallResult<ProductDetailsDto>> GetProductAsync(
         Guid productId, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<ProductDetailsDto>(
@@ -1250,8 +1279,14 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
+    /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
-        string? search, int? categoryId, int? rangeId, int pages, CancellationToken cancellationToken) =>
+        string? search,
+        int? categoryId,
+        int? rangeId,
+        int pages,
+        CancellationToken cancellationToken,
+        bool orderableOnly = false) =>
         _sender.SendForValueAsync<RepProductMatchesDto>(
             new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -1260,6 +1295,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
+                    ["orderableOnly"] = orderableOnly ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 })),
             cancellationToken);
