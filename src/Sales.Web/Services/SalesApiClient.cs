@@ -55,6 +55,7 @@ public sealed record LocationDetailsDto(
     CustomerDto Customer, LocationDto Location, int? MainContactId, ContactDto[] Contacts, ContactDto[] OtherContacts);
 
 public sealed record CategoryLinkDto(int Id, string Name);
+public sealed record MovedProductsDto(int Count, CategoryLinkDto Destination);
 public sealed record SubcategoryDto(int Id, string Name, int ProductsBeneath);
 public sealed record CategoryPageDto(
     CategoryLinkDto[] Path,
@@ -843,6 +844,25 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(HttpMethod.Post, CategoriesPath)
             {
                 Content = JsonContent.Create(new { name, parentId })
+            },
+            cancellationToken);
+
+    internal Task<ApiCallResult<CategoryLinkDto>> RenameCategoryAsync(
+        int categoryId, string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryLinkDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{CategoryPath(categoryId)}/name")
+            {
+                Content = JsonContent.Create(new { name })
+            },
+            cancellationToken);
+
+    /// <summary>Moves products that are directly in the category to another one.</summary>
+    internal Task<ApiCallResult<MovedProductsDto>> MoveProductsAsync(
+        int categoryId, int destinationId, Guid[] productIds, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<MovedProductsDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/products/move")
+            {
+                Content = JsonContent.Create(new { destinationId, productIds })
             },
             cancellationToken);
 

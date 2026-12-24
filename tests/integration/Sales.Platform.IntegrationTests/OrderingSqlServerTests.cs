@@ -408,10 +408,28 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal((3, 2), (page.ProductsBeneath, page.ProductsHere));
         Assert.Equal("TREE-2", Assert.Single(page.Products).Sku);
 
+        // The same indexes decide when several categories are renamed to one name at the same moment.
+        int[] siblings = [
+            (await categories.AddAsync("Hair", health)).Category!.Id, (await categories.AddAsync("Feet", health)).Category!.Id];
+        RenameCategoryResult[] renamed = await Task.WhenAll(siblings.Select(RenameAsync));
+        Assert.Single(renamed, result => result.Status == RenameCategoryStatus.Renamed);
+        Assert.Single(renamed, result => result.Status == RenameCategoryStatus.DuplicateName);
+        Assert.Equal(RenameCategoryStatus.DuplicateName, (await categories.RenameAsync(health, "BEAUTY")).Status);
+
+        Guid[] direct = [.. (await categories.FindAsync(skincare, null))!.Products.Select(product => product.Id)];
+        Assert.Equal(2, (await categories.MoveProductsAsync(skincare, suncare, direct))!.Count);
+        Assert.Equal(3, (await categories.FindAsync(suncare, null))!.ProductsHere);
+
         async Task<AddCategoryResult> AddAsync(string name, int? parentId)
         {
             await using OrderingDbContext own = CreateContext();
             return await new CategoryStore(own).AddAsync(name, parentId);
+        }
+
+        async Task<RenameCategoryResult> RenameAsync(int id)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new CategoryStore(own).RenameAsync(id, "Body");
         }
     }
 

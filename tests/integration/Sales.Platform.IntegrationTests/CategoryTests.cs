@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features;
 using Sales.Api.Features.Catalog;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -75,7 +76,8 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains("No products directly in this category.", household);
         using HttpResponseMessage child = await PostAsync(
             browser, FormAction(household), household, ("Name", "Cleaning"));
-        Assert.Equal(householdPage, child.Headers.Location!.OriginalString);
+        Assert.StartsWith($"{householdPage}?addedId=", child.Headers.Location!.OriginalString, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Recategorise products?", await ReadAsync(browser, child.Headers.Location.OriginalString));
         Assert.NotEmpty(CategoryLink(await ReadAsync(browser, householdPage), "Cleaning"));
 
         using HttpResponseMessage duplicate = await PostAsync(
@@ -86,6 +88,100 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains(@"value=""CLEANING""", duplicateHtml);
         Assert.Contains("<h1>Household</h1>", duplicateHtml);
         Assert.Contains("Enter a name.", await blank.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Should_AskWhichProductsBelongInIt_When_ASubcategoryIsAddedBesideProducts()
+    {
+        int parent = await AddPathAsync("Prompted");
+        await AddProductsAsync(parent, "ASK", 12);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = $"{Page}/{parent}";
+        string html = await browser.GetStringAsync(page);
+        Assert.DoesNotContain("Recategorise products?", html);
+
+        using HttpResponseMessage added = await PostAsync(browser, page, html, ("Name", "Sprays"));
+        string asked = await ReadAsync(browser, added.Headers.Location!.OriginalString);
+        Assert.Contains("Added Sprays.", asked);
+        Assert.Contains("Recategorise products?", asked);
+        Assert.Contains("Prompted has 12 products of its own.", asked);
+        Assert.Contains("ASK-012 ASK product 12</label>", asked);
+        Assert.DoesNotContain(@"checked=""checked""", asked);
+        Assert.Contains($@"href=""{page}"">Leave the rest here</a>", asked);
+
+        string move = Assert.Single(MoveForm().Matches(asked)).Groups[1].Value;
+        Assert.Contains("Tick at least one product to move.", await PostPageAsync(browser, move, html));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, move, html, ("ProductIds", "wrong")));
+
+        (string, string)[] ticked =
+            [("ProductIds", $"{await FindIdAsync("ASK-001")}"), ("ProductIds", $"{await FindIdAsync("ASK-002")}")];
+        using HttpResponseMessage moved = await PostAsync(browser, move, html, ticked);
+        string after = await ReadAsync(browser, moved.Headers.Location!.OriginalString);
+        Assert.Contains("Moved 2 products to Sprays.", after);
+        Assert.Contains("<p>12 products beneath · 10 here</p>", after);
+        Assert.Matches("Sprays <span>2 products →</span>", after);
+        Assert.Contains("Prompted has 10 products of its own.", after);
+        using HttpResponseMessage repeated = await PostAsync(browser, move, html, ticked);
+        Assert.Contains("Nothing was moved", await ReadAsync(browser, repeated.Headers.Location!.OriginalString));
+
+        // Only a subcategory of this category can be asked about.
+        Assert.DoesNotContain("Recategorise products?", await ReadAsync(browser, $"{page}?addedId={parent}"));
+    }
+
+    [Fact]
+    public async Task Should_KeepAskingOnEachPage_When_TheProductsFillSeveral()
+    {
+        int parent = await AddPathAsync("Prompted pages");
+        int child = await AddPathAsync("Prompted pages", "Refills");
+        await AddProductsAsync(parent, "MANY", 51);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+
+        string first = await ReadAsync(browser, $"{Page}/{parent}?addedId={child}");
+        string last = await ReadAsync(browser, NextPageLink().Match(first).Groups[1].Value);
+
+        Assert.Contains("Only the products on this page are listed.", first);
+        Assert.DoesNotContain("MANY product 51</label>", first);
+        Assert.Contains("MANY product 51</label>", last);
+        string move = Assert.Single(MoveForm().Matches(last)).Groups[1].Value;
+        string refused = await PostPageAsync(browser, move, last);
+        Assert.Contains("MANY product 51</label>", refused); // The same page of products stays open.
+    }
+
+    [Fact]
+    public async Task Should_ShowTheNewNameInEveryBreadcrumb_When_ACategoryIsRenamed()
+    {
+        int suncare = await AddPathAsync("Renaming", "Suncare range");
+        int kids = await AddPathAsync("Renaming", "Suncare range", "Kids");
+        await AddPathAsync("Renaming", "Haircare range");
+        await AddProductsAsync(kids, "NAMED", 1);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
+        string page = $"{Page}/{suncare}", rename = $"{page}?handler=Rename";
+        string html = await browser.GetStringAsync(page);
+        Assert.Contains($@"action=""{rename}""", html);
+        Assert.Contains(@"value=""Suncare range""", html);
+        Assert.DoesNotContain("autofocus", html);
+
+        string duplicate = await PostPageAsync(browser, rename, html, ("NewName", "HAIRCARE RANGE"));
+        Assert.Contains("Another category here already has this name.", duplicate);
+        Assert.Contains(@"value=""HAIRCARE RANGE""", duplicate);
+        Assert.Contains("<h1>Suncare range</h1>", duplicate);
+        Assert.Contains("autofocus", duplicate);
+        Assert.Contains("Enter a name.", await PostPageAsync(browser, rename, html, ("NewName", " ")));
+
+        using HttpResponseMessage renamed = await PostAsync(browser, rename, html, ("NewName", " Sun Protection "));
+        Assert.Equal(page, renamed.Headers.Location!.OriginalString);
+        string after = await ReadAsync(browser, page);
+        Assert.Contains("The category is now called Sun Protection.", after);
+        Assert.Contains("<h1>Sun Protection</h1>", after);
+
+        string crumb = $@"<a href=""{page}"">Sun Protection</a>";
+        Assert.Contains(crumb, await ReadAsync(browser, $"{Page}/{kids}"));
+        Assert.Contains(crumb, await ReadAsync(browser, $"/head-office/products/{await FindIdAsync("NAMED-001")}"));
+        Assert.Contains("Renaming > Sun Protection > Kids", await ReadAsync(browser, $"{Page}?search=kids"));
+        string repCategories = await rep.GetStringAsync("/api/v1/staff/rep/products/categories");
+        Assert.Contains(@"[""Renaming"",""Sun Protection"",""Kids""]", repCategories);
+        Assert.DoesNotContain("Suncare range", repCategories);
     }
 
     [Fact]
@@ -128,6 +224,10 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
             await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(path));
         string refusedName = $"Refused {Guid.NewGuid():N}";
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(Categories, new { name = refusedName }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PutAsJsonAsync($"{Categories}/{category}/name", new { name = refusedName }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(
+            $"{Categories}/{category}/products/move", new { destinationId = category, productIds = new[] { Guid.NewGuid() } }));
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
         Assert.False(await db.Categories.AnyAsync(c => c.Name == refusedName));
@@ -146,6 +246,16 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.Conflict, api.PostAsJsonAsync(Categories, new { name = "DIRECT" }));
         await AssertStatusAsync(HttpStatusCode.NotFound,
             api.PostAsJsonAsync(Categories, new { name = "Child", parentId = 999999 }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            api.PutAsJsonAsync($"{Categories}/{category}/name", new { name = tooLong }));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PutAsJsonAsync($"{Categories}/999999/name", new { name = "Missing" }));
+        string move = $"{Categories}/{category}/products/move";
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(move, new { destinationId = category }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+            move, new { destinationId = category, productIds = new Guid[CursorPagination.MaxPageLimit + 1] }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PostAsJsonAsync(
+            move, new { destinationId = 999999, productIds = new[] { Guid.NewGuid() } }));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Categories}/999999"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Categories}/{category}?after={tooLong}"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Categories}/search"));
@@ -157,8 +267,11 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
     [GeneratedRegex(@"<a href=""([^""]+)"">\s*([^<]*?)\s*<span>")]
     private static partial Regex ChildLink();
 
-    [GeneratedRegex(@"<form method=""post""[^>]*action=""(/head-office/categories[^""]*)""")]
+    [GeneratedRegex(@"<form method=""post""[^>]*action=""(/head-office/categories[^""?]*)""")]
     private static partial Regex AddForm();
+
+    [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]*handler=MoveProducts[^""]*)""")]
+    private static partial Regex MoveForm();
 
     [GeneratedRegex(@"<td class=""cell-wrap""><a href=""[^""]+"">([A-Z]+-\d{3})</a></td>")]
     private static partial Regex ProductSku();
@@ -170,6 +283,13 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.Single(ChildLink().Matches(html), link => link.Groups[2].Value == name).Groups[1].Value;
 
     private static string FormAction(string html) => Assert.Single(AddForm().Matches(html)).Groups[1].Value;
+
+    private async Task<Guid> FindIdAsync(string sku)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<OrderingDbContext>()
+            .CatalogItems.AsNoTracking().SingleAsync(item => item.Sku == sku)).Id;
+    }
 
     /// <summary>Adds the categories on the path that do not exist yet and returns the id of the last one.</summary>
     private async Task<int> AddPathAsync(params string[] names)
