@@ -1,8 +1,8 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Range service registration and the endpoints Head Office uses to see ranges, create, copy or archive them, and add or remove products.
-///     The products to choose from come from the product search.
+///     Range service registration and the endpoints Head Office uses to see ranges, create, copy, archive or un-archive
+///     them, and add or remove products. The products to choose from come from the product search.
 /// </summary>
 internal static class ProductRangeEndpoints
 {
@@ -34,6 +34,7 @@ internal static class ProductRangeEndpoints
         ranges.MapPost("/{rangeId:int}/copies", CopyAsync);
         ranges.MapGet("/{rangeId:int}/archive", PreviewArchiveAsync);
         ranges.MapPost("/{rangeId:int}/archive", ArchiveAsync);
+        ranges.MapPost("/{rangeId:int}/unarchive", UnarchiveAsync);
     }
 
     private static async Task<IResult> ListAsync(ProductRangeStore store, CancellationToken cancellationToken) =>
@@ -157,6 +158,19 @@ internal static class ProductRangeEndpoints
             ArchiveRangeStatus.NotFound => Results.NotFound(),
             ArchiveRangeStatus.Archived => Results.Ok(result.Range),
             _ => Results.Conflict()
+        };
+    }
+
+    /// <summary>Answers 409 when another active range has the name.</summary>
+    private static async Task<IResult> UnarchiveAsync(
+        int rangeId, RangeArchiveStore store, CancellationToken cancellationToken)
+    {
+        UnarchiveRangeResult result = await store.UnarchiveAsync(rangeId, cancellationToken);
+        return result.Status switch
+        {
+            UnarchiveRangeStatus.NotFound => Results.NotFound(),
+            UnarchiveRangeStatus.DuplicateName => Results.Conflict(),
+            _ => Results.Ok(result.Range)
         };
     }
 

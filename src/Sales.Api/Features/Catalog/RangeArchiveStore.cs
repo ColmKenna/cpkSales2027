@@ -39,7 +39,23 @@ internal readonly record struct PreviewRangeArchiveResult(
 /// <param name="Range">The range as it is now. Null unless it was archived.</param>
 internal readonly record struct ArchiveRangeResult(ArchiveRangeStatus Status, RangeSummary? Range = null);
 
-/// <summary>Archives ranges, and says first what that would take off sale.</summary>
+/// <param name="WasArchived">False when the range was active already, so that nothing changed.</param>
+/// <param name="BackOnSale">How many of its products were in no active range before, and can be ordered again.</param>
+internal sealed record UnarchivedRange(int Id, string Name, bool WasArchived, int BackOnSale);
+
+internal enum UnarchiveRangeStatus
+{
+    Active,
+    NotFound,
+
+    /// <summary>Another active range has taken the name since.</summary>
+    DuplicateName
+}
+
+/// <param name="Range">Null unless the range is active now.</param>
+internal readonly record struct UnarchiveRangeResult(UnarchiveRangeStatus Status, UnarchivedRange? Range = null);
+
+/// <summary>Archives ranges, says first what that would take off sale, and makes them active again.</summary>
 internal sealed class RangeArchiveStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public const int RecentDays = 30;
@@ -93,7 +109,33 @@ internal sealed class RangeArchiveStore(OrderingDbContext db, TimeProvider timeP
             },
             cancellationToken);
 
-    /// <summary>The products of an active range that are in no other active range.</summary>
+    /// <summary>
+    ///     Makes a range active again with the products it was archived with, which puts them back on sale. Repeating it
+    ///     changes nothing. Refuses when another active range has the name.
+    /// </summary>
+    public Task<UnarchiveRangeResult> UnarchiveAsync(int rangeId, CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(
+            async cancellation =>
+            {
+                IQueryable<ProductRange> stored = db.ProductRanges.Where(r => r.Id == rangeId);
+                ProductRange? range = await stored.AsNoTracking().SingleOrDefaultAsync(cancellation);
+                if (range is null)
+                    return new UnarchiveRangeResult(UnarchiveRangeStatus.NotFound);
+                if (!range.IsArchived)
+                    return new UnarchiveRangeResult(
+                        UnarchiveRangeStatus.Active, new UnarchivedRange(range.Id, range.Name, false, 0));
+                if (await db.ProductRanges.AnyAsync(
+                        other => other.NormalizedName == range.NormalizedName && !other.IsArchived, cancellation))
+                    return new UnarchiveRangeResult(UnarchiveRangeStatus.DuplicateName);
+
+                int backOnSale = await OnlyIn(rangeId).CountAsync(cancellation);
+                await stored.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, false), cancellation);
+                return new UnarchiveRangeResult(
+                    UnarchiveRangeStatus.Active, new UnarchivedRange(range.Id, range.Name, true, backOnSale));
+            },
+            cancellationToken);
+
+    /// <summary>The products of a range that are in no other active range.</summary>
     private IQueryable<CatalogItem> OnlyIn(int rangeId) =>
         db.CatalogItems.Where(item =>
             db.RangeProducts.Any(link => link.RangeId == rangeId && link.ProductId == item.Id) &&
