@@ -180,6 +180,10 @@ h2 + .actions {
     color: var(--accent);
 }
 
+.alert-error a {
+    color: inherit;
+}
+
 .alert-warning {
     background: #fef6e0;
     color: var(--text);
