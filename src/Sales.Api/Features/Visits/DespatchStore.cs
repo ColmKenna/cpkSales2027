@@ -75,12 +75,7 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
     public async Task<RecordDespatchResult> RecordAsync(
         int orderId, string recordedById, NewDespatch despatch, CancellationToken cancellationToken = default)
     {
-        db.ChangeTracker.Clear();
-        LocationOrder? order = await db.LocationOrders
-            .Include(o => o.Lines)
-            .Include(o => o.Despatches).ThenInclude(d => d.Lines)
-            .AsSplitQuery()
-            .SingleOrDefaultAsync(o => o.Id == orderId && o.State != LocationOrderState.Draft, cancellationToken);
+        LocationOrder? order = await LoadAsync(orderId, cancellationToken);
         if (order is null)
             return new RecordDespatchResult(RecordDespatchStatus.NotFound);
         if (order.Despatches.SingleOrDefault(d => d.SubmissionId == despatch.SubmissionId) is { } earlier)
@@ -128,12 +123,7 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
         catch (DbUpdateException) when (!cancellationToken.IsCancellationRequested)
         {
             // Another request changed the order first. It can be a copy of this one, which is then recorded.
-            db.ChangeTracker.Clear();
-            int revision = await db.LocationOrders
-                .Where(o => o.Id == orderId)
-                .Select(o => o.Revision)
-                .SingleOrDefaultAsync(cancellationToken);
-            if (revision == despatch.Revision)
+            if (await ReadRevisionAsync(orderId, cancellationToken) == despatch.Revision)
                 throw;
         }
 
@@ -155,6 +145,29 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
             .OrderBy(day => day.Key.DespatchedOn)
             .ToLookup(day => day.Key.ProductId, day => new LineDespatch(day.Key.DespatchedOn, day.Sum()));
     }
+
+    /// <summary>Loads a submitted order with its lines and despatches, all from the same revision.</summary>
+    private async Task<LocationOrder?> LoadAsync(int orderId, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            db.ChangeTracker.Clear();
+            LocationOrder? order = await db.LocationOrders
+                .Include(o => o.Lines)
+                .Include(o => o.Despatches).ThenInclude(d => d.Lines)
+                .AsSplitQuery()
+                .SingleOrDefaultAsync(o => o.Id == orderId && o.State != LocationOrderState.Draft, cancellationToken);
+
+            // These are several queries, and another request can save a despatch between them.
+            if (order is null || await ReadRevisionAsync(orderId, cancellationToken) == order.Revision)
+                return order;
+        }
+    }
+
+    private Task<int> ReadRevisionAsync(int orderId, CancellationToken cancellationToken) => db.LocationOrders
+        .Where(order => order.Id == orderId)
+        .Select(order => order.Revision)
+        .SingleAsync(cancellationToken);
 
     private static bool IsSame(Despatch earlier, NewDespatch despatch) =>
         earlier.DespatchedOn == despatch.DespatchedOn && despatch.Lines.ToHashSet().SetEquals(

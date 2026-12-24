@@ -146,7 +146,12 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
             .Take(RecentLimit)
             .Select(order => new
             {
-                order.Id, order.CapturedAtUtc, order.State, order.Despatched, order.RepId, RepName = order.Rep.Name
+                order.Id,
+                order.CapturedAtUtc,
+                order.State,
+                order.Despatched,
+                order.RepId,
+                RepName = order.Rep.Name
             })
             .ToListAsync(cancellationToken);
 
