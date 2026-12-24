@@ -144,6 +144,26 @@ public sealed record ProductDetailsDto(
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
+/// <summary>What to find products by. A product must match every part that is given.</summary>
+/// <param name="BrandId">The product's primary brand or one of its alternative brands.</param>
+/// <param name="CategoryId">The category that the product is in or beneath.</param>
+internal sealed record ProductSearchDto(
+    string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable);
+
+/// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
+/// <param name="Availability">Active is the only one there is so far.</param>
+public sealed record ProductMatchDto(
+    CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability);
+
+/// <param name="Matching">How many products match the search, on every page.</param>
+/// <param name="Next">The SKU to continue after. Null on the last page.</param>
+public sealed record ProductMatchesDto(int Matching, ProductMatchDto[] Items, string? Next);
+
+/// <summary>What a search can be narrowed by.</summary>
+public sealed record SearchChoicesDto(
+    ProductListItemDto[] Brands, ProductListItemDto[] Suppliers, CategoryMatchDto[] Categories);
+public sealed record FoundProductsDto(ProductMatchesDto Products, SearchChoicesDto Choices);
+
 public sealed record RepDto(string Id, string Name, string? Email)
 {
     /// <summary>The name with the email address, because two reps can have the same name.</summary>
@@ -711,6 +731,22 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                     sku, name, unitPrice, measure = new { measure.Unit, measure.Minimum, measure.Step }
                 })
             },
+            cancellationToken);
+
+    internal Task<ApiCallResult<FoundProductsDto>> SearchProductsAsync(
+        ProductSearchDto search, string? afterSku, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<FoundProductsDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                ProductsPath,
+                new Dictionary<string, string?>
+                {
+                    ["text"] = search.Text,
+                    ["brandId"] = search.BrandId?.ToString(CultureInfo.InvariantCulture),
+                    ["supplierId"] = search.SupplierId?.ToString(CultureInfo.InvariantCulture),
+                    ["categoryId"] = search.CategoryId?.ToString(CultureInfo.InvariantCulture),
+                    ["includeUnavailable"] = search.IncludeUnavailable ? "true" : "false",
+                    ["after"] = afterSku
+                })),
             cancellationToken);
 
     internal Task<ApiCallResult<ProductDetailsDto>> GetProductAsync(

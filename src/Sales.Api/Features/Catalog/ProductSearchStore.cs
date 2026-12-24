@@ -1,0 +1,100 @@
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+
+namespace Sales.Api.Features.Catalog;
+
+/// <summary>Whether a product can be ordered now. Until products can be in ranges or retired, all of them are active.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ProductAvailability>))]
+internal enum ProductAvailability
+{
+    Active
+}
+
+/// <summary>What to find products by. A product must match every part that is given.</summary>
+/// <param name="Text">Words that the product's name and code together contain.</param>
+/// <param name="BrandId">The product's primary brand or one of its alternative brands.</param>
+/// <param name="CategoryId">The category that the product is in or beneath.</param>
+/// <param name="IncludeUnavailable">Whether to find unavailable products and those in archived categories too.</param>
+internal sealed record ProductSearch(
+    string? Text = null,
+    int? BrandId = null,
+    int? SupplierId = null,
+    int? CategoryId = null,
+    bool IncludeUnavailable = false);
+
+/// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
+internal sealed record ProductMatch(
+    CatalogItemSummary Item,
+    IReadOnlyList<string> CategoryPath,
+    string? PrimaryBrand,
+    ProductAvailability Availability);
+
+/// <summary>
+///     One page of the products that match a search. Matching counts them on every page. Next is the SKU of the last
+///     product shown.
+/// </summary>
+internal sealed record ProductMatches(int Matching, IReadOnlyList<ProductMatch> Items, string? Next);
+
+/// <summary>Finds products for Head Office, which sees restricted ones too.</summary>
+internal sealed class ProductSearchStore(OrderingDbContext db)
+{
+    public const int PageLimit = CursorPagination.DefaultPageLimit;
+
+    /// <summary>Lists the matching products in the order of their SKUs.</summary>
+    /// <param name="tree">The whole category tree, to look beneath a category and to name each product's own.</param>
+    public async Task<ProductMatches> SearchAsync(
+        ProductSearch search, string? afterSku, CategoryTree tree, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> matching = Matching(search, tree);
+        int count = await matching.CountAsync(cancellationToken);
+        if (!string.IsNullOrEmpty(afterSku))
+            matching = matching.Where(item => string.Compare(item.Sku, afterSku) > 0);
+
+        var rows = await matching
+            .OrderBy(item => item.Sku)
+            .Take(PageLimit + 1)
+            .Select(item => new
+            {
+                Item = new CatalogItemSummary(
+                    item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
+                item.CategoryId,
+                PrimaryBrand = item.PrimaryBrand == null ? null : item.PrimaryBrand.Name
+            })
+            .ToListAsync(cancellationToken);
+        string? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Item.Sku : null;
+        return new ProductMatches(
+            count,
+            [
+                .. rows.Select(row => new ProductMatch(
+                    row.Item,
+                    row.CategoryId is { } id && tree.Find(id) is { } category
+                        ? [.. tree.PathTo(category).Select(node => node.Name)]
+                        : [],
+                    row.PrimaryBrand,
+                    ProductAvailability.Active))
+            ],
+            next);
+    }
+
+    private IQueryable<CatalogItem> Matching(ProductSearch search, CategoryTree tree)
+    {
+        IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking().Matching(search.Text);
+        if (search.BrandId is { } brandId)
+            products = products.Where(item => item.PrimaryBrandId == brandId ||
+                db.AlternativeBrands.Any(link => link.ProductId == item.Id && link.BrandId == brandId));
+        if (search.SupplierId is { } supplierId)
+            products = products.Where(item => item.SupplierId == supplierId);
+        if (search.CategoryId is { } categoryId)
+        {
+            int?[] categoryIds = tree.Find(categoryId) is { } category
+                ? [.. tree.WithDescendants(category).Select(node => (int?)node.Id)]
+                : [];
+            products = products.Where(item => categoryIds.Contains(item.CategoryId));
+        }
+
+        return search.IncludeUnavailable
+            ? products
+            : products.Where(item => item.Category == null || !item.Category.IsArchived);
+    }
+}
