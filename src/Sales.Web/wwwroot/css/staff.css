@@ -261,8 +261,24 @@ h2 + .actions {
 }
 
 .call-form:not(:has([value="Phone"]:checked)) .phone-only,
-.call-form:not(:has([value="InPerson"]:checked)) .in-person-only {
+.call-form:not(:has([value="InPerson"]:checked)) .in-person-only,
+.call-form:not(:has([name="Channel"]:checked)) .stock {
     display: none;
+}
+
+/* A phone Call leaves out the suggestions that the rep has said nothing about. The Count box has a blank
+   placeholder, so that this can tell whether it is empty. */
+.call-form:has([value="Phone"]:checked) .suggested:not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
+    display: none;
+}
+
+.products .source {
+    color: var(--muted);
+}
+
+.counts {
+    margin: .25rem 0 0;
+    padding-left: 1.25rem;
 }
 
 .call-form h3 {

@@ -43,6 +43,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
+    public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -167,6 +168,13 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             order.Property(o => o.CapturedAtUtc).HasConversion(UtcDateTime);
             order.HasIndex(o => new { o.RepId, o.CapturedAtUtc });
+            order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<LocationOrderLine>(line =>
+        {
+            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Category>(category =>

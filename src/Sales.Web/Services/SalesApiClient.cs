@@ -147,6 +147,31 @@ public sealed record RepLocationDto(
 
 public sealed record RepProductDto(Guid Id, string Sku, string Name);
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
+public sealed record RepCategoryDto(int Id, string[] Path);
+
+/// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
+public sealed record SuggestedProductDto(
+    Guid Id, string Sku, string Name, bool WasOnLastCheck, int? LastCount, bool WasLow, bool IsOnRecentOrder)
+{
+    /// <summary>Why the product is on the list.</summary>
+    public string SourceText => string.Join(", ", new[]
+    {
+        WasOnLastCheck ? $"Last Stock Check: {DescribeStock(LastCount, WasLow)}" : null,
+        IsOnRecentOrder ? "Recent Order" : null
+    }.OfType<string>());
+
+    /// <summary>What a Stock Check says about a product.</summary>
+    internal static string DescribeStock(int? count, bool isLow) => (count, isLow) switch
+    {
+        (null, false) => "Not checked",
+        (null, true) => "Low, not counted",
+        _ => string.Create(CultureInfo.InvariantCulture, $"{count}{(isLow ? ", Low" : null)}")
+    };
+}
+
+/// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
+public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
+
 public sealed record StockEntryDto(Guid ProductId, int? Count, bool IsLow);
 
 /// <param name="Channel">InPerson or Phone.</param>
@@ -443,12 +468,35 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
-    /// <summary>Searches the products that the signed-in rep may see.</summary>
-    internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
-        string search, CancellationToken cancellationToken) =>
-        _sender.SendForValueAsync<RepProductMatchesDto>(
-            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(RepProductsPath, "search", search)),
+    /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
+    internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<SuggestedStockDto>(
+            new HttpRequestMessage(HttpMethod.Get, string.Create(
+                CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/suggested-stock")),
             cancellationToken);
+
+    /// <summary>
+    ///     Finds the products that the signed-in rep may see, by name or code, by category, or by both. The answer
+    ///     has every page up to the last one asked for.
+    /// </summary>
+    internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
+        string? search, int? categoryId, int pages, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepProductMatchesDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                RepProductsPath,
+                new Dictionary<string, string?>
+                {
+                    ["search"] = search,
+                    ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
+                    ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
+                })),
+            cancellationToken);
+
+    /// <summary>Reads the categories that hold products the signed-in rep may see.</summary>
+    internal Task<ApiCallResult<RepCategoryDto[]>> GetRepCategoriesAsync(CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepCategoryDto[]>(
+            new HttpRequestMessage(HttpMethod.Get, $"{RepProductsPath}/categories"), cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(

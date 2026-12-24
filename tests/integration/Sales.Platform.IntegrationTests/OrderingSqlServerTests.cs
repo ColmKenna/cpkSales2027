@@ -508,6 +508,35 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(results, result => Assert.Equal(new SaveCallResult(SaveCallStatus.Saved, call.Id), result));
         Assert.Equal(product.Id, Assert.Single(call.StockLines).ProductId);
 
+        // The suggested list and the category filter use queries that only SQL Server can prove.
+        db.LocationOrders.Add(new LocationOrder
+        {
+            LocationId = location,
+            RepId = "rep-a",
+            State = LocationOrderState.Accepted,
+            CapturedAtUtc = DateTimeOffset.UtcNow,
+            Lines = [new LocationOrderLine { ProductId = product.Id, Quantity = 3 }]
+        });
+        db.Calls.Add(new Call
+        {
+            SubmissionId = Guid.NewGuid(),
+            LocationId = location,
+            RepId = "rep-a",
+            Channel = CallChannel.InPerson,
+            CapturedAtUtc = DateTimeOffset.UtcNow,
+            StockLines = [new CallStockLine { ProductId = product.Id, Count = 5, IsLow = false }]
+        });
+        await db.SaveChangesAsync();
+        int category = (await new CategoryStore(db).AddAsync("First aid", null)).Category!.Id;
+        await db.CatalogItems.ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
+        var products = new RepProductStore(db);
+        SuggestedStock suggested = (await new StockSuggestionStore(db, CoverageOn(db), products)
+            .ReadAsync(location, "rep-a"))!;
+        Assert.Equal(
+            [new SuggestedProduct(product.Id, product.Sku, product.Name, true, 5, false, true)], suggested.Items);
+        Assert.Equal(category, Assert.Single(await products.ReadCategoriesAsync("rep-a")).Id);
+        Assert.Equal([product], (await products.SearchAsync("rep-a", "plasters", category)).Items);
+
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
     }

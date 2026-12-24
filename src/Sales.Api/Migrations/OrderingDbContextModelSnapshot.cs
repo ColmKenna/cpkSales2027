@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224144527_AddCallContent";
+    public override string LastMigrationId => "20261224150721_AddLocationOrderLines";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -623,6 +623,24 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("LocationOrders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderLine", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Quantity")
+                    .HasColumnType("int");
+
+                b.HasKey("OrderId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("LocationOrderLines");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.BasePrice", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
@@ -857,6 +875,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("Lines")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>
             {
                 b.Navigation("BasePrices");
@@ -865,6 +900,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 b.Navigation("StockLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
+            {
+                b.Navigation("Lines");
             });
 #pragma warning restore 612, 618
     }
