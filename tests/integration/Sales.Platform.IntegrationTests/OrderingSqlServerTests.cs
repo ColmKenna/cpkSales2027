@@ -339,6 +339,28 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }
     }
 
+    [Fact]
+    public async Task Should_KeepUsedRestrictionGroups_When_DeletingAndArchiving()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var groups = new RestrictionGroupStore(db);
+        var products = new ProductStore(db, TimeProvider.System);
+        int used = (await groups.AddAsync("Pharmacy-only"))!.Id;
+        int unused = (await groups.AddAsync("Adults"))!.Id;
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        Assert.Null(await groups.AddAsync("PHARMACY-ONLY"));
+        Assert.Equal(SetRestrictionGroupStatus.Set, await products.SetRestrictionGroupAsync(product, used));
+
+        Assert.Equal(DeleteRestrictionGroupStatus.InUse, (await groups.DeleteAsync(used)).Status);
+        Assert.Equal(DeleteRestrictionGroupStatus.Deleted, (await groups.DeleteAsync(unused)).Status);
+        await groups.SetArchivedAsync(used, true);
+
+        Assert.Equal(
+            new RestrictionGroupSummary(used, "Pharmacy-only", true, 1), Assert.Single(await groups.ListAsync()));
+        Assert.Equal(used, (await products.FindAsync(product))!.RestrictionGroupId);
+    }
+
     [Theory]
     [InlineData("catalog", "IX_CatalogItems_Sku")]
     [InlineData("own orders", "IX_Orders_CustomerSubjectId_CreatedAtUtc_Sequence")]

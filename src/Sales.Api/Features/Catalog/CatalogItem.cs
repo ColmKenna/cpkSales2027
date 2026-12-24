@@ -16,6 +16,11 @@ internal sealed class CatalogItem
 
     public Category? Category { get; init; }
 
+    /// <summary>Null for a product that anyone may see and order.</summary>
+    public int? RestrictionGroupId { get; init; }
+
+    public RestrictionGroup? RestrictionGroup { get; init; }
+
     /// <summary>Creates an item whose price history starts with the price it is added with.</summary>
     public static CatalogItem Create(
         Guid id,

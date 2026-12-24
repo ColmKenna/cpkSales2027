@@ -1,0 +1,112 @@
+@page "/head-office/restriction-groups"
+@model Sales.Web.Pages.Staff.HeadOffice.RestrictionGroupsModel
+@{
+    ViewData["Title"] = "Restriction groups";
+    RestrictionGroupDto[] active = [.. Model.Groups.Where(group => !group.IsArchived)];
+    RestrictionGroupDto[] archived = [.. Model.Groups.Where(group => group.IsArchived)];
+    string Usage(int count) => count switch
+    {
+        0 => "Not used",
+        1 => "Used by 1 product",
+        _ => $"Used by {count} products"
+    };
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Restriction groups</span>
+</nav>
+<h1>Restriction groups</h1>
+<p>A restriction group marks products that only some reps may sell, such as pharmacy-only medicines. Open a product to
+    choose its group.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.ToDelete is { } unused)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Delete @unused.Name?</h2>
+        <p>No product uses it. You can't undo this.</p>
+        <form method="post" class="actions" asp-page-handler="Delete" asp-route-confirmId="">
+            <input type="hidden" name="groupId" value="@unused.Id" />
+            <button class="btn btn-primary" type="submit">Delete group</button>
+            <a class="btn btn-secondary" asp-page="./RestrictionGroups" asp-route-confirmId="">Keep @unused.Name</a>
+        </form>
+    </section>
+}
+@if (Model.ToArchive is { } used)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Archive @used.Name?</h2>
+        <p>@Usage(used.ProductCount). Products already in it stay in it, but you can't choose it for others while it is
+            archived.</p>
+        <p>Reps' permissions for this group are kept but become inactive. They stay inactive if you un-archive the group
+            later.</p>
+        <form method="post" class="actions" asp-page-handler="Archive" asp-route-confirmId="">
+            <input type="hidden" name="groupId" value="@used.Id" />
+            <button class="btn btn-primary" type="submit">Archive group</button>
+            <a class="btn btn-secondary" asp-page="./RestrictionGroups" asp-route-confirmId="">Keep @used.Name active</a>
+        </form>
+    </section>
+}
+<section class="card">
+    <h2>Active groups</h2>
+    @if (active.Length == 0)
+    {
+        <p>No active restriction groups.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (RestrictionGroupDto group in active)
+            {
+                <li>
+                    <div>
+                        <span>@group.Name · @Usage(group.ProductCount)</span>
+                        <a asp-page="./RestrictionGroups"
+                           asp-route-confirmId="@group.Id">@(group.ProductCount == 0 ? "Delete" : "Archive")<span class="sr-only">: @group.Name</span></a>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+    <form method="post" class="form-row" asp-page-handler="Add" asp-route-confirmId="">
+        <div class="field">
+            <label asp-for="Name">New group name</label>
+            <input asp-for="Name" required maxlength="@CatalogLimits.MaxRestrictionGroupNameLength"
+                   aria-describedby="name-error" aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add group</button>
+    </form>
+</section>
+@if (archived.Length > 0)
+{
+    <section class="card">
+        <h2>Archived groups</h2>
+        <ul class="places">
+            @foreach (RestrictionGroupDto group in archived)
+            {
+                <li>
+                    <div>
+                        <span>@group.Name · @Usage(group.ProductCount)</span>
+                        <form method="post" class="actions" asp-page-handler="Unarchive" asp-route-confirmId="">
+                            <input type="hidden" name="groupId" value="@group.Id" />
+                            @if (group.ProductCount == 0)
+                            {
+                                <a class="btn btn-secondary" asp-page="./RestrictionGroups"
+                                   asp-route-confirmId="@group.Id">Delete<span class="sr-only">: @group.Name</span></a>
+                            }
+                            <button class="btn btn-secondary" type="submit">Un-archive<span class="sr-only">: @group.Name</span></button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}

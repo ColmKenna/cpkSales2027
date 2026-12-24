@@ -220,7 +220,9 @@ For staff with several roles, the first matching row opens and the header links 
 
 **PM-002A** is available by opening a category and choosing a product's code. Enter the new base price and choose **Change price**. New orders use it at once, and orders already placed keep the price they had. The page lists every price the product has had. If someone else changed the price while the page was open, nothing is saved and the page shows their price. The start date reads "Not recorded" for sample products and for the first price of any product added before the `AddBasePrices` migration. Development applies that migration on startup. Other environments need the updated ordering migration bundle. Prices that start on a future date arrive with **PM-002B**.
 
-The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **PM-008A**, maintaining reference lists.
+**PM-008A** is available under **Worklist → Manage restriction groups**. Add a group such as "Pharmacy-only medicines", then open a product and choose its group. A group that no product uses can be deleted. A group in use can only be archived, which keeps its products but takes no new ones, and it can be un-archived later. Both ask for confirmation. A group's name must be unique among active and archived groups. Choosing a group only records it for now: products are hidden from reps without permission from **A1-017**, and permissions arrive with **CV-009**. Development applies the `AddRestrictionGroups` migration on startup. Other environments need the updated ordering migration bundle. Brands, suppliers, profiles and attributes get the same rules in **PM-008B**.
+
+The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **CV-001A**, assigning territories to reps.
 <!-- samples:end -->
 
 ---

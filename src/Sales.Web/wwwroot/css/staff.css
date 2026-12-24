@@ -120,6 +120,16 @@ h2 + .actions {
     text-underline-offset: .2rem;
 }
 
+/* A long name wraps instead of squeezing the action beside it. */
+.places div > span {
+    overflow-wrap: anywhere;
+}
+
+.places div > span + * {
+    flex-shrink: 0;
+    align-self: center;
+}
+
 @media (max-width: 46rem) {
     .auth-controls {
         margin-left: auto;
