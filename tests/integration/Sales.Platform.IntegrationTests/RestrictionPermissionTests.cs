@@ -23,7 +23,7 @@ public sealed class RestrictionPermissionTests(StaffSite site) : IClassFixture<S
         Assert.DoesNotContain(group.Name, list);
 
         string html = await browser.GetStringAsync(page);
-        Assert.Contains("not hidden from any rep yet", html);
+        Assert.Contains("hidden only while a rep records a phone Call", html);
         using HttpResponseMessage granted = await PostAsync(
             browser, $"{page}?handler=Grant", html, ("groupId", $"{group.Id}"));
         Assert.Equal(page, granted.Headers.Location!.OriginalString);

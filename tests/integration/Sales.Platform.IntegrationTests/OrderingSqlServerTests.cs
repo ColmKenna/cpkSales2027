@@ -455,6 +455,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await new RepStore(own).SaveAsync(new StaffMember(rep, rep, null));
             var call = new Call
             {
+                SubmissionId = Guid.NewGuid(),
                 LocationId = location, RepId = rep, Channel = CallChannel.InPerson, CapturedAtUtc = now
             };
             own.LocationOrders.Add(new LocationOrder
@@ -471,6 +472,44 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         RecordedActivity activity = Assert.Single(day.Activities);
         Assert.Equal(CallChannel.InPerson, activity.Channel);
         Assert.Equal([new RecordedOrder(expected.Id, LocationOrderState.Draft)], activity.Orders);
+    }
+
+    [Fact]
+    public async Task Should_RecordTheCallOnce_When_CopiesOfItRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await CoverageOn(db).AssignAsync(
+            new PlaceKey(CoverageLevel.County, county),
+            new StaffMember("rep-a", "Colm", null),
+            "manager",
+            [new ExpectedMove(null, 1)]));
+        await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Fabric Plasters", 2m);
+        RepProduct product = Assert.Single(
+            (await new RepProductStore(db).SearchAsync("rep-a", "pla-1 PLASTERS")).Items);
+        var submission = new CallSubmission(
+            Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product.Id, null, true)]);
+
+        SaveCallResult[] results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new CallStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System)
+                .SaveAsync(location, "rep-a", submission);
+        }));
+
+        Call call = await db.Calls.AsNoTracking().Include(c => c.StockLines).SingleAsync();
+        Assert.All(results, result => Assert.Equal(new SaveCallResult(SaveCallStatus.Saved, call.Id), result));
+        Assert.Equal(product.Id, Assert.Single(call.StockLines).ProductId);
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
     }
 
     [Fact]

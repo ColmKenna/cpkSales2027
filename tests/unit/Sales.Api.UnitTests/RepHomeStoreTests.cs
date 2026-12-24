@@ -141,7 +141,11 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
     private async Task<Call> AddCallAsync(
         int locationId, DateTimeOffset at, CallChannel channel, string repId = Colm)
     {
-        var call = new Call { LocationId = locationId, RepId = repId, Channel = channel, CapturedAtUtc = at };
+        var call = new Call
+        {
+            SubmissionId = Guid.NewGuid(),
+            LocationId = locationId, RepId = repId, Channel = channel, CapturedAtUtc = at
+        };
         _db.Calls.Add(call);
         await _db.SaveChangesAsync();
         return call;

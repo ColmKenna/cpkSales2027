@@ -8,6 +8,9 @@ public sealed class LocationHubModel(SalesAuthorizedApiClient api) : StaffDataPa
 {
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
+    /// <summary>Set by the page that records a call.</summary>
+    [TempData] public string? StatusMessage { get; set; }
+
     public RepLocationDto Hub { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)

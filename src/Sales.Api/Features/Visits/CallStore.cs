@@ -1,0 +1,96 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>A product on a submitted call. See <see cref="CallStockLine" />.</summary>
+internal sealed record StockEntry(Guid ProductId, int? Count, bool IsLow);
+
+/// <summary>A call as the rep submits it, already checked by <see cref="CallEndpoints" />.</summary>
+internal sealed record CallSubmission(
+    Guid SubmissionId, CallChannel Channel, string? PitchNotes, IReadOnlyList<StockEntry> Stock);
+
+internal enum SaveCallStatus
+{
+    Saved,
+
+    /// <summary>The rep does not own the location now, or it does not exist.</summary>
+    NotAssigned,
+
+    /// <summary>The submission id was used already, for a call that recorded something else.</summary>
+    SavedDifferently,
+
+    /// <summary>A product does not exist, or the rep may not see it now.</summary>
+    ProductUnavailable
+}
+
+internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallId = null);
+
+/// <summary>Records what a rep did on a call.</summary>
+internal sealed class CallStore(
+    OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
+{
+    /// <summary>
+    ///     Records a call at a location that the rep owns now. Submitting the same call again returns the first
+    ///     one, even if the location or a product has been taken from the rep since.
+    /// </summary>
+    public async Task<SaveCallResult> SaveAsync(
+        int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
+    {
+        if (await FindSavedAsync(locationId, repId, submission, cancellationToken) is { } saved)
+            return saved;
+        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+            return new SaveCallResult(SaveCallStatus.NotAssigned);
+
+        Guid[] productIds = [.. submission.Stock.Select(line => line.ProductId)];
+        if ((await products.ReadAsync(repId, productIds, cancellationToken)).Count != productIds.Length)
+            return new SaveCallResult(SaveCallStatus.ProductUnavailable);
+
+        // Owning the location means that the rep is saved already, because the assignment refers to them.
+        var call = new Call
+        {
+            SubmissionId = submission.SubmissionId,
+            LocationId = locationId,
+            RepId = repId,
+            Channel = submission.Channel,
+            CapturedAtUtc = timeProvider.GetUtcNow(),
+            PitchNotes = submission.PitchNotes,
+            StockLines =
+            [
+                .. submission.Stock.Select(line => new CallStockLine
+                {
+                    ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow
+                })
+            ]
+        };
+
+        // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
+        SaveCallResult? other = null;
+        bool added = await db.TryInsertAsync(
+            call,
+            async () => (other = await FindSavedAsync(locationId, repId, submission, cancellationToken)) is not null,
+            cancellationToken);
+        return added ? new SaveCallResult(SaveCallStatus.Saved, call.Id) : other!.Value;
+    }
+
+    private async Task<SaveCallResult?> FindSavedAsync(
+        int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken)
+    {
+        Call? call = await db.Calls.AsNoTracking()
+            .Include(c => c.StockLines)
+            .SingleOrDefaultAsync(
+                c => c.RepId == repId && c.SubmissionId == submission.SubmissionId, cancellationToken);
+        if (call is null)
+            return null;
+
+        bool isSame = call.LocationId == locationId &&
+            call.Channel == submission.Channel &&
+            call.PitchNotes == submission.PitchNotes &&
+            call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow))
+                .ToHashSet().SetEquals(submission.Stock);
+        return isSame
+            ? new SaveCallResult(SaveCallStatus.Saved, call.Id)
+            : new SaveCallResult(SaveCallStatus.SavedDifferently);
+    }
+}

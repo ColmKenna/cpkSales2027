@@ -42,7 +42,7 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
         IQueryable<Location> locations = coverage.OwnedBy(repId);
-        foreach (string word in SplitWords(search))
+        foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||
@@ -152,10 +152,4 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                 .Take(RecentLimit)
         ];
     }
-
-    // An apostrophe separates words, because phones type a curly one where the saved name has a straight one.
-    private static IEnumerable<string> SplitWords(string? search) =>
-        NameRules.Normalize(search ?? string.Empty)
-            .Split([' ', '\t', '\u00A0', '\'', '\u2018', '\u2019'], StringSplitOptions.RemoveEmptyEntries)
-            .Distinct(StringComparer.Ordinal);
 }

@@ -123,6 +123,7 @@ manager.MapCoverageEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapRepLocationEndpoints();
+rep.MapCallEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

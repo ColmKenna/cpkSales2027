@@ -50,7 +50,7 @@ public sealed class RepLocationTests(StaffSite site) : IClassFixture<StaffSite>
         string former = await ReadAsync(browser, hubPath);
         Assert.Contains("No longer assigned to you", former);
         Assert.Contains($"Order {order}: <strong>Pending</strong>", former);
-        Assert.DoesNotContain("Recording Calls and taking Orders", former);
+        Assert.DoesNotContain("Record Call", former);
         Assert.Contains("No Locations are assigned to you", await ReadAsync(browser, Page));
         Assert.Contains($"Order {order}: <strong>Pending</strong>", await ReadAsync(other, hubPath));
     }
