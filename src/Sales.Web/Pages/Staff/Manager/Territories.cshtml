@@ -1,0 +1,99 @@
+@page "/manager/territories"
+@model Sales.Web.Pages.Staff.Manager.TerritoriesModel
+@{
+    string heading = Model.Parent is { } parent ? $"{Model.Listed.Many} in {parent.Name}" : "Territories";
+    ViewData["Title"] = heading;
+    CoveredPlaceDto[] path = Model.Territories.Path;
+    CoveredPlaceDto[] items = Model.Territories.Items;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo([])"
+       aria-current="@(path.Length == 0 ? "page" : null)">Territories</a>
+    @for (int i = 0; i < path.Length; i++)
+    {
+        if (i == path.Length - 1)
+        {
+            <span aria-current="page">@path[i].Name</span>
+        }
+        else
+        {
+            <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo(path.Take(i + 1))">@path[i].Name</a>
+        }
+    }
+</nav>
+<h1>@heading</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.Parent is { } place)
+{
+    <section class="card">
+        <h2>@place.Name</h2>
+        <p>Effective owner: <strong>@place.OwnerText</strong></p>
+        <a class="btn btn-secondary" asp-page="./AssignTerritory" asp-route-level="@place.Level.ToLowerInvariant()"
+           asp-route-id="@place.Id">Assign @place.Name</a>
+    </section>
+}
+<section class="card">
+    <h2 id="places-heading">@Model.Listed.Many</h2>
+    <p>The most specific assignment decides who owns a Location: its own, then its Town's, its County's and its
+        Region's.</p>
+    @if (items.Length == 0)
+    {
+        <p>No @Model.Listed.Many here yet. Head Office adds them.</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="places-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">@Model.Listed.One</th>
+                        <th scope="col">Effective owner</th>
+                        <th scope="col"><span class="sr-only">Assign</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (CoveredPlaceDto item in items)
+                    {
+                        <tr>
+                            <td class="cell-wrap">
+                                @if (item.IsLocation)
+                                {
+                                    <text>@item.Name (@item.Customer)</text>
+                                }
+                                else
+                                {
+                                    <a asp-page="./Territories"
+                                       asp-all-route-data="@TerritoriesModel.RouteTo(path.Append(item))">@item.Name</a>
+                                }
+                            </td>
+                            <td class="cell-wrap">@item.OwnerText</td>
+                            <td class="cell-action">
+                                <a asp-page="./AssignTerritory" asp-route-level="@item.Level.ToLowerInvariant()"
+                                   asp-route-id="@item.Id">Assign<span class="sr-only"> @item.Name</span></a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Model.After is not null || Model.Territories.Next is not null)
+    {
+        <nav class="pagination" aria-label="Territory pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo(path)">First page</a>
+            }
+            @if (Model.Territories.Next is not null)
+            {
+                <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo(path)"
+                   asp-route-after="@Model.Territories.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>

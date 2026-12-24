@@ -77,7 +77,7 @@ void AddSalesSample()
         .WithEnvironment("Seed__Clients__sales-spa-bff__Uri", "https://localhost:7204")
         .WithEnvironment("Seed__Clients__sales-spa-bff__Secret", spaBffClientSecret)
         .WithEnvironment("Seed__TestUserPassword", testUserPassword)
-        // Sales managers choose the reps who cover each territory.
+        // A Sales Manager chooses the reps who cover each territory.
         .WithEnvironment("RoleDirectories__0__Role", "Field Salesperson")
         .WithEnvironment("RoleDirectories__0__ReadableBy", "Sales Manager");
 
