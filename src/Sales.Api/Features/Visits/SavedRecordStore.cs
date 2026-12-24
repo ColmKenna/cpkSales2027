@@ -9,15 +9,16 @@ namespace Sales.Api.Features.Visits;
 internal sealed record SavedProduct(string Sku, string Name);
 
 /// <summary>A product on a saved call. Product is null when the reader may not see it.</summary>
-internal sealed record SavedStockLine(SavedProduct? Product, int? Count, bool IsLow);
+internal sealed record SavedStockLine(Guid ProductId, SavedProduct? Product, int? Count, bool IsLow);
 
 /// <summary>
-///     A call as it was saved, with the orders taken on it and their states now. RepName is who recorded it, or
-///     null when the reader did. IsAssigned says whether the location is the reader's now. At is in the reps'
-///     local time.
+///     A call as it was saved or last corrected, with the orders taken on it and their states now. A correction
+///     says which Revision it is for. RepName is who recorded it, or null when the reader did, who alone can
+///     correct it. IsAssigned says whether the location is the reader's now. At is in the reps' local time.
 /// </summary>
 internal sealed record SavedCallRecord(
     int Id,
+    int Revision,
     LocationSummary Location,
     bool IsAssigned,
     CallChannel Channel,
@@ -62,6 +63,7 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
             .Where(c => c.Id == callId && c.LocationId == locationId && (isAssigned || c.RepId == repId))
             .Select(c => new
             {
+                c.Revision,
                 c.Channel,
                 c.CapturedAtUtc,
                 c.RepId,
@@ -86,6 +88,7 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
         // What the rep found out comes before what nobody checked.
         return new SavedCallRecord(
             callId,
+            call.Revision,
             await ReadLocationAsync(locationId, cancellationToken),
             isAssigned,
             call.Channel,
@@ -95,7 +98,7 @@ internal sealed class SavedRecordStore(OrderingDbContext db, CoverageStore cover
             [
                 .. InNameOrder(
                         call.Stock.Select(line => new SavedStockLine(
-                            visible.GetValueOrDefault(line.ProductId), line.Count, line.IsLow)),
+                            line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.IsLow)),
                         line => line.Product)
                     .OrderBy(line => line is { Count: null, IsLow: false })
             ],

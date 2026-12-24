@@ -28,11 +28,17 @@ internal sealed class Call
     public Location Location { get; init; } = null!;
     public required string RepId { get; init; }
     public Rep Rep { get; init; } = null!;
-    public required CallChannel Channel { get; init; }
+    public required CallChannel Channel { get; set; }
     public required DateTimeOffset CapturedAtUtc { get; init; }
 
     /// <summary>What the rep pitched, or null when they pitched nothing.</summary>
-    public string? PitchNotes { get; init; }
+    public string? PitchNotes { get; set; }
+
+    /// <summary>
+    ///     Goes up with every correction. Two requests that correct the call at once cannot both save, so neither
+    ///     undoes what the other did.
+    /// </summary>
+    public int Revision { get; set; }
 
     public ICollection<CallStockLine> StockLines { get; init; } = [];
 
@@ -51,8 +57,8 @@ internal sealed class CallStockLine
     ///     How many the location has, or null when nobody counted. A line on an in-person call that has no count
     ///     and is not low is "Not checked", which keeps the product on the next visit's suggested list.
     /// </summary>
-    public required int? Count { get; init; }
+    public required int? Count { get; set; }
 
     /// <summary>The rep's own judgement that the location should reorder. Low with a count of 0 means out of stock.</summary>
-    public required bool IsLow { get; init; }
+    public required bool IsLow { get; set; }
 }

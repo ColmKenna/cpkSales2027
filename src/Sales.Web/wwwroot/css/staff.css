@@ -277,6 +277,11 @@ h2 + .actions {
     display: none;
 }
 
+/* A product that is about to be removed from a saved Call stays in sight until the Call is saved. */
+.products li:has(.remove:checked) > div:first-child {
+    text-decoration: line-through;
+}
+
 /* The script opens it as a modal. Without the script it still floats above the page. */
 .quantity {
     position: fixed;
@@ -402,7 +407,7 @@ h2 + .actions {
     margin: 0 0 1rem;
 }
 
-.summary a {
+.summary a, .call-help a {
     color: var(--accent);
 }
 

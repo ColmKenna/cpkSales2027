@@ -1,0 +1,129 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>
+///     What a saved call should say, already checked by <see cref="CallEndpoints" />. Revision is the one that the
+///     rep was looking at. A product that Stock leaves out is removed from the call.
+/// </summary>
+internal sealed record CallCorrection(
+    int Revision, CallChannel Channel, string? PitchNotes, IReadOnlyList<StockEntry> Stock);
+
+internal enum CorrectCallStatus
+{
+    Corrected,
+
+    /// <summary>The rep recorded no such call at the location.</summary>
+    NotFound,
+
+    /// <summary>The call has been corrected since the rep opened it.</summary>
+    Changed,
+
+    /// <summary>The correction adds pitch notes, a product, or a count or low mark for one that was not checked.</summary>
+    AddsSomething,
+
+    /// <summary>The correction would leave nothing that the rep did, which would amount to deleting the call.</summary>
+    NothingLeft,
+
+    /// <summary>The correction changes a product that the rep may not see now. They can only keep or remove it.</summary>
+    ProductUnavailable
+}
+
+/// <summary>
+///     Corrects a saved call in place. Anything that the rep forgot belongs on another call, so a correction only
+///     changes or removes what is there. The time of the call and its orders stay as they are.
+/// </summary>
+internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore products)
+{
+    /// <summary>
+    ///     Corrects a call that the rep recorded, even when the location is someone else's now, because nobody else
+    ///     can. Sending the same correction again succeeds without changing anything.
+    /// </summary>
+    public async Task<CorrectCallStatus> CorrectAsync(
+        int locationId,
+        string repId,
+        int callId,
+        CallCorrection correction,
+        CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            db.ChangeTracker.Clear();
+            Call? call = await db.Calls.Include(c => c.StockLines).SingleOrDefaultAsync(
+                c => c.Id == callId && c.LocationId == locationId && c.RepId == repId, cancellationToken);
+            if (call is null)
+                return CorrectCallStatus.NotFound;
+            if (IsAlreadyMade(correction, call))
+                return CorrectCallStatus.Corrected;
+            if (call.Revision != correction.Revision)
+                return CorrectCallStatus.Changed;
+            if (await FindRefusalAsync(correction, call, repId, cancellationToken) is { } refusal)
+                return refusal;
+
+            Apply(correction, call);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return CorrectCallStatus.Corrected;
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Another correction was saved first. The next look finds that it is the same one, or refuses.
+            }
+        }
+    }
+
+    private static bool IsAlreadyMade(CallCorrection correction, Call call) =>
+        call.Channel == correction.Channel &&
+        call.PitchNotes == correction.PitchNotes &&
+        call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow))
+            .ToHashSet().SetEquals(correction.Stock);
+
+    private async Task<CorrectCallStatus?> FindRefusalAsync(
+        CallCorrection correction, Call call, string repId, CancellationToken cancellationToken)
+    {
+        if (call.PitchNotes is null && correction.PitchNotes is not null)
+            return CorrectCallStatus.AddsSomething;
+
+        Dictionary<Guid, CallStockLine> saved = call.StockLines.ToDictionary(line => line.ProductId);
+        List<Guid> changed = [];
+        foreach (StockEntry entry in correction.Stock)
+        {
+            if (!saved.TryGetValue(entry.ProductId, out CallStockLine? line))
+                return CorrectCallStatus.AddsSomething;
+            if ((line.Count, line.IsLow) == (entry.Count, entry.IsLow))
+                continue;
+            if (line is { Count: null, IsLow: false })
+                return CorrectCallStatus.AddsSomething;
+            changed.Add(entry.ProductId);
+        }
+
+        // Calls from before their contents were recorded have nothing to lose.
+        bool hadSomething = call.PitchNotes is not null ||
+            call.StockLines.Any(line => line is not { Count: null, IsLow: false });
+        if (hadSomething && correction.PitchNotes is null &&
+            correction.Stock.All(entry => entry is { Count: null, IsLow: false }))
+            return CorrectCallStatus.NothingLeft;
+
+        return (await products.ReadAsync(repId, changed, cancellationToken)).Count == changed.Count
+            ? null
+            : CorrectCallStatus.ProductUnavailable;
+    }
+
+    private static void Apply(CallCorrection correction, Call call)
+    {
+        call.Channel = correction.Channel;
+        call.PitchNotes = correction.PitchNotes;
+        Dictionary<Guid, StockEntry> kept = correction.Stock.ToDictionary(entry => entry.ProductId);
+        foreach (CallStockLine line in call.StockLines.ToArray())
+        {
+            if (kept.TryGetValue(line.ProductId, out StockEntry? entry))
+                (line.Count, line.IsLow) = (entry.Count, entry.IsLow);
+            else
+                call.StockLines.Remove(line);
+        }
+
+        call.Revision++;
+    }
+}

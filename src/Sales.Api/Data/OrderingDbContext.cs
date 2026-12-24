@@ -151,6 +151,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             call.Property(c => c.CapturedAtUtc).HasConversion(UtcDateTime);
             call.HasIndex(c => new { c.RepId, c.CapturedAtUtc });
             call.HasIndex(c => new { c.RepId, c.SubmissionId }).IsUnique();
+            call.Property(c => c.Revision).IsConcurrencyToken();
             call.Property(c => c.PitchNotes).HasMaxLength(CallLimits.MaxPitchNotesLength);
             call.HasMany(c => c.StockLines).WithOne().HasForeignKey(l => l.CallId).OnDelete(DeleteBehavior.Cascade);
         });

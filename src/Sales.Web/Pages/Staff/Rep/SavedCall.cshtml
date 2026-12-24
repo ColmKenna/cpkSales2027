@@ -15,6 +15,10 @@
 </nav>
 <h1>@call.CallText</h1>
 <p>@location.Name, @location.Town.Name</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 <section class="card">
     <h2>Details</h2>
     <dl class="summary">
@@ -23,7 +27,11 @@
         <dt>Pitch notes</dt>
         <dd class="typed">@(call.PitchNotes ?? "None")</dd>
     </dl>
-    <p>Editing a saved Call and recording a follow-up Call are not available yet.</p>
+    @if (call.CanEdit)
+    {
+        <p><a class="btn btn-secondary" asp-page="./EditCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Edit Call</a></p>
+    }
+    <p>Recording a follow-up Call is not available yet.</p>
 </section>
 <section class="card">
     <h2>@call.StockHeading</h2>
