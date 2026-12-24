@@ -88,6 +88,7 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
                 SqlOptions<ApplicationDbContext>(IdentityConnectionString)
                     .AddInterceptors(IdentityCommands)
                     .Options));
+            services.RemoveTokenCleanupHost();
             services.RemoveAll<IBackChannelLogoutService>();
             services.AddSingleton<IBackChannelLogoutService>(BackChannelLogout);
         });

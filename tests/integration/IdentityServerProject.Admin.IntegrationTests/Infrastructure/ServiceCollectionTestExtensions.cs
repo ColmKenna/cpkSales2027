@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
@@ -23,5 +24,20 @@ internal static class ServiceCollectionTestExtensions
             .ToList();
 
         foreach (ServiceDescriptor descriptor in descriptors) services.Remove(descriptor);
+    }
+
+    /// <summary>
+    ///     Removes the background service that Duende registers while <c>EnableTokenCleanup</c> is on. It throws
+    ///     "Not started. Call Start first." when WebApplicationFactory stops a host in which it is not running,
+    ///     which fails whichever test or collection owns the factory, and only sometimes. Production wants the
+    ///     service running; the tests only need the option to still read as enabled.
+    /// </summary>
+    internal static void RemoveTokenCleanupHost(this IServiceCollection services)
+    {
+        foreach (ServiceDescriptor descriptor in services
+                     .Where(d => d.ServiceType == typeof(IHostedService)
+                                 && d.ImplementationType?.Name == "TokenCleanupHost")
+                     .ToList())
+            services.Remove(descriptor);
     }
 }
