@@ -1,0 +1,105 @@
+@page "/head-office/customers/{customerId:int}"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.CustomerDetailsModel
+@{
+    ViewData["Title"] = Model.Details.Customer.Name;
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Customers">Customers</a>
+    <span aria-current="page">@Model.Details.Customer.Name</span>
+</nav>
+<h1>@Model.Details.Customer.Name</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Add a location</h2>
+    <p>Find the town first. The location takes its county and region from the town.</p>
+    <form method="get" class="form-row" asp-route-customerId="@Model.CustomerId">
+        <div class="field">
+            <label for="town-search">Start of the town's name</label>
+            <input id="town-search" name="@nameof(Model.Town)" value="@Model.Town" required
+                   maxlength="@GeographyLevel.MaxNameLength" />
+        </div>
+        <button class="btn btn-secondary" type="submit">Find town</button>
+    </form>
+    @if (Model.Towns is { Items.Length: 0 })
+    {
+        <p role="status">
+            No town starts with “@Model.Town”. Check the spelling, or <a asp-page="./Geography">add the town</a> first.
+        </p>
+    }
+    else if (Model.Towns is { } towns)
+    {
+        <form method="post" class="form-row" asp-route-customerId="@Model.CustomerId" asp-route-town="@Model.Town">
+            <div class="field">
+                <label asp-for="TownId">Town</label>
+                <select asp-for="TownId" required aria-describedby="town-error"
+                        aria-invalid="@InvalidField(nameof(Model.TownId))">
+                    @if (towns.Items.Length > 1)
+                    {
+                        <option value="">Choose from @towns.Items.Length towns</option>
+                    }
+                    @foreach (TownDto town in towns.Items)
+                    {
+                        <option value="@town.Id">@town.Name, @town.County, @town.Region</option>
+                    }
+                </select>
+                <span id="town-error" asp-validation-for="TownId"></span>
+            </div>
+            <div class="field">
+                <label asp-for="Name">Location name</label>
+                <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength"
+                       aria-describedby="name-error" aria-invalid="@InvalidField(nameof(Model.Name))" />
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Add location</button>
+        </form>
+        @if (towns.HasMore)
+        {
+            <p>More towns start with “@Model.Town”. If yours is not listed, type more of its name.</p>
+        }
+    }
+</section>
+<section class="card">
+    <h2 id="locations-heading">Locations</h2>
+    @if (Model.Details.Locations.Length == 0)
+    {
+        <p>No locations yet.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Locations",
+            ["Location", "Town", "County", "Region"],
+            Model.Details.Locations
+                .Select(location => (IReadOnlyList<string>)[
+                    location.Name,
+                    location.Town.Name,
+                    location.Town.County,
+                    location.Town.Region
+                ])
+                .ToArray(),
+            AriaLabelledBy: "locations-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1, 2, 3 })' />
+    }
+    @if (Model.After is not null || Model.Details.Next is not null)
+    {
+        <nav class="pagination" aria-label="Location pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId">First page</a>
+            }
+            @if (Model.Details.Next is not null)
+            {
+                <a asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId"
+                   asp-route-after="@Model.Details.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>

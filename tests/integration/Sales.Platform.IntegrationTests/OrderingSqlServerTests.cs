@@ -11,7 +11,9 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api;
 using Sales.Api.Data;
+using Sales.Api.Features;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Testcontainers.MsSql;
 
@@ -182,6 +184,40 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         Assert.Equal(skus.Order(StringComparer.Ordinal), listedSkus);
         Assert.Equal(created.AsEnumerable().Reverse(), listedOrders);
+    }
+
+    [Fact]
+    public async Task Should_KeepCustomerRulesAndListEveryLocationOnce_When_NamesHavePunctuation()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int rathdrum = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int percent = (await geography.AddAsync("100% Town", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+
+        // Punctuation sorts differently under SQL Server's default collation.
+        string[] names = [.. Enumerable.Range(0, CursorPagination.DefaultPageLimit + 1)
+            .Select(i => $"Murphy{(i % 3) switch { 0 => "'", 1 => "-", _ => "" }}s {i:D2}")];
+        foreach (string name in names)
+            Assert.Equal(AddLocationStatus.Added, (await customers.AddLocationAsync(customer, name, rathdrum)).Status);
+
+        CustomerDetails first = (await customers.FindAsync(customer, null))!;
+        CustomerDetails second = (await customers.FindAsync(customer, first.Next))!;
+
+        Assert.Equal(
+            names.OrderBy(name => name.ToUpperInvariant(), StringComparer.Ordinal),
+            first.Locations.Concat(second.Locations).Select(location => location.Name));
+        Assert.Null(second.Next);
+        Assert.Null(await customers.AddAsync("MURPHY GROUP"));
+        Assert.Equal(
+            AddLocationStatus.DuplicateName,
+            (await customers.AddLocationAsync(customer, names[0].ToUpperInvariant(), rathdrum)).Status);
+        Assert.Equal(percent, Assert.Single((await geography.FindTownsAsync("100%")).Items).Id);
+        Assert.Empty((await geography.FindTownsAsync("%")).Items);
     }
 
     [Theory]

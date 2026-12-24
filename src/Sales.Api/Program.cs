@@ -56,6 +56,7 @@ builder.Services.AddHostedService<OrderingDatabaseInitializer>();
 
 builder.Services.AddCatalogFeature();
 builder.Services.AddGeographyFeature();
+builder.Services.AddCustomerFeature();
 builder.Services.AddOrdersFeature();
 
 WebApplication app = builder.Build();
@@ -100,7 +101,9 @@ RouteGroupBuilder staff = app.MapGroup("/api/v1/staff")
     .RequireAuthorization(SalesAuthPolicies.ApiScopePolicy)
     .WithTags("Staff");
 staff.MapGet("/access", StaffAuthorization.GetAccessAsync);
-staff.MapGroup("/head-office").RequireStaffRole(StaffRoles.HeadOffice).MapGeographyEndpoints();
+RouteGroupBuilder headOffice = staff.MapGroup("/head-office").RequireStaffRole(StaffRoles.HeadOffice);
+headOffice.MapGeographyEndpoints();
+headOffice.MapCustomerEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

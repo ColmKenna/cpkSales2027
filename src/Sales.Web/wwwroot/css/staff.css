@@ -64,7 +64,17 @@ h1 {
     color: var(--muted);
 }
 
-.path, .path a, .pagination a {
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+}
+
+.form-row + .form-row {
+    margin-top: 1.25rem;
+}
+
+.path, .path a, .pagination a, .card p a {
     color: var(--accent);
     overflow-wrap: anywhere;
 }

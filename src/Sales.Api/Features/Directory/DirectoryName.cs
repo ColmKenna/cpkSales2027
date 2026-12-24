@@ -1,0 +1,20 @@
+namespace Sales.Api.Features.Directory;
+
+/// <summary>The rules that every name in the customer directory follows.</summary>
+internal static class DirectoryName
+{
+    /// <summary>Trims the name. Returns the problem to send back when it is blank or too long.</summary>
+    public static IResult? Validate(string? input, int maxLength, out string name)
+    {
+        name = input?.Trim() ?? string.Empty;
+        return name.Length is 0 || name.Length > maxLength
+            ? Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["Name"] = [$"Enter a name of up to {maxLength} characters."]
+            })
+            : null;
+    }
+
+    /// <summary>The form in which names are compared and sorted, so that letter case makes no difference.</summary>
+    public static string Normalize(string name) => name.ToUpperInvariant();
+}

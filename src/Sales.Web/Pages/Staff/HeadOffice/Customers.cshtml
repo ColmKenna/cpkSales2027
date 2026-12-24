@@ -1,0 +1,52 @@
+@page "/head-office/customers"
+@model Sales.Web.Pages.Staff.HeadOffice.CustomersModel
+@{
+    ViewData["Title"] = "Customers";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Customers</span>
+</nav>
+<h1>Customers</h1>
+<section class="card">
+    <form method="post" class="form-row">
+        <div class="field">
+            <label asp-for="Name">New customer name</label>
+            <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="name-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add customer</button>
+    </form>
+    @if (Model.Customers.Items.Length == 0)
+    {
+        <p>No customers here yet.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (CustomerDto customer in Model.Customers.Items)
+            {
+                <li>
+                    <a asp-page="./CustomerDetails" asp-route-customerId="@customer.Id">
+                        @customer.Name <span>Locations →</span>
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.After is not null || Model.Customers.Next is not null)
+    {
+        <nav class="pagination" aria-label="Customer pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Customers">First page</a>
+            }
+            @if (Model.Customers.Next is not null)
+            {
+                <a asp-page="./Customers" asp-route-after="@Model.Customers.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>

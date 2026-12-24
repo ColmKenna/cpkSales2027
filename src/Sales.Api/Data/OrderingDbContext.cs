@@ -22,6 +22,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Region> Regions => Set<Region>();
     public DbSet<County> Counties => Set<County>();
     public DbSet<Town> Towns => Set<Town>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Location> Locations => Set<Location>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -46,6 +48,26 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(town.Property(t => t.NormalizedName).HasMaxLength(GeographyLevel.MaxNameLength));
             town.HasOne(t => t.County).WithMany().HasForeignKey(t => t.CountyId).OnDelete(DeleteBehavior.Restrict);
             town.HasIndex(t => new { t.CountyId, t.NormalizedName }).IsUnique();
+        });
+
+        modelBuilder.Entity<Customer>(customer =>
+        {
+            customer.Property(c => c.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            UseCaseSensitiveCollation(
+                customer.Property(c => c.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
+            customer.HasIndex(c => c.NormalizedName).IsUnique().IncludeProperties(c => c.Name);
+        });
+
+        modelBuilder.Entity<Location>(location =>
+        {
+            location.Property(l => l.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            UseCaseSensitiveCollation(
+                location.Property(l => l.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
+            location.HasOne(l => l.Customer).WithMany().HasForeignKey(l => l.CustomerId)
+                .OnDelete(DeleteBehavior.Restrict);
+            location.HasOne(l => l.Town).WithMany().HasForeignKey(l => l.TownId).OnDelete(DeleteBehavior.Restrict);
+            location.HasIndex(l => new { l.CustomerId, l.NormalizedName, l.TownId }).IsUnique()
+                .IncludeProperties(l => l.Name);
         });
 
         modelBuilder.Entity<CatalogItem>(item =>

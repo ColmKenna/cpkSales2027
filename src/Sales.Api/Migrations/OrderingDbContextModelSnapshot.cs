@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223200759_CoverListQueries";
+    public override string LastMigrationId => "20261223235709_AddCustomerDirectory";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -86,6 +86,72 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Counties");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Customer", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                var index = b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
+
+                b.ToTable("Customers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TownId");
+
+                var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
+                    .IsUnique();
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
+
+                b.ToTable("Locations");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
@@ -209,6 +275,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Region");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+
+                b.Navigation("Town");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Town", b =>

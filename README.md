@@ -210,7 +210,9 @@ For staff with several roles, the first matching row opens and the header links 
 
 **CD-007A** is available under **Worklist → Manage geography**. Add a region, then a county within that region, then a town within that county. Development applies the `AddDirectoryGeography` migration on startup. Other environments need the updated ordering migration bundle.
 
-The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **CD-001**, creating customers and their locations in these towns.
+**CD-001** is available under **Worklist → Manage customers**. Add a customer, which opens its page. Search for a town by the start of its name, choose it, and name the location. A customer's name must be unique, and a location's name must be unique within its customer and town. Development applies the `AddCustomerDirectory` migration on startup.
+
+The rep and manager pages are landing pages. Visit scheduling and order exceptions belong to later stories. The next MVP story is **CD-003A**, adding contacts to locations.
 <!-- samples:end -->
 
 ---

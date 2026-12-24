@@ -1,0 +1,24 @@
+namespace Sales.Api.Features.Directory;
+
+/// <summary>The organisation that buys. Its shops are its <see cref="Location" />s.</summary>
+internal sealed class Customer
+{
+    public int Id { get; init; }
+    public required string Name { get; init; }
+    public required string NormalizedName { get; init; }
+}
+
+/// <summary>
+///     One shop of a customer. Its town places it in a county and region, which is how a territory
+///     assignment reaches it.
+/// </summary>
+internal sealed class Location
+{
+    public int Id { get; init; }
+    public required int CustomerId { get; init; }
+    public Customer Customer { get; init; } = null!;
+    public required int TownId { get; init; }
+    public Town Town { get; init; } = null!;
+    public required string Name { get; init; }
+    public required string NormalizedName { get; init; }
+}

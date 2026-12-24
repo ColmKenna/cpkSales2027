@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sales.Api.Data;
+using Sales.Api.Features;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
@@ -88,22 +88,47 @@ public sealed class GeographyStoreTests : IAsyncLifetime
         Assert.Equal(1, await _db.Regions.CountAsync());
     }
 
+    [Fact]
+    public async Task Should_FindTownsInEveryCountyByStartOfName_When_CaseDiffers()
+    {
+        Place region = await AddAsync("Leinster");
+        Place wicklow = await AddAsync("Wicklow", region.Id);
+        Place kildare = await AddAsync("Kildare", region.Id);
+        Place newtownWicklow = await AddAsync("Newtown", region.Id, wicklow.Id);
+        Place newtownKildare = await AddAsync("Newtown", region.Id, kildare.Id);
+        await AddAsync("Rathdrum", region.Id, wicklow.Id);
+
+        TownMatches found = await _store.FindTownsAsync("newT");
+
+        Assert.Equal(
+            [
+                new TownSummary(newtownKildare.Id, "Newtown", "Kildare", "Leinster"),
+                new TownSummary(newtownWicklow.Id, "Newtown", "Wicklow", "Leinster")
+            ],
+            found.Items);
+        Assert.False(found.HasMore);
+        Assert.Empty((await _store.FindTownsAsync("town")).Items);
+        Assert.Empty((await _store.FindTownsAsync("%")).Items);
+    }
+
+    [Fact]
+    public async Task Should_SayThereAreMoreTowns_When_TheSearchMatchesMoreThanOnePage()
+    {
+        Place region = await AddAsync("Leinster");
+        Place county = await AddAsync("Wicklow", region.Id);
+        for (int i = 0; i <= CursorPagination.DefaultPageLimit; i++)
+            await AddAsync($"Rath {i:D2}", region.Id, county.Id);
+
+        TownMatches found = await _store.FindTownsAsync("Rath");
+
+        Assert.Equal(CursorPagination.DefaultPageLimit, found.Items.Count);
+        Assert.True(found.HasMore);
+    }
+
     private async Task<Place> AddAsync(string name, int? regionId = null, int? countyId = null)
     {
         AddPlaceResult result = await _store.AddAsync(name, regionId, countyId);
         Assert.Equal(AddPlaceStatus.Added, result.Status);
         return result.Place!;
-    }
-
-    private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
-    {
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            await action();
-            return result;
-        }
     }
 }

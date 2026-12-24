@@ -35,6 +35,14 @@ public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMes
 public sealed record PlaceDto(int Id, string Name);
 public sealed record GeographyDto(PlaceDto? Region, PlaceDto? County, PlaceDto[] Items, string? Next);
 
+public sealed record TownDto(int Id, string Name, string County, string Region);
+public sealed record TownMatchesDto(TownDto[] Items, bool HasMore);
+
+public sealed record CustomerDto(int Id, string Name);
+public sealed record CustomerListDto(CustomerDto[] Items, string? Next);
+public sealed record LocationDto(int Id, string Name, TownDto Town);
+public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);
+
 public sealed class SalesPublicApiClient(
     HttpClient httpClient, ILogger<SalesPublicApiClient> logger, ApiInfoCache apiInfoCache)
 {
@@ -70,6 +78,7 @@ public sealed class SalesPublicApiClient(
 public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<SalesAuthorizedApiClient> logger)
 {
     private const string GeographyPath = "/api/v1/staff/head-office/geography";
+    private const string CustomersPath = "/api/v1/staff/head-office/customers";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -104,6 +113,47 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
     }
+
+    internal Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<TownMatchesDto>(
+            new HttpRequestMessage(
+                HttpMethod.Get, QueryHelpers.AddQueryString($"{GeographyPath}/towns", "startsWith", startsWith)),
+            cancellationToken);
+
+    internal Task<ApiCallResult<CustomerListDto>> GetCustomersAsync(
+        string? after, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CustomerListDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                CustomersPath, new Dictionary<string, string?> { ["after"] = after })),
+            cancellationToken);
+
+    internal Task<ApiCallResult<CustomerDto>> AddCustomerAsync(string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CustomerDto>(
+            new HttpRequestMessage(HttpMethod.Post, CustomersPath) { Content = JsonContent.Create(new { name }) },
+            cancellationToken);
+
+    internal Task<ApiCallResult<CustomerDetailsDto>> GetCustomerAsync(
+        int customerId, int? afterLocationId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CustomerDetailsDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                CustomerPath(customerId),
+                new Dictionary<string, string?>
+                {
+                    ["after"] = afterLocationId?.ToString(CultureInfo.InvariantCulture)
+                })),
+            cancellationToken);
+
+    internal Task<ApiCallResult<LocationDto>> AddLocationAsync(
+        int customerId, string name, int townId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<LocationDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{CustomerPath(customerId)}/locations")
+            {
+                Content = JsonContent.Create(new { name, townId })
+            },
+            cancellationToken);
+
+    private static string CustomerPath(int customerId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");
 
     public Task<ApiCallResult<IReadOnlyList<OrderDto>>> GetOrdersAsync(CancellationToken cancellationToken) =>
         GetOrdersAsync(DefaultOrdersPageLimit, cursor: null, cancellationToken);

@@ -17,6 +17,7 @@ internal static class GeographyEndpoints
     {
         RouteGroupBuilder geography = headOffice.MapGroup("/geography");
         geography.MapGet("/", ListAsync);
+        geography.MapGet("/towns", FindTownsAsync);
         geography.MapPost("/{level}", CreateAsync);
     }
 
@@ -30,15 +31,16 @@ internal static class GeographyEndpoints
         return page is null ? Results.NotFound() : Results.Ok(page);
     }
 
+    private static async Task<IResult> FindTownsAsync(
+        string? startsWith, GeographyStore store, CancellationToken cancellationToken) =>
+        DirectoryName.Validate(startsWith, GeographyLevel.MaxNameLength, out string prefix) ??
+        Results.Ok(await store.FindTownsAsync(prefix, cancellationToken));
+
     private static async Task<IResult> CreateAsync(
         string level, CreatePlace request, GeographyStore store, CancellationToken cancellationToken)
     {
-        string name = request.Name?.Trim() ?? string.Empty;
-        if (name.Length is 0 or > GeographyLevel.MaxNameLength)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["Name"] = [$"Enter a name of up to {GeographyLevel.MaxNameLength} characters."]
-            });
+        if (DirectoryName.Validate(request.Name, GeographyLevel.MaxNameLength, out string name) is { } problem)
+            return problem;
 
         if (GeographyLevel.Under(request.RegionId, request.CountyId)?.RouteSegment != level)
             return Results.BadRequest();

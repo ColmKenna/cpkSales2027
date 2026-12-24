@@ -1,10 +1,14 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Sales.Api.Data;
 
 namespace Sales.Api.Features.Directory;
 
 internal sealed record Place(int Id, string Name);
+
+internal sealed record TownSummary(int Id, string Name, string County, string Region);
+
+/// <summary>The first towns whose names start with the text searched for, and whether there are others.</summary>
+internal sealed record TownMatches(IReadOnlyList<TownSummary> Items, bool HasMore);
 
 /// <summary>
 ///     The places directly under a region, a county or neither, with the parents that lead to them.
@@ -54,25 +58,35 @@ internal sealed class GeographyStore(OrderingDbContext db)
         if (await FindParentsAsync(regionId, countyId, cancellationToken) is null)
             return new AddPlaceResult(AddPlaceStatus.ParentNotFound);
 
-        string normalizedName = name.ToUpperInvariant();
+        string normalizedName = DirectoryName.Normalize(name);
         IPlace place = CreatePlace(name, normalizedName, regionId, countyId);
-        EntityEntry entry = db.Add((object)place);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException)
-        {
-            entry.State = EntityState.Detached;
+        bool added = await db.TryInsertAsync(
+            place,
+            () => ChildrenOf(regionId, countyId)
+                .AnyAsync(sibling => sibling.NormalizedName == normalizedName, cancellationToken),
+            cancellationToken);
 
-            // A unique index refuses a duplicate. Any other failure is not the caller's to correct.
-            if (await ChildrenOf(regionId, countyId)
-                    .AnyAsync(sibling => sibling.NormalizedName == normalizedName, cancellationToken))
-                return new AddPlaceResult(AddPlaceStatus.DuplicateName);
-            throw;
-        }
+        return added
+            ? new AddPlaceResult(AddPlaceStatus.Added, new Place(place.Id, place.Name))
+            : new AddPlaceResult(AddPlaceStatus.DuplicateName);
+    }
 
-        return new AddPlaceResult(AddPlaceStatus.Added, new Place(place.Id, place.Name));
+    /// <summary>Finds towns in any county by the start of their name, ignoring case.</summary>
+    public async Task<TownMatches> FindTownsAsync(string startsWith, CancellationToken cancellationToken = default)
+    {
+        string prefix = DirectoryName.Normalize(startsWith);
+        const int limit = CursorPagination.DefaultPageLimit;
+        List<TownSummary> towns = await db.Towns.AsNoTracking()
+            .Where(t => t.NormalizedName.StartsWith(prefix))
+            .OrderBy(t => t.NormalizedName)
+            .ThenBy(t => t.County.NormalizedName)
+            .ThenBy(t => t.Id)
+            .Take(limit + 1)
+            .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
+            .ToListAsync(cancellationToken);
+
+        bool hasMore = CursorPagination.TrimLookahead(towns, limit);
+        return new TownMatches(towns, hasMore);
     }
 
     private async Task<Parents?> FindParentsAsync(int? regionId, int? countyId, CancellationToken cancellationToken)
