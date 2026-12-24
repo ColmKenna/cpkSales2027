@@ -170,6 +170,22 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepWhatWasLowOnTheFirstCall_When_TheLatestCallIsAFollowUp()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        int first = await AddCallAsync(now.AddHours(-2), (_plasters, true));
+        LowProducts alone = (await ReadAsync(null)).Low!;
+        await AddFollowUpAsync(now.AddHours(-1), first, (_gauze, true));
+
+        LowProducts both = (await ReadAsync(null)).Low!;
+        Assert.Equal([_plasters, _gauze], both.Items.Select(low => low.Product.Id));
+        Assert.Equal((alone.CalledAt, false, true), (both.CalledAt, alone.HasFollowUps, both.HasFollowUps));
+
+        await AddFollowUpAsync(now, first, (_plasters, false));
+        Assert.Equal(_gauze, Assert.Single((await ReadAsync(null)).Low!.Items).Product.Id);
+    }
+
+    [Fact]
     public async Task Should_SayWhatIsUsual_When_AQuantityIsMoreThanDouble()
     {
         await AddSubmittedAsync(10);
@@ -403,12 +419,19 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private Task<int> AddCallAsync(DateTimeOffset at, params (Guid Product, bool IsLow)[] stock) =>
         AddCallAsync(at, Colm, stock);
 
-    private async Task<int> AddCallAsync(DateTimeOffset at, string repId, params (Guid Product, bool IsLow)[] stock)
+    private Task<int> AddCallAsync(DateTimeOffset at, string repId, params (Guid Product, bool IsLow)[] stock) =>
+        AddCallAsync(at, repId, null, stock);
+
+    private Task<int> AddFollowUpAsync(DateTimeOffset at, int original, params (Guid Product, bool IsLow)[] stock) =>
+        AddCallAsync(at, Colm, original, stock);
+
+    private async Task<int> AddCallAsync(
+        DateTimeOffset at, string repId, int? followUpOf, (Guid Product, bool IsLow)[] stock)
     {
         var call = new Call
         {
             SubmissionId = Guid.NewGuid(), LocationId = _shop, RepId = repId, Channel = CallChannel.InPerson,
-            CapturedAtUtc = at,
+            CapturedAtUtc = at, FollowUpOfId = followUpOf,
             StockLines = [.. stock.Select(s => new CallStockLine { ProductId = s.Product, Count = 1, IsLow = s.IsLow })]
         };
         _db.Calls.Add(call);

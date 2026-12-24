@@ -81,6 +81,45 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_LinkFollowUpsBothWays_When_TheReaderMaySeeThem()
+    {
+        int original = await AddCallAsync();
+        int theirs = await AddFollowUpAsync(original, Aoife, 2);
+        int mine = await AddFollowUpAsync(original, Colm, 1);
+
+        SavedCallRecord first = (await _store.ReadCallAsync(_shop, Aoife, original))!;
+        Assert.Equal((false, null), (first.IsFollowUp, first.Original));
+        Assert.Equal([(mine, "Colm"), (theirs, null)], first.FollowUps.Select(call => (call.Id, call.RepName)));
+        SavedCallRecord added = (await _store.ReadCallAsync(_shop, Aoife, theirs))!;
+        Assert.True(added.IsFollowUp);
+        Assert.Equal(new LinkedCall(original, CallChannel.InPerson, first.At, "Colm"), added.Original);
+        Assert.Empty(added.FollowUps);
+
+        // Colm does not own the shop now, so he is not shown what Aoife added.
+        Assert.Equal(mine, Assert.Single((await _store.ReadCallAsync(_shop, Colm, original))!.FollowUps).Id);
+        await AssignAsync(_shop, Colm);
+        added = (await _store.ReadCallAsync(_shop, Aoife, theirs))!;
+        Assert.Equal((true, null), (added.IsFollowUp, added.Original));
+    }
+
+    private async Task<int> AddFollowUpAsync(int original, string repId, int hours)
+    {
+        var call = new Call
+        {
+            SubmissionId = Guid.NewGuid(),
+            LocationId = _shop,
+            RepId = repId,
+            Channel = CallChannel.Phone,
+            CapturedAtUtc = Morning.AddHours(hours),
+            FollowUpOfId = original,
+            PitchNotes = "Forgot this"
+        };
+        _db.Calls.Add(call);
+        await _db.SaveChangesAsync();
+        return call.Id;
+    }
+
+    [Fact]
     public async Task Should_HideTheDraft_When_AnotherRepReadsTheCall()
     {
         int call = await AddCallAsync();

@@ -140,22 +140,85 @@ public sealed class StockSuggestionStoreTests : IAsyncLifetime
         Assert.Null(await _store.ReadAsync(-1, Colm));
     }
 
+    [Fact]
+    public async Task Should_AddToTheLastStockCheck_When_AFollowUpCountsMore()
+    {
+        int check = await AddCallAsync(0, ("Aspirin", 1), ("Bandage", null), ("Cream", 3));
+        await AddFollowUpAsync(1, check, CallChannel.InPerson, ("Bandage", 7), ("Aspirin", null), ("Drops", 2));
+        await AddFollowUpAsync(2, check, CallChannel.Phone, ("Cream", 0));
+
+        SuggestedStock suggested = (await _store.ReadAsync(_shop, Colm))!;
+
+        // The phone count is newer, but only the visit was a stock check.
+        Assert.Equal(
+            [("Aspirin", 1), ("Bandage", 7), ("Cream", 0), ("Drops", 2)],
+            suggested.Items.Select(item => (item.Name, item.LastCount)));
+        Assert.Equal(new DateTime(2026, 7, 3, 0, 30, 0), suggested.LastCheckedAt?.DateTime);
+
+        // The calls themselves keep what they said.
+        Assert.Equal(3, (await _db.CallStockLines.AsNoTracking()
+            .SingleAsync(line => line.CallId == check && line.ProductId == _products["Cream"])).Count);
+    }
+
+    [Fact]
+    public async Task Should_UseTheLatestCount_When_TheFollowUpAddsToAnOlderCall()
+    {
+        int old = await AddCallAsync(0, ("Aspirin", 1), ("Eyewash", 1));
+        await AddFollowUpAsync(1, old, CallChannel.InPerson, ("Eyewash", 5));
+        await AddCallAsync(2, ("Aspirin", 2), ("Bandage", 4));
+        await AddFollowUpAsync(3, old, CallChannel.InPerson, ("Aspirin", 9));
+        int phone = await AddCallAsync(4, Colm, CallChannel.Phone, _shop, ("Cream", 1));
+        await AddFollowUpAsync(5, phone, CallChannel.Phone, ("Drops", 1));
+
+        Assert.Equal(
+            [("Aspirin", 9), ("Bandage", 4)],
+            (await _store.ReadAsync(_shop, Colm))!.Items.Select(item => (item.Name, item.LastCount)));
+    }
+
+    [Fact]
+    public async Task Should_StartTheFollowUpWithWhatIsStillNotChecked_When_TheRepOwnsTheLocation()
+    {
+        int check = await AddCallAsync(
+            0, Aoife, CallChannel.InPerson, _shop, ("Eyewash", null), ("Drops", null), ("Cream", null), ("Aspirin", 1));
+        int followUp = await AddFollowUpAsync(1, check, CallChannel.Phone, ("Drops", 2));
+
+        foreach (int call in new[] { check, followUp })
+        {
+            FollowUpStart start = (await _store.ReadFollowUpAsync(_shop, Colm, call))!;
+            Assert.Equal((check, CallChannel.InPerson, Aoife), (start.Original.Id, start.Original.Channel, start.Original.RepName));
+            Assert.Equal(["Cream", "Eyewash"], start.NotChecked.Select(product => product.Name));
+        }
+
+        Assert.Null(await _store.ReadFollowUpAsync(_otherShop, Colm, check));
+        Assert.Null(await _store.ReadFollowUpAsync(_shop, Aoife, check));
+        Assert.Null(await _store.ReadFollowUpAsync(_shop, Colm, -1));
+    }
+
     private async Task<IReadOnlyList<string>> ReadNamesAsync() =>
         [.. (await _store.ReadAsync(_shop, Colm))!.Items.Select(item => item.Name)];
 
-    private Task AddCallAsync(int day, params (string Product, int? Count)[] lines) =>
+    private Task<int> AddCallAsync(int day, params (string Product, int? Count)[] lines) =>
         AddCallAsync(day, Colm, CallChannel.InPerson, _shop, lines);
 
-    private async Task AddCallAsync(
-        int day, string rep, CallChannel channel, int location, params (string Product, int? Count)[] lines)
+    private Task<int> AddCallAsync(
+        int day, string rep, CallChannel channel, int location, params (string Product, int? Count)[] lines) =>
+        AddCallAsync(day, rep, channel, location, null, lines);
+
+    private Task<int> AddFollowUpAsync(
+        int day, int original, CallChannel channel, params (string Product, int? Count)[] lines) =>
+        AddCallAsync(day, Colm, channel, _shop, original, lines);
+
+    private async Task<int> AddCallAsync(
+        int day, string rep, CallChannel channel, int location, int? followUpOf, (string Product, int? Count)[] lines)
     {
-        _db.Calls.Add(new Call
+        var call = new Call
         {
             SubmissionId = Guid.NewGuid(),
             LocationId = location,
             RepId = rep,
             Channel = channel,
             CapturedAtUtc = Start.AddDays(day),
+            FollowUpOfId = followUpOf,
             StockLines =
             [
                 .. lines.Select(line => new CallStockLine
@@ -163,8 +226,10 @@ public sealed class StockSuggestionStoreTests : IAsyncLifetime
                     ProductId = _products[line.Product], Count = line.Count, IsLow = false
                 })
             ]
-        });
+        };
+        _db.Calls.Add(call);
         await _db.SaveChangesAsync();
+        return call.Id;
     }
 
     private async Task AddOrderAsync(int day, LocationOrderState state, params string[] products)

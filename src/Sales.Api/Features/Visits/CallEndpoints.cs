@@ -6,7 +6,8 @@ namespace Sales.Api.Features.Visits;
 internal static class CallEndpoints
 {
     private sealed record SaveCall(
-        Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order);
+        Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
+        int? FollowUpOf);
 
     private sealed record CorrectCall(int Revision, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock);
 
@@ -17,6 +18,7 @@ internal static class CallEndpoints
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
+        rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
         rep.MapGet("/products", SearchProductsAsync);
         rep.MapGet("/products/categories", ReadCategoriesAsync);
         rep.MapGet("/products/named", ReadProductsAsync);
@@ -30,15 +32,18 @@ internal static class CallEndpoints
             request.Channel,
             CleanNotes(request.PitchNotes),
             request.Stock ?? [],
-            request.Order ?? []);
+            request.Order ?? [],
+            request.FollowUpOf);
         if (FindProblem(submission) is { } problem)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { [problem.Field] = [problem.Message] });
+            return Refuse(problem.Field, problem.Message);
 
         SaveCallResult result = await store.SaveAsync(
             locationId, user.FindFirstValue("sub")!, submission, cancellationToken);
         return result.Status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
+            SaveCallStatus.OriginalNotFound => Refuse(
+                nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
             SaveCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
             _ => Results.Ok(new SavedCall(result.CallId!.Value, submission.Channel))
@@ -73,15 +78,15 @@ internal static class CallEndpoints
             CorrectCallStatus.Changed => Results.Conflict(),
             CorrectCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
             CorrectCallStatus.AddsSomething =>
-                Refuse(nameof(CorrectCall.Stock), "Record what you want to add on another call."),
+                Refuse(nameof(CorrectCall.Stock), "Record what you want to add on a follow-up call."),
             CorrectCallStatus.NothingLeft =>
                 Refuse(nameof(CorrectCall.Stock), "Keep at least one thing from the call."),
             _ => Results.Ok(new SavedCall(callId, request.Channel))
         };
-
-        static IResult Refuse(string field, string message) =>
-            Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
     }
+
+    private static IResult Refuse(string field, string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
     // Forms send two characters for a line break, which would count twice towards the limit.
     private static string? CleanNotes(string? notes) =>
@@ -140,6 +145,16 @@ internal static class CallEndpoints
         int locationId, ClaimsPrincipal user, StockSuggestionStore store, CancellationToken cancellationToken) =>
         await store.ReadAsync(locationId, user.FindFirstValue("sub")!, cancellationToken) is { } suggested
             ? Results.Ok(suggested)
+            : Results.NotFound();
+
+    private static async Task<IResult> StartFollowUpAsync(
+        int locationId,
+        int callId,
+        ClaimsPrincipal user,
+        StockSuggestionStore store,
+        CancellationToken cancellationToken) =>
+        await store.ReadFollowUpAsync(locationId, user.FindFirstValue("sub")!, callId, cancellationToken) is { } start
+            ? Results.Ok(start)
             : Results.NotFound();
 
     private static async Task<IResult> SearchProductsAsync(

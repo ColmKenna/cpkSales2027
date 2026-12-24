@@ -12,14 +12,15 @@ internal sealed record OrderEntry(Guid ProductId, int Quantity);
 
 /// <summary>
 ///     A call as the rep submits it, already checked by <see cref="CallEndpoints" />. Order is empty when the
-///     location ordered nothing.
+///     location ordered nothing. FollowUpOf is the call that it adds to, if any.
 /// </summary>
 internal sealed record CallSubmission(
     Guid SubmissionId,
     CallChannel Channel,
     string? PitchNotes,
     IReadOnlyList<StockEntry> Stock,
-    IReadOnlyList<OrderEntry> Order);
+    IReadOnlyList<OrderEntry> Order,
+    int? FollowUpOf = null);
 
 internal enum SaveCallStatus
 {
@@ -27,6 +28,9 @@ internal enum SaveCallStatus
 
     /// <summary>The rep does not own the location now, or it does not exist.</summary>
     NotAssigned,
+
+    /// <summary>The call to follow up was not made at the location.</summary>
+    OriginalNotFound,
 
     /// <summary>The submission id was used already, for a call that recorded something else.</summary>
     SavedDifferently,
@@ -48,10 +52,18 @@ internal sealed class CallStore(
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
     {
-        if (await FindSavedAsync(locationId, repId, submission, cancellationToken) is { } saved)
+        // Whoever owns the location sees every call there, so they can follow up another rep's.
+        int? originalId = submission.FollowUpOf is { } followUpOf
+            ? await db.Calls.Where(c => c.Id == followUpOf && c.LocationId == locationId)
+                .Select(c => (int?)(c.FollowUpOfId ?? c.Id))
+                .SingleOrDefaultAsync(cancellationToken)
+            : null;
+        if (await FindSavedAsync(locationId, repId, submission, originalId, cancellationToken) is { } saved)
             return saved;
         if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
             return new SaveCallResult(SaveCallStatus.NotAssigned);
+        if (submission.FollowUpOf is not null && originalId is null)
+            return new SaveCallResult(SaveCallStatus.OriginalNotFound);
 
         Guid[] productIds =
             [.. submission.Stock.Select(line => line.ProductId).Union(submission.Order.Select(line => line.ProductId))];
@@ -85,6 +97,7 @@ internal sealed class CallStore(
             SubmissionId = submission.SubmissionId,
             LocationId = locationId,
             RepId = repId,
+            FollowUpOfId = originalId,
             Channel = submission.Channel,
             CapturedAtUtc = now,
             PitchNotes = submission.PitchNotes,
@@ -102,13 +115,18 @@ internal sealed class CallStore(
         SaveCallResult? other = null;
         bool added = await db.TryInsertAsync(
             call,
-            async () => (other = await FindSavedAsync(locationId, repId, submission, cancellationToken)) is not null,
+            async () => (other = await FindSavedAsync(
+                locationId, repId, submission, originalId, cancellationToken)) is not null,
             cancellationToken);
         return added ? new SaveCallResult(SaveCallStatus.Saved, call.Id) : other!.Value;
     }
 
     private async Task<SaveCallResult?> FindSavedAsync(
-        int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken)
+        int locationId,
+        string repId,
+        CallSubmission submission,
+        int? originalId,
+        CancellationToken cancellationToken)
     {
         Call? call = await db.Calls.AsNoTracking()
             .Include(c => c.StockLines)
@@ -120,6 +138,7 @@ internal sealed class CallStore(
             return null;
 
         bool isSame = call.LocationId == locationId &&
+            call.FollowUpOfId == originalId &&
             call.Channel == submission.Channel &&
             call.PitchNotes == submission.PitchNotes &&
             call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow))

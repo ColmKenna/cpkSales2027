@@ -4,7 +4,8 @@
 @model Sales.Web.Pages.Staff.Rep.RecordCallModel
 @{
     LocationDto location = Model.Hub.Location;
-    ViewData["Title"] = $"{(Model.IsReview ? "Check" : "Record")} a Call at {location.Name}";
+    string callName = Model.FollowUpOf is null ? "Call" : "follow-up Call";
+    ViewData["Title"] = $"{(Model.IsReview ? "Check" : "Record")} a {callName} at {location.Name}";
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -13,10 +14,18 @@
     <a asp-page="./Home">Rep home</a>
     <a asp-page="./Locations">Find a Location</a>
     <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
-    <span aria-current="page">Record a Call</span>
+    <span aria-current="page">Record a @callName</span>
 </nav>
-<h1>@(Model.IsReview ? "Check your Call" : "Record a Call")</h1>
+<h1>@(Model.IsReview ? "Check your" : "Record a") @callName</h1>
 <p>@location.Name, @location.Town.Name</p>
+@if (Model.Original is { } original)
+{
+    <p class="call-help">
+        Adds to the <a asp-page="./SavedCall" asp-route-locationId="@location.Id" asp-route-callId="@original.Id">@RecordedActivityDto.DescribeCall(original.Channel)</a>
+        that @(original.RepName ?? "you") recorded on @original.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture).
+        Record only what is new. The first Call stays as it is.
+    </p>
+}
 @if (!Model.Hub.IsAssigned)
 {
     <div class="alert alert-warning" role="alert">
@@ -30,7 +39,7 @@
         @Model.ErrorMessage
         @if (Model.IsSavedAlready)
         {
-            <a asp-page="./RecordCall" asp-route-locationId="@location.Id">Record another Call</a>
+            <a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@Model.FollowUpOf">Record another @callName</a>
         }
     </div>
 }
@@ -38,6 +47,7 @@
 {
     <form method="post" class="card" asp-route-locationId="@location.Id">
         <input type="hidden" asp-for="SubmissionId" />
+        <input type="hidden" asp-for="FollowUpOf" />
         <input type="hidden" asp-for="Channel" />
         <input type="hidden" asp-for="PitchNotes" />
         <p>The Call is not saved yet.</p>
@@ -49,15 +59,15 @@
                 <dt>Pitch notes</dt>
                 <dd class="typed">@Model.PitchNotes.Trim()</dd>
             }
-            @if (Model.Stock.Count > 0)
+            @if (Model.Recorded.Any())
             {
-                int notChecked = Model.Stock.Count(line => line.IsBlank);
+                int notChecked = Model.Recorded.Count(line => line.IsBlank);
                 <dt>Stock Check</dt>
                 <dd>
-                    @(Model.Stock.Count - notChecked) checked, @notChecked not checked
+                    @(Model.Recorded.Count() - notChecked) checked, @notChecked not checked
                     <ul class="counts">
                         @* What the rep recorded comes first, because that is what they are checking. *@
-                        @foreach (RecordCallModel.StockLine line in Model.Stock.OrderBy(line => line.IsBlank))
+                        @foreach (RecordCallModel.StockLine line in Model.Recorded.OrderBy(line => line.IsBlank))
                         {
                             <li>
                                 @(Model.Products.GetValueOrDefault(line.ProductId)?.Name ?? "Unavailable product"):
@@ -115,6 +125,7 @@ else
         <button type="submit" hidden formnovalidate asp-page-handler="Edit" asp-route-locationId="@location.Id"
                 asp-fragment="stock"></button>
         <input type="hidden" asp-for="SubmissionId" />
+        <input type="hidden" asp-for="FollowUpOf" />
         <section class="card">
             <fieldset class="choices" aria-describedby="channel-error">
                 <legend>How did you make contact?</legend>
@@ -140,7 +151,17 @@ else
                 {
                     <p>The last Stock Check here was on @checkedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture).</p>
                 }
-                @if (Model.Stock.Count > 0)
+                @if (Model.FollowUpOf is not null)
+                {
+                    <p>
+                        @if (Model.Suggested.Count > 0)
+                        {
+                            <text>The products on the list are still Not checked. The ones that you leave empty stay that way.</text>
+                        }
+                        Search by name or code, or choose a category, to add any other product.
+                    </p>
+                }
+                else if (Model.Stock.Count > 0)
                 {
                     <p>Leave a count empty to save the product as Not checked. It will be suggested again next time.</p>
                 }

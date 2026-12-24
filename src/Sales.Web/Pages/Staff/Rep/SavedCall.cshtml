@@ -24,15 +24,48 @@
     <dl class="summary">
         <dt>Recorded</dt>
         <dd><time datetime="@call.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@call.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time> by @(call.RepName ?? "you")</dd>
+        @if (call.IsFollowUp)
+        {
+            <dt>Follow-up to</dt>
+            <dd>
+                @if (call.Original is { } original)
+                {
+                    <partial name="_LinkedCall" model="new LinkedCallRow(location.Id, original)" />
+                }
+                else
+                {
+                    <text>Another rep's Call</text>
+                }
+            </dd>
+        }
         <dt>Pitch notes</dt>
         <dd class="typed">@(call.PitchNotes ?? "None")</dd>
     </dl>
-    @if (call.CanEdit)
+    @if (call.CanEdit || call.IsAssigned)
     {
-        <p><a class="btn btn-secondary" asp-page="./EditCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Edit Call</a></p>
+        <p class="actions">
+            @if (call.CanEdit)
+            {
+                <a class="btn btn-secondary" asp-page="./EditCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Edit Call</a>
+            }
+            @if (call.IsAssigned)
+            {
+                <a class="btn btn-secondary" asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@call.Id">Record follow-up Call</a>
+            }
+        </p>
     }
-    <p>Recording a follow-up Call is not available yet.</p>
 </section>
+@if (call.FollowUps.Length > 0)
+{
+    <section class="card">
+        <h2>Follow-up Calls</h2>
+        <p>What was added to this Call later. The latest count of a product is its current one.</p>
+        @foreach (LinkedCallDto followUp in call.FollowUps)
+        {
+            <p><partial name="_LinkedCall" model="new LinkedCallRow(location.Id, followUp)" /></p>
+        }
+    </section>
+}
 <section class="card">
     <h2>@call.StockHeading</h2>
     @if (call.Stock.Length == 0)

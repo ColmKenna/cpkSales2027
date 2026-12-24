@@ -141,7 +141,8 @@ else if (Model.Tab == OrderEntryModel.LowTab)
         }
         else
         {
-            string calledAt = low.CalledAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+            string calledAt = low.CalledAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) +
+                (low.HasFollowUps ? " or its follow-ups" : null);
             <p>@(low.Items.Length == 0
                     ? $"Nothing was marked Low on the Call on {calledAt}."
                     : $"What was marked Low on the Call on {calledAt}. Nothing is added until you choose it.")</p>

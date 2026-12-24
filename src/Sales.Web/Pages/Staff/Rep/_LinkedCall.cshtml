@@ -1,0 +1,3 @@
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.LinkedCallRow
+<a asp-page="./SavedCall" asp-route-locationId="@Model.LocationId" asp-route-callId="@Model.Call.Id">@RecordedActivityDto.DescribeCall(Model.Call.Channel) on @Model.Call.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</a> by @(Model.Call.RepName ?? "you")
