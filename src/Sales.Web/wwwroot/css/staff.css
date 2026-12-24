@@ -74,7 +74,7 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
-.form-row + .form-row, .places + .form-row {
+h2 + .form-row, .form-row + .form-row, .form-row + .choices, .places + .form-row {
     margin-top: 1.25rem;
 }
 
@@ -245,6 +245,20 @@ h2 + .actions {
     width: 1.25rem;
     height: 1.25rem;
     accent-color: var(--accent);
+}
+
+/* A list that can grow long scrolls instead of pushing the rest of the form away. */
+.choices .options {
+    display: flex;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    gap: 0 1.5rem;
+    max-height: 14rem;
+    overflow-y: auto;
+}
+
+.choices .options label {
+    overflow-wrap: anywhere;
 }
 
 .choices .field-validation-error {

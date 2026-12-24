@@ -1,0 +1,44 @@
+namespace Sales.Api.Features.Catalog;
+
+/// <summary>
+///     Service registration for the brand, supplier, profile and attribute lists, and the endpoints Head Office uses
+///     to read and add to them.
+/// </summary>
+internal static class ProductListEndpoints
+{
+    private sealed record AddEntry(string? Name);
+
+    public static IServiceCollection AddProductListFeature(this IServiceCollection services)
+    {
+        services.AddScoped<ProductListStore>();
+        return services;
+    }
+
+    public static void MapProductListEndpoints(this RouteGroupBuilder headOffice)
+    {
+        MapList("brands", ProductListKind.Brands);
+        MapList("suppliers", ProductListKind.Suppliers);
+        MapList("profiles", ProductListKind.Profiles);
+        MapList("attributes", ProductListKind.Attributes);
+
+        void MapList(string path, ProductListKind kind)
+        {
+            RouteGroupBuilder list = headOffice.MapGroup($"/product-lists/{path}");
+            list.MapGet("/", async (ProductListStore store, CancellationToken cancellationToken) =>
+                Results.Ok(await store.ListAsync(kind, cancellationToken)));
+            list.MapPost("/", (AddEntry request, ProductListStore store, CancellationToken cancellationToken) =>
+                AddAsync(kind, request, store, cancellationToken));
+        }
+    }
+
+    private static async Task<IResult> AddAsync(
+        ProductListKind kind, AddEntry request, ProductListStore store, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, CatalogLimits.MaxListEntryNameLength, out string name) is { } problem)
+            return problem;
+
+        return await store.AddAsync(kind, name, cancellationToken) is { } entry
+            ? Results.Created((string?)null, entry)
+            : Results.Conflict();
+    }
+}

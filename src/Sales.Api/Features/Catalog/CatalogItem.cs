@@ -30,6 +30,17 @@ internal sealed class CatalogItem
 
     public RestrictionGroup? RestrictionGroup { get; init; }
 
+    public int? ProfileId { get; init; }
+    public ProductProfile? Profile { get; init; }
+
+    public int? SupplierId { get; init; }
+    public Supplier? Supplier { get; init; }
+
+    /// <summary>Never null while the product has alternative brands.</summary>
+    public int? PrimaryBrandId { get; init; }
+
+    public Brand? PrimaryBrand { get; init; }
+
     /// <summary>Creates an item whose price history starts with the price it is added with.</summary>
     public static CatalogItem Create(
         Guid id,

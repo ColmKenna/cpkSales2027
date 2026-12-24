@@ -438,6 +438,45 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneWholeChoice_When_BrandsAreSavedAtTheSameMoment()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var lists = new ProductListStore(db);
+        int[] brands = await AddAsync(ProductListKind.Brands), attributes = await AddAsync(ProductListKind.Attributes);
+        Assert.Null(await lists.AddAsync(ProductListKind.Brands, "ENTRY 0"));
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+
+        // The application's connection retries, and that allows a transaction only in one place.
+        ProductClassification[] rivals =
+        [
+            .. brands.Select((brand, i) => new ProductClassification(
+                null, attributes[..(i + 1)], brand, [.. brands.Where(other => other != brand)], null)),
+            new ProductClassification(null, [], null, [], null)
+        ];
+        SetClassificationStatus[] results = await Task.WhenAll(rivals.Select(async rival =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new ProductClassificationStore(own).SetAsync(product, rival);
+        }));
+
+        Assert.All(results, result => Assert.Equal(SetClassificationStatus.Set, result));
+        ProductClassification saved = (await new ProductClassificationStore(db).FindAsync(product))!;
+        Assert.Equivalent(
+            Assert.Single(rivals, rival => rival.PrimaryBrandId == saved.PrimaryBrandId), saved, strict: true);
+
+        async Task<int[]> AddAsync(ProductListKind kind)
+        {
+            List<int> ids = [];
+            for (int i = 0; i < 5; i++)
+                ids.Add((await lists.AddAsync(kind, $"Entry {i}"))!.Id);
+            return [.. ids];
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepPermissionsPerRepAndInactive_When_AGroupIsArchivedAndRestored()
     {
         await MigrateAsync();

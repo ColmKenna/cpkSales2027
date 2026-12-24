@@ -20,6 +20,7 @@
 
     <ItemGroup>
         <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
+        <Compile Include="..\Shared\BrandRules.cs" Link="Shared\BrandRules.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />

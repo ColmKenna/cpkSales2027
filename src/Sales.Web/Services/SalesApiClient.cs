@@ -77,13 +77,25 @@ public sealed record PermissionChangeDto(string Rep, string Group);
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
+public sealed record ProductListItemDto(int Id, string Name);
+public sealed record ProductClassificationDto(
+    int? ProfileId, int[] AttributeIds, int? PrimaryBrandId, int[] AlternativeBrandIds, int? SupplierId);
+
+/// <summary>Every entry that a product's classification can use.</summary>
+public sealed record ClassificationChoicesDto(
+    ProductListItemDto[] Profiles,
+    ProductListItemDto[] Attributes,
+    ProductListItemDto[] Brands,
+    ProductListItemDto[] Suppliers);
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
     int? RestrictionGroupId,
-    RestrictionGroupDto[] RestrictionGroups);
+    RestrictionGroupDto[] RestrictionGroups,
+    ProductClassificationDto Classification,
+    ClassificationChoicesDto Choices);
 public sealed record CategoryMatchDto(int Id, string[] Path);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -523,6 +535,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string CategoriesPath = "/api/v1/staff/head-office/categories";
     private const string ProductsPath = "/api/v1/staff/head-office/products";
     private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
+    private const string ProductListsPath = "/api/v1/staff/head-office/product-lists";
     private const string HeadOfficeOrdersPath = "/api/v1/staff/head-office/orders";
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
@@ -707,6 +720,31 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             {
                 Content = JsonContent.Create(new { restrictionGroupId })
             },
+            cancellationToken);
+
+    /// <summary>
+    ///     Replaces a product's profile, attributes, brands and supplier. The answer is a conflict when one of them is
+    ///     no longer in its list.
+    /// </summary>
+    internal Task<ApiCallResult<ProductClassificationDto>> SetClassificationAsync(
+        Guid productId, ProductClassificationDto classification, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductClassificationDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/classification")
+            {
+                Content = JsonContent.Create(classification)
+            },
+            cancellationToken);
+
+    /// <param name="list">The list's name in the address: brands, suppliers, profiles or attributes.</param>
+    internal Task<ApiCallResult<ProductListItemDto[]>> GetProductListAsync(
+        string list, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductListItemDto[]>(
+            new HttpRequestMessage(HttpMethod.Get, $"{ProductListsPath}/{list}"), cancellationToken);
+
+    internal Task<ApiCallResult<ProductListItemDto>> AddToProductListAsync(
+        string list, string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductListItemDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{ProductListsPath}/{list}") { Content = JsonContent.Create(new { name }) },
             cancellationToken);
 
     internal Task<ApiCallResult<RestrictionGroupDto[]>> GetRestrictionGroupsAsync(CancellationToken cancellationToken) =>

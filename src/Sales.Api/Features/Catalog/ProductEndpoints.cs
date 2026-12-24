@@ -2,13 +2,14 @@ namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to open a product, change or schedule its
-///     price, choose how it is sold and choose its restriction group.
+///     price, choose how it is sold, and choose its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
     /// <summary>
     ///     CategoryPath runs from the top of the tree, and is empty for a product without a category.
-    ///     RestrictionGroups are the ones to choose from: every active group, and the product's own.
+    ///     RestrictionGroups are the ones to choose from: every active group, and the product's own. Choices are the
+    ///     entries of each list that a classification can use.
     /// </summary>
     private sealed record ProductDetails(
         CatalogItemSummary Item,
@@ -16,7 +17,19 @@ internal static class ProductEndpoints
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
         int? RestrictionGroupId,
-        IReadOnlyList<RestrictionGroupSummary> RestrictionGroups);
+        IReadOnlyList<RestrictionGroupSummary> RestrictionGroups,
+        ProductClassification Classification,
+        ClassificationChoices Choices);
+
+    private sealed record ClassificationChoices(
+        IReadOnlyList<ProductListItem> Profiles,
+        IReadOnlyList<ProductListItem> Attributes,
+        IReadOnlyList<ProductListItem> Brands,
+        IReadOnlyList<ProductListItem> Suppliers);
+
+    /// <summary>A classification as Head Office enters it. A list that is left out is empty.</summary>
+    private sealed record SetClassification(
+        int? ProfileId, int[]? AttributeIds, int? PrimaryBrandId, int[]? AlternativeBrandIds, int? SupplierId);
 
     private sealed record ChangeBasePrice(decimal Price, decimal ReplacesPrice);
 
@@ -27,6 +40,7 @@ internal static class ProductEndpoints
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
         services.AddScoped<ProductStore>();
+        services.AddScoped<ProductClassificationStore>();
         services.AddHostedService<ScheduledPriceService>();
         return services;
     }
@@ -40,6 +54,7 @@ internal static class ProductEndpoints
         product.MapDelete("/scheduled-prices/{startsOn}", CancelScheduledPriceAsync);
         product.MapPut("/measure", SetMeasureAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
+        product.MapPut("/classification", SetClassificationAsync);
     }
 
     private static async Task<IResult> FindAsync(
@@ -47,9 +62,12 @@ internal static class ProductEndpoints
         ProductStore products,
         CategoryStore categories,
         RestrictionGroupStore restrictionGroups,
+        ProductClassificationStore classifications,
+        ProductListStore lists,
         CancellationToken cancellationToken)
     {
-        if (await products.FindAsync(productId, cancellationToken) is not { } product)
+        if (await products.FindAsync(productId, cancellationToken) is not { } product ||
+            await classifications.FindAsync(productId, cancellationToken) is not { } classification)
             return Results.NotFound();
 
         IReadOnlyList<CategoryLink> path = product.CategoryId is { } categoryId
@@ -62,7 +80,36 @@ internal static class ProductEndpoints
             product.Prices,
             product.ScheduledPrices,
             product.RestrictionGroupId,
-            [.. groups.Where(group => !group.IsArchived || group.Id == product.RestrictionGroupId)]));
+            [.. groups.Where(group => !group.IsArchived || group.Id == product.RestrictionGroupId)],
+            classification,
+            new ClassificationChoices(
+                await lists.ListAsync(ProductListKind.Profiles, cancellationToken),
+                await lists.ListAsync(ProductListKind.Attributes, cancellationToken),
+                await lists.ListAsync(ProductListKind.Brands, cancellationToken),
+                await lists.ListAsync(ProductListKind.Suppliers, cancellationToken))));
+    }
+
+    private static async Task<IResult> SetClassificationAsync(
+        Guid productId,
+        SetClassification request,
+        ProductClassificationStore classifications,
+        CancellationToken cancellationToken)
+    {
+        var classification = new ProductClassification(
+            request.ProfileId,
+            [.. (request.AttributeIds ?? []).Distinct()],
+            request.PrimaryBrandId,
+            [.. (request.AlternativeBrandIds ?? []).Distinct()],
+            request.SupplierId);
+        if (BrandRules.FindProblem(classification.PrimaryBrandId, classification.AlternativeBrandIds) is { } problem)
+            return Problem(nameof(request.AlternativeBrandIds), problem);
+
+        return await classifications.SetAsync(productId, classification, cancellationToken) switch
+        {
+            SetClassificationStatus.ProductNotFound => Results.NotFound(),
+            SetClassificationStatus.EntryNotFound => Results.Conflict(),
+            _ => Results.Ok(classification)
+        };
     }
 
     private static async Task<IResult> SetMeasureAsync(

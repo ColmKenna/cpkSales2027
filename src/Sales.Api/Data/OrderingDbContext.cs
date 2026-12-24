@@ -29,6 +29,12 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
+    public DbSet<ProductProfile> ProductProfiles => Set<ProductProfile>();
+    public DbSet<ProductAttribute> ProductAttributes => Set<ProductAttribute>();
+    public DbSet<Brand> Brands => Set<Brand>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<ProductAttributeLink> ProductAttributeLinks => Set<ProductAttributeLink>();
+    public DbSet<AlternativeBrand> AlternativeBrands => Set<AlternativeBrand>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -238,6 +244,26 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             group.HasIndex(g => g.NormalizedName).IsUnique();
         });
 
+        ConfigureProductList(modelBuilder.Entity<ProductProfile>());
+        ConfigureProductList(modelBuilder.Entity<ProductAttribute>());
+        ConfigureProductList(modelBuilder.Entity<Brand>());
+        ConfigureProductList(modelBuilder.Entity<Supplier>());
+
+        modelBuilder.Entity<ProductAttributeLink>(link =>
+        {
+            link.HasKey(l => new { l.ProductId, l.AttributeId });
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
+            link.HasOne<ProductAttribute>().WithMany().HasForeignKey(l => l.AttributeId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AlternativeBrand>(link =>
+        {
+            link.HasKey(l => new { l.ProductId, l.BrandId });
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
+            link.HasOne<Brand>().WithMany().HasForeignKey(l => l.BrandId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<RestrictionPermission>(permission =>
         {
             permission.HasKey(p => new { p.RepId, p.RestrictionGroupId });
@@ -265,6 +291,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep
             });
             item.HasOne(i => i.RestrictionGroup).WithMany().HasForeignKey(i => i.RestrictionGroupId)
+                .OnDelete(DeleteBehavior.Restrict);
+            item.HasOne(i => i.Profile).WithMany().HasForeignKey(i => i.ProfileId).OnDelete(DeleteBehavior.Restrict);
+            item.HasOne(i => i.Supplier).WithMany().HasForeignKey(i => i.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            item.HasOne(i => i.PrimaryBrand).WithMany().HasForeignKey(i => i.PrimaryBrandId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -314,6 +344,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                     o.TotalPrice
                 });
         });
+    }
+
+    private void ConfigureProductList<TEntry>(EntityTypeBuilder<TEntry> entry) where TEntry : ProductListEntry
+    {
+        entry.Property(e => e.Name).HasMaxLength(CatalogLimits.MaxListEntryNameLength);
+        UseCaseSensitiveCollation(
+            entry.Property(e => e.NormalizedName).HasMaxLength(CatalogLimits.MaxListEntryNameLength));
+        entry.HasIndex(e => e.NormalizedName).IsUnique();
     }
 
     private void UseCaseSensitiveCollation(PropertyBuilder<string> property)
