@@ -37,7 +37,7 @@ else
     <h2>Recent Calls and Orders</h2>
     @if (Model.Hub.IsAssigned)
     {
-        <p>Taking Orders is not available yet.</p>
+        <p>An Order started on a Call stays a Draft. Submitting it, or taking an Order without a Call, is not available yet.</p>
     }
     @if (Model.Hub.Recent.Length == 0)
     {

@@ -112,7 +112,7 @@ public sealed class StockSuggestionStoreTests : IAsyncLifetime
     {
         CatalogItem[] many =
         [
-            .. Enumerable.Range(0, CallLimits.MaxStockLines)
+            .. Enumerable.Range(0, CallLimits.MaxProducts)
                 .Select(i => CatalogItem.Create(Guid.NewGuid(), $"A-{i:D3}", $"A {i:D3}", 1m))
         ];
         _db.CatalogItems.AddRange(many);
@@ -124,7 +124,7 @@ public sealed class StockSuggestionStoreTests : IAsyncLifetime
 
         IReadOnlyList<string> names = await ReadNamesAsync();
 
-        Assert.Equal(CallLimits.MaxStockLines, names.Count);
+        Assert.Equal(CallLimits.MaxProducts, names.Count);
         Assert.Equal("Eyewash", names[^1]);
     }
 

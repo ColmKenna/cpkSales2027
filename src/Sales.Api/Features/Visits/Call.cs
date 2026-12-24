@@ -35,6 +35,9 @@ internal sealed class Call
     public string? PitchNotes { get; init; }
 
     public ICollection<CallStockLine> StockLines { get; init; } = [];
+
+    /// <summary>What the location ordered on the call. A call is saved with one draft at most.</summary>
+    public ICollection<LocationOrder> Orders { get; init; } = [];
 }
 
 /// <summary>What a rep learnt about the stock of one product on a call.</summary>

@@ -171,6 +171,104 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     }
 
     [Fact]
+    public async Task Should_SaveADraftOrder_When_LowProductsAreAddedToIt()
+    {
+        (StaffSite.Account rep, int location) = await AddRepAsync();
+        Guid[] products = await AddProductsAsync("Bandage wide", "Bandage slim");
+        using HttpClient browser = site.Browser(rep);
+        string page = PageFor(location);
+        (string, string)[] call =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "InPerson"),
+            ("Stock[0].ProductId", products[0].ToString()), ("Stock[0].IsLow", "true"), ("Stock[0].Count", "2"),
+            ("Stock[1].ProductId", products[1].ToString()), ("Stock[1].Count", "9")
+        ];
+        string html = await PostPageAsync(browser, $"{page}?handler=Edit", await ReadAsync(browser, page), call);
+        Assert.DoesNotContain("<dialog", html);
+        Assert.Matches(@"low-only""[^>]*>Add to order</button>", html);
+
+        string popover = Dialog(await PostPageAsync(browser, Action("Order"), html, call));
+        Assert.Contains("Bandage wide", popover);
+        Assert.Contains("2, Low", popover);
+        Assert.Matches(@"1\.00</strong> each \(base price", popover);
+        Assert.DoesNotMatch(@"name=""OrderQuantity""[^>]*value=""[^""]", popover);
+
+        foreach (string wrong in new[] { "", "0", "-1", "1.5", "a lot" })
+        {
+            string refused = Dialog(await PostPageAsync(
+                browser, Action("SetOrder"), html, [.. call, ("OrderQuantity", wrong)]));
+            Assert.Contains("Enter a whole number, 1 or more", refused);
+            Assert.Contains($@"id=""order-{products[0]}""", refused);
+        }
+
+        Assert.Contains("Enter 99999 or less", Dialog(await PostPageAsync(
+            browser, Action("SetOrder"), html, [.. call, ("OrderQuantity", "100000")])));
+
+        html = await PostPageAsync(browser, Action("SetOrder"), html, [.. call, ("OrderQuantity", "12")]);
+        Assert.DoesNotContain("<dialog", html);
+        Assert.Contains(">On order (12)</button>", html);
+        (string, string)[] order = [("Order[0].ProductId", products[0].ToString()), ("Order[0].Quantity", "12")];
+        Assert.Matches(@"name=""OrderQuantity""[^>]*value=""12""", Dialog(
+            await PostPageAsync(browser, Action("Order"), html, [.. call, .. order])));
+        html = await PostPageAsync(browser, Action("SetOrder"), html, [.. call, .. order, ("OrderQuantity", "15")]);
+        Assert.Contains(">On order (15)</button>", html);
+        Assert.Single(Regex.Matches(html, @"name=""Order\[\d\]\.ProductId"""));
+        Assert.DoesNotContain("<h2>Draft Order</h2>", await PostPageAsync(
+            browser, Action("RemoveOrder"), html, [.. call, .. order]));
+
+        // Clearing Low, or taking the product off the list, leaves the order as it is.
+        order[1] = ("Order[0].Quantity", "15");
+        call[3] = ("Stock[0].IsLow", "false");
+        Assert.Contains(">On order (15)</button>", await PostPageAsync(
+            browser, $"{page}?handler=Edit", html, [.. call, .. order]));
+        string removed = await PostPageAsync(browser, Action("Remove"), html, [.. call, .. order]);
+        Assert.Contains("15 at ", removed);
+
+        string summary = await PostPageAsync(browser, page, html, [.. call, .. order]);
+        Assert.Contains("<dt>Draft Order</dt>", summary);
+        Assert.Contains(@"name=""Order[0].Quantity"" value=""15""", summary);
+        using HttpResponseMessage saved = await PostAsync(
+            browser, page, summary, [.. call, .. order, ("confirmed", "true")]);
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+
+        LocationOrder draft = Assert.Single(Assert.Single(await ReadCallsAsync(location)).Orders);
+        Assert.Equal((LocationOrderState.Draft, rep.Subject), (draft.State, draft.RepId));
+        LocationOrderLine line = Assert.Single(draft.Lines);
+        Assert.Equal((products[0], 15), (line.ProductId, line.Quantity));
+        string hub = await ReadAsync(browser, $"/rep/locations/{location}");
+        Assert.Contains("In-person Call saved. Its Order is a Draft.", hub);
+        Assert.Contains($"Order {draft.Id}: <strong>Draft</strong>", hub);
+
+        string Action(string handler) => $"{page}?handler={handler}&productId={products[0]}";
+        static string Dialog(string html) => Regex.Match(html, "<dialog.*</dialog>", RegexOptions.Singleline).Value;
+    }
+
+    [Fact]
+    public async Task Should_NotSaveTheOrder_When_AProductOnItIsNoLongerAvailable()
+    {
+        (StaffSite.Account rep, int location) = await AddRepAsync();
+        Guid product = Assert.Single(await AddProductsAsync("Recalled gel"));
+        using HttpClient browser = site.Browser(rep);
+        string page = PageFor(location);
+        string form = await ReadAsync(browser, page);
+        await RestrictAsync(product);
+        (string, string)[] call =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "Phone"), ("PitchNotes", "My notes"),
+            ("Order[0].ProductId", product.ToString()), ("Order[0].Quantity", "3")
+        ];
+
+        string refused = await PostPageAsync(browser, page, form, call);
+
+        Assert.Contains("Remove the products that are no longer available to you.", refused);
+        Assert.Contains("No longer available to you", refused);
+        Assert.DoesNotContain("Recalled gel", refused);
+        Assert.DoesNotContain("<dialog", await PostPageAsync(
+            browser, $"{page}?handler=Order&productId={product}", form, call));
+        Assert.Empty(await ReadCallsAsync(location));
+    }
+
+    [Fact]
     public async Task Should_ShowMoreProducts_When_ACategoryHasMoreThanOnePage()
     {
         (StaffSite.Account rep, int location) = await AddRepAsync();
@@ -267,7 +365,14 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Body("Phone", stock: [null]),
             Body("Phone", stock: [new { productId = product, count = -1, isLow = true }]),
             Body("Phone", stock: [new { productId = product, isLow = false }]),
-            Body("Phone", stock: [.. Enumerable.Range(0, 101).Select(_ => new { productId = Guid.NewGuid(), isLow = true })])
+            Body("Phone", stock: [.. Enumerable.Range(0, 101).Select(_ => new { productId = Guid.NewGuid(), isLow = true })]),
+            Body("Phone", order: [null]),
+            Body("Phone", order: [Ordered(1), Ordered(1)]),
+            Body("Phone", order: [Ordered(0)]),
+            Body("Phone", order: [Ordered(100_000)]),
+            Body("Phone", notes: null, order: [Ordered(1)]),
+            Body("Phone", stock: [line], order: [.. Enumerable.Range(0, 100)
+                .Select(_ => new { productId = Guid.NewGuid(), quantity = 1 })])
         ];
         foreach (object body in invalid)
             await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(endpoint, body));
@@ -279,9 +384,15 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         foreach (string query in new[] { "", "search=+", "search=a&pages=0", "search=a&pages=51" })
             await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"/api/v1/staff/rep/products?{query}"));
 
+        object Ordered(int quantity) => new { productId = product, quantity };
+
         static object Body(
-            object? channel, Guid? submissionId = null, string? notes = "Notes", object?[]? stock = null) =>
-            new { submissionId = submissionId ?? Guid.NewGuid(), channel, pitchNotes = notes, stock };
+            object? channel,
+            Guid? submissionId = null,
+            string? notes = "Notes",
+            object?[]? stock = null,
+            object?[]? order = null) =>
+            new { submissionId = submissionId ?? Guid.NewGuid(), channel, pitchNotes = notes, stock, order };
     }
 
     private static string PageFor(int location) => $"/rep/locations/{location}/calls/new";
@@ -365,6 +476,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
         return await db.Calls.AsNoTracking().Include(call => call.StockLines)
+            .Include(call => call.Orders).ThenInclude(order => order.Lines)
             .Where(call => call.LocationId == location).ToListAsync();
     }
 }

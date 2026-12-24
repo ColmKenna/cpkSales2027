@@ -495,7 +495,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         RepProduct product = Assert.Single(
             (await new RepProductStore(db).SearchAsync("rep-a", "pla-1 PLASTERS")).Items);
         var submission = new CallSubmission(
-            Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product.Id, null, true)]);
+            Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product.Id, null, true)],
+            [new OrderEntry(product.Id, 4)]);
 
         SaveCallResult[] results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
@@ -504,9 +505,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .SaveAsync(location, "rep-a", submission);
         }));
 
-        Call call = await db.Calls.AsNoTracking().Include(c => c.StockLines).SingleAsync();
+        Call call = await db.Calls.AsNoTracking().Include(c => c.StockLines)
+            .Include(c => c.Orders).ThenInclude(order => order.Lines).SingleAsync();
         Assert.All(results, result => Assert.Equal(new SaveCallResult(SaveCallStatus.Saved, call.Id), result));
         Assert.Equal(product.Id, Assert.Single(call.StockLines).ProductId);
+        Assert.Equal(4, Assert.Single(Assert.Single(call.Orders).Lines).Quantity);
 
         // The suggested list and the category filter use queries that only SQL Server can prove.
         db.LocationOrders.Add(new LocationOrder

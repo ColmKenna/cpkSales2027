@@ -5,7 +5,8 @@ namespace Sales.Api.Features.Visits;
 /// <summary>The endpoints a rep uses to record a call and to find products for it. The caller is always the rep.</summary>
 internal static class CallEndpoints
 {
-    private sealed record SaveCall(Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock);
+    private sealed record SaveCall(
+        Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order);
 
     private sealed record SavedCall(int Id, CallChannel Channel);
 
@@ -24,7 +25,11 @@ internal static class CallEndpoints
         // Forms send two characters for a line break, which would count twice towards the limit.
         string? notes = request.PitchNotes?.ReplaceLineEndings("\n").Trim();
         var submission = new CallSubmission(
-            request.SubmissionId, request.Channel, string.IsNullOrEmpty(notes) ? null : notes, request.Stock ?? []);
+            request.SubmissionId,
+            request.Channel,
+            string.IsNullOrEmpty(notes) ? null : notes,
+            request.Stock ?? [],
+            request.Order ?? []);
         if (FindProblem(submission) is { } problem)
             return Results.ValidationProblem(new Dictionary<string, string[]> { [problem.Field] = [problem.Message] });
 
@@ -47,14 +52,21 @@ internal static class CallEndpoints
             return (nameof(SaveCall.Channel), "Choose In person or Phone.");
         if (call.PitchNotes?.Length > CallLimits.MaxPitchNotesLength)
             return (nameof(SaveCall.PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-        if (call.Stock.Count > CallLimits.MaxStockLines)
-            return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxStockLines} products.");
         if (call.Stock.Any(line => line is null))
             return (nameof(SaveCall.Stock), "Leave out empty lines.");
         if (call.Stock.DistinctBy(line => line.ProductId).Count() != call.Stock.Count)
             return (nameof(SaveCall.Stock), "Enter each product once.");
         if (call.Stock.Any(line => line.Count < 0))
             return (nameof(SaveCall.Stock), "Enter 0 or more.");
+        if (call.Order.Any(line => line is null))
+            return (nameof(SaveCall.Order), "Leave out empty lines.");
+        if (call.Order.DistinctBy(line => line.ProductId).Count() != call.Order.Count)
+            return (nameof(SaveCall.Order), "Enter each product once.");
+        if (call.Order.Any(line => line.Quantity is < 1 or > CallLimits.MaxOrderQuantity))
+            return (nameof(SaveCall.Order), $"Enter a quantity from 1 to {CallLimits.MaxOrderQuantity}.");
+        if (call.Stock.Select(line => line.ProductId).Union(call.Order.Select(line => line.ProductId)).Count() >
+            CallLimits.MaxProducts)
+            return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
 
         // During a visit, a line without either means that the rep did not check the product.
         bool isBlank(StockEntry line) => line is { Count: null, IsLow: false };
@@ -92,7 +104,7 @@ internal static class CallEndpoints
 
     private static async Task<IResult> ReadProductsAsync(
         Guid[] id, ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
-        id.Length > CallLimits.MaxStockLines
+        id.Length > CallLimits.MaxProducts
             ? Results.BadRequest()
             : Results.Ok(await store.ReadAsync(user.FindFirstValue("sub")!, id, cancellationToken));
 }

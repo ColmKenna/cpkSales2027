@@ -41,6 +41,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         internal bool IsOnlySuggested => IsSuggested && IsBlank;
     }
 
+    /// <summary>A product that the location orders on the call.</summary>
+    public sealed class OrderLine
+    {
+        public Guid ProductId { get; set; }
+        public int Quantity { get; set; }
+    }
+
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
     /// <summary>Stays the same however often the form is sent, so that the call is recorded once.</summary>
@@ -52,6 +59,15 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     [BindProperty] public string? PitchNotes { get; set => field = value?.ReplaceLineEndings("\n"); }
 
     [BindProperty] public List<StockLine> Stock { get; set; } = [];
+
+    /// <summary>
+    ///     What the location orders, which is saved with the call as one draft order. A product stays here when its
+    ///     Low tick is cleared or it leaves the stock list.
+    /// </summary>
+    [BindProperty] public List<OrderLine> Order { get; set; } = [];
+
+    /// <summary>The text in the quantity popover, which is empty until the rep types.</summary>
+    [BindProperty] public string? OrderQuantity { get; set; }
 
     [BindProperty] public string? ProductSearch { get; set; }
 
@@ -67,6 +83,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     /// <summary>Whether this form's call was saved before with other content, so that it can never be saved again.</summary>
     public bool IsSavedAlready { get; private set; }
+
+    /// <summary>The product whose quantity popover is open, or null when it is closed.</summary>
+    public RepProductDto? Ordering { get; private set; }
 
     /// <summary>Whether the page shows the summary of an in-person call instead of the form.</summary>
     public bool IsReview { get; private set; }
@@ -122,11 +141,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 SubmissionId,
                 Channel!,
                 PitchNotes,
-                [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow))]),
+                [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow))],
+                [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Quantity))]),
             cancellationToken));
         if (result.Value is { } saved)
         {
-            StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel)} saved.";
+            StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel)} saved." +
+                (Order.Count > 0 ? " Its Order is a Draft." : null);
             return RedirectToPage("./LocationHub", new { LocationId });
         }
 
@@ -171,12 +192,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         StockLine? line = Stock.Find(l => l.ProductId == productId);
 
         // A phone call does not show or save the suggestions, so they must not take the place of a product.
-        if (line is null && Channel == Phone && Stock.Count == CallLimits.MaxStockLines &&
-            Stock.FindLast(l => l.IsOnlySuggested) is { } unused)
+        bool isNew = line is null && FindOrdered(productId) is null;
+        if (isNew && Channel == Phone && ProductIds.Count() >= CallLimits.MaxProducts &&
+            Stock.FindLast(l => l.IsOnlySuggested && FindOrdered(l.ProductId) is null) is { } unused)
             Stock.Remove(unused);
-        if (line is null && Stock.Count == CallLimits.MaxStockLines)
+        if (isNew && ProductIds.Count() >= CallLimits.MaxProducts)
         {
-            ErrorMessage = $"A Call can have up to {CallLimits.MaxStockLines} products.";
+            ErrorMessage = $"A Call can have up to {CallLimits.MaxProducts} products.";
             return ShowAsync(cancellationToken);
         }
 
@@ -195,6 +217,43 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         Stock.RemoveAll(line => line.ProductId == productId);
         return ShowAsync(cancellationToken);
     }
+
+    /// <summary>Opens the popover that asks how many of a product to order.</summary>
+    public Task<IActionResult> OnPostOrderAsync(Guid productId, CancellationToken cancellationToken)
+    {
+        OrderQuantity = FindOrdered(productId)?.Quantity.ToString(CultureInfo.InvariantCulture);
+        return ShowAsync(cancellationToken, productId);
+    }
+
+    /// <summary>Puts a product on the order, or changes how many of it are ordered, and closes the popover.</summary>
+    public Task<IActionResult> OnPostSetOrderAsync(Guid productId, CancellationToken cancellationToken)
+    {
+        int? quantity = ReadWholeNumber(OrderQuantity);
+        if (quantity is null or < 1 or > CallLimits.MaxOrderQuantity)
+        {
+            ModelState.AddModelError(nameof(OrderQuantity), quantity > CallLimits.MaxOrderQuantity
+                ? $"Enter {CallLimits.MaxOrderQuantity} or less"
+                : "Enter a whole number, 1 or more");
+            return ShowAsync(cancellationToken, productId);
+        }
+
+        if (FindOrdered(productId) is { } line)
+            line.Quantity = quantity.Value;
+        else
+            Order.Add(new OrderLine { ProductId = productId, Quantity = quantity.Value });
+        return ShowAsync(cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostRemoveOrderAsync(Guid productId, CancellationToken cancellationToken)
+    {
+        Order.RemoveAll(line => line.ProductId == productId);
+        return ShowAsync(cancellationToken);
+    }
+
+    internal OrderLine? FindOrdered(Guid productId) => Order.Find(line => line.ProductId == productId);
+
+    private IEnumerable<Guid> ProductIds =>
+        Stock.Select(line => line.ProductId).Union(Order.Select(line => line.ProductId));
 
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
@@ -234,14 +293,17 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         return line.Count.TrimStart().StartsWith('-') ? "Enter 0 or more" : "Enter a whole number";
     }
 
-    // Products are sold in whole units, so a count is a whole number.
-    internal static int? ReadCount(StockLine line) =>
-        int.TryParse(line.Count, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
-            CultureInfo.InvariantCulture, out int count)
-            ? count
+    internal static int? ReadCount(StockLine line) => ReadWholeNumber(line.Count);
+
+    // Products are sold in whole units, so counts and quantities are whole numbers.
+    private static int? ReadWholeNumber(string? text) =>
+        int.TryParse(text, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
+            CultureInfo.InvariantCulture, out int number)
+            ? number
             : null;
 
-    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
+    /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
+    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken, Guid? orderingId = null)
     {
         ApiCallResult<RepLocationDto> hub = await ReadAccessAsync(
             api.GetRepLocationAsync(LocationId, cancellationToken));
@@ -262,14 +324,17 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 Stock = [.. suggested.Value.Items.Select(p => new StockLine { ProductId = p.Id, IsSuggested = true })];
         }
 
-        if (Stock.Count > 0)
+        if (ProductIds.Any())
         {
-            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(
-                Stock.Select(line => line.ProductId), cancellationToken);
+            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(ProductIds, cancellationToken);
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
         }
+
+        // A product that the rep may no longer see has no popover. Its line says why.
+        if (orderingId is { } id)
+            Ordering = Products.GetValueOrDefault(id);
 
         if (!IsReview)
         {

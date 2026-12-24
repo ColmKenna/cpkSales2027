@@ -77,7 +77,7 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
             [
                 .. suggested.OrderByDescending(product => product.WasOnLastCheck)
                     .ThenBy(product => product.Sku, StringComparer.Ordinal)
-                    .Take(CallLimits.MaxStockLines)
+                    .Take(CallLimits.MaxProducts)
                     .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(product => product.Sku, StringComparer.Ordinal)
             ]);

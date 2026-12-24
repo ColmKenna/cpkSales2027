@@ -164,7 +164,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             order.HasOne(o => o.Location).WithMany().HasForeignKey(o => o.LocationId).OnDelete(DeleteBehavior.Restrict);
             order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
-            order.HasOne(o => o.Call).WithMany().HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.Call).WithMany(c => c.Orders).HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             order.Property(o => o.CapturedAtUtc).HasConversion(UtcDateTime);
             order.HasIndex(o => new { o.RepId, o.CapturedAtUtc });
