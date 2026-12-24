@@ -147,8 +147,9 @@ public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 /// <summary>What to find products by. A product must match every part that is given.</summary>
 /// <param name="BrandId">The product's primary brand or one of its alternative brands.</param>
 /// <param name="CategoryId">The category that the product is in or beneath.</param>
+/// <param name="NotInRangeId">A Range that the product is not in.</param>
 internal sealed record ProductSearchDto(
-    string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable);
+    string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
 /// <param name="Availability">Active is the only one there is so far.</param>
@@ -163,6 +164,12 @@ public sealed record ProductMatchesDto(int Matching, ProductMatchDto[] Items, st
 public sealed record SearchChoicesDto(
     ProductListItemDto[] Brands, ProductListItemDto[] Suppliers, CategoryMatchDto[] Categories);
 public sealed record FoundProductsDto(ProductMatchesDto Products, SearchChoicesDto Choices);
+
+public sealed record RangeDto(int Id, string Name, int ProductCount);
+public sealed record RangeDetailsDto(RangeDto Range, ProductMatchesDto Products);
+
+/// <param name="Added">How many of the products were not in the Range before.</param>
+public sealed record AddedToRangeDto(int Id, string Name, int Added);
 
 public sealed record RepDto(string Id, string Name, string? Email)
 {
@@ -256,6 +263,7 @@ public sealed record RepLocationDto(
 public sealed record RepProductDto(Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure);
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
 public sealed record RepCategoryDto(int Id, string[] Path);
+public sealed record RepRangeDto(int Id, string Name);
 
 /// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
 /// <param name="LastUnit">What the last count is in.</param>
@@ -617,6 +625,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string ProductsPath = "/api/v1/staff/head-office/products";
     private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
     private const string ProductListsPath = "/api/v1/staff/head-office/product-lists";
+    private const string RangesPath = "/api/v1/staff/head-office/ranges";
     private const string HeadOfficeOrdersPath = "/api/v1/staff/head-office/orders";
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
@@ -749,8 +758,9 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
+    /// <param name="limit">The most products to list, or null for the usual page.</param>
     internal Task<ApiCallResult<FoundProductsDto>> SearchProductsAsync(
-        ProductSearchDto search, string? afterSku, CancellationToken cancellationToken) =>
+        ProductSearchDto search, string? afterSku, int? limit, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<FoundProductsDto>(
             new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
                 ProductsPath,
@@ -761,8 +771,36 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                     ["supplierId"] = search.SupplierId?.ToString(CultureInfo.InvariantCulture),
                     ["categoryId"] = search.CategoryId?.ToString(CultureInfo.InvariantCulture),
                     ["includeUnavailable"] = search.IncludeUnavailable ? "true" : "false",
-                    ["after"] = afterSku
+                    ["notInRangeId"] = search.NotInRangeId?.ToString(CultureInfo.InvariantCulture),
+                    ["after"] = afterSku,
+                    ["limit"] = limit?.ToString(CultureInfo.InvariantCulture)
                 })),
+            cancellationToken);
+
+    /// <summary>Lists the active Ranges.</summary>
+    internal Task<ApiCallResult<RangeDto[]>> GetRangesAsync(CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RangeDto[]>(new HttpRequestMessage(HttpMethod.Get, RangesPath), cancellationToken);
+
+    internal Task<ApiCallResult<RangeDetailsDto>> GetRangeAsync(
+        int rangeId, string? afterSku, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RangeDetailsDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                RangePath(rangeId), new Dictionary<string, string?> { ["after"] = afterSku })),
+            cancellationToken);
+
+    internal Task<ApiCallResult<RangeDto>> CreateRangeAsync(
+        string name, Guid[] productIds, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RangeDto>(
+            new HttpRequestMessage(HttpMethod.Post, RangesPath) { Content = JsonContent.Create(new { name, productIds }) },
+            cancellationToken);
+
+    internal Task<ApiCallResult<AddedToRangeDto>> AddToRangeAsync(
+        int rangeId, Guid[] productIds, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<AddedToRangeDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{RangePath(rangeId)}/products")
+            {
+                Content = JsonContent.Create(new { productIds })
+            },
             cancellationToken);
 
     internal Task<ApiCallResult<ProductDetailsDto>> GetProductAsync(
@@ -1194,12 +1232,11 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     /// <summary>
-    ///     Finds the products that the signed-in rep may see, by name or code, by category, or by both. Without either it
-    ///     lists them all. The answer
-    ///     has every page up to the last one asked for.
+    ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
+    ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
-        string? search, int? categoryId, int pages, CancellationToken cancellationToken) =>
+        string? search, int? categoryId, int? rangeId, int pages, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<RepProductMatchesDto>(
             new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -1207,6 +1244,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 {
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
+                    ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 })),
             cancellationToken);
@@ -1215,6 +1253,11 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     internal Task<ApiCallResult<RepCategoryDto[]>> GetRepCategoriesAsync(CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<RepCategoryDto[]>(
             new HttpRequestMessage(HttpMethod.Get, $"{RepProductsPath}/categories"), cancellationToken);
+
+    /// <summary>Reads the active Ranges that hold products the signed-in rep may see.</summary>
+    internal Task<ApiCallResult<RepRangeDto[]>> GetRepRangesAsync(CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RepRangeDto[]>(
+            new HttpRequestMessage(HttpMethod.Get, $"{RepProductsPath}/ranges"), cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
@@ -1280,6 +1323,9 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
 
     private static string RestrictionGroupPath(int groupId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RestrictionGroupsPath}/{groupId}");
+
+    private static string RangePath(int rangeId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RangesPath}/{rangeId}");
 
     private static string ListEntryPath(string list, int entryId) =>
         string.Create(CultureInfo.InvariantCulture, $"{ProductListsPath}/{list}/{entryId}");

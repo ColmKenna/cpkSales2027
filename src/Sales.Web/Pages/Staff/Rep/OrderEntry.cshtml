@@ -105,6 +105,19 @@
                     </select>
                 </div>
             }
+            @if (Model.Ranges.Length > 0)
+            {
+                <div class="field">
+                    <label asp-for="RangeId">Range</label>
+                    <select asp-for="RangeId" name="rangeId">
+                        <option value="">All products</option>
+                        @foreach (RepRangeDto range in Model.Ranges)
+                        {
+                            <option value="@range.Id">@range.Name</option>
+                        }
+                    </select>
+                </div>
+            }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
         <p role="status">@(found.Items.Length == 0

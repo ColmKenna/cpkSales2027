@@ -70,17 +70,20 @@ internal static class ProductEndpoints
     private static async Task<IResult> SearchAsync(
         [AsParameters] ProductSearch search,
         string? after,
+        int? limit,
         ProductSearchStore products,
         CategoryStore categories,
         ProductListStore lists,
         CancellationToken cancellationToken)
     {
-        if (search.Text?.Length > CatalogLimits.MaxNameLength || after?.Length > CatalogLimits.MaxSkuLength)
+        if (search.Text?.Length > CatalogLimits.MaxNameLength || after?.Length > CatalogLimits.MaxSkuLength ||
+            limit is < 1 or > CatalogLimits.MaxRangeSelection)
             return Results.BadRequest();
 
         CategoryTree tree = await categories.LoadTreeAsync(cancellationToken);
         return Results.Ok(new FoundProducts(
-            await products.SearchAsync(search, after, tree, cancellationToken),
+            await products.SearchAsync(
+                search, after, tree, limit ?? ProductSearchStore.PageLimit, cancellationToken),
             new SearchChoices(
                 await lists.ListAsync(ProductListKind.Brands, cancellationToken),
                 await lists.ListAsync(ProductListKind.Suppliers, cancellationToken),

@@ -1,0 +1,98 @@
+namespace Sales.Api.Features.Catalog;
+
+/// <summary>
+///     Range service registration and the endpoints Head Office uses to see ranges, create them and add products.
+///     The products to choose from come from the product search.
+/// </summary>
+internal static class ProductRangeEndpoints
+{
+    private sealed record CreateRange(string? Name, Guid[]? ProductIds);
+
+    private sealed record AddProducts(Guid[]? ProductIds);
+
+    private sealed record RangeDetails(RangeSummary Range, ProductMatches Products);
+
+    public static IServiceCollection AddProductRangeFeature(this IServiceCollection services)
+    {
+        services.AddScoped<ProductRangeStore>();
+        return services;
+    }
+
+    public static void MapProductRangeEndpoints(this RouteGroupBuilder headOffice)
+    {
+        RouteGroupBuilder ranges = headOffice.MapGroup("/ranges");
+        ranges.MapGet("/", ListAsync);
+        ranges.MapPost("/", CreateAsync);
+        ranges.MapGet("/{rangeId:int}", FindAsync);
+        ranges.MapPost("/{rangeId:int}/products", AddProductsAsync);
+    }
+
+    private static async Task<IResult> ListAsync(ProductRangeStore store, CancellationToken cancellationToken) =>
+        Results.Ok(await store.ListAsync(cancellationToken));
+
+    /// <param name="after">The SKU to list the range's products after.</param>
+    private static async Task<IResult> FindAsync(
+        int rangeId,
+        string? after,
+        ProductRangeStore store,
+        ProductSearchStore products,
+        CategoryStore categories,
+        CancellationToken cancellationToken)
+    {
+        if (after?.Length > CatalogLimits.MaxSkuLength)
+            return Results.BadRequest();
+        if (await store.FindAsync(rangeId, cancellationToken) is not { } range)
+            return Results.NotFound();
+
+        return Results.Ok(new RangeDetails(
+            range,
+            await products.SearchAsync(
+                new ProductSearch(InRangeId: rangeId, IncludeUnavailable: true),
+                after,
+                await categories.LoadTreeAsync(cancellationToken),
+                cancellationToken: cancellationToken)));
+    }
+
+    private static async Task<IResult> CreateAsync(
+        CreateRange request, ProductRangeStore store, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, CatalogLimits.MaxRangeNameLength, out string name) is { } invalidName)
+            return invalidName;
+        if (CheckProducts(request.ProductIds) is { } invalid)
+            return invalid;
+
+        CreateRangeResult result = await store.CreateAsync(name, request.ProductIds!.ToHashSet(), cancellationToken);
+        return result.Status switch
+        {
+            ChangeRangeStatus.DuplicateName => Results.Conflict(),
+            ChangeRangeStatus.UnknownProduct => UnknownProduct(),
+            _ => Results.Created((string?)null, result.Range)
+        };
+    }
+
+    private static async Task<IResult> AddProductsAsync(
+        int rangeId, AddProducts request, ProductRangeStore store, CancellationToken cancellationToken)
+    {
+        if (CheckProducts(request.ProductIds) is { } invalid)
+            return invalid;
+
+        AddToRangeResult result = await store.AddProductsAsync(
+            rangeId, request.ProductIds!.ToHashSet(), cancellationToken);
+        return result.Status switch
+        {
+            ChangeRangeStatus.NotFound => Results.NotFound(),
+            ChangeRangeStatus.UnknownProduct => UnknownProduct(),
+            _ => Results.Ok(result.Range)
+        };
+    }
+
+    private static IResult? CheckProducts(Guid[]? productIds) =>
+        productIds is { Length: > 0 and <= CatalogLimits.MaxRangeSelection }
+            ? null
+            : Problem($"Choose 1 to {CatalogLimits.MaxRangeSelection} products.");
+
+    private static IResult UnknownProduct() => Problem("One of the products does not exist.");
+
+    private static IResult Problem(string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { ["ProductIds"] = [message] });
+}

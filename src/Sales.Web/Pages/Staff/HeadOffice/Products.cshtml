@@ -1,4 +1,5 @@
 @page "/head-office/products"
+@using Sales.Web.Pages.Staff.HeadOffice
 @model Sales.Web.Pages.Staff.HeadOffice.ProductsModel
 @{
     ProductMatchesDto found = Model.Products;
@@ -14,32 +15,7 @@
     <h2>Search the catalogue</h2>
     <p>Fill in as much as you know. Products must match everything you choose.</p>
     <form method="get" asp-page="./Products">
-        <div class="form-row">
-            <div class="field">
-                <label asp-for="Search">Name or code contains</label>
-                <input asp-for="Search" maxlength="@CatalogLimits.MaxNameLength" />
-            </div>
-            <div class="field">
-                <label asp-for="BrandId">Brand (primary or alternative)</label>
-                <select asp-for="BrandId" asp-items="ProductsModel.Options(Model.Choices.Brands)">
-                    <option value="">Any brand</option>
-                </select>
-            </div>
-            <div class="field">
-                <label asp-for="SupplierId">Supplier</label>
-                <select asp-for="SupplierId" asp-items="ProductsModel.Options(Model.Choices.Suppliers)">
-                    <option value="">Any supplier</option>
-                </select>
-            </div>
-        </div>
-        <div class="form-row">
-            <div class="field">
-                <label asp-for="CategoryId">Category, with everything beneath it</label>
-                <select asp-for="CategoryId" asp-items="ProductsModel.Options(Model.Choices.Categories)">
-                    <option value="">Any category</option>
-                </select>
-            </div>
-        </div>
+        <partial name="_ProductFilterFields" model="new ProductFilterFields(Model.Search, Model.BrandId, Model.SupplierId, Model.CategoryId, Model.Choices)" />
         <div class="choices">
             <label><input type="checkbox" name="@nameof(Model.IncludeUnavailable)" value="true" checked="@Model.IncludeUnavailable" /> Include unavailable and archived-category products</label>
         </div>

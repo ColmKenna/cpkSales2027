@@ -10,6 +10,9 @@ internal sealed record RepProduct(Guid Id, string Sku, string Name, decimal Unit
 /// <summary>The first products that match a search. HasMore says that others match too.</summary>
 internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool HasMore);
 
+/// <summary>An active range that a rep can look at on the order pad.</summary>
+internal sealed record RepRange(int Id, string Name);
+
 /// <summary>Finds products for a rep. Restricted products that the rep has no permission for are never included.</summary>
 internal sealed class RepProductStore(OrderingDbContext db)
 {
@@ -22,13 +25,14 @@ internal sealed class RepProductStore(OrderingDbContext db)
                 p.IsActive && !p.RestrictionGroup.IsArchived));
 
     /// <summary>
-    ///     Lists products by name: those whose name and code together contain every word of the search, and that
-    ///     are in the category or beneath it when one is given. The answer has every page up to the last one asked for.
+    ///     Lists products by name: those whose name and code together contain every word of the search, that are
+    ///     in the category or beneath it when one is given, and that are in the active range when one is given. The answer has every page up to the last one asked for.
     /// </summary>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
         string? search,
         int? categoryId = null,
+        int? rangeId = null,
         int pages = 1,
         CancellationToken cancellationToken = default)
     {
@@ -41,6 +45,10 @@ internal sealed class RepProductStore(OrderingDbContext db)
                 : [];
             products = products.Where(item => categoryIds.Contains(item.CategoryId));
         }
+
+        if (rangeId is { } range)
+            products = products.Where(item => db.ProductRanges.Any(r =>
+                r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
 
         List<RepProduct> rows = await products
             .Matching(search)
@@ -77,6 +85,22 @@ internal sealed class RepProductStore(OrderingDbContext db)
                 .Where(node => tree.CountBeneath(node) > 0)
                 .Select(node => new CategoryMatch(node.Id, [.. tree.PathTo(node).Select(step => step.Name)]))
         ];
+    }
+
+    /// <summary>
+    ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
+    ///     products is left out, because its name could give them away. Every rep has every active range.
+    /// </summary>
+    public async Task<IReadOnlyList<RepRange>> ReadRangesAsync(
+        string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> visible = VisibleTo(repId);
+        return await db.ProductRanges
+            .Where(range => !range.IsArchived &&
+                range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)))
+            .OrderBy(range => range.NormalizedName)
+            .Select(range => new RepRange(range.Id, range.Name))
+            .ToListAsync(cancellationToken);
     }
 
     /// <summary>

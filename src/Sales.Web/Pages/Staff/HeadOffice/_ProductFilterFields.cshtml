@@ -1,0 +1,28 @@
+@model Sales.Web.Pages.Staff.HeadOffice.ProductFilterFields
+
+<div class="form-row">
+    <div class="field">
+        <label asp-for="Search">Name or code contains</label>
+        <input asp-for="Search" maxlength="@CatalogLimits.MaxNameLength" />
+    </div>
+    <div class="field">
+        <label asp-for="BrandId">Brand (primary or alternative)</label>
+        <select asp-for="BrandId" asp-items="ProductFilterFields.Options(Model.Choices.Brands)">
+            <option value="">Any brand</option>
+        </select>
+    </div>
+    <div class="field">
+        <label asp-for="SupplierId">Supplier</label>
+        <select asp-for="SupplierId" asp-items="ProductFilterFields.Options(Model.Choices.Suppliers)">
+            <option value="">Any supplier</option>
+        </select>
+    </div>
+</div>
+<div class="form-row">
+    <div class="field">
+        <label asp-for="CategoryId">Category, with everything beneath it</label>
+        <select asp-for="CategoryId" asp-items="ProductFilterFields.Options(Model.Choices.Categories)">
+            <option value="">Any category</option>
+        </select>
+    </div>
+</div>

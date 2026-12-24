@@ -26,6 +26,7 @@ internal static class CallEndpoints
         rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
         rep.MapGet("/products", SearchProductsAsync);
         rep.MapGet("/products/categories", ReadCategoriesAsync);
+        rep.MapGet("/products/ranges", ReadRangesAsync);
         rep.MapGet("/products/named", ReadProductsAsync);
     }
 
@@ -220,6 +221,7 @@ internal static class CallEndpoints
     private static async Task<IResult> SearchProductsAsync(
         string? search,
         int? categoryId,
+        int? rangeId,
         int? pages,
         ClaimsPrincipal user,
         RepProductStore store,
@@ -228,11 +230,15 @@ internal static class CallEndpoints
         pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, pages ?? 1, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, pages ?? 1, cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
         Results.Ok(await store.ReadCategoriesAsync(user.FindFirstValue("sub")!, cancellationToken));
+
+    private static async Task<IResult> ReadRangesAsync(
+        ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
+        Results.Ok(await store.ReadRangesAsync(user.FindFirstValue("sub")!, cancellationToken));
 
     private static async Task<IResult> ReadProductsAsync(
         Guid[] id, ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

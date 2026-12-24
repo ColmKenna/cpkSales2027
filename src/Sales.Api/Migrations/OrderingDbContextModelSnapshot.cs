@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224215003_AddCompetitorNotes";
+    public override string LastMigrationId => "20261224220741_AddProductRanges";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -289,6 +289,52 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("ProductProfiles");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductRange", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasFilter("IsArchived = 0");
+
+                b.ToTable("ProductRanges");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.RangeProduct", b =>
+            {
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("RangeId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("RangeProducts");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.RestrictionGroup", b =>
@@ -1077,6 +1123,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Catalog.RangeProduct", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany("Products")
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>
             {
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
@@ -1376,6 +1437,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>
             {
                 b.Navigation("BasePrices");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductRange", b =>
+            {
+                b.Navigation("Products");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
