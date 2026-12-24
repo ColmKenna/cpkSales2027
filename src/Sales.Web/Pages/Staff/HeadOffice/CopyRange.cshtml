@@ -16,6 +16,10 @@
 <section class="card">
     <p>The new Range starts with the same @ProductCount.Describe(source.ProductCount), and every rep can choose it on the
         Order Pad at once. @source.Name stays as it is.</p>
+    @if (source.IsArchived)
+    {
+        <p>@source.Name is Archived. Any of its products that are Unavailable go back on sale with the new Range.</p>
+    }
     <form method="post" asp-page="./CopyRange" asp-route-rangeId="@source.Id">
         <div class="form-row">
             <div class="field">

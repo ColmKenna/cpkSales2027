@@ -4,7 +4,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Shows one active Range with its products.</summary>
+/// <summary>Shows one Range with its products. An archived one can only be read and copied.</summary>
 public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int RangeId { get; set; }
@@ -13,7 +13,7 @@ public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataP
     [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxSkuLength)]
     public string? After { get; set; }
 
-    /// <summary>Set by the pages that create or copy a Range, and that add products to it or remove them.</summary>
+    /// <summary>Set by the pages that create, copy or archive a Range, and that add products to it or remove them.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
     public RangeDetailsDto Details { get; private set; } = null!;

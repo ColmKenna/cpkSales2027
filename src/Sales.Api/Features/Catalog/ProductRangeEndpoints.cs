@@ -1,7 +1,7 @@
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
-///     Range service registration and the endpoints Head Office uses to see ranges, create or copy them, and add or remove products.
+///     Range service registration and the endpoints Head Office uses to see ranges, create, copy or archive them, and add or remove products.
 ///     The products to choose from come from the product search.
 /// </summary>
 internal static class ProductRangeEndpoints
@@ -12,11 +12,14 @@ internal static class ProductRangeEndpoints
 
     private sealed record AddProducts(Guid[]? ProductIds);
 
+    private sealed record ArchiveRange(int Unavailable, int StayOnSale);
+
     private sealed record RangeDetails(RangeSummary Range, ProductMatches Products);
 
     public static IServiceCollection AddProductRangeFeature(this IServiceCollection services)
     {
         services.AddScoped<ProductRangeStore>();
+        services.AddScoped<RangeArchiveStore>();
         return services;
     }
 
@@ -29,6 +32,8 @@ internal static class ProductRangeEndpoints
         ranges.MapPost("/{rangeId:int}/products", AddProductsAsync);
         ranges.MapDelete("/{rangeId:int}/products/{productId:guid}", RemoveProductAsync);
         ranges.MapPost("/{rangeId:int}/copies", CopyAsync);
+        ranges.MapGet("/{rangeId:int}/archive", PreviewArchiveAsync);
+        ranges.MapPost("/{rangeId:int}/archive", ArchiveAsync);
     }
 
     private static async Task<IResult> ListAsync(ProductRangeStore store, CancellationToken cancellationToken) =>
@@ -122,6 +127,36 @@ internal static class ProductRangeEndpoints
             ChangeRangeStatus.NotFound => Results.NotFound(),
             ChangeRangeStatus.DuplicateName => Results.Conflict(),
             _ => Results.Created((string?)null, result.Range)
+        };
+    }
+
+    /// <summary>Answers 409 when the range is archived already.</summary>
+    private static async Task<IResult> PreviewArchiveAsync(
+        int rangeId, RangeArchiveStore store, CancellationToken cancellationToken)
+    {
+        PreviewRangeArchiveResult result = await store.PreviewAsync(rangeId, cancellationToken);
+        return result.Status switch
+        {
+            ArchiveRangeStatus.NotFound => Results.NotFound(),
+            ArchiveRangeStatus.AlreadyArchived => Results.Conflict(),
+            _ => Results.Ok(result.Preview)
+        };
+    }
+
+    /// <summary>
+    ///     Answers 409 when the range is archived already, or when archiving it would not affect as many products as the
+    ///     preview said.
+    /// </summary>
+    private static async Task<IResult> ArchiveAsync(
+        int rangeId, ArchiveRange request, RangeArchiveStore store, CancellationToken cancellationToken)
+    {
+        ArchiveRangeResult result = await store.ArchiveAsync(
+            rangeId, new RangeArchiveImpact(request.Unavailable, request.StayOnSale), cancellationToken);
+        return result.Status switch
+        {
+            ArchiveRangeStatus.NotFound => Results.NotFound(),
+            ArchiveRangeStatus.Archived => Results.Ok(result.Range),
+            _ => Results.Conflict()
         };
     }
 

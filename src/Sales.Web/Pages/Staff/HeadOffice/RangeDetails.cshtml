@@ -12,7 +12,15 @@
     <span aria-current="page">@range.Name</span>
 </nav>
 <h1>@range.Name</h1>
-<p>This Range is Active, so every rep can choose it on the Order Pad.</p>
+@if (range.IsArchived)
+{
+    <p>This Range is <strong>Archived</strong>, so reps can't choose it on the Order Pad. Its products stay on sale only
+        through another active Range.</p>
+}
+else
+{
+    <p>This Range is Active, so every rep can choose it on the Order Pad.</p>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -21,12 +29,21 @@
     <h2 id="products-heading">Products in this Range</h2>
     <p>@ProductCount.Describe(range.ProductCount)</p>
     <div class="actions">
-        <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="@range.Id">Add products</a>
+        @if (!range.IsArchived)
+        {
+            <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="@range.Id">Add products</a>
+        }
         <a class="btn btn-secondary" asp-page="./CopyRange" asp-route-rangeId="@range.Id">Copy this Range</a>
+        @if (!range.IsArchived)
+        {
+            <a class="btn btn-secondary" asp-page="./ArchiveRange" asp-route-rangeId="@range.Id">Archive this Range</a>
+        }
     </div>
     @if (products.Items.Length > 0)
     {
-        <p>A product that is in no other active Range becomes Unavailable when you remove it. You are asked first.</p>
+        <p>@(range.IsArchived
+                ? "An archived Range can't be changed. Copy it to start a new one with the same products."
+                : "A product that is in no other active Range becomes Unavailable when you remove it. You are asked first.")</p>
         <div class="table-scroll" role="region" aria-labelledby="products-heading" tabindex="0">
             <table class="table">
                 <caption class="sr-only">Products in this Range</caption>
@@ -37,7 +54,10 @@
                         <th scope="col">Category</th>
                         <th scope="col">Primary brand</th>
                         <th scope="col">Availability</th>
-                        <th scope="col">Action</th>
+                        @if (!range.IsArchived)
+                        {
+                            <th scope="col">Action</th>
+                        }
                     </tr>
                 </thead>
                 <tbody>
@@ -49,11 +69,14 @@
                             <td class="cell-wrap">@(match.CategoryPath.Length == 0 ? "None" : string.Join(" > ", match.CategoryPath))</td>
                             <td class="cell-wrap">@(match.PrimaryBrand ?? "None")</td>
                             <td>@match.Availability</td>
-                            <td class="cell-action">
-                                <form method="post" asp-page="./RemoveFromRange" asp-route-rangeId="@range.Id" asp-route-productId="@match.Item.Id">
-                                    <button class="btn btn-secondary" type="submit">Remove<span class="sr-only">: @match.Item.Name</span></button>
-                                </form>
-                            </td>
+                            @if (!range.IsArchived)
+                            {
+                                <td class="cell-action">
+                                    <form method="post" asp-page="./RemoveFromRange" asp-route-rangeId="@range.Id" asp-route-productId="@match.Item.Id">
+                                        <button class="btn btn-secondary" type="submit">Remove<span class="sr-only">: @match.Item.Name</span></button>
+                                    </form>
+                                </td>
+                            }
                         </tr>
                     }
                 </tbody>
