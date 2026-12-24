@@ -80,9 +80,11 @@ $ProjectPattern = 'IdentityServerProject|(?<!\w)Sales(?=\.(?:Api|Web|Spa\.(?:Bff
 # Every form the sample's name takes, each in a group that $Replacement answers in kind.
 $TemplatePattern = @(
     "(?<project>$ProjectPattern|\bSales(?=\.slnx\b))"
+    '(?<project>(?<=\b(?:namespace|using) )Sales(?=;))' # the namespace of src/Shared
     '(?<package>identityserverproject(?=-admin))'
     '(?<type>Sales(?=[A-Z_]))'      # SalesAuthPolicies, AddSalesSample
-    '(?<text>\bSales\b)'            # page titles and display names
+    # Page titles and display names. "Sales Manager" is a staff role stored with each account, not a name.
+    '(?<text>\bSales\b(?! [Mm]anager\b))'
     '(?<variable>\bsales(?=[A-Z]))' # salesApi
     '(?<snake>\bsales(?=_))'
     # Client IDs, resource names, CSS classes, test hosts. Not \b: Seed__Clients__sales-web__Uri.

@@ -100,7 +100,8 @@ function Invoke-RemoveSamples {
 }
 
 # Every remaining use of the sample's name, except the scripts that have to spell it and the
-# fixtures that rename-template.ps1 leaves alone.
+# fixtures that rename-template.ps1 leaves alone. Job titles and "field sales" describe the work
+# that the sample's staff do, so they stay.
 function Get-SampleNameReferences {
     param([string]$Root)
     @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
@@ -109,7 +110,7 @@ function Get-SampleNameReferences {
             $_.Name -notin @('rename-template.ps1', 'remove-samples.ps1', 'test-rename.ps1') -and
             $relative -notmatch '(^|/)(bin|obj|node_modules)/|^tests/(unit|integration)/[^/]+\.Admin\.|^src/[^/]+/tests/'
         } |
-        Select-String -Pattern 'Sales' |
+        Select-String -Pattern '(?<!(?-i:field ))Sales(?!person\b| manager\b)' |
         ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
 }
 
@@ -218,6 +219,10 @@ try {
     foreach ($name in @('"contoso-identity-web"', 'Seed__Clients__contoso-identity-web__Uri', '"Contoso Identity Razor Web App"', 'AddContosoIdentitySample')) {
         Assert-That ($appHost.Contains($name)) "AppHost uses $name"
     }
+
+    $staffRoles = Get-Content -LiteralPath (Join-Path $copyA 'src/Shared/StaffRoles.cs') -Raw
+    Assert-That ($staffRoles.Contains("namespace $PrefixA;")) 'shared code moves to the new namespace'
+    Assert-That ($staffRoles.Contains('"Sales Manager"') -and $staffRoles.Contains('"Field Salesperson"')) 'staff roles keep their names'
 
     $settings = Get-Content -LiteralPath (Join-Path $copyA "src/$PrefixA/appsettings.json") -Raw | ConvertFrom-Json
     Assert-That ($settings.Accounts.ApplicationName -ceq 'Contoso Identity') 'pages and emails show the new name'
