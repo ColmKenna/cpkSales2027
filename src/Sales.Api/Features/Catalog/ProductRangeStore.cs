@@ -1,9 +1,10 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 
 namespace Sales.Api.Features.Catalog;
 
-internal sealed record RangeSummary(int Id, string Name, int ProductCount);
+internal sealed record RangeSummary(int Id, string Name, int ProductCount, bool IsArchived = false);
 
 /// <param name="HasProduct">Whether the product asked about is in the range.</param>
 internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
@@ -38,9 +39,16 @@ internal readonly record struct RemoveFromRangeResult(ChangeRangeStatus Status, 
 /// </summary>
 internal sealed class ProductRangeStore(OrderingDbContext db)
 {
+    /// <summary>Selects what every list and page shows of a range.</summary>
+    public static readonly Expression<Func<ProductRange, RangeSummary>> Summary =
+        range => new RangeSummary(range.Id, range.Name, range.Products.Count, range.IsArchived);
+
     // Read in full, not in pages: a business has a few ranges for each season.
     public async Task<IReadOnlyList<RangeSummary>> ListAsync(CancellationToken cancellationToken = default) =>
-        await Summaries(db.ProductRanges.Where(range => !range.IsArchived).OrderBy(range => range.NormalizedName))
+        await db.ProductRanges
+            .Where(range => !range.IsArchived)
+            .OrderBy(range => range.NormalizedName)
+            .Select(Summary)
             .ToListAsync(cancellationToken);
 
     /// <summary>Lists every active range, and says which of them the product is in.</summary>
@@ -53,9 +61,9 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
                 range.Id, range.Name, range.Products.Any(link => link.ProductId == productId)))
             .ToListAsync(cancellationToken);
 
-    /// <summary>Returns null when there is no active range with the id.</summary>
+    /// <summary>Finds a range, active or archived. Returns null when there is none with the id.</summary>
     public Task<RangeSummary?> FindAsync(int rangeId, CancellationToken cancellationToken = default) =>
-        Summaries(db.ProductRanges.Where(range => range.Id == rangeId && !range.IsArchived))
+        db.ProductRanges.Where(range => range.Id == rangeId).Select(Summary)
             .SingleOrDefaultAsync(cancellationToken);
 
     /// <summary>Creates an active range together with its products, or nothing at all.</summary>
@@ -168,7 +176,4 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
 
     private async Task<bool> AllExistAsync(IReadOnlySet<Guid> productIds, CancellationToken cancellationToken) =>
         await db.CatalogItems.CountAsync(item => productIds.Contains(item.Id), cancellationToken) == productIds.Count;
-
-    private static IQueryable<RangeSummary> Summaries(IQueryable<ProductRange> ranges) =>
-        ranges.Select(range => new RangeSummary(range.Id, range.Name, range.Products.Count));
 }

@@ -1,0 +1,77 @@
+@page "/head-office/ranges/{rangeId:int}/archive"
+@model Sales.Web.Pages.Staff.HeadOffice.ArchiveRangeModel
+@{
+    RangeArchivePreviewDto preview = Model.Preview;
+    string name = preview.Range.Name;
+    int unavailable = preview.Impact.Unavailable;
+    int stayOnSale = preview.Impact.StayOnSale;
+    ViewData["Title"] = $"Archive {name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Ranges">Ranges</a>
+    <a asp-page="./RangeDetails" asp-route-rangeId="@Model.RangeId">@name</a>
+    <span aria-current="page">Archive</span>
+</nav>
+<h1>Archive @name?</h1>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>What happens</h2>
+    <ul class="impact">
+        <li><strong>@ProductCount.Describe(unavailable) @(unavailable == 1 ? "becomes" : "become") Unavailable</strong></li>
+        <li>@ProductCount.Describe(stayOnSale) @(stayOnSale == 1 ? "stays" : "stay") on sale via other Ranges</li>
+        <li>@(preview.OpenOrders == 1 ? "1 open Order" : $"{preview.OpenOrders} open Orders") will still be processed</li>
+    </ul>
+    <p>This applies at once. Reps can no longer choose @name on the Order Pad@(unavailable > 0
+        ? ", and nobody can add an Unavailable product to an Order. Draft and Pending Orders that already have one keep it, and reps can still count it in a Stock Check."
+        : ".")</p>
+    <form method="post" class="actions" asp-page="./ArchiveRange" asp-route-rangeId="@Model.RangeId">
+        <input type="hidden" name="Unavailable" value="@unavailable" />
+        <input type="hidden" name="StayOnSale" value="@stayOnSale" />
+        <button class="btn btn-primary" type="submit">Archive Range</button>
+        <a class="btn btn-secondary" asp-page="./RangeDetails" asp-route-rangeId="@Model.RangeId">Keep it active</a>
+    </form>
+</section>
+@if (preview.Products.Length > 0)
+{
+    <section class="card">
+        <h2 id="products-heading">Products that become Unavailable</h2>
+        <p>The ones that the most Locations stock come first, then those with the most Orders Accepted in the last
+            30 days. A Location stocks a product if there was some when it was last counted there. Open Orders are
+            Drafts and Pending ones.</p>
+        @if (preview.Products.Length < unavailable)
+        {
+            <p>Showing the first @preview.Products.Length of @unavailable.</p>
+        }
+        <div class="table-scroll" role="region" aria-labelledby="products-heading" tabindex="0">
+            <table class="table">
+                <caption class="sr-only">Products that become Unavailable</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Code</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Locations stocking it</th>
+                        <th scope="col">Accepted Orders, last 30 days</th>
+                        <th scope="col">Open Orders</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (UnavailableProductDto product in preview.Products)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./ProductDetails" asp-route-productId="@product.Id">@product.Sku</a></td>
+                            <td class="cell-wrap">@product.Name</td>
+                            <td>@product.Locations</td>
+                            <td>@product.RecentOrders</td>
+                            <td>@product.OpenOrders</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}

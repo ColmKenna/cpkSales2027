@@ -703,6 +703,38 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepTheProductOnSale_When_ItsRangesAreArchivedAtOnceExpectingItToStay()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var ranges = new ProductRangeStore(db);
+        List<int> ids = [];
+        for (int i = 0; i < 4; i++)
+            ids.Add((await ranges.CreateAsync($"Range {i}", new HashSet<Guid> { product })).Range!.Id);
+
+        ArchiveRangeResult[] archived = await Task.WhenAll(ids.Select(async id =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new RangeArchiveStore(own, TimeProvider.System)
+                .ArchiveAsync(id, new RangeArchiveImpact(Unavailable: 0, StayOnSale: 1));
+        }));
+
+        Assert.Equal(3, archived.Count(result => result.Status == ArchiveRangeStatus.Archived));
+        Assert.Single(archived, result => result.Status == ArchiveRangeStatus.ImpactChanged);
+        int last = Assert.Single(await ranges.ListAsync()).Id;
+        var store = new RangeArchiveStore(db, TimeProvider.System);
+        RangeArchivePreview preview = (await store.PreviewAsync(last)).Preview!;
+        Assert.Equal((new RangeArchiveImpact(1, 0), 0), (preview.Impact, preview.OpenOrders));
+        Assert.Equal(new UnavailableProduct(product, "SUN-200", "SPF30", 0, 0, 0), Assert.Single(preview.Products));
+        Assert.Equal(ArchiveRangeStatus.Archived, (await store.ArchiveAsync(last, preview.Impact)).Status);
+        Assert.Equal(ProductAvailability.Unavailable,
+            (await new ProductStore(db, TimeProvider.System).FindAsync(product))!.Availability);
+    }
+
+    [Fact]
     public async Task Should_LeaveTheProductInOneRange_When_ItIsRemovedFromEachAtOnceWithoutConsent()
     {
         await MigrateAsync();

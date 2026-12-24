@@ -123,6 +123,8 @@ public sealed class BuildRangeModel(SalesAuthorizedApiClient api) : StaffDataPag
             ApiCallResult<RangeDetailsDto> range = await ReadAccessAsync(api.GetRangeAsync(rangeId, null, cancellationToken));
             if (range.Value is null)
                 return StaffAccessFilter.Failure(range.StatusCode);
+            if (range.Value.Range.IsArchived)
+                return NotFound();
             RangeName = range.Value.Range.Name;
         }
 

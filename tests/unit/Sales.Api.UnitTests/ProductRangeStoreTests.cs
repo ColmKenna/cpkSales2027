@@ -44,7 +44,8 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         await ArchiveAsync(summer.Id);
         RangeSummary again = await CreateAsync("Summer 2027", _spray);
         Assert.Equal([again], await _ranges.ListAsync());
-        Assert.Null(await _ranges.FindAsync(summer.Id));
+        Assert.Equal(summer with { IsArchived = true }, await _ranges.FindAsync(summer.Id));
+        Assert.Null(await _ranges.FindAsync(-1));
         Assert.Equal(ChangeRangeStatus.NotFound, (await _ranges.AddProductsAsync(summer.Id, Set(_spray))).Status);
     }
 
@@ -253,7 +254,10 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         return result.Range;
     }
 
-    // Nothing archives a range yet, so this changes the row directly.
-    private Task ArchiveAsync(int rangeId) => _db.ProductRanges.Where(range => range.Id == rangeId)
-        .ExecuteUpdateAsync(range => range.SetProperty(r => r.IsArchived, true));
+    private async Task ArchiveAsync(int rangeId)
+    {
+        var archive = new RangeArchiveStore(_db, TimeProvider.System);
+        RangeArchivePreview preview = (await archive.PreviewAsync(rangeId)).Preview!;
+        Assert.Equal(ArchiveRangeStatus.Archived, (await archive.ArchiveAsync(rangeId, preview.Impact)).Status);
+    }
 }
