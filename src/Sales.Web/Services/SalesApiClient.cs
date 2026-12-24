@@ -57,7 +57,14 @@ public sealed record CategoryPageDto(
     CatalogItemDto[] Products,
     string? Next);
 public sealed record BasePriceDto(decimal Price, DateTimeOffset? EffectiveFromUtc);
-public sealed record ProductDetailsDto(CatalogItemDto Item, CategoryLinkDto[] CategoryPath, BasePriceDto[] Prices);
+public sealed record RestrictionGroupDto(int Id, string Name, bool IsArchived, int ProductCount);
+public sealed record ProductRestrictionDto(int? RestrictionGroupId);
+public sealed record ProductDetailsDto(
+    CatalogItemDto Item,
+    CategoryLinkDto[] CategoryPath,
+    BasePriceDto[] Prices,
+    int? RestrictionGroupId,
+    RestrictionGroupDto[] RestrictionGroups);
 public sealed record CategoryMatchDto(int Id, string[] Path);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -99,6 +106,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     private const string CustomersPath = "/api/v1/staff/head-office/customers";
     private const string CategoriesPath = "/api/v1/staff/head-office/categories";
     private const string ProductsPath = "/api/v1/staff/head-office/products";
+    private const string RestrictionGroupsPath = "/api/v1/staff/head-office/restriction-groups";
     public const int DefaultOrdersPageLimit = 50;
     public const string NextCursorHeaderName = SalesApiSender.NextCursorHeaderName;
 
@@ -236,6 +244,40 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             },
             cancellationToken);
 
+    /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
+    internal Task<ApiCallResult<ProductRestrictionDto>> SetRestrictionGroupAsync(
+        Guid productId, int? restrictionGroupId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<ProductRestrictionDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/restriction-group")
+            {
+                Content = JsonContent.Create(new { restrictionGroupId })
+            },
+            cancellationToken);
+
+    internal Task<ApiCallResult<RestrictionGroupDto[]>> GetRestrictionGroupsAsync(CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RestrictionGroupDto[]>(
+            new HttpRequestMessage(HttpMethod.Get, RestrictionGroupsPath), cancellationToken);
+
+    internal Task<ApiCallResult<RestrictionGroupDto>> AddRestrictionGroupAsync(
+        string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RestrictionGroupDto>(
+            new HttpRequestMessage(HttpMethod.Post, RestrictionGroupsPath) { Content = JsonContent.Create(new { name }) },
+            cancellationToken);
+
+    internal Task<ApiCallResult<RestrictionGroupDto>> SetRestrictionGroupArchivedAsync(
+        int groupId, bool isArchived, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RestrictionGroupDto>(
+            new HttpRequestMessage(HttpMethod.Put, $"{RestrictionGroupPath(groupId)}/archived")
+            {
+                Content = JsonContent.Create(new { isArchived })
+            },
+            cancellationToken);
+
+    internal Task<ApiCallResult<RestrictionGroupDto>> DeleteRestrictionGroupAsync(
+        int groupId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RestrictionGroupDto>(
+            new HttpRequestMessage(HttpMethod.Delete, RestrictionGroupPath(groupId)), cancellationToken);
+
     internal Task<ApiCallResult<CategoryMatchesDto>> SearchCategoriesAsync(
         string name, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<CategoryMatchesDto>(
@@ -254,6 +296,9 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
 
     private static string CategoryPath(int categoryId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CategoriesPath}/{categoryId}");
+
+    private static string RestrictionGroupPath(int groupId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RestrictionGroupsPath}/{groupId}");
 
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");

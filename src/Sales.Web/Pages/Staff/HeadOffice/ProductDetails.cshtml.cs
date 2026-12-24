@@ -1,11 +1,15 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>One product, with its current base price, the form that changes it and every price before it.</summary>
+/// <summary>
+///     One product, with the forms that change its base price and its restriction group, and every price it
+///     has had.
+/// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public Guid ProductId { get; set; }
@@ -15,6 +19,9 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     /// <summary>The price that the form showed as current.</summary>
     [BindProperty] public decimal? ReplacesPrice { get; set; }
+
+    /// <summary>The restriction group that the product is in, or null for none.</summary>
+    [BindProperty] public int? RestrictionGroupId { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
 
@@ -46,6 +53,32 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         return RedirectToPage(new { ProductId });
     }
 
+    public async Task<IActionResult> OnPostRestrictionGroupAsync(CancellationToken cancellationToken)
+    {
+        // A value that cannot be read must not pass for "None", which would lift the restriction.
+        if (ModelState.GetFieldValidationState(nameof(RestrictionGroupId)) == ModelValidationState.Invalid)
+            return BadRequest();
+
+        ApiCallResult<ProductRestrictionDto> result = await ReadAccessAsync(
+            api.SetRestrictionGroupAsync(ProductId, RestrictionGroupId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            // This form sends no price, so the page must not ask for one.
+            ModelState.Clear();
+            ModelState.AddModelError(nameof(RestrictionGroupId),
+                "Someone else has just archived or deleted that group, so nothing was saved. Choose another one.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } saved)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = saved.RestrictionGroupId is null
+            ? "The product is not in a restriction group."
+            : "The restriction group is saved.";
+        return RedirectToPage(new { ProductId });
+    }
+
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<ProductDetailsDto> result = await ReadAccessAsync(api.GetProductAsync(ProductId, cancellationToken));
@@ -53,6 +86,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Product = result.Value;
+        RestrictionGroupId = Product.RestrictionGroupId;
         return Page();
     }
 }

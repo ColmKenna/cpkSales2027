@@ -26,6 +26,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
+    public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
     public DbSet<County> Counties => Set<County>();
@@ -111,6 +112,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             category.HasIndex(c => c.NormalizedName).IsUnique().HasFilter("ParentId IS NULL");
         });
 
+        modelBuilder.Entity<RestrictionGroup>(group =>
+        {
+            group.Property(g => g.Name).HasMaxLength(CatalogLimits.MaxRestrictionGroupNameLength);
+            UseCaseSensitiveCollation(
+                group.Property(g => g.NormalizedName).HasMaxLength(CatalogLimits.MaxRestrictionGroupNameLength));
+            group.HasIndex(g => g.NormalizedName).IsUnique();
+        });
+
         modelBuilder.Entity<CatalogItem>(item =>
         {
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogLimits.MaxSkuLength));
@@ -119,6 +128,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice });
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
             item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new { i.Name, i.UnitPrice });
+            item.HasOne(i => i.RestrictionGroup).WithMany().HasForeignKey(i => i.RestrictionGroupId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<BasePrice>(price =>

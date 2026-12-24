@@ -6,7 +6,8 @@ namespace Sales.Api.Features.Catalog;
 internal sealed record BasePriceEntry(decimal Price, DateTimeOffset? EffectiveFromUtc);
 
 /// <summary>A product with every base price it has had, newest first.</summary>
-internal sealed record ProductRecord(CatalogItemSummary Item, int? CategoryId, IReadOnlyList<BasePriceEntry> Prices);
+internal sealed record ProductRecord(
+    CatalogItemSummary Item, int? CategoryId, int? RestrictionGroupId, IReadOnlyList<BasePriceEntry> Prices);
 
 internal enum ChangeBasePriceStatus
 {
@@ -17,7 +18,14 @@ internal enum ChangeBasePriceStatus
 
 internal readonly record struct ChangeBasePriceResult(ChangeBasePriceStatus Status, CatalogItemSummary? Item = null);
 
-/// <summary>Reads one product for Head Office and changes its base price.</summary>
+internal enum SetRestrictionGroupStatus
+{
+    Set,
+    ProductNotFound,
+    GroupNotAvailable
+}
+
+/// <summary>Reads one product for Head Office, and changes its base price and its restriction group.</summary>
 internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
@@ -27,7 +35,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             .Select(item => new
             {
                 Item = new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice),
-                item.CategoryId
+                item.CategoryId,
+                item.RestrictionGroupId
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (product is null)
@@ -40,7 +49,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             .Select(price => new BasePriceEntry(price.Price, price.EffectiveFromUtc))
             .ToListAsync(cancellationToken);
 
-        return new ProductRecord(product.Item, product.CategoryId, prices);
+        return new ProductRecord(product.Item, product.CategoryId, product.RestrictionGroupId, prices);
     }
 
     /// <summary>
@@ -77,5 +86,26 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             db.ChangeTracker.Clear();
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
         }
+    }
+
+    /// <summary>
+    ///     Puts a product in an active restriction group, or in none when the id is null. A product whose group
+    ///     has been archived can stay in it.
+    /// </summary>
+    public async Task<SetRestrictionGroupStatus> SetRestrictionGroupAsync(
+        Guid productId, int? groupId, CancellationToken cancellationToken = default)
+    {
+        // One statement checks the group and saves, so a group archived a moment earlier takes no new product.
+        int saved = await db.CatalogItems
+            .Where(item => item.Id == productId)
+            .Where(item => groupId == null || db.RestrictionGroups.Any(
+                g => g.Id == groupId && (!g.IsArchived || item.RestrictionGroupId == g.Id)))
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, groupId), cancellationToken);
+        if (saved > 0)
+            return SetRestrictionGroupStatus.Set;
+
+        return await db.CatalogItems.AnyAsync(item => item.Id == productId, cancellationToken)
+            ? SetRestrictionGroupStatus.GroupNotAvailable
+            : SetRestrictionGroupStatus.ProductNotFound;
     }
 }

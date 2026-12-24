@@ -1,9 +1,12 @@
 @page "/head-office/products/{productId:guid}"
 @using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
 @{
     CatalogItemDto product = Model.Product.Item;
     ViewData["Title"] = product.Name;
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -29,11 +32,37 @@
         <div class="field">
             <label asp-for="BasePrice">New base price without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
             <input asp-for="BasePrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
-                   aria-describedby="price-error" aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+                   aria-describedby="price-error" aria-invalid="@InvalidField(nameof(Model.BasePrice))" />
             <span id="price-error" asp-validation-for="BasePrice"></span>
         </div>
         <button class="btn btn-primary" type="submit">Change price</button>
     </form>
+</section>
+<section class="card">
+    <h2>Restriction group</h2>
+    <p>This records which restriction the product is under. It does not hide the product from anyone yet.</p>
+    @if (Model.Product.RestrictionGroups.Length == 0)
+    {
+        <p>There are no restriction groups to choose. <a asp-page="./RestrictionGroups">Add one first</a>.</p>
+    }
+    else
+    {
+        <form method="post" class="form-row" asp-page-handler="RestrictionGroup" asp-route-productId="@Model.ProductId">
+            <div class="field">
+                <label asp-for="RestrictionGroupId">Restriction group</label>
+                <select asp-for="RestrictionGroupId" aria-describedby="group-error"
+                        aria-invalid="@InvalidField(nameof(Model.RestrictionGroupId))">
+                    <option value="">None</option>
+                    @foreach (RestrictionGroupDto group in Model.Product.RestrictionGroups)
+                    {
+                        <option value="@group.Id">@group.Name@(group.IsArchived ? " (archived)" : null)</option>
+                    }
+                </select>
+                <span id="group-error" asp-validation-for="RestrictionGroupId"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Save restriction group</button>
+        </form>
+    }
 </section>
 <section class="card">
     <h2 id="prices-heading">Price history</h2>

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224122552_AddBasePrices";
+    public override string LastMigrationId => "20261224124436_AddRestrictionGroups";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -66,6 +66,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(120)
                     .HasColumnType("nvarchar(120)");
 
+                b.Property<int?>("RestrictionGroupId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Sku")
                     .IsRequired()
                     .HasMaxLength(32)
@@ -78,6 +81,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("decimal(18,2)");
 
                 b.HasKey("Id");
+
+                b.HasIndex("RestrictionGroupId");
 
                 var index = b.HasIndex("Sku")
                     .IsUnique();
@@ -124,6 +129,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("[ParentId] IS NOT NULL");
 
                 b.ToTable("Categories");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.RestrictionGroup", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("RestrictionGroups");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Contact", b =>
@@ -402,7 +437,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("CategoryId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Catalog.RestrictionGroup", "RestrictionGroup")
+                    .WithMany()
+                    .HasForeignKey("RestrictionGroupId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Category");
+
+                b.Navigation("RestrictionGroup");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.Category", b =>

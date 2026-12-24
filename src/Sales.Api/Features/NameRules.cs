@@ -1,6 +1,6 @@
 namespace Sales.Api.Features;
 
-/// <summary>The rules that names of places, customers, contacts and categories follow.</summary>
+/// <summary>The rules that names of places, customers, contacts, categories and restriction groups follow.</summary>
 internal static class NameRules
 {
     /// <summary>Trims the name. Returns the problem to send back when it is blank or too long.</summary>
