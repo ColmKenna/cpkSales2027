@@ -5,6 +5,9 @@ namespace Sales.Api.Features.Catalog;
 
 internal sealed record RangeSummary(int Id, string Name, int ProductCount);
 
+/// <param name="HasProduct">Whether the product asked about is in the range.</param>
+internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
+
 /// <summary>How many of the products were not in the range before.</summary>
 internal sealed record AddedToRange(int Id, string Name, int Added);
 
@@ -29,6 +32,16 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
     // Read in full, not in pages: a business has a few ranges for each season.
     public async Task<IReadOnlyList<RangeSummary>> ListAsync(CancellationToken cancellationToken = default) =>
         await Summaries(db.ProductRanges.Where(range => !range.IsArchived).OrderBy(range => range.NormalizedName))
+            .ToListAsync(cancellationToken);
+
+    /// <summary>Lists every active range, and says which of them the product is in.</summary>
+    public async Task<IReadOnlyList<ProductRangeChoice>> ListForProductAsync(
+        Guid productId, CancellationToken cancellationToken = default) =>
+        await db.ProductRanges
+            .Where(range => !range.IsArchived)
+            .OrderBy(range => range.NormalizedName)
+            .Select(range => new ProductRangeChoice(
+                range.Id, range.Name, range.Products.Any(link => link.ProductId == productId)))
             .ToListAsync(cancellationToken);
 
     /// <summary>Returns null when there is no active range with the id.</summary>

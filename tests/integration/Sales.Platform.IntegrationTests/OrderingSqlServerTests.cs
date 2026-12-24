@@ -678,6 +678,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(5, added.Sum(result => result.Range!.Added));
         var ranges = new ProductRangeStore(db);
         Assert.Equal([range with { ProductCount = 6 }], await ranges.ListAsync());
+        Assert.Equal(
+            [new ProductRangeChoice(range.Id, range.Name, true)], await ranges.ListForProductAsync(products[1]));
 
         CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
         Assert.Equal(6, (await new ProductSearchStore(db).SearchAsync(

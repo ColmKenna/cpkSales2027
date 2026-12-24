@@ -140,7 +140,8 @@ public sealed record ProductDetailsDto(
     int? RestrictionGroupId,
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,
-    ClassificationChoicesDto Choices);
+    ClassificationChoicesDto Choices,
+    ProductRangeChoiceDto[] Ranges);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -166,6 +167,10 @@ public sealed record SearchChoicesDto(
 public sealed record FoundProductsDto(ProductMatchesDto Products, SearchChoicesDto Choices);
 
 public sealed record RangeDto(int Id, string Name, int ProductCount);
+
+/// <summary>An active Range, and whether the product being read is in it.</summary>
+public sealed record ProductRangeChoiceDto(int Id, string Name, bool HasProduct);
+
 public sealed record RangeDetailsDto(RangeDto Range, ProductMatchesDto Products);
 
 /// <param name="Added">How many of the products were not in the Range before.</param>

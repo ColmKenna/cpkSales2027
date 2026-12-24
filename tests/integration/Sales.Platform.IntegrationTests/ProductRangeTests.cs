@@ -150,6 +150,78 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_PutTheProductInRanges_When_AddedFromItsOwnPage()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-1", $"{key}-2");
+        using HttpClient browser = HeadOffice();
+        using HttpClient api = HeadOfficeApi();
+        int summer = await CreateAsync(api, $"Summer {key}", products[0]);
+        string product = $"/head-office/products/{products[1]}";
+        string add = $"{product}?handler=AddToRange", create = $"{product}?handler=CreateRange";
+
+        string page = await ReadAsync(browser, product);
+        Assert.Contains("This product is not in an active Range.", page);
+        Assert.Contains($@"action=""{add}""", page);
+        Assert.Contains($@"action=""{create}""", page);
+        Assert.Contains($@"<option value=""{summer}"">Summer {key}</option>", page);
+
+        Assert.Equal(product, await RedirectAsync(PostAsync(browser, add, page, ("RangeId", $"{summer}"))));
+        string added = await ReadAsync(browser, product);
+        Assert.Contains($"Added the product to Summer {key}.", added);
+        Assert.Contains($@"href=""{List}/{summer}"">Summer {key}</a>", added);
+        Assert.DoesNotContain($@"<option value=""{summer}"">", added);
+        Assert.Contains($"{key}-2</a>", await ReadAsync(browser, $"{List}/{summer}"));
+
+        // Someone else added it after the page was opened.
+        await RedirectAsync(PostAsync(browser, add, page, ("RangeId", $"{summer}")));
+        Assert.Contains($"The product is in Summer {key} already.", await ReadAsync(browser, product));
+
+        Assert.Equal(product, await RedirectAsync(PostAsync(browser, create, page, ("NewRangeName", $" Winter {key} "))));
+        string created = await ReadAsync(browser, product);
+        Assert.Contains($"Created Winter {key} with this product in it.", created);
+        string winter = Regex.Match(created, $@"href=""({List}/\d+)"">Winter {key}</a>").Groups[1].Value;
+        string details = await ReadAsync(browser, winter);
+        Assert.Contains("<p>1 product</p>", details);
+        Assert.Contains($"{key}-2</a>", details);
+
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient repBrowser = site.Browser(rep);
+        string pad = await ReadAsync(repBrowser, $"/rep/locations/{location}/orders?rangeId={winter.Split('/')[^1]}");
+        Assert.Contains($"productId={products[1]}", pad);
+        Assert.DoesNotContain($"productId={products[0]}", pad);
+    }
+
+    [Fact]
+    public async Task Should_ExplainOnTheProductPage_When_TheRangeIsRefused()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-1", $"{key}-2");
+        using HttpClient browser = HeadOffice();
+        using HttpClient api = HeadOfficeApi();
+        await CreateAsync(api, $"Summer {key}", products[0]);
+        string product = $"/head-office/products/{products[1]}";
+        string add = $"{product}?handler=AddToRange", create = $"{product}?handler=CreateRange";
+        string page = await ReadAsync(browser, product);
+
+        string duplicate = await PostPageAsync(browser, create, page, ("NewRangeName", $"SUMMER {key}"));
+        Assert.Contains("An active Range already has this name.", duplicate);
+        Assert.Contains($@"value=""SUMMER {key}""", duplicate);
+        Assert.DoesNotContain(">Enter a base price.<", duplicate);
+        foreach (string name in new[] { " ", new string('a', CatalogLimits.MaxRangeNameLength + 1) })
+            Assert.Contains($"Enter a name of up to {CatalogLimits.MaxRangeNameLength} characters.",
+                await PostPageAsync(browser, create, page, ("NewRangeName", name)));
+
+        string unchosen = await PostPageAsync(browser, add, page, ("RangeId", ""));
+        Assert.Contains(">Choose a Range.<", unchosen);
+        Assert.DoesNotContain(">Enter a base price.<", unchosen);
+        Assert.Contains("That Range is no longer active, so nothing was saved.",
+            await PostPageAsync(browser, add, page, ("RangeId", "999999")));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, add, page, ("RangeId", "summer")));
+        Assert.Contains("This product is not in an active Range.", await ReadAsync(browser, product));
+    }
+
+    [Fact]
     public async Task Should_ListEveryProduct_When_TheRangeHasMoreThanOnePage()
     {
         string key = NewKey();

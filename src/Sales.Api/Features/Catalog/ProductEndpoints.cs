@@ -9,7 +9,7 @@ internal static class ProductEndpoints
     /// <summary>
     ///     CategoryPath runs from the top of the tree, and is empty for a product without a category.
     ///     RestrictionGroups are the ones to choose from: every active group, and the product's own. Choices are the
-    ///     same for each list that a classification uses.
+    ///     same for each list that a classification uses. Ranges are all the active ones, with or without the product.
     /// </summary>
     private sealed record ProductDetails(
         CatalogItemSummary Item,
@@ -19,7 +19,8 @@ internal static class ProductEndpoints
         int? RestrictionGroupId,
         IReadOnlyList<RestrictionGroupSummary> RestrictionGroups,
         ProductClassification Classification,
-        ClassificationChoices Choices);
+        ClassificationChoices Choices,
+        IReadOnlyList<ProductRangeChoice> Ranges);
 
     private sealed record ClassificationChoices(
         IReadOnlyList<ProductListItem> Profiles,
@@ -102,6 +103,7 @@ internal static class ProductEndpoints
         RestrictionGroupStore restrictionGroups,
         ProductClassificationStore classifications,
         ProductListStore lists,
+        ProductRangeStore ranges,
         CancellationToken cancellationToken)
     {
         if (await products.FindAsync(productId, cancellationToken) is not { } product ||
@@ -125,7 +127,8 @@ internal static class ProductEndpoints
                 await ChoicesAsync(ProductListKind.Attributes, [.. classification.AttributeIds]),
                 await ChoicesAsync(
                     ProductListKind.Brands, [classification.PrimaryBrandId, .. classification.AlternativeBrandIds]),
-                await ChoicesAsync(ProductListKind.Suppliers, [classification.SupplierId]))));
+                await ChoicesAsync(ProductListKind.Suppliers, [classification.SupplierId])),
+            await ranges.ListForProductAsync(productId, cancellationToken)));
 
         async Task<IReadOnlyList<ProductListItem>> ChoicesAsync(ProductListKind kind, int?[] own) =>
         [
