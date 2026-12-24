@@ -10,12 +10,14 @@ public sealed class CategoryStoreTests : IAsyncLifetime
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private CategoryStore _store = null!;
+    private CategoryArchiveStore _archive = null!;
 
     public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _store = new CategoryStore(_db);
+        _archive = new CategoryArchiveStore(_db, _store);
     }
 
     public async ValueTask DisposeAsync()
@@ -44,7 +46,7 @@ public sealed class CategoryStoreTests : IAsyncLifetime
         Assert.Equal((9, 2), (page.ProductsBeneath, page.ProductsHere));
         Assert.Equal([health, skincare], page.Path);
         Assert.Equal(
-            [new SubcategorySummary(cleansers.Id, "Cleansers", 0), new SubcategorySummary(suncare.Id, "Suncare", 7)],
+            [new SubcategorySummary(cleansers.Id, "Cleansers", 0, false), new SubcategorySummary(suncare.Id, "Suncare", 7, false)],
             page.Subcategories);
         Assert.Equal(["SKIN-01", "SKIN-02"], page.Products.Select(product => product.Sku));
         Assert.Null(page.Next);
@@ -53,7 +55,7 @@ public sealed class CategoryStoreTests : IAsyncLifetime
         Assert.Equal((14, 0), (top.ProductsBeneath, top.ProductsHere));
         Assert.Empty(top.Path);
         Assert.Empty(top.Products);
-        Assert.Equal([new SubcategorySummary(health.Id, "Health", 14)], top.Subcategories);
+        Assert.Equal([new SubcategorySummary(health.Id, "Health", 14, false)], top.Subcategories);
     }
 
     [Fact]
@@ -272,6 +274,121 @@ public sealed class CategoryStoreTests : IAsyncLifetime
             Assert.Equal(MoveCategoryStatus.Refused, await MoveAsync(category, parent, preview.Impact));
         }
     }
+
+    [Fact]
+    public async Task Should_ArchiveEverythingBeneathAndMoveTheProducts_When_TheArchiveIsWhatWasExpected()
+    {
+        CategoryLink health = await AddAsync("Health");
+        CategoryLink suncare = await AddAsync("Suncare", health);
+        CategoryLink kids = await AddAsync("Kids", suncare);
+        CategoryLink sprays = await AddAsync("Sprays", kids);
+        CategoryLink old = await AddAsync("Old", suncare);
+        CategoryLink seasonal = await AddAsync("Seasonal");
+        await AddProductsAsync(health, "HEALTH", 1);
+        await AddProductsAsync(suncare, "SUN", 2);
+        await AddProductsAsync(sprays, "SPRAY", 3);
+        Assert.Equal(ArchiveCategoryStatus.Archived, await ArchiveAsync(old, null, 0, 0));
+
+        // The subcategory that is archived already is not counted.
+        CategoryArchivePreview preview = (await _archive.PreviewAsync(suncare.Id, seasonal.Id))!;
+        Assert.Equal([health, suncare], preview.Path);
+        Assert.Equal([seasonal], preview.Destination);
+        Assert.Equal((CategoryArchiveStatus.Allowed, new CategoryArchiveImpact(2, 5)), (preview.Status, preview.Impact));
+
+        Assert.Equal(ArchiveCategoryStatus.Refused, await ArchiveAsync(suncare, seasonal, 2, 4));
+        Assert.Equal(ArchiveCategoryStatus.Refused, await ArchiveAsync(suncare, seasonal, 1, 5));
+        Assert.False((await _store.FindAsync(suncare.Id, null))!.IsArchived);
+
+        Assert.Equal(ArchiveCategoryStatus.Archived, await ArchiveAsync(suncare, seasonal, 2, 5));
+        foreach (CategoryLink archived in new[] { suncare, kids, sprays, old })
+        {
+            CategoryPage page = (await _store.FindAsync(archived.Id, null))!;
+            Assert.Equal((true, 0), (page.IsArchived, page.ProductsBeneath));
+            Assert.Equal(archived != suncare, page.IsParentArchived);
+        }
+
+        Assert.Equal(
+            ["SPRAY-01", "SPRAY-02", "SPRAY-03", "SUN-01", "SUN-02"],
+            (await _store.FindAsync(seasonal.Id, null))!.Products.Select(product => product.Sku));
+        CategoryPage parent = (await _store.FindAsync(health.Id, null))!;
+        Assert.Equal((false, 1), (parent.IsArchived, parent.ProductsBeneath));
+        Assert.Equal([new SubcategorySummary(suncare.Id, "Suncare", 0, true)], parent.Subcategories);
+    }
+
+    [Fact]
+    public async Task Should_SayWhyAndArchiveNothing_When_TheProductsHaveNowhereToGo()
+    {
+        CategoryLink suncare = await AddAsync("Suncare");
+        CategoryLink kids = await AddAsync("Kids", suncare);
+        CategoryLink closed = await AddAsync("Closed");
+        await AddProductsAsync(kids, "KIDS", 1);
+        Assert.Equal(ArchiveCategoryStatus.Archived, await ArchiveAsync(closed, null, 0, 0));
+
+        await AssertRefusedAsync(CategoryArchiveStatus.NeedsDestination, suncare, null);
+        await AssertRefusedAsync(CategoryArchiveStatus.DestinationInside, suncare, suncare);
+        await AssertRefusedAsync(CategoryArchiveStatus.DestinationInside, suncare, kids);
+        await AssertRefusedAsync(CategoryArchiveStatus.DestinationArchived, suncare, closed);
+        await AssertRefusedAsync(CategoryArchiveStatus.AlreadyArchived, closed, null);
+        Assert.Null(await _archive.PreviewAsync(999, null));
+        Assert.Null(await _archive.PreviewAsync(suncare.Id, 999));
+        Assert.Equal(ArchiveCategoryStatus.NotFound, await ArchiveAsync(suncare, new CategoryLink(999, ""), 1, 1));
+        Assert.False((await _store.FindAsync(suncare.Id, null))!.IsArchived);
+        Assert.Equal(1, (await _store.FindAsync(kids.Id, null))!.ProductsHere);
+
+        async Task AssertRefusedAsync(CategoryArchiveStatus why, CategoryLink category, CategoryLink? destination)
+        {
+            CategoryArchivePreview preview = (await _archive.PreviewAsync(category.Id, destination?.Id))!;
+            Assert.Equal(why, preview.Status);
+            Assert.Equal(
+                ArchiveCategoryStatus.Refused,
+                await ArchiveAsync(category, destination, preview.Impact.Subcategories, preview.Impact.Products));
+        }
+    }
+
+    [Fact]
+    public async Task Should_TakeNothingNew_When_ACategoryIsArchived()
+    {
+        CategoryLink closed = await AddAsync("Closed");
+        CategoryLink open = await AddAsync("Open");
+        CategoryLink child = await AddAsync("Child", open);
+        await AddProductsAsync(open, "OPEN", 1);
+        Guid product = (await _store.FindAsync(open.Id, null))!.Products[0].Id;
+        Assert.Equal(ArchiveCategoryStatus.Archived, await ArchiveAsync(closed, null, 0, 0));
+
+        Assert.Equal(AddCategoryStatus.ParentNotFound, (await _store.AddAsync("New", closed.Id)).Status);
+        Assert.Null(await _store.MoveProductsAsync(open.Id, closed.Id, [product]));
+        CategoryMovePreview move = (await _store.PreviewMoveAsync(child.Id, closed.Id))!;
+        Assert.Equal(CategoryMoveStatus.DestinationArchived, move.Status);
+        Assert.Equal(MoveCategoryStatus.Refused, await MoveAsync(child, closed, move.Impact));
+
+        // Its name stays taken, and a search finds it only when asked to.
+        Assert.Equal(AddCategoryStatus.DuplicateName, (await _store.AddAsync("CLOSED", null)).Status);
+        Assert.Empty((await _store.SearchAsync("closed")).Items);
+        Assert.True(Assert.Single((await _store.SearchAsync("closed", includeArchived: true)).Items).IsArchived);
+    }
+
+    [Fact]
+    public async Task Should_ActivateOneCategoryFromTheTopDown_When_Unarchiving()
+    {
+        CategoryLink suncare = await AddAsync("Suncare");
+        CategoryLink kids = await AddAsync("Kids", suncare);
+        Assert.Equal(ArchiveCategoryStatus.Archived, await ArchiveAsync(suncare, null, 1, 0));
+
+        Assert.Equal(UnarchiveCategoryStatus.ParentArchived, (await _archive.UnarchiveAsync(kids.Id)).Status);
+        Assert.Equal(
+            new UnarchiveCategoryResult(UnarchiveCategoryStatus.Active, suncare),
+            await _archive.UnarchiveAsync(suncare.Id));
+        Assert.True((await _store.FindAsync(kids.Id, null))!.IsArchived);
+        Assert.Equal(UnarchiveCategoryStatus.Active, (await _archive.UnarchiveAsync(kids.Id)).Status);
+        Assert.Equal(UnarchiveCategoryStatus.Active, (await _archive.UnarchiveAsync(kids.Id)).Status);
+        Assert.False((await _store.FindAsync(kids.Id, null))!.IsArchived);
+        Assert.Equal(UnarchiveCategoryStatus.NotFound, (await _archive.UnarchiveAsync(999)).Status);
+    }
+
+    private async Task<ArchiveCategoryStatus> ArchiveAsync(
+        CategoryLink category, CategoryLink? destination, int subcategories, int products) =>
+        (await _archive.ArchiveAsync(
+            category.Id, destination?.Id, new CategoryArchiveImpact(subcategories, products))).Status;
 
     private async Task<MoveCategoryStatus> MoveAsync(
         CategoryLink category, CategoryLink? parent, CategoryMoveImpact expected) =>

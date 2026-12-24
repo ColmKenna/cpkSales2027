@@ -76,17 +76,27 @@ public sealed record MovedProductsDto(int Count, CategoryLinkDto Destination)
 
 /// <param name="Path">From the top of the tree to the category that moves.</param>
 /// <param name="Destination">From the top of the tree to the new parent. Empty for the top itself.</param>
-/// <param name="Status">Allowed, AlreadyThere, InsideItself or DuplicateName.</param>
+/// <param name="Status">Allowed, AlreadyThere, InsideItself, DestinationArchived or DuplicateName.</param>
 public sealed record CategoryMoveDto(
     CategoryLinkDto[] Path, CategoryLinkDto[] Destination, string Status, int Subcategories, int Products);
-public sealed record SubcategoryDto(int Id, string Name, int ProductsBeneath);
+
+/// <param name="Path">From the top of the tree to the category that is archived.</param>
+/// <param name="Destination">From the top of the tree to where its products go. Empty before it is chosen.</param>
+/// <param name="Status">Allowed, AlreadyArchived, NeedsDestination, DestinationInside or DestinationArchived.</param>
+/// <param name="Subcategories">How many are archived along with it, at every level.</param>
+/// <param name="Products">How many go to the destination, from every level.</param>
+public sealed record CategoryArchiveDto(
+    CategoryLinkDto[] Path, CategoryLinkDto[] Destination, string Status, int Subcategories, int Products);
+public sealed record SubcategoryDto(int Id, string Name, int ProductsBeneath, bool IsArchived);
 public sealed record CategoryPageDto(
     CategoryLinkDto[] Path,
     int ProductsBeneath,
     int ProductsHere,
     SubcategoryDto[] Subcategories,
     CatalogItemDto[] Products,
-    string? Next);
+    string? Next,
+    bool IsArchived,
+    bool IsParentArchived);
 /// <param name="Path">From the top of the tree to the category that the products are directly in.</param>
 /// <param name="Matching">How many products match the search, on every page.</param>
 /// <param name="Next">The SKU to continue after. Null on the last page.</param>
@@ -131,7 +141,7 @@ public sealed record ProductDetailsDto(
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,
     ClassificationChoicesDto Choices);
-public sealed record CategoryMatchDto(int Id, string[] Path);
+public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
 public sealed record RepDto(string Id, string Name, string? Email)
@@ -881,10 +891,14 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     internal Task<ApiCallResult<CategoryMatchesDto>> SearchCategoriesAsync(
-        string name, CancellationToken cancellationToken) =>
+        string name, CancellationToken cancellationToken, bool includeArchived = false) =>
         _sender.SendForValueAsync<CategoryMatchesDto>(
-            new HttpRequestMessage(
-                HttpMethod.Get, QueryHelpers.AddQueryString($"{CategoriesPath}/search", "name", name)),
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                $"{CategoriesPath}/search",
+                new Dictionary<string, string?>
+                {
+                    ["name"] = name, ["includeArchived"] = includeArchived ? "true" : null
+                })),
             cancellationToken);
 
     internal Task<ApiCallResult<CategoryLinkDto>> AddCategoryAsync(
@@ -923,6 +937,37 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                 Content = JsonContent.Create(new { parentId, subcategories, products })
             },
             cancellationToken);
+
+    /// <summary>Reads what archiving a category would do, with its products going to the destination if one is given.</summary>
+    internal Task<ApiCallResult<CategoryArchiveDto>> PreviewCategoryArchiveAsync(
+        int categoryId, int? destinationId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryArchiveDto>(
+            new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
+                $"{CategoryPath(categoryId)}/archive",
+                new Dictionary<string, string?>
+                {
+                    ["destinationId"] = destinationId?.ToString(CultureInfo.InvariantCulture)
+                })),
+            cancellationToken);
+
+    /// <summary>
+    ///     Archives a category and everything beneath it, if that still affects as many subcategories and products as
+    ///     the preview said.
+    /// </summary>
+    internal Task<ApiCallResult<CategoryArchiveDto>> ArchiveCategoryAsync(
+        int categoryId, int? destinationId, int subcategories, int products, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryArchiveDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/archive")
+            {
+                Content = JsonContent.Create(new { destinationId, subcategories, products })
+            },
+            cancellationToken);
+
+    /// <summary>Makes a category active again. Refused while its parent is archived.</summary>
+    internal Task<ApiCallResult<CategoryLinkDto>> UnarchiveCategoryAsync(
+        int categoryId, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<CategoryLinkDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{CategoryPath(categoryId)}/unarchive"), cancellationToken);
 
     /// <summary>
     ///     Reads the products directly in a category that match a search, or all of them when there is none. A page

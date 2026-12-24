@@ -1,9 +1,12 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Sales.Api.Data;
 
 internal static class UniqueInsert
 {
+    private const int DeadlockVictim = 1205;
+
     /// <summary>Adds a row, then saves as <see cref="TrySaveAsync" /> does.</summary>
     public static Task<bool> TryInsertAsync(
         this OrderingDbContext db, object row, Func<Task<bool>> isDuplicateAsync, CancellationToken cancellationToken)
@@ -27,7 +30,9 @@ internal static class UniqueInsert
             await db.SaveChangesAsync(cancellationToken);
             return true;
         }
-        catch (DbUpdateException)
+        // A deadlock says nothing about the row, and has already ended any transaction that the check could use.
+        catch (DbUpdateException exception)
+            when (exception.InnerException is not SqlException { Number: DeadlockVictim })
         {
             // Nothing that was refused may be saved later.
             db.ChangeTracker.Clear();

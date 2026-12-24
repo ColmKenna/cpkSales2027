@@ -85,7 +85,7 @@ internal sealed class RepProductStore(OrderingDbContext db)
         return new CategoryTree(await db.Categories.AsNoTracking()
             .OrderBy(c => c.NormalizedName)
             .Select(c => new CategoryNode(
-                c.Id, c.ParentId, c.Name, c.NormalizedName, visible.Count(item => item.CategoryId == c.Id)))
+                c.Id, c.ParentId, c.Name, c.NormalizedName, c.IsArchived, visible.Count(item => item.CategoryId == c.Id)))
             .ToListAsync(cancellationToken));
     }
 }

@@ -399,6 +399,108 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.DoesNotContain("Next page", last);
     }
 
+    [Fact]
+    public async Task Should_AskForADestinationAndTheName_When_ArchivingACategoryWithChildren()
+    {
+        int lotions = await AddPathAsync("Archiving", "Lotions");
+        int kids = await AddPathAsync("Archiving", "Lotions", "Kids lotions");
+        int gels = await AddPathAsync("Archiving", "Gels");
+        await AddProductsAsync(lotions, "ARCHLOTION", 2);
+        await AddProductsAsync(kids, "ARCHKIDS", 3);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
+        string page = $"{Page}/{lotions}/archive";
+        Assert.Contains($@"href=""{page}"">Archive category</a>", await ReadAsync(browser, $"{Page}/{lotions}"));
+
+        string start = await ReadAsync(browser, page);
+        Assert.Contains("<strong>1 subcategory and 5 products</strong>", start);
+        Assert.Contains($@"href=""{Page}/{lotions}/products/move""", start);
+        Assert.Contains($@"href=""{Page}/{kids}/move""", start);
+        Assert.Contains("Lotions and 1 subcategory are archived", start);
+        Assert.DoesNotContain("to confirm", start);
+        Assert.Contains("Kids lotions is inside Lotions", await ReadAsync(browser, $"{page}?destinationId={kids}"));
+
+        string choice = DestinationLink(await ReadAsync(browser, $"{page}?search=gels"), "Archiving > Gels");
+        string ready = await ReadAsync(browser, choice);
+        Assert.Contains("Moving to: <strong>Archiving > Gels</strong>", ready);
+        Assert.Contains("Type <strong>Lotions</strong> to confirm", ready);
+
+        (string, string)[] fields = [("Subcategories", "1"), ("Products", "5"), ("ConfirmName", "Lotion")];
+        Assert.Contains("Type Lotions to confirm.", await PostPageAsync(browser, choice, ready, fields));
+        Assert.Contains("Type Lotions to confirm.", await PostPageAsync(browser, choice, ready, fields[..2]));
+
+        // The page counted 5 products, so it does not move 6.
+        fields[2] = ("ConfirmName", "lotions");
+        await AddProductsAsync(kids, "ARCHLATE", 1);
+        string stale = await PostPageAsync(browser, choice, ready, fields);
+        Assert.Contains("so nothing was archived", stale);
+        Assert.Contains("<strong>1 subcategory and 6 products</strong>", stale);
+        Assert.DoesNotContain(@"value=""lotions""", stale);
+
+        fields[1] = ("Products", "6");
+        using HttpResponseMessage archived = await PostAsync(browser, choice, stale, fields);
+        string parent = await ReadAsync(browser, archived.Headers.Location!.OriginalString);
+        Assert.Contains("<h1>Archiving</h1>", parent);
+        Assert.Contains("Archived Lotions and 1 subcategory. Moved 6 products to Gels.", parent);
+        Assert.Contains("Archived subcategories", parent);
+        Assert.Contains("<p>6 products beneath · 6 here</p>", await ReadAsync(browser, $"{Page}/{gels}"));
+        string repCategories = await rep.GetStringAsync("/api/v1/staff/rep/products/categories");
+        Assert.Contains(@"[""Archiving"",""Gels""]", repCategories);
+        Assert.DoesNotContain("Lotions", repCategories);
+        Assert.Contains("Lotions is already archived", await ReadAsync(browser, page));
+    }
+
+    [Fact]
+    public async Task Should_OfferNothingNewUntilItIsActiveAgain_When_ACategoryIsArchived()
+    {
+        int shut = await AddPathAsync("Shut");
+        int inner = await AddPathAsync("Shut", "Shut inner");
+        int busy = await AddPathAsync("Busy");
+        await AddProductsAsync(busy, "BUSY", 1);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        string shutPage = $"{Page}/{shut}";
+        string formBefore = await browser.GetStringAsync(shutPage);
+        string empty = await ReadAsync(browser, $"{Page}/{inner}/archive");
+        Assert.Contains("It holds no products and no active subcategories.", empty);
+        Assert.DoesNotContain("to confirm", empty);
+
+        // It holds a subcategory but no products, so only the name is asked for.
+        using HttpResponseMessage archived = await PostAsync(
+            browser, $"{shutPage}/archive", empty, ("Subcategories", "1"), ("Products", "0"), ("ConfirmName", " Shut "));
+        Assert.Equal(Page, archived.Headers.Location!.OriginalString);
+        string top = await ReadAsync(browser, Page);
+        Assert.Contains("Archived Shut and 1 subcategory.", top);
+        Assert.Contains("Archived top categories", top);
+
+        string html = await ReadAsync(browser, shutPage);
+        Assert.Contains("This category is archived", html);
+        Assert.DoesNotContain("Add product", html);
+        Assert.DoesNotContain("Add subcategory", html);
+        Assert.Contains("first un-archive", await ReadAsync(browser, $"{Page}/{inner}"));
+        Assert.Contains(">Shut (archived)</a>", await ReadAsync(browser, $"{Page}?search=shut"));
+        Assert.DoesNotContain(">Shut", await ReadAsync(browser, $"{Page}/{busy}/move?search=shut"));
+        Assert.Contains("Shut is archived", await ReadAsync(browser, $"{Page}/{busy}/move?destinationId={shut}"));
+
+        // Pages that were open before it was archived change nothing, and say why.
+        Assert.Contains("so nothing was added", await PostPageAsync(browser, shutPage, formBefore, ("Name", "Late")));
+        Assert.Contains("Shut is archived", await PostPageAsync(
+            browser, $"{Page}/{busy}/products/move?destinationId={shut}", formBefore,
+            ("ProductIds", $"{await FindIdAsync("BUSY-001")}")));
+        using HttpResponseMessage newProduct = await browser.GetAsync($"{shutPage}/products/new");
+        Assert.Equal(shutPage, newProduct.Headers.Location!.OriginalString);
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PostAsJsonAsync(
+            $"{Categories}/{shut}/products", new { sku = "SHUT-1", name = "Late", unitPrice = 1m }));
+
+        using HttpResponseMessage tooSoon = await PostAsync(
+            browser, $"{Page}/{inner}?handler=Unarchive", html, ("archivedId", $"{inner}"));
+        Assert.Contains("the category above it is archived", WebUtility.HtmlDecode(await tooSoon.Content.ReadAsStringAsync()));
+        using HttpResponseMessage active = await PostAsync(
+            browser, $"{Page}?handler=Unarchive", html, ("archivedId", $"{shut}"));
+        Assert.Contains("Shut is active again.", await ReadAsync(browser, active.Headers.Location!.OriginalString));
+        Assert.Contains("Add product", await ReadAsync(browser, shutPage));
+    }
+
     [Theory]
     [InlineData(StaffRoles.Rep)]
     [InlineData(StaffRoles.Manager)]
@@ -411,7 +513,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = site.Browser(user);
         using HttpClient api = site.Api(user);
 
-        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}/{category}/move", $"{Page}/{category}/products/move", $"{Page}?search=Hidden" })
+        foreach (string path in new[] { Page, $"{Page}/{category}", $"{Page}/{category}/move", $"{Page}/{category}/archive", $"{Page}/{category}/products/move", $"{Page}?search=Hidden" })
         {
             using HttpResponseMessage response = await browser.GetAsync(path);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -419,9 +521,12 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         }
 
         string move = $"{Categories}/{category}/move";
-        foreach (string path in new[] { Categories, $"{Categories}/{category}", move, $"{Categories}/{category}/products", $"{Categories}/search?name=Hidden" })
+        string archive = $"{Categories}/{category}/archive";
+        foreach (string path in new[] { Categories, $"{Categories}/{category}", move, archive, $"{Categories}/{category}/products", $"{Categories}/search?name=Hidden" })
             await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(path));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(move, new { subcategories = 0, products = 0 }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(archive, new { subcategories = 0, products = 0 }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsync($"{Categories}/{category}/unarchive", null));
         string refusedName = $"Refused {Guid.NewGuid():N}";
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(Categories, new { name = refusedName }));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
@@ -430,7 +535,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
             $"{Categories}/{category}/products/move", new { destinationId = category, productIds = new[] { Guid.NewGuid() } }));
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
-        Assert.False(await db.Categories.AnyAsync(c => c.Name == refusedName));
+        Assert.False(await db.Categories.AnyAsync(c => c.Name == refusedName || (c.Id == category && c.IsArchived)));
     }
 
     [Fact]
@@ -456,6 +561,11 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
             move, new { destinationId = category, productIds = new Guid[CursorPagination.MaxPageLimit + 1] }));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
             move, new { destinationId = category, productIds = new[] { Guid.NewGuid() } }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Categories}/999999/archive"));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PostAsJsonAsync($"{Categories}/999999/archive", new { subcategories = 0, products = 0 }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PostAsync($"{Categories}/999999/unarchive", null));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/{category}/archive?destinationId=999999"));
         string products = $"{Categories}/{category}/products";
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Categories}/999999/products"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{products}?after={tooLong}"));

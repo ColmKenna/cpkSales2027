@@ -43,6 +43,10 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
             return await LoadAsync(cancellationToken);
         }
 
+        // The category may have been archived since the page opened, and then its own page says so.
+        if (result.StatusCode == HttpStatusCode.NotFound)
+            return RedirectToPage("./Categories", new { CategoryId });
+
         if (result.Value is not { } created)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -56,6 +60,9 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
             api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken));
         if (category.Value is null)
             return StaffAccessFilter.Failure(category.StatusCode);
+
+        if (category.Value.IsArchived)
+            return RedirectToPage("./Categories", new { CategoryId });
 
         CategoryPath = category.Value.Path;
         return Page();

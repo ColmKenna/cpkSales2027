@@ -11,4 +11,10 @@ internal sealed class Category
     public Category? Parent { get; init; }
     public required string Name { get; set; }
     public required string NormalizedName { get; set; }
+
+    /// <summary>
+    ///     An archived category takes no products or subcategories. It holds no products, and everything beneath it is
+    ///     archived too.
+    /// </summary>
+    public bool IsArchived { get; set; }
 }

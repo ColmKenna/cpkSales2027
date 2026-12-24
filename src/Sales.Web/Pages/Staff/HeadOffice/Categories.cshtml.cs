@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     The category tree, one category at a time, where categories are added and renamed. Without a category it
+///     The category tree, one category at a time, where categories are added, renamed and un-archived. Without a category it
 ///     shows the top of the tree, where a category in any branch can be found by name. After a subcategory is
 ///     added, the page asks which of the category's own products belong in it.
 /// </summary>
@@ -34,6 +34,8 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     [TempData] public string? StatusMessage { get; set; }
 
+    public string? ErrorMessage { get; private set; }
+
     public CategoryPageDto Category { get; private set; } = null!;
 
     /// <summary>The categories found, or null before a search.</summary>
@@ -45,7 +47,7 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The added subcategory, or null when there is no question to ask.</summary>
     public SubcategoryDto? Added =>
         Category.Products.Length > 0
-            ? Array.Find(Category.Subcategories, child => child.Id == AddedId)
+            ? Array.Find(Category.Subcategories, child => child.Id == AddedId && !child.IsArchived)
             : null;
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
@@ -62,9 +64,12 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
             api.AddCategoryAsync(Name!, CategoryId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ModelState.AddModelError(nameof(Name), "A category with this name already exists here.");
+            ModelState.AddModelError(nameof(Name), "A category with this name already exists here. It may be archived.");
             return await LoadAsync(cancellationToken);
         }
+
+        if (result.StatusCode == HttpStatusCode.NotFound)
+            return await ShowRefusalAsync("This category was archived, so nothing was added.", cancellationToken);
 
         if (result.Value is not { } created)
             return StaffAccessFilter.Failure(result.StatusCode);
@@ -88,7 +93,7 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
             api.RenameCategoryAsync(categoryId, NewName!, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ModelState.AddModelError(nameof(NewName), "Another category here already has this name.");
+            ModelState.AddModelError(nameof(NewName), "Another category here already has this name. It may be archived.");
             return await LoadAsync(cancellationToken);
         }
 
@@ -111,6 +116,9 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         ApiCallResult<MovedProductsDto> result = await ReadAccessAsync(
             api.MoveProductsAsync(categoryId, addedId, ProductIds, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.NotFound)
+            return await ShowRefusalAsync("The subcategory was archived, so nothing was moved.", cancellationToken);
+
         if (result.Value is not { } moved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -118,6 +126,32 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         // Asks again while products are left, because the question lists only one page of them.
         return RedirectToPage(new { CategoryId, AddedId });
+    }
+
+    /// <param name="archivedId">The category to make active: the one shown, or one directly beneath it.</param>
+    public async Task<IActionResult> OnPostUnarchiveAsync(int archivedId, CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest();
+
+        ApiCallResult<CategoryLinkDto> result = await ReadAccessAsync(
+            api.UnarchiveCategoryAsync(archivedId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+            return await ShowRefusalAsync(
+                "Nothing was un-archived, because the category above it is archived.", cancellationToken);
+
+        if (result.Value is not { } category)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"{category.Name} is active again.";
+        return RedirectToPage(new { CategoryId });
+    }
+
+    /// <summary>Shows the page as it is now, with why nothing was changed.</summary>
+    private Task<IActionResult> ShowRefusalAsync(string message, CancellationToken cancellationToken)
+    {
+        ErrorMessage = message;
+        return LoadAsync(cancellationToken);
     }
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
@@ -133,7 +167,7 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
             return Page();
 
         ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken));
+            api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true));
         if (matches.Value is null)
             return StaffAccessFilter.Failure(matches.StatusCode);
 
