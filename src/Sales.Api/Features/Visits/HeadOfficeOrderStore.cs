@@ -119,7 +119,10 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
                 Lines = o.Lines
-                    .Select(line => new { line.ProductId, line.Product.Sku, line.Product.Name, line.Quantity, line.UnitPrice })
+                    .Select(line => new
+                    {
+                        line.ProductId, line.Product.Sku, line.Product.Name, line.Quantity, line.Unit, line.UnitPrice
+                    })
                     .ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -153,6 +156,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         line.ProductId,
                         new SavedProduct(line.Sku, line.Name),
                         line.Quantity,
+                        line.Unit,
                         line.UnitPrice!.Value,
                         [.. despatches[line.ProductId]]))
             ]);

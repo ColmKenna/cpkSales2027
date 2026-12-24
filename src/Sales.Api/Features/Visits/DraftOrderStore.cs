@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
@@ -9,12 +10,24 @@ namespace Sales.Api.Features.Visits;
 ///     A line on an order. Product is null when the rep may no longer see it, and the line must then go before a
 ///     draft can be submitted. UnitPrice is the fixed price on a submitted order and today's on a draft, where it is
 ///     null without a product. UsualQuantity is what the location usually orders, given only when this is a lot more.
+///     Unit is what the quantity is in. NeedsNewQuantity says that how the product is sold has changed since, so that
+///     the rep must enter the quantity again before a draft can be submitted. On a submitted order, the product's
+///     measure is the one that the line's quantity follows, which keeps its unit.
 /// </summary>
 internal sealed record DraftOrderLine(
-    Guid ProductId, RepProduct? Product, int Quantity, decimal? UnitPrice, int? UsualQuantity);
+    Guid ProductId,
+    RepProduct? Product,
+    decimal Quantity,
+    UnitOfMeasure Unit,
+    decimal? UnitPrice,
+    decimal? UsualQuantity,
+    bool NeedsNewQuantity);
 
-/// <summary>A product that was marked low. WasRemoved says that the rep took it off this order.</summary>
-internal sealed record LowProduct(RepProduct Product, int? Count, bool WasRemoved);
+/// <summary>
+///     A product that was marked low. Unit is what the count is in. WasRemoved says that the rep took it off this
+///     order.
+/// </summary>
+internal sealed record LowProduct(RepProduct Product, decimal? Count, UnitOfMeasure Unit, bool WasRemoved);
 
 /// <summary>
 ///     The low products of one call, or of a call and its follow-ups together. CalledAt is when the call was made, in
@@ -39,7 +52,7 @@ internal sealed record DraftOrder(
     DateTimeOffset CutOffAt);
 
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
-internal sealed record ReviewedLine(Guid ProductId, int Quantity, decimal UnitPrice);
+internal sealed record ReviewedLine(Guid ProductId, decimal Quantity, decimal UnitPrice);
 
 internal enum DraftOrderStatus
 {
@@ -60,7 +73,10 @@ internal enum DraftOrderStatus
     /// <summary>The order has as many products as it can hold.</summary>
     Full,
 
-    /// <summary>The order's lines or prices are not the ones that the rep reviewed.</summary>
+    /// <summary>The quantity does not follow the product's minimum and step.</summary>
+    QuantityNotAllowed,
+
+    /// <summary>The order's lines, prices or units are not the ones that the rep saw.</summary>
     Changed,
 
     /// <summary>A submitted order cannot be left without lines. The rep can cancel it instead.</summary>
@@ -122,7 +138,8 @@ internal sealed class DraftOrderStore(
             {
                 c.CapturedAtUtc,
                 OriginalId = c.FollowUpOfId ?? c.Id,
-                Stock = c.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow)).ToList()
+                Stock = c.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
+                    .ToList()
             })
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -138,7 +155,8 @@ internal sealed class DraftOrderStore(
                 {
                     c.CapturedAtUtc,
                     OriginalId = c.FollowUpOfId ?? c.Id,
-                    Stock = c.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow)).ToList()
+                    Stock = c.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
+                        .ToList()
                 })
                 .ToListAsync(cancellationToken);
         StockEntry[] lowStock =
@@ -147,7 +165,7 @@ internal sealed class DraftOrderStore(
         Guid[] productIds = [.. lines.Select(line => line.ProductId).Union(lowStock.Select(line => line.ProductId))];
         Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);
-        Dictionary<Guid, int> usual = isAssigned
+        Dictionary<(Guid, UnitOfMeasure), decimal> usual = isAssigned
             ? await ReadUsualQuantitiesAsync(
                 locationId, orderId, [.. lines.Select(line => line.ProductId)], cancellationToken)
             : [];
@@ -165,14 +183,7 @@ internal sealed class DraftOrderStore(
             location,
             [
                 .. lines
-                    .Select(line => new DraftOrderLine(
-                        line.ProductId,
-                        visible.GetValueOrDefault(line.ProductId),
-                        line.Quantity,
-                        line.UnitPrice ?? visible.GetValueOrDefault(line.ProductId)?.UnitPrice,
-                        usual.TryGetValue(line.ProductId, out int quantity) && line.Quantity > 2 * quantity
-                            ? quantity
-                            : null))
+                    .Select(line => Describe(line, visible.GetValueOrDefault(line.ProductId)))
                     .OrderBy(line => line.Product?.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Product?.Sku, StringComparer.Ordinal)
             ],
@@ -185,11 +196,24 @@ internal sealed class DraftOrderStore(
                         .. lowStock
                             .Where(line => visible.ContainsKey(line.ProductId))
                             .Select(line => new LowProduct(
-                                visible[line.ProductId], line.Count, removed.Contains(line.ProductId)))
+                                visible[line.ProductId], line.Count, line.Unit, removed.Contains(line.ProductId)))
                             .OrderBy(low => low.Product.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
                     ]),
             BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow()))));
+
+        DraftOrderLine Describe(LocationOrderLine line, RepProduct? product) => new(
+            line.ProductId,
+            state == LocationOrderState.Draft || product is null
+                ? product
+                : product with { Measure = MeasureOf(line, product) },
+            line.Quantity,
+            line.Unit,
+            line.UnitPrice ?? product?.UnitPrice,
+            usual.TryGetValue((line.ProductId, line.Unit), out decimal quantity) && line.Quantity > 2 * quantity
+                ? quantity
+                : null,
+            state == LocationOrderState.Draft && product is not null && !IsSoldLike(line, product));
     }
 
     /// <summary>
@@ -208,8 +232,11 @@ internal sealed class DraftOrderStore(
                 locationId, repId, started, line, cancellationToken: cancellationToken);
         if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
             return new DraftOrderResult(DraftOrderStatus.Closed);
-        if (!await IsVisibleAsync(repId, line.ProductId, cancellationToken))
+        RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
+        if (product is null)
             return new DraftOrderResult(DraftOrderStatus.ProductUnavailable);
+        if (CheckQuantity(line, product.Measure) is { } refusal)
+            return new DraftOrderResult(refusal);
 
         // Owning the location means that the rep is saved already, because the assignment refers to them.
         var order = new LocationOrder
@@ -219,7 +246,10 @@ internal sealed class DraftOrderStore(
             State = LocationOrderState.Draft,
             CapturedAtUtc = timeProvider.GetUtcNow(),
             SubmissionId = submissionId,
-            Lines = [new LocationOrderLine { ProductId = line.ProductId, Quantity = line.Quantity }]
+            Lines =
+            [
+                new LocationOrderLine { ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit }
+            ]
         };
 
         // Two copies of one request can arrive together. The index lets one in, and the other finds it.
@@ -238,8 +268,8 @@ internal sealed class DraftOrderStore(
     }
 
     /// <summary>
-    ///     Puts a product on an order, or changes how many of it are ordered. On a submitted order, a product that is
-    ///     there already keeps its price, and a new one gets today's.
+    ///     Puts a product on an order, or changes how much of it is ordered. On a submitted order, a product that is
+    ///     there already keeps its price and its unit, and a new one gets today's.
     /// </summary>
     /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
     /// <param name="seenPrice">The price that the rep saw. A submitted order takes a new product only at that price.</param>
@@ -253,14 +283,18 @@ internal sealed class DraftOrderStore(
         CancellationToken cancellationToken = default) =>
         ChangeAsync(locationId, repId, orderId, state, async order =>
         {
-            RepProduct? product =
-                (await products.ReadAsync(repId, [entry.ProductId], cancellationToken)).SingleOrDefault();
+            RepProduct? product = await FindVisibleAsync(repId, entry.ProductId, cancellationToken);
             if (product is null)
                 return DraftOrderStatus.ProductUnavailable;
 
             bool isSubmitted = state == LocationOrderState.Pending;
-            if (order.Lines.SingleOrDefault(line => line.ProductId == entry.ProductId) is { } line)
-                line.Quantity = entry.Quantity;
+            LocationOrderLine? line = order.Lines.SingleOrDefault(l => l.ProductId == entry.ProductId);
+            ProductMeasure measure = isSubmitted && line is not null ? MeasureOf(line, product) : product.Measure;
+            if (CheckQuantity(entry, measure) is { } refusal)
+                return refusal;
+
+            if (line is not null)
+                (line.Quantity, line.Unit) = (entry.Quantity, entry.Unit);
             else if (order.Lines.Count >= CallLimits.MaxOrderLines)
                 return DraftOrderStatus.Full;
             else if (isSubmitted && seenPrice != product.UnitPrice)
@@ -270,6 +304,7 @@ internal sealed class DraftOrderStore(
                 {
                     ProductId = entry.ProductId,
                     Quantity = entry.Quantity,
+                    Unit = entry.Unit,
                     UnitPrice = isSubmitted ? product.UnitPrice : null
                 });
 
@@ -304,7 +339,7 @@ internal sealed class DraftOrderStore(
         }, cancellationToken);
 
     /// <summary>
-    ///     Submits a draft and fixes its prices, provided that it still is what the rep reviewed. Submitting the
+    ///     Submits a draft and fixes its prices and units, provided that it still is what the rep reviewed. Submitting the
     ///     same order again succeeds without changing it.
     /// </summary>
     public Task<DraftOrderResult> SubmitAsync(
@@ -316,16 +351,18 @@ internal sealed class DraftOrderStore(
         ChangeAsync(locationId, repId, orderId, LocationOrderState.Draft, async order =>
         {
             Guid[] productIds = [.. order.Lines.Select(line => line.ProductId)];
-            Dictionary<Guid, decimal> prices = (await products.ReadAsync(repId, productIds, cancellationToken))
-                .ToDictionary(product => product.Id, product => product.UnitPrice);
-            if (prices.Count != productIds.Length)
+            Dictionary<Guid, RepProduct> sold = (await products.ReadAsync(repId, productIds, cancellationToken))
+                .ToDictionary(product => product.Id);
+            if (sold.Count != productIds.Length)
                 return DraftOrderStatus.ProductUnavailable;
+            if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
+                return DraftOrderStatus.Changed;
             if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line =>
-                    new ReviewedLine(line.ProductId, line.Quantity, prices[line.ProductId]))))
+                    new ReviewedLine(line.ProductId, line.Quantity, sold[line.ProductId].UnitPrice))))
                 return DraftOrderStatus.Changed;
 
             foreach (LocationOrderLine line in order.Lines)
-                line.UnitPrice = prices[line.ProductId];
+                line.UnitPrice = sold[line.ProductId].UnitPrice;
             order.State = LocationOrderState.Pending;
             order.SubmittedAtUtc = timeProvider.GetUtcNow();
             return DraftOrderStatus.Done;
@@ -413,15 +450,32 @@ internal sealed class DraftOrderStore(
         }
     }
 
-    private async Task<bool> IsVisibleAsync(string repId, Guid productId, CancellationToken cancellationToken) =>
-        (await products.ReadAsync(repId, [productId], cancellationToken)).Count > 0;
+    private async Task<RepProduct?> FindVisibleAsync(
+        string repId, Guid productId, CancellationToken cancellationToken) =>
+        (await products.ReadAsync(repId, [productId], cancellationToken)).SingleOrDefault();
+
+    private static DraftOrderStatus? CheckQuantity(OrderEntry entry, ProductMeasure measure) =>
+        entry.Unit != measure.Unit ? DraftOrderStatus.Changed
+        : !measure.Allows(entry.Quantity) ? DraftOrderStatus.QuantityNotAllowed
+        : null;
 
     /// <summary>
-    ///     Works out how many of each product the location usually orders: the middle quantity on its latest
+    ///     The measure that a new quantity on a submitted line must follow. Its price is for the unit that it has, so
+    ///     the line keeps that unit when the product changes to another.
+    /// </summary>
+    private static ProductMeasure MeasureOf(LocationOrderLine line, RepProduct product) =>
+        line.Unit == product.Measure.Unit ? product.Measure : ProductMeasure.AnyIn(line.Unit);
+
+    /// <summary>Whether a line could be entered as it is now, after any change to how the product is sold.</summary>
+    private static bool IsSoldLike(LocationOrderLine line, RepProduct product) =>
+        line.Unit == product.Measure.Unit && product.Measure.Allows(line.Quantity);
+
+    /// <summary>
+    ///     Works out how much of each product the location usually orders in each unit: the middle quantity on its latest
     ///     other submitted orders, whoever took them. One order is not a habit, so a product needs at least two.
     ///     A cancelled order was not wanted, so it says nothing.
     /// </summary>
-    private async Task<Dictionary<Guid, int>> ReadUsualQuantitiesAsync(
+    private async Task<Dictionary<(Guid, UnitOfMeasure), decimal>> ReadUsualQuantitiesAsync(
         int locationId, int? orderId, Guid[] productIds, CancellationToken cancellationToken)
     {
         if (productIds.Length == 0)
@@ -435,15 +489,17 @@ internal sealed class DraftOrderStore(
             .Take(UsualOrders)
             .SelectMany(order => order.Lines)
             .Where(line => productIds.Contains(line.ProductId))
-            .Select(line => new { line.ProductId, line.Quantity })
+            .Select(line => new { line.ProductId, line.Unit, line.Quantity })
             .ToListAsync(cancellationToken);
-        return ordered.GroupBy(line => line.ProductId, line => line.Quantity)
+        return ordered.GroupBy(line => (line.ProductId, line.Unit), line => line.Quantity)
             .Where(quantities => quantities.Count() > 1)
             .ToDictionary(quantities => quantities.Key, quantities =>
             {
-                int[] sorted = [.. quantities.Order()];
-                return (int)Math.Round(
-                    (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2m, MidpointRounding.AwayFromZero);
+                decimal[] sorted = [.. quantities.Order()];
+                return decimal.Round(
+                    (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2m,
+                    quantities.Key.Unit == UnitOfMeasure.Each ? 0 : Quantities.MaxDecimals,
+                    MidpointRounding.AwayFromZero);
             });
     }
 }

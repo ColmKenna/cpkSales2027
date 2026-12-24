@@ -7,16 +7,17 @@ import { SkipLink } from './components/SkipLink';
 import { StatusAnnouncer, StatusAnnouncerHandle } from './components/StatusAnnouncer';
 import { useCatalogFocusHandoff } from './hooks/useCatalogFocusHandoff';
 import { useSalesAppData } from './hooks/useSalesAppData';
+import { formatQuantity, formatUnitPrice } from './utils/measures';
 
 const catalogColumns: readonly DataTableColumn<CatalogItem>[] = [
   { header: 'SKU', cellClassName: 'cell-wrap', render: (item) => item.sku },
   { header: 'Name', cellClassName: 'cell-wrap', render: (item) => item.name },
-  { header: 'Unit Price', render: (item) => `$${item.unitPrice.toFixed(2)}` }
+  { header: 'Unit Price', render: (item) => formatUnitPrice(item.unitPrice, item.measure.unit) }
 ];
 
 const orderColumns: readonly DataTableColumn<OrderSummary>[] = [
   { header: 'Item', cellClassName: 'cell-wrap', render: (order) => order.itemName },
-  { header: 'Quantity', render: (order) => order.quantity },
+  { header: 'Quantity', render: (order) => formatQuantity(order.quantity, order.unit) },
   { header: 'Total', render: (order) => `$${order.totalPrice.toFixed(2)}` },
   { header: 'Created (UTC)', render: (order) => new Date(order.createdAtUtc).toISOString() }
 ];

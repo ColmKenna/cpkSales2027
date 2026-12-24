@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using Sales.Api.Auth;
 using Sales.Api.Features.Catalog;
@@ -99,11 +100,8 @@ public static class OrdersEndpoints
         if (subjectId is null)
             return Results.Unauthorized();
 
-        if (request.Quantity is < 1 or > MaxQuantity)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.Quantity)] = [$"Quantity must be between 1 and {MaxQuantity}."]
-            });
+        if (request.Quantity is <= 0 or > MaxQuantity)
+            return QuantityProblem($"Quantity must be above 0 and at most {MaxQuantity}.");
 
         CatalogItemSummary? item = await catalogLookup.FindByIdAsync(request.CatalogItemId, cancellationToken);
         if (item is null)
@@ -112,15 +110,28 @@ public static class OrdersEndpoints
                 [nameof(request.CatalogItemId)] = [$"Catalog item '{request.CatalogItemId}' was not found."]
             });
 
+        if (!item.Measure.Allows(request.Quantity))
+            return QuantityProblem(item.Measure.Unit == UnitOfMeasure.Each
+                ? $"Quantity must be a whole number between 1 and {MaxQuantity}."
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"Quantity must be at least {item.Measure.Minimum:0.###}, going up in steps of {item.Measure.Step:0.###}."));
+
         OrderSummary created = await store.CreateAsync(
             subjectId,
             item.Id,
             item.Name,
             request.Quantity,
             item.UnitPrice,
+            item.Measure.Unit,
             cancellationToken);
         return Results.Created($"/api/v1/orders/{created.Id}", created);
     }
+
+    private static IResult QuantityProblem(string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            [nameof(CreateOrderRequest.Quantity)] = [message]
+        });
 
     private static string? GetSubjectId(ClaimsPrincipal user)
     {
@@ -129,4 +140,4 @@ public static class OrdersEndpoints
     }
 }
 
-public sealed record CreateOrderRequest(Guid CatalogItemId, int Quantity);
+public sealed record CreateOrderRequest(Guid CatalogItemId, decimal Quantity);

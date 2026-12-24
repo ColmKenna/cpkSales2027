@@ -3,9 +3,11 @@ namespace Sales.Api.Features.Catalog;
 /// <summary>
 ///     Public read model exposed by the Catalog feature.
 /// </summary>
-public sealed record CatalogItemSummary(Guid Id, string Sku, string Name, decimal UnitPrice);
+public sealed record CatalogItemSummary(Guid Id, string Sku, string Name, decimal UnitPrice, ProductMeasure Measure);
 
-public sealed record CreateCatalogItemRequest(string Sku, string Name, decimal UnitPrice);
+/// <param name="Measure">Each when it is left out.</param>
+public sealed record CreateCatalogItemRequest(
+    string Sku, string Name, decimal UnitPrice, ProductMeasureRequest? Measure = null);
 
 /// <summary>
 ///     A single bounded page of catalog items along with an optional opaque cursor for the next page.

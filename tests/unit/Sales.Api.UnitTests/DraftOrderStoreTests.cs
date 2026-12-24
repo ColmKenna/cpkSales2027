@@ -63,7 +63,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal((LocationOrderState.Draft, Colm, null, null),
             (stored.State, stored.RepId, stored.CallId, stored.SubmittedAtUtc));
         Assert.Equal(
-            new (Guid, int, decimal?)[] { (_plasters, 6, null), (_gauze, 2, null) }.ToHashSet(),
+            new (Guid, decimal, decimal?)[] { (_plasters, 6, null), (_gauze, 2, null) }.ToHashSet(),
             stored.Lines.Select(line => (line.ProductId, line.Quantity, line.UnitPrice)).ToHashSet());
         Assert.Equal(1, await _db.LocationOrders.CountAsync());
         Assert.NotEqual(order, await StartAsync(Guid.NewGuid(), _plasters, 1));
@@ -372,6 +372,99 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.Full, await SetAsync(order.Id, _plasters, 1));
         Assert.Equal(DraftOrderStatus.Done, await SetAsync(order.Id, items[0].Id, 2));
     }
+
+    [Fact]
+    public async Task Should_TakeOnlyTheMinimumAndWholeSteps_When_TheProductIsSoldByMeasure()
+    {
+        await SellByKilogramAsync(_gauze, 1m, 0.5m);
+
+        foreach (decimal wrong in new[] { 0m, -1m, 0.5m, 1.2m, 1.0005m })
+            Assert.Equal(DraftOrderStatus.QuantityNotAllowed, (await StartKilogramsAsync(wrong)).Status);
+        Assert.Equal(DraftOrderStatus.QuantityNotAllowed, (await _store.StartAsync(
+            _shop, Colm, Guid.NewGuid(), new OrderEntry(_plasters, 1.5m))).Status);
+        Assert.False(await _db.LocationOrders.AnyAsync());
+
+        int order = (await StartKilogramsAsync(1m)).OrderId!.Value;
+        Assert.Equal(DraftOrderStatus.QuantityNotAllowed, await SetKilogramsAsync(order, 1.75m));
+        Assert.Equal(DraftOrderStatus.Done, await SetKilogramsAsync(order, 2.5m));
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_gauze, 2.5m, 3.5m)]));
+        LocationOrderLine line = Assert.Single((await ReadStoredAsync(order)).Lines);
+        Assert.Equal((2.5m, UnitOfMeasure.Kilogram, 3.5m), (line.Quantity, line.Unit, line.UnitPrice));
+    }
+
+    [Fact]
+    public async Task Should_NotTakeAQuantityInAnotherUnitThanTheRepSaw()
+    {
+        await SellByKilogramAsync(_gauze, 1m, 1m);
+        Assert.Equal(DraftOrderStatus.Changed, (await _store.StartAsync(
+            _shop, Colm, Guid.NewGuid(), new OrderEntry(_gauze, 6))).Status);
+        int order = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        Assert.Equal(DraftOrderStatus.Changed, await SetAsync(order, _gauze, 6));
+        Assert.Equal(_plasters, Assert.Single((await ReadStoredAsync(order)).Lines).ProductId);
+    }
+
+    [Fact]
+    public async Task Should_AskForTheQuantityAgain_When_ADraftProductIsSoldDifferently()
+    {
+        int order = await StartAsync(Guid.NewGuid(), _gauze, 3);
+        Assert.False(Assert.Single((await ReadAsync(order)).Lines).NeedsNewQuantity);
+        await SellByKilogramAsync(_gauze, 1m, 0.5m);
+
+        DraftOrderLine line = Assert.Single((await ReadAsync(order)).Lines);
+        Assert.Equal((3m, UnitOfMeasure.Each, true), (line.Quantity, line.Unit, line.NeedsNewQuantity));
+        Assert.Equal(DraftOrderStatus.Changed, await SubmitAsync(order, [new(_gauze, 3, 3.5m)]));
+
+        Assert.Equal(DraftOrderStatus.Done, await SetKilogramsAsync(order, 1.5m));
+        Assert.False(Assert.Single((await ReadAsync(order)).Lines).NeedsNewQuantity);
+
+        // The same unit with another step can leave the quantity between two steps.
+        await SellByKilogramAsync(_gauze, 1m, 1m);
+        Assert.True(Assert.Single((await ReadAsync(order)).Lines).NeedsNewQuantity);
+        Assert.Equal(DraftOrderStatus.Changed, await SubmitAsync(order, [new(_gauze, 1.5m, 3.5m)]));
+        Assert.Equal(DraftOrderStatus.Done, await SetKilogramsAsync(order, 2m));
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_gauze, 2m, 3.5m)]));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheUnitOfASubmittedLine_When_TheProductIsSoldDifferently()
+    {
+        await SellByKilogramAsync(_gauze, 1m, 0.5m);
+        int order = (await StartKilogramsAsync(2.5m)).OrderId!.Value;
+        await SubmitAsync(order, [new(_gauze, 2.5m, 3.5m)]);
+        await new ProductStore(_db, TimeProvider.System).SetMeasureAsync(_gauze, ProductMeasure.Each);
+
+        DraftOrderLine line = Assert.Single((await ReadAsync(order)).Lines);
+        Assert.Equal((2.5m, UnitOfMeasure.Kilogram, false), (line.Quantity, line.Unit, line.NeedsNewQuantity));
+        Assert.Equal(ProductMeasure.AnyIn(UnitOfMeasure.Kilogram), line.Product!.Measure);
+
+        Assert.Equal(DraftOrderStatus.Changed, await SetPendingAsync(order, _gauze, 3, null));
+        Assert.Equal(DraftOrderStatus.Done, await SetKilogramsAsync(order, 1.25m, LocationOrderState.Pending));
+        LocationOrderLine stored = Assert.Single((await ReadStoredAsync(order)).Lines);
+        Assert.Equal((1.25m, UnitOfMeasure.Kilogram, 3.5m), (stored.Quantity, stored.Unit, stored.UnitPrice));
+    }
+
+    [Fact]
+    public async Task Should_CompareOnlyTheSameUnit_When_ItSaysWhatIsUsual()
+    {
+        await AddSubmittedAsync(1);
+        await AddSubmittedAsync(1);
+        await SellByKilogramAsync(_plasters, 1m, 0.5m);
+        int order = (await StartKilogramsAsync(20m, _plasters)).OrderId!.Value;
+
+        Assert.Null(Assert.Single((await ReadAsync(order)).Lines).UsualQuantity);
+    }
+
+    private Task SellByKilogramAsync(Guid product, decimal minimum, decimal step) =>
+        new ProductStore(_db, TimeProvider.System)
+            .SetMeasureAsync(product, new ProductMeasure(UnitOfMeasure.Kilogram, minimum, step));
+
+    private Task<DraftOrderResult> StartKilogramsAsync(decimal quantity, Guid? product = null) => _store.StartAsync(
+        _shop, Colm, Guid.NewGuid(), new OrderEntry(product ?? _gauze, quantity, UnitOfMeasure.Kilogram));
+
+    private async Task<DraftOrderStatus> SetKilogramsAsync(
+        int order, decimal quantity, LocationOrderState state = LocationOrderState.Draft) =>
+        (await _store.SetLineAsync(
+            _shop, Colm, order, new OrderEntry(_gauze, quantity, UnitOfMeasure.Kilogram), state)).Status;
 
     private DraftOrderStore StoreOn(OrderingDbContext db) => new(
         db,

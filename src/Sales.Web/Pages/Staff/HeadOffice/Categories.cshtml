@@ -106,7 +106,7 @@
                 "Products directly in this category",
                 ["Code", "Name", "Base price"],
                 Model.Category.Products
-                    .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.UnitPrice.ToString("C")])
+                    .Select(item => (IReadOnlyList<string>)[item.Sku, item.Name, item.PriceText])
                     .ToArray(),
                 AriaLabelledBy: "products-heading",
                 WrapColumnIndexes: new HashSet<int> { 0, 1 },

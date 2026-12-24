@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -25,7 +26,7 @@ public sealed class IndexModel(
     public Guid SelectedCatalogItemId { get; set; }
 
     [BindProperty]
-    public int Quantity { get; set; } = 1;
+    public decimal Quantity { get; set; } = 1;
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
@@ -37,8 +38,8 @@ public sealed class IndexModel(
         if (SelectedCatalogItemId == Guid.Empty)
             ModelState.AddModelError(nameof(SelectedCatalogItemId), "Select a catalog item.");
 
-        if (Quantity is < 1 or > 1000)
-            ModelState.AddModelError(nameof(Quantity), "Quantity must be between 1 and 1000.");
+        if (Quantity is <= 0 or > 1000)
+            ModelState.AddModelError(nameof(Quantity), "Quantity must be above 0 and at most 1000.");
 
         if (!ModelState.IsValid)
         {
@@ -54,6 +55,16 @@ public sealed class IndexModel(
         {
             ErrorMessage = createResult.ErrorMessage;
             await LoadDataAsync(cancellationToken);
+
+            // The API checks the quantity against the item's minimum and step but does not say more than that.
+            CatalogItemDto? item = CatalogItems.FirstOrDefault(i => i.Id == SelectedCatalogItemId);
+            if (createResult.StatusCode == HttpStatusCode.BadRequest &&
+                item?.Measure.FindProblem(Quantity) is { } problem)
+            {
+                ErrorMessage = null;
+                ModelState.AddModelError(nameof(Quantity), $"{problem}.");
+            }
+
             return Page();
         }
 

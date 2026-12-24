@@ -4,9 +4,9 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Catalog;
 
-internal sealed record BasePriceEntry(decimal Price, DateTimeOffset? EffectiveFromUtc);
+internal sealed record BasePriceEntry(decimal Price, UnitOfMeasure Unit, DateTimeOffset? EffectiveFromUtc);
 
-/// <summary>A base price that starts when a day begins in Ireland.</summary>
+/// <summary>A base price that starts when a day begins in Ireland, for the unit that the product has then.</summary>
 internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
 
 /// <summary>
@@ -14,7 +14,6 @@ internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
 /// </summary>
 internal sealed record ProductRecord(
     CatalogItemSummary Item,
-    UnitOfMeasure Unit,
     int? CategoryId,
     int? RestrictionGroupId,
     IReadOnlyList<BasePriceEntry> Prices,
@@ -44,7 +43,7 @@ internal enum SetRestrictionGroupStatus
     GroupNotAvailable
 }
 
-/// <summary>Reads one product for Head Office, and changes its base prices and its restriction group.</summary>
+/// <summary>Reads one product for Head Office, and changes its base prices, how it is sold and its restriction group.</summary>
 internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
@@ -53,8 +52,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             .Where(item => item.Id == productId)
             .Select(item => new
             {
-                Item = new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice),
-                item.Unit,
+                Item = new CatalogItemSummary(
+                    item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
                 item.CategoryId,
                 item.RestrictionGroupId
             })
@@ -71,12 +70,12 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
 
         return new ProductRecord(
             product.Item,
-            product.Unit,
             product.CategoryId,
             product.RestrictionGroupId,
             [
                 .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
                     price.Price,
+                    price.Unit,
                     price.EffectiveFromUtc is { } from ? BusinessCalendar.ToLocal(from) : null))
             ],
             [
@@ -103,14 +102,19 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             return new ChangeBasePriceResult(ChangeBasePriceStatus.NotFound);
 
         var changed = new ChangeBasePriceResult(
-            ChangeBasePriceStatus.Changed, new CatalogItemSummary(item.Id, item.Sku, item.Name, price));
+            ChangeBasePriceStatus.Changed,
+            new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, price, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)));
         if (item.UnitPrice == price)
             return changed;
         if (item.UnitPrice != replacesPrice)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
 
         item.UnitPrice = price;
-        item.BasePrices.Add(new BasePrice { Price = price, EffectiveFromUtc = timeProvider.GetUtcNow() });
+        item.BasePrices.Add(new BasePrice
+        {
+            Price = price, Unit = item.Unit, EffectiveFromUtc = timeProvider.GetUtcNow()
+        });
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -118,7 +122,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         }
         catch (DbUpdateConcurrencyException)
         {
-            // Another request changed the price after it was read above. Saving over it would leave a history
+            // Another request changed the price or the unit after it was read above. Saving over it would leave a history
             // whose last entry is not the current price.
             db.ChangeTracker.Clear();
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
@@ -187,7 +191,50 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                         .First()),
                 cancellationToken);
         return await due.ExecuteUpdateAsync(
-            price => price.SetProperty(p => p.IsScheduled, false), cancellationToken);
+            price => price
+                .SetProperty(p => p.IsScheduled, false)
+                .SetProperty(
+                    p => p.Unit,
+                    p => db.CatalogItems.Where(item => item.Id == p.CatalogItemId).Select(item => item.Unit).First()),
+            cancellationToken);
+    }
+
+    /// <summary>
+    ///     Changes how a product is sold, or returns null when there is no such product. Submitted orders hold their own
+    ///     copy of the unit, so they do not change. The base price keeps its amount and is for the new unit from this
+    ///     moment, which the price history shows.
+    /// </summary>
+    public async Task<CatalogItemSummary?> SetMeasureAsync(
+        Guid productId, ProductMeasure measure, CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            // A scheduled price that is due started while the product still had the old unit.
+            await StartDuePricesAsync(productId, cancellationToken);
+
+            db.ChangeTracker.Clear();
+            CatalogItem? item = await db.CatalogItems.SingleOrDefaultAsync(i => i.Id == productId, cancellationToken);
+            if (item is null)
+                return null;
+
+            if (item.Unit != measure.Unit)
+                item.BasePrices.Add(new BasePrice
+                {
+                    Price = item.UnitPrice, Unit = measure.Unit, EffectiveFromUtc = timeProvider.GetUtcNow()
+                });
+            item.Unit = measure.Unit;
+            item.MinimumQuantity = measure.Minimum;
+            item.QuantityStep = measure.Step;
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice, measure);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The price or the unit changed after it was read above, and the history must follow from both.
+            }
+        }
     }
 
     /// <summary>

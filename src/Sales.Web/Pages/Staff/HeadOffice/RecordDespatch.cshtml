@@ -40,13 +40,13 @@
             <li>
                 <div>
                     <strong>@line.Product!.Name</strong> @line.Product.Sku
-                    <div class="source" id="progress-@i">@line.Quantity ordered · <partial name="_DespatchProgress" model="line" /></div>
+                    <div class="source" id="progress-@i">@Units.Describe(line.Quantity, line.Unit) ordered · <partial name="_DespatchProgress" model="line" /></div>
                 </div>
                 <div class="stock-line">
                     <input type="hidden" name="Lines[@i].ProductId" value="@line.ProductId" />
                     <div class="field">
-                        <label for="quantity-@i">Despatched<span class="sr-only"> of @line.Product.Name</span></label>
-                        <input id="quantity-@i" name="@RecordDespatchModel.QuantityField(i)" type="text" inputmode="numeric"
+                        <label for="quantity-@i">Despatched@(Units.LabelSuffix(line.Unit))<span class="sr-only"> of @line.Product.Name</span></label>
+                        <input id="quantity-@i" name="@RecordDespatchModel.QuantityField(i)" type="text" inputmode="@Units.InputMode(line.Unit)"
                                autocomplete="off" required value="@Model.Lines[i].Quantity"
                                aria-describedby="progress-@i quantity-error-@i"
                                aria-invalid="@InvalidField(RecordDespatchModel.QuantityField(i))" />

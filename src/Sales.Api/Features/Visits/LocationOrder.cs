@@ -84,10 +84,16 @@ internal sealed class LocationOrderLine
     public int OrderId { get; init; }
     public required Guid ProductId { get; init; }
     public CatalogItem Product { get; init; } = null!;
-    public required int Quantity { get; set; }
+    public required decimal Quantity { get; set; }
 
     /// <summary>
-    ///     The price of one, without tax, fixed when the order was submitted or when the line was added to it after
+    ///     What the quantity is in: the product's unit when the rep entered it. Submitting the order needs it to be
+    ///     the product's unit still, and fixes it.
+    /// </summary>
+    public UnitOfMeasure Unit { get; set; }
+
+    /// <summary>
+    ///     The price of one unit, without tax, fixed when the order was submitted or when the line was added to it after
     ///     that. Null on a draft, which always shows today's price.
     /// </summary>
     public decimal? UnitPrice { get; set; }

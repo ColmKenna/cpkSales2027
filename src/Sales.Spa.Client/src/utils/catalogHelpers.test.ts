@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { CatalogItem } from '../api/bffClient';
+import type { CatalogItem, Measure } from '../api/bffClient';
 import { getNewCatalogItems } from './catalogHelpers';
 
-const item1: CatalogItem = { id: 'item-1', sku: 'SKU-100', name: 'Widget Pro', unitPrice: 29.99 };
-const item2: CatalogItem = { id: 'item-2', sku: 'SKU-200', name: 'Gadget Plus', unitPrice: 49.5 };
-const item3: CatalogItem = { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 };
-const item4: CatalogItem = { id: 'item-4', sku: 'SKU-400', name: 'Starter Kit', unitPrice: 19.0 };
+const each: Measure = { unit: 'Each', minimum: 1, step: 1 };
+const item1: CatalogItem = { id: 'item-1', sku: 'SKU-100', name: 'Widget Pro', unitPrice: 29.99, measure: each };
+const item2: CatalogItem = { id: 'item-2', sku: 'SKU-200', name: 'Gadget Plus', unitPrice: 49.5, measure: each };
+const item3: CatalogItem = { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each };
+const item4: CatalogItem = { id: 'item-4', sku: 'SKU-400', name: 'Starter Kit', unitPrice: 19.0, measure: each };
 
 describe('getNewCatalogItems', () => {
   it('filters out incoming items whose ids already exist while preserving order', () => {

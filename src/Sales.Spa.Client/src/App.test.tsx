@@ -7,6 +7,7 @@ import {
   ApiError,
   type BffUser,
   type CatalogItem,
+  type Measure,
   type OrderSummary,
   createOrder,
   fetchBffUser,
@@ -77,9 +78,11 @@ const anonymousUser: BffUser = {
   csrfToken: 'csrf-token'
 };
 
+const each: Measure = { unit: 'Each', minimum: 1, step: 1 };
+
 const sampleCatalog: CatalogItem[] = [
-  { id: 'item-1', sku: 'SKU-100', name: 'Widget Pro', unitPrice: 29.99 },
-  { id: 'item-2', sku: 'SKU-200', name: 'Gadget Plus', unitPrice: 49.5 }
+  { id: 'item-1', sku: 'SKU-100', name: 'Widget Pro', unitPrice: 29.99, measure: each },
+  { id: 'item-2', sku: 'SKU-200', name: 'Gadget Plus', unitPrice: 49.5, measure: each }
 ];
 
 const sampleOrders: OrderSummary[] = [
@@ -89,6 +92,7 @@ const sampleOrders: OrderSummary[] = [
     catalogItemId: 'item-1',
     itemName: 'Widget Pro',
     quantity: 2,
+    unit: 'Each',
     unitPrice: 29.99,
     totalPrice: 59.98,
     createdAtUtc: '2026-12-18T12:00:00.000Z'
@@ -343,7 +347,7 @@ describe('App startup loading', () => {
 
   it('renders bounded initial catalog page and loads next page on demand via X-Next-Cursor', async () => {
     const page2Catalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each }
     ];
 
     fetchMock.mockImplementation(async (input) => {
@@ -1025,6 +1029,7 @@ describe('App render isolation and DataTable memoization', () => {
       catalogItemId: 'item-2',
       itemName: 'Gadget Plus',
       quantity: 5,
+      unit: 'Each',
       unitPrice: 49.5,
       totalPrice: 247.5,
       createdAtUtc: '2026-12-21T10:00:00.000Z'
@@ -1111,6 +1116,7 @@ describe('AsyncActionButton keyboard focus management', () => {
       catalogItemId: 'item-1',
       itemName: 'Widget Pro',
       quantity: 1,
+      unit: 'Each',
       unitPrice: 29.99,
       totalPrice: 29.99,
       createdAtUtc: '2026-12-21T11:00:00.000Z'
@@ -1126,7 +1132,7 @@ describe('AsyncActionButton keyboard focus management', () => {
   it('keeps focus on Load more catalog items across intermediate pages and blocks duplicate clicks', async () => {
     const page2Deferred = createDeferred<Response>();
     const page2Catalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each }
     ];
 
     fetchMock.mockImplementation((input) => {
@@ -1175,7 +1181,7 @@ describe('AsyncActionButton keyboard focus management', () => {
   it('keeps focus on OrderForm Load more items across intermediate pages', async () => {
     const page2Deferred = createDeferred<Response>();
     const page2Catalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each }
     ];
 
     fetchMock.mockImplementation((input) => {
@@ -1214,8 +1220,8 @@ describe('AsyncActionButton keyboard focus management', () => {
 
   it('hands off focus to the first newly appended catalog row when Load more catalog items unmounts on final page', async () => {
     const finalPageCatalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 },
-      { id: 'item-4', sku: 'SKU-400', name: 'Starter Kit', unitPrice: 19.0 }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each },
+      { id: 'item-4', sku: 'SKU-400', name: 'Starter Kit', unitPrice: 19.0, measure: each }
     ];
 
     fetchMock.mockImplementation(async (input) => {
@@ -1282,7 +1288,7 @@ describe('AsyncActionButton keyboard focus management', () => {
 
   it('hands off focus to #catalog-select when OrderForm Load more items unmounts on final page', async () => {
     const finalPageCatalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each }
     ];
 
     fetchMock.mockImplementation(async (input) => {
@@ -1317,7 +1323,7 @@ describe('AsyncActionButton keyboard focus management', () => {
   it('does not steal focus if the user tabs to another control while a pagination request is pending', async () => {
     const finalPageDeferred = createDeferred<Response>();
     const finalPageCatalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0 }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each }
     ];
 
     fetchMock.mockImplementation((input) => {

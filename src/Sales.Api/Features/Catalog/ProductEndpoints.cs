@@ -2,7 +2,7 @@ namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to open a product, change or schedule its
-///     price and choose its restriction group.
+///     price, choose how it is sold and choose its restriction group.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -12,7 +12,6 @@ internal static class ProductEndpoints
     /// </summary>
     private sealed record ProductDetails(
         CatalogItemSummary Item,
-        UnitOfMeasure Unit,
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
@@ -39,6 +38,7 @@ internal static class ProductEndpoints
         product.MapPut("/base-price", ChangeBasePriceAsync);
         product.MapPost("/scheduled-prices", SchedulePriceAsync);
         product.MapDelete("/scheduled-prices/{startsOn}", CancelScheduledPriceAsync);
+        product.MapPut("/measure", SetMeasureAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
     }
 
@@ -58,12 +58,23 @@ internal static class ProductEndpoints
         IReadOnlyList<RestrictionGroupSummary> groups = await restrictionGroups.ListAsync(cancellationToken);
         return Results.Ok(new ProductDetails(
             product.Item,
-            product.Unit,
             path,
             product.Prices,
             product.ScheduledPrices,
             product.RestrictionGroupId,
             [.. groups.Where(group => !group.IsArchived || group.Id == product.RestrictionGroupId)]));
+    }
+
+    private static async Task<IResult> SetMeasureAsync(
+        Guid productId, ProductMeasureRequest request, ProductStore products, CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (request.Read(errors) is not { } measure)
+            return Results.ValidationProblem(errors);
+
+        return await products.SetMeasureAsync(productId, measure, cancellationToken) is { } item
+            ? Results.Ok(item)
+            : Results.NotFound();
     }
 
     private static async Task<IResult> SetRestrictionGroupAsync(

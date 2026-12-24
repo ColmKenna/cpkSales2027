@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Visits;
 
@@ -102,8 +103,10 @@ internal static class CallEndpoints
             return (nameof(SaveCall.Order), "Leave out empty lines.");
         if (call.Order.DistinctBy(line => line.ProductId).Count() != call.Order.Count)
             return (nameof(SaveCall.Order), "Enter each product once.");
-        if (call.Order.Any(line => line.Quantity is < 1 or > CallLimits.MaxOrderQuantity))
-            return (nameof(SaveCall.Order), $"Enter a quantity from 1 to {CallLimits.MaxOrderQuantity}.");
+        if (call.Order.Any(line =>
+                !Enum.IsDefined(line.Unit) || !ProductMeasure.AnyIn(line.Unit).Allows(line.Quantity)))
+            return (nameof(SaveCall.Order),
+                $"Enter a quantity up to {CallLimits.MaxOrderQuantity}, in whole numbers for Each.");
         if (call.Stock.Select(line => line.ProductId).Union(call.Order.Select(line => line.ProductId)).Count() >
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
@@ -128,6 +131,10 @@ internal static class CallEndpoints
             return (nameof(SaveCall.Stock), "Enter each product once.");
         if (stock.Any(line => line.Count < 0))
             return (nameof(SaveCall.Stock), "Enter 0 or more.");
+        if (stock.Any(line => !Enum.IsDefined(line.Unit) ||
+                (line.Count is { } count && !Quantities.IsCount(count, line.Unit == UnitOfMeasure.Each))))
+            return (nameof(SaveCall.Stock),
+                $"Enter whole numbers for Each, and up to {Quantities.MaxDecimals} decimal places for a measure.");
 
         return null;
     }

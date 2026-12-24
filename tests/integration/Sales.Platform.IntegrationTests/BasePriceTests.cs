@@ -188,9 +188,8 @@ public sealed partial class BasePriceTests(StaffSite site) : IClassFixture<Staff
     {
         (_, CatalogItemSummary product) = await AddProductAsync("Loose tea", 4.80m);
         await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CatalogItems
-                .Where(item => item.Id == product.Id)
-                .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, UnitOfMeasure.Kilogram));
+            await scope.ServiceProvider.GetRequiredService<ProductStore>()
+                .SetMeasureAsync(product.Id, new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 0.5m));
         using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
         using (HttpResponseMessage saved = await PostPriceAsync(
                    browser, await browser.GetStringAsync(PageFor(product)), "5.10", "2099-11-01"))
@@ -201,7 +200,7 @@ public sealed partial class BasePriceTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains($"Base price {4.8m:C} per kg without tax", html);
         Assert.Contains("New base price per kg without tax", html);
         Assert.Contains($"{5.1m:C} per kg from <time", html);
-        Assert.Equal([$"{4.8m:C} per kg"], PriceCells().Matches(html).Select(match => match.Groups[1].Value));
+        Assert.Equal([$"{4.8m:C} per kg", $"{4.8m:C}"], PriceCells().Matches(html).Select(match => match.Groups[1].Value));
     }
 
     [GeneratedRegex(@"action=""([^""]+handler=CancelScheduled)""")]

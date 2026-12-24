@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Visits;
 
@@ -8,12 +9,17 @@ namespace Sales.Api.Features.Visits;
 /// </summary>
 internal static class DraftOrderEndpoints
 {
-    private sealed record StartOrder(Guid SubmissionId, Guid ProductId, int Quantity);
+    // Unit is the one that the rep saw, so that a quantity never ends up in another unit than they meant.
+    private sealed record StartOrder(
+        Guid SubmissionId, Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
     // State is the one that the rep saw, so that a page showing a draft never changes an order submitted since.
     // UnitPrice is the price that they saw, and only a product new to a submitted order needs it.
     private sealed record SetQuantity(
-        int Quantity, LocationOrderState State = LocationOrderState.Draft, decimal? UnitPrice = null);
+        decimal Quantity,
+        UnitOfMeasure Unit = UnitOfMeasure.Each,
+        LocationOrderState State = LocationOrderState.Draft,
+        decimal? UnitPrice = null);
 
     private sealed record SubmitOrder(ReviewedLine[]? Lines);
 
@@ -51,11 +57,11 @@ internal static class DraftOrderEndpoints
         CancellationToken cancellationToken) =>
         request.SubmissionId == Guid.Empty
             ? Problem(nameof(StartOrder.SubmissionId), "Give the order an id.")
-            : CheckQuantity(request.Quantity) ?? Describe(await store.StartAsync(
+            : Describe(await store.StartAsync(
                 locationId,
                 user.FindFirstValue("sub")!,
                 request.SubmissionId,
-                new OrderEntry(request.ProductId, request.Quantity),
+                new OrderEntry(request.ProductId, request.Quantity, request.Unit),
                 cancellationToken));
 
     private static async Task<IResult> SetLineAsync(
@@ -66,11 +72,11 @@ internal static class DraftOrderEndpoints
         ClaimsPrincipal user,
         DraftOrderStore store,
         CancellationToken cancellationToken) =>
-        CheckQuantity(request.Quantity) ?? Describe(await store.SetLineAsync(
+        Describe(await store.SetLineAsync(
             locationId,
             user.FindFirstValue("sub")!,
             orderId,
-            new OrderEntry(productId, request.Quantity),
+            new OrderEntry(productId, request.Quantity, request.Unit),
             request.State,
             request.UnitPrice,
             cancellationToken));
@@ -114,11 +120,6 @@ internal static class DraftOrderEndpoints
         CancellationToken cancellationToken) =>
         Describe(await store.DeleteAsync(locationId, user.FindFirstValue("sub")!, orderId, cancellationToken));
 
-    private static IResult? CheckQuantity(int quantity) =>
-        quantity is < 1 or > CallLimits.MaxOrderQuantity
-            ? Problem(nameof(SetQuantity.Quantity), $"Enter a quantity from 1 to {CallLimits.MaxOrderQuantity}.")
-            : null;
-
     private static IResult Problem(string field, string message) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
@@ -128,6 +129,9 @@ internal static class DraftOrderEndpoints
         DraftOrderStatus.NotFound => Results.NotFound(),
         DraftOrderStatus.Closed => Results.Conflict(),
         DraftOrderStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+        DraftOrderStatus.QuantityNotAllowed => Problem(
+            nameof(SetQuantity.Quantity),
+            $"Enter a quantity up to {CallLimits.MaxOrderQuantity} that fits the product's minimum and step."),
         DraftOrderStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
         DraftOrderStatus.LastLine => Problem("Lines", "A submitted order needs at least one product. Cancel it instead."),
         _ => Results.UnprocessableEntity()

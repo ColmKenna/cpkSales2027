@@ -41,7 +41,7 @@
                     }
                     @foreach (CatalogItemDto item in Model.CatalogItems)
                     {
-                        <option value="@item.Id">@item.Sku - @item.Name (@item.UnitPrice.ToString("C"))</option>
+                        <option value="@item.Id">@item.Sku - @item.Name (@item.PriceText@(item.Measure.IsEach ? null : $", {item.Measure.RuleText}"))</option>
                     }
                 </select>
                 <span asp-validation-for="SelectedCatalogItemId" id="SelectedCatalogItemId-error"></span>
@@ -50,8 +50,9 @@
                 <label asp-for="Quantity">Quantity</label>
                 <input asp-for="Quantity"
                        type="number"
-                       min="1"
+                       min="0"
                        max="1000"
+                       step="any"
                        aria-invalid="@(hasQuantityError ? "true" : null)"
                        aria-describedby="@(hasQuantityError ? "Quantity-error" : null)" />
                 <span asp-validation-for="Quantity" id="Quantity-error"></span>
@@ -88,7 +89,7 @@
             Model.Orders
                 .Select(order => (IReadOnlyList<string>)[
                     order.ItemName,
-                    order.Quantity.ToString(),
+                    order.QuantityText,
                     order.TotalPrice.ToString("C"),
                     order.CreatedAtUtc.ToString("u")
                 ])

@@ -101,7 +101,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Call stored = Assert.Single(await ReadCallsAsync(location));
         Assert.Equal((CallChannel.Phone, null), (stored.Channel, stored.PitchNotes));
         Assert.Equal(
-            new (Guid, int?, bool)[] { (products[0], null, true), (products[1], 0, true), (products[2], 7, false) }.ToHashSet(),
+            new (Guid, decimal?, bool)[] { (products[0], null, true), (products[1], 0, true), (products[2], 7, false) }.ToHashSet(),
             stored.StockLines.Select(line => (line.ProductId, line.Count, line.IsLow)).ToHashSet());
         Assert.Contains("Phone Call saved.", await ReadAsync(browser, $"/rep/locations/{location}"));
     }
@@ -142,7 +142,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         using HttpResponseMessage saved = await PostAsync(browser, page, summary, [.. call, ("confirmed", "true")]);
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
         Assert.Equal(
-            new (Guid, int?)[] { (products[0], 6), (products[1], null), (products[2], null) }.ToHashSet(),
+            new (Guid, decimal?)[] { (products[0], 6), (products[1], null), (products[2], null) }.ToHashSet(),
             Assert.Single(await ReadCallsAsync(location)).StockLines
                 .Select(line => (line.ProductId, line.Count)).ToHashSet());
 

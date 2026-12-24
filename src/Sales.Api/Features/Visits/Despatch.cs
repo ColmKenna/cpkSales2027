@@ -38,11 +38,11 @@ internal sealed class Despatch
     public ICollection<DespatchLine> Lines { get; init; } = [];
 }
 
-/// <summary>How many of one product were in a despatch.</summary>
+/// <summary>How much of one product was in a despatch, in the unit of its order line.</summary>
 internal sealed class DespatchLine
 {
     public int DespatchId { get; init; }
     public required Guid ProductId { get; init; }
     public CatalogItem Product { get; init; } = null!;
-    public required int Quantity { get; init; }
+    public required decimal Quantity { get; init; }
 }

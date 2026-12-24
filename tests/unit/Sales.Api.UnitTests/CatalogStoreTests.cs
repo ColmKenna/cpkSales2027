@@ -29,7 +29,7 @@ public sealed class CatalogStoreTests : IAsyncLifetime
     {
         CatalogItemSummary? found = await _store.FindByIdAsync(SampleCatalog.StarterPackId);
 
-        Assert.Equal(new CatalogItemSummary(SampleCatalog.StarterPackId, "SKU-100", "Sales Starter Pack", 49m), found);
+        Assert.Equal(new CatalogItemSummary(SampleCatalog.StarterPackId, "SKU-100", "Sales Starter Pack", 49m, ProductMeasure.Each), found);
         Assert.Null(await _store.FindByIdAsync(Guid.Empty));
     }
 

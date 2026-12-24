@@ -282,6 +282,34 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepWholeQuantitiesAsEach_When_ProductsGetMeasures()
+    {
+        await using OrderingDbContext db = CreateContext();
+        await db.Database.MigrateAsync("AddScheduledPrices");
+        Guid product = Guid.NewGuid(), order = Guid.NewGuid();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice, Unit) VALUES ({product}, 'OLD-1', 'Old', 12, 0);
+            INSERT INTO BasePrices (CatalogItemId, Price, EffectiveFromUtc) VALUES ({product}, 12, SYSUTCDATETIME());
+            INSERT INTO Orders (Id, CustomerSubjectId, CatalogItemId, ItemName, Quantity, UnitPrice, TotalPrice, CreatedAtUtc)
+            VALUES ({order}, 'alice', {product}, 'Old', 1000, 12, 12000, SYSUTCDATETIME());
+            """);
+
+        await db.Database.MigrateAsync();
+
+        ProductRecord saved = (await new ProductStore(db, TimeProvider.System).FindAsync(product))!;
+        Assert.Equal(ProductMeasure.Each, saved.Item.Measure);
+        Assert.Equal(UnitOfMeasure.Each, Assert.Single(saved.Prices).Unit);
+        OrderSummary read = Assert.Single((await new OrderStore(db, TimeProvider.System).ListForUserAsync("alice", false)).Items);
+        Assert.Equal((1000m, UnitOfMeasure.Each), (read.Quantity, read.Unit));
+
+        // A thousandth is the smallest part that the columns keep.
+        await new ProductStore(db, TimeProvider.System)
+            .SetMeasureAsync(product, new ProductMeasure(UnitOfMeasure.Kilogram, 0.125m, 0.001m));
+        Assert.Equal(new ProductMeasure(UnitOfMeasure.Kilogram, 0.125m, 0.001m),
+            (await new ProductStore(db, TimeProvider.System).FindAsync(product))!.Item.Measure);
+    }
+
+    [Fact]
     public async Task Should_KeepOnePricePerDayAndCatchUp_When_PricesAreScheduled()
     {
         await MigrateAsync();
@@ -338,10 +366,10 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.Database.MigrateAsync();
 
         var products = new ProductStore(db, new FixedTimeProvider());
-        Assert.Equal([new BasePriceEntry(12m, null)], (await products.FindAsync(product))!.Prices);
+        Assert.Equal([new BasePriceEntry(12m, UnitOfMeasure.Each, null)], (await products.FindAsync(product))!.Prices);
         await products.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
         Assert.Equal(
-            [new BasePriceEntry(12.50m, new FixedTimeProvider().GetUtcNow()), new BasePriceEntry(12m, null)],
+            [new BasePriceEntry(12.50m, UnitOfMeasure.Each, new FixedTimeProvider().GetUtcNow()), new BasePriceEntry(12m, UnitOfMeasure.Each, null)],
             (await products.FindAsync(product))!.Prices);
     }
 
@@ -639,7 +667,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         SuggestedStock suggested = (await new StockSuggestionStore(db, CoverageOn(db), products)
             .ReadAsync(location, "rep-a"))!;
         Assert.Equal(
-            [new SuggestedProduct(product.Id, product.Sku, product.Name, true, 5, false, true)], suggested.Items);
+            [new SuggestedProduct(product.Id, product.Sku, product.Name, true, 5, UnitOfMeasure.Each, false, true)], suggested.Items);
         Assert.Equal(category, Assert.Single(await products.ReadCategoriesAsync("rep-a")).Id);
         Assert.Equal([product], (await products.SearchAsync("rep-a", "plasters", category)).Items);
 

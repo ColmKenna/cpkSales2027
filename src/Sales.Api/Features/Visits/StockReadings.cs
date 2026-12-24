@@ -16,7 +16,9 @@ internal static class StockReadings
             if (!readings.TryGetValue(line.ProductId, out StockEntry? earlier))
                 readings[line.ProductId] = line;
             else if (!IsNotChecked(line))
-                readings[line.ProductId] = line with { Count = line.Count ?? earlier.Count };
+                readings[line.ProductId] = line.Count is null
+                    ? line with { Count = earlier.Count, Unit = earlier.Unit }
+                    : line;
         }
 
         return readings;

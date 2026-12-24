@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 
 namespace Sales.Api.Features.Visits;
@@ -46,9 +47,10 @@ internal static class HeadOfficeOrderEndpoints
         if (request.SubmissionId == Guid.Empty)
             return Problem(nameof(request.SubmissionId), "Give the despatch an id.");
         if (request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines ||
-            lines.Any(line => line is not { Quantity: >= 1 and <= CallLimits.MaxOrderQuantity }) ||
+            lines.Any(line => line is not { Quantity: > 0 and <= CallLimits.MaxOrderQuantity } ||
+                !Quantities.IsPrecise(line.Quantity)) ||
             lines.DistinctBy(line => line.ProductId).Count() != lines.Length)
-            return Problem(nameof(request.Lines), "Send each product that was despatched once, with how many.");
+            return Problem(nameof(request.Lines), "Send each product that was despatched once, with how much.");
 
         RecordDespatchResult result = await store.RecordAsync(
             orderId,
@@ -62,8 +64,13 @@ internal static class HeadOfficeOrderEndpoints
             RecordDespatchStatus.OrderChanged => Results.Conflict(),
             RecordDespatchStatus.InvalidDate => Problem(
                 nameof(request.DespatchedOn), "Give a day from when the order was accepted until today."),
+            RecordDespatchStatus.NotWhole => Problem(
+                nameof(request.Lines), "Give a whole number of each product that is sold as Each."),
             _ => Results.ValidationProblem(result.Outstanding.ToDictionary(
-                product => product.Key.ToString(), product => new[] { $"Only {product.Value} outstanding" }))
+                product => product.Key.ToString(), product => new[]
+                {
+                    string.Create(CultureInfo.InvariantCulture, $"Only {product.Value:0.###} outstanding")
+                }))
         };
     }
 

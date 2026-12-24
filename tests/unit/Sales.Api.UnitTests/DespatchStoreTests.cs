@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -94,12 +95,12 @@ public sealed class DespatchStoreTests : IAsyncLifetime
         int order = await AddOrderAsync();
         RecordDespatchResult first = await RecordAsync(order, Sent(0, Today, (_cream, 40), (_plasters, 5)));
         Assert.Equal(RecordDespatchStatus.TooMany, first.Status);
-        Assert.Equal(new Dictionary<Guid, int> { [_cream] = 36 }, first.Outstanding);
+        Assert.Equal(new Dictionary<Guid, decimal> { [_cream] = 36 }, first.Outstanding);
 
         Assert.Equal(RecordDespatchStatus.Done, (await RecordAsync(order, Sent(0, Today, (_cream, 30)))).Status);
         var unknown = Guid.NewGuid();
         RecordDespatchResult second = await RecordAsync(order, Sent(1, Today, (_cream, 7), (unknown, 1)));
-        Assert.Equal(new Dictionary<Guid, int> { [_cream] = 6, [unknown] = 0 }, second.Outstanding);
+        Assert.Equal(new Dictionary<Guid, decimal> { [_cream] = 6, [unknown] = 0 }, second.Outstanding);
         Assert.Equal(1, await _db.Despatches.CountAsync());
         Assert.Equal(1, (await FindAsync(order)).Revision);
     }
@@ -170,10 +171,30 @@ public sealed class DespatchStoreTests : IAsyncLifetime
         Assert.False(await _db.Despatches.AnyAsync());
     }
 
+    [Fact]
+    public async Task Should_SendPartOfAUnit_When_TheLineIsSoldByMeasure()
+    {
+        int order = await AddOrderAsync();
+        await _db.LocationOrders.Where(o => o.Id == order).SelectMany(o => o.Lines)
+            .Where(line => line.ProductId == _cream)
+            .ExecuteUpdateAsync(line => line
+                .SetProperty(l => l.Unit, UnitOfMeasure.Kilogram).SetProperty(l => l.Quantity, 2.5m));
+
+        Assert.Equal(RecordDespatchStatus.NotWhole,
+            (await RecordAsync(order, Sent(0, Today, (_plasters, 0.5m)))).Status);
+        Assert.Equal(RecordDespatchStatus.Done,
+            (await RecordAsync(order, Sent(0, Today, (_cream, 1.234m), (_plasters, 5)))).Status);
+        RecordDespatchResult tooMany = await RecordAsync(order, Sent(1, Today, (_cream, 1.267m)));
+        Assert.Equal(RecordDespatchStatus.TooMany, tooMany.Status);
+        Assert.Equal(1.266m, tooMany.Outstanding[_cream]);
+        RecordDespatchResult last = await RecordAsync(order, Sent(1, Today, (_cream, 1.266m)));
+        Assert.Equal((RecordDespatchStatus.Done, DespatchProgress.All), (last.Status, last.Despatched));
+    }
+
     private static IReadOnlyList<LineDespatch> DespatchesOf(IEnumerable<SavedOrderLine> lines, Guid product) =>
         lines.Single(line => line.ProductId == product).Despatches;
 
-    private static NewDespatch Sent(int revision, DateOnly on, params (Guid Product, int Quantity)[] lines) =>
+    private static NewDespatch Sent(int revision, DateOnly on, params (Guid Product, decimal Quantity)[] lines) =>
         new(Guid.NewGuid(), revision, on, [.. lines.Select(line => new DespatchEntry(line.Product, line.Quantity))]);
 
     private Task<RecordDespatchResult> RecordAsync(int order, NewDespatch despatch) =>

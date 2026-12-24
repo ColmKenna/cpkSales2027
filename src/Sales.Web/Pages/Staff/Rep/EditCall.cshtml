@@ -82,15 +82,15 @@
                             {
                                 <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
                                 <div class="field">
-                                    <label asp-for="Stock[i].Count">Count</label>
-                                    <input asp-for="Stock[i].Count" type="text" inputmode="numeric" autocomplete="off"
-                                           aria-label="Count: @name" aria-describedby="count-error-@i"
+                                    <label asp-for="Stock[i].Count">Count@(Units.LabelSuffix(saved.Unit))</label>
+                                    <input asp-for="Stock[i].Count" type="text" inputmode="@Units.InputMode(saved.Unit)" autocomplete="off"
+                                           aria-label="Count@(Units.LabelSuffix(saved.Unit)): @name" aria-describedby="count-error-@i"
                                            aria-invalid="@Invalid(EditCallModel.CountField(i))" />
                                 </div>
                             }
                             else
                             {
-                                <label><strong>@SuggestedProductDto.DescribeStock(saved.Count, saved.IsLow)</strong></label>
+                                <label><strong>@saved.StockText</strong></label>
                             }
                             <label><input asp-for="Stock[i].Remove" class="remove" aria-label="Remove: @name" /> Remove</label>
                         </div>

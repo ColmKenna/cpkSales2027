@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
@@ -8,8 +9,11 @@ namespace Sales.Api.Features.Visits;
 /// <summary>What identifies a product on a saved call or order.</summary>
 internal sealed record SavedProduct(string Sku, string Name);
 
-/// <summary>A product on a saved call. Product is null when the reader may not see it.</summary>
-internal sealed record SavedStockLine(Guid ProductId, SavedProduct? Product, int? Count, bool IsLow);
+/// <summary>
+///     A product on a saved call. Product is null when the reader may not see it. Unit is what the count is in.
+/// </summary>
+internal sealed record SavedStockLine(
+    Guid ProductId, SavedProduct? Product, decimal? Count, UnitOfMeasure Unit, bool IsLow);
 
 /// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
@@ -40,11 +44,16 @@ internal sealed record SavedCallRecord(
     IReadOnlyList<LinkedCall> FollowUps);
 
 /// <summary>
-///     A line on a submitted order at its fixed price. Product is null when the reader may not see it. Despatches are
+///     A line on a submitted order at its fixed price, in the unit that it was ordered in. Product is null when the reader may not see it. Despatches are
 ///     what was sent of it, earliest first.
 /// </summary>
 internal sealed record SavedOrderLine(
-    Guid ProductId, SavedProduct? Product, int Quantity, decimal UnitPrice, IReadOnlyList<LineDespatch> Despatches);
+    Guid ProductId,
+    SavedProduct? Product,
+    decimal Quantity,
+    UnitOfMeasure Unit,
+    decimal UnitPrice,
+    IReadOnlyList<LineDespatch> Despatches);
 
 /// <summary>The call that an order was taken on.</summary>
 internal sealed record OrderCall(int Id, CallChannel Channel);
@@ -90,7 +99,7 @@ internal sealed class SavedRecordStore(
                 RepName = c.Rep.Name,
                 c.PitchNotes,
                 c.FollowUpOfId,
-                Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.IsLow }).ToList()
+                Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (call is null)
@@ -130,7 +139,7 @@ internal sealed class SavedRecordStore(
             [
                 .. InNameOrder(
                         call.Stock.Select(line => new SavedStockLine(
-                            line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.IsLow)),
+                            line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.Unit, line.IsLow)),
                         line => line.Product)
                     .OrderBy(line => line is { Count: null, IsLow: false })
             ],
@@ -158,7 +167,7 @@ internal sealed class SavedRecordStore(
                 o.RepId,
                 RepName = o.Rep.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
-                Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.UnitPrice }).ToList()
+                Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.Unit, line.UnitPrice }).ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (order is null)
@@ -187,6 +196,7 @@ internal sealed class SavedRecordStore(
                         line.ProductId,
                         visible.GetValueOrDefault(line.ProductId),
                         line.Quantity,
+                        line.Unit,
                         line.UnitPrice!.Value,
                         [.. despatches[line.ProductId]])),
                     line => line.Product)

@@ -25,7 +25,7 @@
     // The button that opens the popover, which says what is on the order already.
     private async Task WriteQuantityButtonAsync(RepProductDto product)
     {
-        int? quantity = Model.FindLine(product.Id)?.Quantity;
+        string? quantity = Model.FindLine(product.Id)?.QuantityText;
         <a class="btn btn-secondary" id="order-link-@product.Id" asp-page="./OrderEntry" asp-all-route-data="Model.Here(product.Id)"
            aria-label="@(quantity is null ? $"Add to order: {product.Name}" : $"On order ({quantity}): {product.Name}, change quantity")">@(quantity is null ? "Add to order" : $"On order ({quantity})")</a>
     }
@@ -118,7 +118,7 @@
                 <li id="product-@product.Id">
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@product.UnitPrice.ToString("C") each (base price)</div>
+                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
                 </li>
@@ -149,11 +149,11 @@ else if (Model.Tab == OrderEntryModel.LowTab)
             <ul class="products" role="list">
                 @foreach (LowProductDto item in low.Items)
                 {
-                    int? quantity = Model.FindLine(item.Product.Id)?.Quantity;
+                    string? quantity = Model.FindLine(item.Product.Id)?.QuantityText;
                     <li id="product-@item.Product.Id">
                         <div>
                             <strong>@item.Product.Name</strong> @item.Product.Sku
-                            <div class="source">Stock: @SuggestedProductDto.DescribeStock(item.Count, isLow: true)</div>
+                            <div class="source">Stock: @item.StockText</div>
                             <div>@(quantity is not null ? $"Added ({quantity})" : item.WasRemoved ? "Removed" : "Not added")</div>
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
@@ -173,7 +173,7 @@ else if (!isEmpty || !isConfirming)
         }
         else
         {
-            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null);
+            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity);
             string priceKind = isPending ? "fixed price" : "base price";
             <ul class="products" role="list">
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
@@ -182,21 +182,25 @@ else if (!isEmpty || !isConfirming)
                     <li id="product-@line.ProductId">
                         <div>
                             <strong>@name</strong> @line.Product?.Sku
-                            @if (line.UnitPrice is { } price)
+                            @if (line is { UnitPrice: { } price, Total: { } total })
                             {
-                                <div class="source">@line.Quantity at @price.ToString("C") each (@priceKind): <strong>@((line.Quantity * price).ToString("C"))</strong></div>
+                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@priceKind): <strong>@total.ToString("C")</strong></div>
                             }
                             else
                             {
-                                <div class="source">Quantity: @line.Quantity</div>
+                                <div class="source">Quantity: @line.QuantityText</div>
                             }
                             @if (line.Product is null)
                             {
                                 <div class="field-validation-error">No longer available to you@(isPending ? ". It stays on the Order unless you remove it." : "")</div>
                             }
+                            @if (line is { NeedsNewQuantity: true, Product: { } changed })
+                            {
+                                <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.</div>
+                            }
                             @if (line.UsualQuantity is { } usual)
                             {
-                                <div class="notice">Usually about @usual here</div>
+                                <div class="notice">Usually about @Units.Describe(usual, line.Unit) here</div>
                             }
                         </div>
                         <div class="actions">
@@ -216,7 +220,14 @@ else if (!isEmpty || !isConfirming)
             </ul>
             @if (isBlocked)
             {
-                <p>Remove the products that are no longer available to you before you submit the Order.</p>
+                @if (Model.Order.Lines.Any(line => line.Product is null))
+                {
+                    <p>Remove the products that are no longer available to you before you submit the Order.</p>
+                }
+                @if (Model.Order.Lines.Any(line => line.NeedsNewQuantity))
+                {
+                    <p>Change the quantity of the products that are now sold differently, or remove them, before you submit the Order.</p>
+                }
             }
             else
             {
@@ -230,7 +241,7 @@ else if (!isEmpty || !isConfirming)
                     {
                         DraftOrderLineDto line = Model.Order.Lines[i];
                         <input type="hidden" name="Reviewed[@i].ProductId" value="@line.ProductId" />
-                        <input type="hidden" name="Reviewed[@i].Quantity" value="@line.Quantity.ToString(CultureInfo.InvariantCulture)" />
+                        <input type="hidden" name="Reviewed[@i].Quantity" value="@Units.Format(line.Quantity)" />
                         <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.Product!.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
                     }
                     <button class="btn btn-primary" type="submit">Submit Order</button>

@@ -78,7 +78,7 @@
                         <div class="source"><partial name="_DespatchProgress" model="line" /></div>
                     }
                 </div>
-                <span>@line.Quantity at @line.UnitPrice.ToString("C") each: <strong>@line.Total.ToString("C")</strong></span>
+                <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
             </li>
         }
     </ul>

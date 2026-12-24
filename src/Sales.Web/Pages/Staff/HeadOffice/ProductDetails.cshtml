@@ -4,6 +4,7 @@
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
 @{
     CatalogItemDto product = Model.Product.Item;
+    string unit = product.Measure.Unit;
     ViewData["Title"] = product.Name;
     string? InvalidField(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
@@ -19,7 +20,7 @@
     <span aria-current="page">@product.Name</span>
 </nav>
 <h1>@product.Name</h1>
-<p>@product.Sku · Base price @Model.Product.PriceText(product.UnitPrice) without tax</p>
+<p>@product.Sku · Base price @product.PriceText without tax</p>
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -34,7 +35,7 @@
     <form method="post" class="form-row" asp-route-productId="@Model.ProductId">
         <input type="hidden" name="@nameof(Model.ReplacesPrice)" value="@product.UnitPrice" />
         <div class="field">
-            <label asp-for="BasePrice">New base price@(Model.Product.PerUnit) without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
+            <label asp-for="BasePrice">New base price@(Units.Per(unit)) without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
             <input asp-for="BasePrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
                    aria-describedby="price-error" aria-invalid="@InvalidField(nameof(Model.BasePrice))" />
             <span id="price-error" asp-validation-for="BasePrice"></span>
@@ -57,7 +58,7 @@
                 string startsOn = ProductDetailsModel.FormatDay(scheduled.StartsOn);
                 <li>
                     <div>
-                        <span>@Model.Product.PriceText(scheduled.Price) from <time datetime="@RecordDespatchModel.FormatDate(scheduled.StartsOn)">@startsOn</time></span>
+                        <span>@Units.PriceText(scheduled.Price, unit) from <time datetime="@RecordDespatchModel.FormatDate(scheduled.StartsOn)">@startsOn</time></span>
                         <form method="post" asp-page-handler="CancelScheduled" asp-route-productId="@Model.ProductId">
                             <input type="hidden" name="scheduledFor" value="@RecordDespatchModel.FormatDate(scheduled.StartsOn)" />
                             <button class="btn btn-secondary" type="submit">Cancel<span class="sr-only"> the price from @startsOn</span></button>
@@ -67,6 +68,15 @@
             }
         </ul>
     }
+</section>
+<section class="card">
+    <h2>Unit and quantity steps</h2>
+    <p>Reps and customers can order this product @product.Measure.RuleText. A new unit, minimum or step applies at once. Orders already submitted keep the unit and quantities they had.</p>
+    <p>A new unit does not convert the base price. The same amount becomes the price for one of the new unit, for scheduled prices too, so change the prices as well if they are different.</p>
+    <form method="post" class="form-row" asp-page-handler="Measure" asp-route-productId="@Model.ProductId">
+        <partial name="_MeasureFields" model="Model.Measure" />
+        <button class="btn btn-primary" type="submit">Save unit</button>
+    </form>
 </section>
 <section class="card">
     <h2>Restriction group</h2>
@@ -101,7 +111,7 @@
         ["Base price", "From"],
         Model.Product.Prices
             .Select(price => (IReadOnlyList<string>)[
-                Model.Product.PriceText(price.Price),
+                Units.PriceText(price.Price, price.Unit),
                 price.EffectiveFromUtc?.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) ?? "Not recorded"
             ])
             .ToArray(),

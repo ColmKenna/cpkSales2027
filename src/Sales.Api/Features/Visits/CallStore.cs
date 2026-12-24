@@ -1,14 +1,16 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>A product on a submitted call. See <see cref="CallStockLine" />.</summary>
-internal sealed record StockEntry(Guid ProductId, int? Count, bool IsLow);
+/// <summary>A product on a submitted call. See <see cref="CallStockLine" />. Unit is what the rep saw the product in.</summary>
+internal sealed record StockEntry(
+    Guid ProductId, decimal? Count, bool IsLow, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
-/// <summary>How many of a product the location orders on a submitted call.</summary>
-internal sealed record OrderEntry(Guid ProductId, int Quantity);
+/// <summary>How much of a product the location orders. Unit is what the rep saw the product in.</summary>
+internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
 /// <summary>
 ///     A call as the rep submits it, already checked by <see cref="CallEndpoints" />. Order is empty when the
@@ -47,7 +49,9 @@ internal sealed class CallStore(
 {
     /// <summary>
     ///     Records a call at a location that the rep owns now, with a draft of what it ordered. Submitting the same call again returns the first
-    ///     one, even if the location or a product has been taken from the rep since.
+    ///     one, even if the location or a product has been taken from the rep since. A product's unit, minimum or
+    ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
+    ///     no longer fits cannot be submitted.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
@@ -85,7 +89,7 @@ internal sealed class CallStore(
                     [
                         .. submission.Order.Select(line => new LocationOrderLine
                         {
-                            ProductId = line.ProductId, Quantity = line.Quantity
+                            ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit
                         })
                     ]
                 }
@@ -105,7 +109,7 @@ internal sealed class CallStore(
             [
                 .. submission.Stock.Select(line => new CallStockLine
                 {
-                    ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow
+                    ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow, Unit = line.Unit
                 })
             ],
             Orders = orders
@@ -141,10 +145,10 @@ internal sealed class CallStore(
             call.FollowUpOfId == originalId &&
             call.Channel == submission.Channel &&
             call.PitchNotes == submission.PitchNotes &&
-            call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow))
+            call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
                 .ToHashSet().SetEquals(submission.Stock) &&
             call.Orders.SelectMany(order => order.Lines)
-                .Select(line => new OrderEntry(line.ProductId, line.Quantity))
+                .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))
                 .ToHashSet().SetEquals(submission.Order);
         return isSame
             ? new SaveCallResult(SaveCallStatus.Saved, call.Id)

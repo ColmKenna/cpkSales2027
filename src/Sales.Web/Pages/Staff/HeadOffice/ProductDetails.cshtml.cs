@@ -8,8 +8,8 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     One product, with the forms that change or schedule its base price and choose its restriction group, and
-///     every price it has had.
+///     One product, with the forms that change or schedule its base price, say how it is sold and choose its
+///     restriction group, and every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
 {
@@ -23,6 +23,9 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     /// <summary>The price that the form showed as current.</summary>
     [BindProperty] public decimal? ReplacesPrice { get; set; }
+
+    /// <summary>How the product is sold.</summary>
+    [BindProperty] public MeasureForm Measure { get; set; } = new();
 
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
@@ -56,7 +59,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         if (result.Value is not { } changed)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"The base price is now {changed.UnitPrice:C}.";
+        StatusMessage = $"The base price is now {changed.PriceText}.";
         return RedirectToPage(new { ProductId });
     }
 
@@ -74,6 +77,24 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             ErrorMessage = $"The price from {FormatDay(startsOn)} has already started or been cancelled.";
         else
             return StaffAccessFilter.Failure(result.StatusCode);
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostMeasureAsync(CancellationToken cancellationToken)
+    {
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        if (Measure.Read(ModelState, nameof(Measure)) is not { } measure)
+            return await LoadAsync(cancellationToken);
+
+        ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
+            api.SetMeasureAsync(ProductId, measure, cancellationToken));
+        if (result.Value is not { } saved)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = saved.Measure.IsEach
+            ? $"The product is sold as Each, {saved.Measure.RuleText}. Its base price is {saved.UnitPrice:C} each."
+            : $"The product is sold {saved.Measure.RuleText}. Its base price is {saved.PriceText}.";
         return RedirectToPage(new { ProductId });
     }
 
@@ -138,6 +159,11 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
         Product = result.Value;
         RestrictionGroupId = Product.RestrictionGroupId;
+
+        // What was typed stays only when it has to be corrected.
+        if (!ModelState.Keys.Any(key => key.StartsWith($"{nameof(Measure)}.", StringComparison.Ordinal) &&
+                ModelState[key]!.Errors.Count > 0))
+            Measure = MeasureForm.For(Product.Item.Measure);
         return Page();
     }
 }

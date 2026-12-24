@@ -12,7 +12,13 @@ internal sealed class CatalogItem
     public ICollection<BasePrice> BasePrices { get; init; } = [];
 
     /// <summary>What the base price is for one of.</summary>
-    public UnitOfMeasure Unit { get; init; }
+    public UnitOfMeasure Unit { get; set; }
+
+    /// <summary>The least that can be ordered, in the unit. It is 1 for Each.</summary>
+    public decimal MinimumQuantity { get; set; } = 1m;
+
+    /// <summary>How much each step above the minimum adds, in the unit. It is 1 for Each.</summary>
+    public decimal QuantityStep { get; set; } = 1m;
 
     /// <summary>Null for an item that nobody has put in a category yet.</summary>
     public int? CategoryId { get; init; }
@@ -31,14 +37,21 @@ internal sealed class CatalogItem
         string name,
         decimal unitPrice,
         int? categoryId = null,
-        DateTimeOffset? effectiveFromUtc = null) =>
-        new()
+        DateTimeOffset? effectiveFromUtc = null,
+        ProductMeasure? measure = null)
+    {
+        measure ??= ProductMeasure.Each;
+        return new CatalogItem
         {
             Id = id,
             Sku = sku,
             Name = name,
             UnitPrice = unitPrice,
-            BasePrices = [new BasePrice { Price = unitPrice, EffectiveFromUtc = effectiveFromUtc }],
-            CategoryId = categoryId
+            BasePrices = [new BasePrice { Price = unitPrice, Unit = measure.Unit, EffectiveFromUtc = effectiveFromUtc }],
+            CategoryId = categoryId,
+            Unit = measure.Unit,
+            MinimumQuantity = measure.Minimum,
+            QuantityStep = measure.Step
         };
+    }
 }

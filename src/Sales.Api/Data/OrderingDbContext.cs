@@ -163,6 +163,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<CallStockLine>(line =>
         {
             line.HasKey(l => new { l.CallId, l.ProductId });
+            line.Property(l => l.Count).HasPrecision(13, Quantities.MaxDecimals);
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -191,6 +192,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
+            line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
         });
 
         modelBuilder.Entity<RemovedOrderLine>(line =>
@@ -212,6 +214,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<DespatchLine>(line =>
         {
             line.HasKey(l => new { l.DespatchId, l.ProductId });
+            line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -249,9 +252,18 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(item.Property(i => i.Sku).HasMaxLength(CatalogLimits.MaxSkuLength));
             item.Property(i => i.Name).HasMaxLength(CatalogLimits.MaxNameLength);
             item.Property(i => i.UnitPrice).HasPrecision(18, 2).IsConcurrencyToken();
-            item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new { i.Name, i.UnitPrice, i.RestrictionGroupId });
+            item.Property(i => i.Unit).IsConcurrencyToken();
+            item.Property(i => i.MinimumQuantity).HasPrecision(9, Quantities.MaxDecimals);
+            item.Property(i => i.QuantityStep).HasPrecision(9, Quantities.MaxDecimals);
+            item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new
+            {
+                i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId
+            });
             item.HasOne(i => i.Category).WithMany().HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
-            item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new { i.Name, i.UnitPrice });
+            item.HasIndex(i => new { i.CategoryId, i.Sku }).IncludeProperties(i => new
+            {
+                i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep
+            });
             item.HasOne(i => i.RestrictionGroup).WithMany().HasForeignKey(i => i.RestrictionGroupId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
@@ -277,6 +289,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.HasIndex(o => o.Id).IsUnique();
             UseCaseSensitiveCollation(order.Property(o => o.CustomerSubjectId).HasMaxLength(Order.MaxSubjectIdLength));
             order.Property(o => o.ItemName).HasMaxLength(CatalogLimits.MaxNameLength);
+            order.Property(o => o.Quantity).HasPrecision(9, Quantities.MaxDecimals);
             order.Property(o => o.UnitPrice).HasPrecision(18, 2);
             order.Property(o => o.TotalPrice).HasPrecision(18, 2);
             order.Property(o => o.CreatedAtUtc).HasConversion(UtcDateTime);
@@ -284,7 +297,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             // One index for each list: a customer's own orders, and every order for administrators. Both
             // include the other columns shown, because SQL Server otherwise reads the table for each page.
             order.HasIndex(o => new { o.CustomerSubjectId, o.CreatedAtUtc, o.Sequence })
-                .IncludeProperties(o => new { o.Id, o.CatalogItemId, o.ItemName, o.Quantity, o.UnitPrice, o.TotalPrice });
+                .IncludeProperties(o => new
+                {
+                    o.Id, o.CatalogItemId, o.ItemName, o.Quantity, o.Unit, o.UnitPrice, o.TotalPrice
+                });
             order.HasIndex(o => new { o.CreatedAtUtc, o.Sequence })
                 .IncludeProperties(o => new
                 {
@@ -293,6 +309,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                     o.CatalogItemId,
                     o.ItemName,
                     o.Quantity,
+                    o.Unit,
                     o.UnitPrice,
                     o.TotalPrice
                 });

@@ -1,4 +1,5 @@
-import type { ApiError } from '../api/bffClient';
+import type { ApiError, Measure } from '../api/bffClient';
+import { describeRule, fitsMeasure } from '../utils/measures';
 
 export const MIN_ORDER_QUANTITY = 1;
 export const MAX_ORDER_QUANTITY = 1000;
@@ -16,7 +17,8 @@ export function hasOrderFieldErrors(errors: OrderFieldErrors): boolean {
 
 export function validateOrderForm(
   selectedItemId: string,
-  quantityInput: string
+  quantityInput: string,
+  measure?: Measure
 ): { errors: OrderFieldErrors; parsedQuantity: number | null } {
   const errors: OrderFieldErrors = {};
 
@@ -26,7 +28,15 @@ export function validateOrderForm(
 
   const trimmedQuantity = quantityInput.trim();
   let parsedQuantity: number | null = null;
-  if (trimmedQuantity === '') {
+  if (measure !== undefined && measure.unit !== 'Each') {
+    const isNumber = /^(\d+(\.\d{0,3})?|\.\d{1,3})$/.test(trimmedQuantity);
+    const numericQuantity = Number(trimmedQuantity);
+    if (!isNumber || numericQuantity > MAX_ORDER_QUANTITY || !fitsMeasure(numericQuantity, measure)) {
+      errors.quantity = `Enter a quantity ${describeRule(measure)}, up to ${MAX_ORDER_QUANTITY}.`;
+    } else {
+      parsedQuantity = numericQuantity;
+    }
+  } else if (trimmedQuantity === '') {
     errors.quantity = `Enter a quantity between ${MIN_ORDER_QUANTITY} and ${MAX_ORDER_QUANTITY}.`;
   } else if (!/^-?\d+$/.test(trimmedQuantity)) {
     errors.quantity = `Quantity must be a whole number between ${MIN_ORDER_QUANTITY} and ${MAX_ORDER_QUANTITY}.`;

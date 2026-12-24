@@ -74,9 +74,9 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
         Assert.Equal("Murphy's Pharmacy", saved.Location.Name);
         Assert.Equal(
             [
-                new SavedStockLine(_gauze, new SavedProduct("GAU-1", "Gauze"), 0, true),
-                new SavedStockLine(_codeine, null, 4, false),
-                new SavedStockLine(_plasters, new SavedProduct("PLA-1", "Fabric Plasters"), null, false)
+                new SavedStockLine(_gauze, new SavedProduct("GAU-1", "Gauze"), 0, UnitOfMeasure.Each, true),
+                new SavedStockLine(_codeine, null, 4, UnitOfMeasure.Each, false),
+                new SavedStockLine(_plasters, new SavedProduct("PLA-1", "Fabric Plasters"), null, UnitOfMeasure.Each, false)
             ],
             saved.Stock);
     }
