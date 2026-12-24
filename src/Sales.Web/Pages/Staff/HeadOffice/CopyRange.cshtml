@@ -1,0 +1,33 @@
+@page "/head-office/ranges/{rangeId:int}/copy"
+@model Sales.Web.Pages.Staff.HeadOffice.CopyRangeModel
+@{
+    RangeDto source = Model.Source;
+    bool hasNameError = ViewData.ModelState["Name"]?.Errors.Count > 0;
+    ViewData["Title"] = $"Copy {source.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Ranges">Ranges</a>
+    <a asp-page="./RangeDetails" asp-route-rangeId="@source.Id">@source.Name</a>
+    <span aria-current="page">Copy</span>
+</nav>
+<h1>Copy @source.Name</h1>
+<section class="card">
+    <p>The new Range starts with the same @ProductCount.Describe(source.ProductCount), and every rep can choose it on the
+        Order Pad at once. @source.Name stays as it is.</p>
+    <form method="post" asp-page="./CopyRange" asp-route-rangeId="@source.Id">
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Name">Name of the new Range</label>
+                <input asp-for="Name" required maxlength="@CatalogLimits.MaxRangeNameLength" autocomplete="off"
+                       aria-describedby="name-error" aria-invalid="@(hasNameError ? "true" : null)" autofocus="@hasNameError" />
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Create the copy</button>
+            <a class="btn btn-secondary" asp-page="./RangeDetails" asp-route-rangeId="@source.Id">Cancel</a>
+        </div>
+    </form>
+</section>

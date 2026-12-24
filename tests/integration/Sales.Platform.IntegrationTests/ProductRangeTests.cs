@@ -113,6 +113,43 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_StartANewRangeWithTheSameProducts_When_OneIsCopied()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-1", $"{key}-2");
+        using HttpClient browser = HeadOffice();
+        using HttpClient api = HeadOfficeApi();
+        string source = $"{List}/{await CreateAsync(api, $"Summer 2026 {key}", products)}";
+        Assert.Contains($@"href=""{source}/copy"">Copy this Range</a>", await ReadAsync(browser, source));
+
+        string page = await ReadAsync(browser, $"{source}/copy");
+        Assert.Contains($"<h1>Copy Summer 2026 {key}</h1>", page);
+        Assert.Contains($@"action=""{source}/copy""", page);
+        Assert.Contains("the same 2 products", page);
+        Assert.Contains("Enter a name.", await PostPageAsync(browser, $"{source}/copy", page, ("Name", " ")));
+        string duplicate = await PostPageAsync(browser, $"{source}/copy", page, ("Name", $"SUMMER 2026 {key}"));
+        Assert.Contains("An active Range already has this name.", duplicate);
+        Assert.Contains($@"value=""SUMMER 2026 {key}""", duplicate);
+
+        string copy = await RedirectAsync(
+            PostAsync(browser, $"{source}/copy", page, ("Name", $" Summer 2027 {key} ")));
+        Assert.NotEqual(source, copy);
+        string details = await ReadAsync(browser, copy);
+        Assert.Contains($"Created Summer 2027 {key} with 2 products from Summer 2026 {key}.", details);
+        Assert.Contains($"{key}-1</a>", details);
+        Assert.Contains($"{key}-2</a>", details);
+        string list = await ReadAsync(browser, List);
+        foreach ((string range, int year) in new[] { (source, 2026), (copy, 2027) })
+            Assert.Matches($@"href=""{range}"">Summer {year} {key} <span>2 products</span>", list);
+
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient repBrowser = site.Browser(rep);
+        Assert.Contains(
+            $@"<option value=""{copy.Split('/')[^1]}"">Summer 2027 {key}</option>",
+            await ReadAsync(repBrowser, $"/rep/locations/{location}/orders"));
+    }
+
+    [Fact]
     public async Task Should_ListEveryProduct_When_TheRangeHasMoreThanOnePage()
     {
         string key = NewKey();
@@ -154,21 +191,29 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         await AssertStatusAsync(HttpStatusCode.NotFound,
             api.PostAsJsonAsync($"{Api}/999999/products", new { productIds = new[] { product } }));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Api}/999999"));
+        await AssertStatusAsync(
+            HttpStatusCode.NotFound, api.PostAsJsonAsync($"{Api}/999999/copies", new { name = $"Copy {key}" }));
+        await AssertStatusAsync(
+            HttpStatusCode.Conflict, api.PostAsJsonAsync($"{Api}/{id}/copies", new { name = key.ToLowerInvariant() }));
+        foreach (string? name in new[] { null, " ", new string('a', CatalogLimits.MaxRangeNameLength + 1) })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{Api}/{id}/copies", new { name }));
         foreach (int limit in new[] { 0, CatalogLimits.MaxRangeSelection + 1 })
             await AssertStatusAsync(HttpStatusCode.BadRequest,
                 api.GetAsync($"/api/v1/staff/head-office/products?limit={limit}"));
-        foreach (string page in new[] { $"{List}/999999", $"{Build}/999999" })
+        foreach (string page in new[] { $"{List}/999999", $"{List}/999999/copy", $"{Build}/999999" })
             await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(page));
 
         foreach (string role in new[] { StaffRoles.Rep, StaffRoles.Manager, "SysAdmin" })
         {
             StaffSite.Account other = site.CreateAccount([role]);
             using HttpClient otherBrowser = site.Browser(other), otherApi = site.Api(other);
-            foreach (string page in new[] { List, Build, $"{List}/{id}" })
+            foreach (string page in new[] { List, Build, $"{List}/{id}", $"{List}/{id}/copy" })
                 await AssertStatusAsync(HttpStatusCode.Forbidden, otherBrowser.GetAsync(page));
             await AssertStatusAsync(HttpStatusCode.Forbidden, otherApi.GetAsync(Api));
             await AssertStatusAsync(HttpStatusCode.Forbidden,
                 otherApi.PostAsJsonAsync(Api, new { name = "Other", productIds = new[] { product } }));
+            await AssertStatusAsync(HttpStatusCode.Forbidden,
+                otherApi.PostAsJsonAsync($"{Api}/{id}/copies", new { name = "Other" }));
         }
     }
 

@@ -22,6 +22,7 @@
     <p>@ProductCount.Describe(range.ProductCount)</p>
     <div class="actions">
         <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="@range.Id">Add products</a>
+        <a class="btn btn-secondary" asp-page="./CopyRange" asp-route-rangeId="@range.Id">Copy this Range</a>
     </div>
     @if (products.Items.Length > 0)
     {

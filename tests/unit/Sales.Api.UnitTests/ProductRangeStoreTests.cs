@@ -70,6 +70,41 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         Assert.Equal([summer], await _ranges.ListAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_LeaveTheSourceAlone_When_ARangeIsCopied(bool isArchived)
+    {
+        RangeSummary source = await CreateAsync("Summer 2026", _lotion, _spray);
+        if (isArchived)
+            await ArchiveAsync(source.Id);
+
+        CreateRangeResult result = await _ranges.CopyAsync(source.Id, "Summer 2027");
+
+        Assert.Equal(ChangeRangeStatus.Done, result.Status);
+        RangeSummary copy = result.Range!;
+        Assert.Equal(new RangeSummary(copy.Id, "Summer 2027", 2), copy);
+        Assert.Equal(isArchived ? [copy] : [source, copy], await _ranges.ListAsync());
+        Assert.Equal(Set(_lotion, _spray), await ReadProductsAsync(copy.Id));
+
+        // The two are separate from now on.
+        await _db.RangeProducts.Where(link => link.RangeId == copy.Id && link.ProductId == _spray).ExecuteDeleteAsync();
+        Assert.Equal(Set(_lotion, _spray), await ReadProductsAsync(source.Id));
+        ProductRange stored = await _db.ProductRanges.AsNoTracking().SingleAsync(range => range.Id == source.Id);
+        Assert.Equal(("Summer 2026", isArchived), (stored.Name, stored.IsArchived));
+    }
+
+    [Fact]
+    public async Task Should_CreateNothing_When_TheCopyIsRefused()
+    {
+        RangeSummary source = await CreateAsync("Summer 2026", _lotion);
+
+        Assert.Equal(ChangeRangeStatus.DuplicateName, (await _ranges.CopyAsync(source.Id, "SUMMER 2026")).Status);
+        Assert.Equal(ChangeRangeStatus.NotFound, (await _ranges.CopyAsync(source.Id + 1, "Summer 2027")).Status);
+        Assert.Equal([source], await _ranges.ListAsync());
+        Assert.Single(await _db.RangeProducts.ToListAsync());
+    }
+
     [Fact]
     public async Task Should_FindProductsInAndOutsideARange_When_Searching()
     {
@@ -118,6 +153,9 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         async Task<IEnumerable<Guid>> BrowseAsync(int range) =>
             (await products.SearchAsync(Colm, null, rangeId: range)).Items.Select(item => item.Id);
     }
+
+    private async Task<HashSet<Guid>> ReadProductsAsync(int rangeId) =>
+        await _db.RangeProducts.Where(link => link.RangeId == rangeId).Select(link => link.ProductId).ToHashSetAsync();
 
     private static HashSet<Guid> Set(params Guid[] ids) => [.. ids];
 

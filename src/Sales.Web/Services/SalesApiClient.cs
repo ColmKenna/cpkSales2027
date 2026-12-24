@@ -794,6 +794,16 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             new HttpRequestMessage(HttpMethod.Post, RangesPath) { Content = JsonContent.Create(new { name, productIds }) },
             cancellationToken);
 
+    /// <summary>Creates an active Range with the products that another Range has.</summary>
+    internal Task<ApiCallResult<RangeDto>> CopyRangeAsync(
+        int rangeId, string name, CancellationToken cancellationToken) =>
+        _sender.SendForValueAsync<RangeDto>(
+            new HttpRequestMessage(HttpMethod.Post, $"{RangePath(rangeId)}/copies")
+            {
+                Content = JsonContent.Create(new { name })
+            },
+            cancellationToken);
+
     internal Task<ApiCallResult<AddedToRangeDto>> AddToRangeAsync(
         int rangeId, Guid[] productIds, CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<AddedToRangeDto>(
