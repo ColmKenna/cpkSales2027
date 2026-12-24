@@ -32,8 +32,8 @@ public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataP
             api.UnarchiveRangeAsync(RangeId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = "Another active Range has this name now, so nothing was un-archived. To put these products " +
-                "back on sale, copy this Range under another name.";
+            ErrorMessage = "Another active Range has this name now, so nothing was un-archived. " +
+                "You can copy this Range under another name instead.";
             return await ShowAsync(cancellationToken);
         }
 
