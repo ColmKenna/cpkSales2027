@@ -88,7 +88,11 @@ public class BackChannelSocketTests
 
         int targetHitCount = 0;
         using var targetCts = new CancellationTokenSource();
-        Task targetTask = Task.Run(async () =>
+
+        // Called directly, so that it listens before the request is sent and not after the listener has stopped.
+        Task targetTask = CountHitAsync();
+
+        async Task CountHitAsync()
         {
             try
             {
@@ -101,7 +105,7 @@ public class BackChannelSocketTests
             catch (SocketException)
             {
             }
-        });
+        }
 
         BackChannelLogoutPolicy devPolicy = BackChannelLogoutPolicy.Create(isDevelopmentOrTesting: true);
         using SocketsHttpHandler handler = BackChannelLogoutHttpClientHandlerFactory.CreateSocketsHttpHandler(devPolicy);
