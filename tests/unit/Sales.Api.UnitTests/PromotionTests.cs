@@ -89,6 +89,37 @@ public sealed class PromotionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhichOfferUsesHowMuchOfALine_When_AnOfferApplies()
+    {
+        int offer = await AddAsync();
+        int order = await StartAsync(25m);
+        await SetAsync(order, _spf50, 1m);
+        Assert.Equal([(_spf30, offer, 20m)], await ReadLineOffersAsync(order));
+
+        // A submitted order has the same ones, whatever has ended or started since.
+        await SubmitAsync(order);
+        await _promotions.EndAsync(offer);
+        int mix = await AddMixAsync(products: [_spf30, _spf50]);
+        Assert.Equal([(_spf30, offer, 20m)], await ReadLineOffersAsync(order));
+
+        await SetAsync(order, _spf30, 9m, Pending);
+        Assert.Equal([(_spf30, mix, 8m), (_spf50, mix, 1m)], await ReadLineOffersAsync(order));
+    }
+
+    [Fact]
+    public async Task Should_StillSayThatALineIsInAnOffer_When_TheProductHasLeftTheRangeThatEarnedIt()
+    {
+        await AddAsync(range: await AddRangeAsync(_spf30, _spf50));
+        int order = await StartAsync(10m);
+        await SubmitAsync(order);
+        await _db.RangeProducts.Where(link => link.ProductId == _spf30).ExecuteDeleteAsync();
+
+        DraftOrderLine line = (await ReadAsync(order)).Lines.Single(line => !line.IsReward);
+        Assert.True(line.IsInOffer);
+        Assert.Empty(line.Offers);
+    }
+
+    [Fact]
     public async Task Should_SucceedAgain_When_ACopyOfTheSubmissionSavesWhileTheOrderIsRead()
     {
         int offer = await AddAsync();
@@ -457,8 +488,10 @@ public sealed class PromotionTests : IAsyncLifetime
             draft.Lines.OrderBy(line => line.ResolvedPrice == 8m).ThenBy(line => line.ResolvedPrice)
                 .Select(line => (line.ProductId, line.IsInOffer)));
         Assert.Equal(DraftOrderStatus.InOffer, await OverrideAsync(order, 9m));
+        Assert.Equal([(_spf30, mix, 1m), (_spf50, mix, 2m)], await ReadLineOffersAsync(order));
         await SubmitAsync(order);
         Assert.Equal([(_spf30, 1m), (_spf50, 2m)], await ReadMatchesAsync());
+        Assert.Equal([(_spf30, mix, 1m), (_spf50, mix, 2m)], await ReadLineOffersAsync(order));
 
         // A submitted order keeps it after it has ended and a product has left the range, and matches again.
         await _promotions.EndAsync(mix);
@@ -1151,6 +1184,13 @@ public sealed class PromotionTests : IAsyncLifetime
         await _db.SaveChangesAsync();
         await new ProductStore(_db, _clock).SetRestrictionGroupAsync(product, group.Id);
     }
+
+    /// <summary>Which offers use how much of which line, SPF30 first.</summary>
+    private async Task<(Guid, int, decimal)[]> ReadLineOffersAsync(int order) =>
+    [
+        .. (await ReadAsync(order)).Lines.OrderBy(line => line.ProductId != _spf30)
+            .SelectMany(line => line.Offers.Select(offer => (line.ProductId, offer.PromotionId, offer.Quantity)))
+    ];
 
     /// <summary>What the only stored mix uses, SPF30 first and Aftersun last.</summary>
     private async Task<(Guid, decimal)[]> ReadMatchesAsync()
