@@ -95,8 +95,9 @@ public sealed class CreateMixAndMatchModel(
             RangeId,
             CategoryId,
             [.. Chosen.Select(product => product.Id)],
-            Reach.ToDto());
-        ApiCallResult<ChangedPromotionDto> result =
+            Reach.ToDto(),
+            AcceptedOverlaps);
+        ApiCallResult<AddedPromotionDto> result =
             await ReadAccessAsync(Api.AddMixAndMatchAsync(mix, cancellationToken));
         switch (result.StatusCode)
         {
@@ -115,7 +116,7 @@ public sealed class CreateMixAndMatchModel(
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        return ShowCreated();
+        return ShowResult(result.Value);
     }
 
     private static readonly string NotCountedMessage =

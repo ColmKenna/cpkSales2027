@@ -39,11 +39,17 @@ public sealed class PromotionReachForm
 /// <summary>What <c>_PromotionReach</c> shows.</summary>
 public sealed record PromotionReachFields(PromotionReachForm Form, AudienceChoicesDto Choices);
 
+/// <summary>What <c>_PromotionSubmit</c> shows.</summary>
+public sealed record PromotionSubmit(string Label, PromotionOverlapDto[] Overlaps);
+
 /// <summary>A page that creates one kind of promotion. They all ask for a name, an audience and days.</summary>
 public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffDataPageModel
 {
     /// <summary>The button that looks for Customers. The others create the promotion.</summary>
     internal const string FindCustomers = "FindCustomers";
+
+    /// <summary>The button that creates the promotion although others beat it.</summary>
+    internal const string CreateAnyway = "CreateAnyway";
 
     /// <summary>How many Customers one search adds to the form at most.</summary>
     private const int MaxCustomersFound = 20;
@@ -57,6 +63,17 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
 
     /// <summary>The button that was chosen.</summary>
     [BindProperty] public string? Step { get; set; }
+
+    /// <summary>
+    ///     The promotions that the page said beat this one. They count only with <see cref="CreateAnyway" />, because the
+    ///     reader may have changed the offer since.
+    /// </summary>
+    [BindProperty] public int[] SeenOverlaps { get; set; } = [];
+
+    private protected int[] AcceptedOverlaps => Step == CreateAnyway ? SeenOverlaps : [];
+
+    /// <summary>The promotions that beat this one, so that it was not created yet.</summary>
+    public PromotionOverlapDto[] Overlaps { get; private set; } = [];
 
     /// <summary>Shown by the list of promotions.</summary>
     [TempData] public string? StatusMessage { get; set; }
@@ -131,9 +148,18 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
     private protected void AddDuplicateNameError() =>
         ModelState.AddModelError(nameof(Name), "A live or scheduled promotion already has this name.");
 
-    /// <summary>Goes to the list of promotions, which says that this one was created.</summary>
-    private protected IActionResult ShowCreated()
+    /// <summary>
+    ///     Goes to the list of promotions, which says that this one was created. When others beat it, it shows those
+    ///     on the page instead, which must have loaded.
+    /// </summary>
+    private protected IActionResult ShowResult(AddedPromotionDto result)
     {
+        if (result.Id is null)
+        {
+            Overlaps = result.Overlaps;
+            return Page();
+        }
+
         StatusMessage = Reach.StartsOn is { } day && day > ReachFields!.Choices.Today
             ? $"{Name!.Trim()} starts on {PromotionDto.FormatDay(day)}."
             : $"{Name!.Trim()} is live.";
