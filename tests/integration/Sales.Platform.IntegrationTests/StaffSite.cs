@@ -67,7 +67,7 @@ public sealed class StaffSite : IAsyncLifetime
                         EndSessionEndpoint = Issuer + "/connect/endsession"
                     });
                 services.AddHttpClient<SalesAuthorizedApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+                    .ConfigurePrimaryHttpMessageHandler(() => new InterceptingHandler(this, _api.Server.CreateHandler()));
                 services.AddHttpClient<SalesPublicApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
                     .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
             });
@@ -76,6 +76,9 @@ public sealed class StaffSite : IAsyncLifetime
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     internal IServiceProvider ApiServices => _api.Services;
+
+    /// <summary>Optional hook to observe, synchronize, or fault Sales.Api requests sent by SalesAuthorizedApiClient.</summary>
+    internal Func<HttpRequestMessage, CancellationToken, Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? ApiInterceptor { get; set; }
 
     public async ValueTask DisposeAsync()
     {
@@ -190,5 +193,13 @@ public sealed class StaffSite : IAsyncLifetime
                     .Select(account => new { sub = account.Subject, name = account.Name, email = account.Email }))
             };
         }
+    }
+
+    private sealed class InterceptingHandler(StaffSite site, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            site.ApiInterceptor is { } interceptor
+                ? interceptor(request, cancellationToken, () => base.SendAsync(request, cancellationToken))
+                : base.SendAsync(request, cancellationToken);
     }
 }

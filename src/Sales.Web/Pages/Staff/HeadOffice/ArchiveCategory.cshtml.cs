@@ -104,23 +104,32 @@ public sealed class ArchiveCategoryModel(SalesAuthorizedApiClient api) : StaffDa
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryArchiveDto> archive = await ReadAccessAsync(
-            api.PreviewCategoryArchiveAsync(CategoryId, DestinationId, cancellationToken));
+        Task<ApiCallResult<CategoryArchiveDto>> archiveTask =
+            api.PreviewCategoryArchiveAsync(CategoryId, DestinationId, cancellationToken);
+        Task<ApiCallResult<CategoryPageDto>> contentsTask =
+            api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken);
+        Task<ApiCallResult<CategoryMatchesDto>>? matchesTask = string.IsNullOrWhiteSpace(Search)
+            ? null
+            : api.SearchCategoriesAsync(Search, cancellationToken);
+
+        await (matchesTask is null
+            ? Task.WhenAll(archiveTask, contentsTask)
+            : Task.WhenAll(archiveTask, contentsTask, matchesTask));
+
+        ApiCallResult<CategoryArchiveDto> archive = RecordAccess(await archiveTask);
         if (archive.Value is null)
             return StaffAccessFilter.Failure(archive.StatusCode);
 
-        ApiCallResult<CategoryPageDto> contents = await ReadAccessAsync(
-            api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken));
+        ApiCallResult<CategoryPageDto> contents = RecordAccess(await contentsTask);
         if (contents.Value is null)
             return StaffAccessFilter.Failure(contents.StatusCode);
 
         Archive = archive.Value;
         Contents = contents.Value;
-        if (string.IsNullOrWhiteSpace(Search))
+        if (matchesTask is null)
             return Page();
 
-        ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken));
+        ApiCallResult<CategoryMatchesDto> matches = RecordAccess(await matchesTask);
         if (matches.Value is null)
             return StaffAccessFilter.Failure(matches.StatusCode);
 

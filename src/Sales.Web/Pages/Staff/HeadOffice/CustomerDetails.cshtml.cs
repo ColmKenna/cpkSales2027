@@ -57,16 +57,24 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CustomerDetailsDto> customer = await ReadAccessAsync(
-            api.GetCustomerAsync(CustomerId, After, cancellationToken));
+        Task<ApiCallResult<CustomerDetailsDto>> customerTask =
+            api.GetCustomerAsync(CustomerId, After, cancellationToken);
+        Task<ApiCallResult<TownMatchesDto>>? townsTask = string.IsNullOrWhiteSpace(Town)
+            ? null
+            : api.FindTownsAsync(Town, cancellationToken);
+
+        if (townsTask is not null)
+            await Task.WhenAll(customerTask, townsTask);
+
+        ApiCallResult<CustomerDetailsDto> customer = RecordAccess(await customerTask);
         if (customer.Value is null)
             return StaffAccessFilter.Failure(customer.StatusCode);
 
         Details = customer.Value;
-        if (string.IsNullOrWhiteSpace(Town))
+        if (townsTask is null)
             return Page();
 
-        ApiCallResult<TownMatchesDto> towns = await ReadAccessAsync(api.FindTownsAsync(Town, cancellationToken));
+        ApiCallResult<TownMatchesDto> towns = RecordAccess(await townsTask);
         if (towns.Value is null)
             return StaffAccessFilter.Failure(towns.StatusCode);
 

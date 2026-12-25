@@ -398,15 +398,22 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!HasNote(note) || CompetitorNotes[note].Link != CompetitorNoteLink.Products)
             return BadRequest();
 
-        IActionResult page = await ShowAsync(cancellationToken);
+        Task<ApiCallResult<RepProductMatchesDto>>? searchTask = string.IsNullOrWhiteSpace(NoteProductSearch)
+            ? null
+            : api.FindRepProductsAsync(NoteProductSearch, null, null, 1, cancellationToken);
+        Task<IActionResult> showTask = ShowAsync(cancellationToken);
+
+        if (searchTask is not null)
+            await Task.WhenAll(showTask, searchTask);
+
+        IActionResult page = await showTask;
         if (page is not PageResult)
             return page;
 
         RepProductMatchesDto? found = null;
-        if (!string.IsNullOrWhiteSpace(NoteProductSearch))
+        if (searchTask is not null)
         {
-            ApiCallResult<RepProductMatchesDto> result = await api.FindRepProductsAsync(
-                NoteProductSearch, null, null, 1, cancellationToken);
+            ApiCallResult<RepProductMatchesDto> result = RecordAccess(await searchTask);
             if (result.Value is null)
                 return StaffAccessFilter.Failure(result.StatusCode);
             found = result.Value;
@@ -499,16 +506,49 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
     private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken, Guid? orderingId = null)
     {
-        ApiCallResult<RepLocationDto> hub = await ReadAccessAsync(
-            api.GetRepLocationAsync(LocationId, cancellationToken));
+        bool isGet = HttpMethods.IsGet(Request.Method);
+        Task<ApiCallResult<RepLocationDto>> hubTask = api.GetRepLocationAsync(LocationId, cancellationToken);
+
+        Guid[] productIds = isGet ? [] : [.. ProductIds];
+        Task<ApiCallResult<RepProductDto[]>>? productsTask = productIds.Length > 0
+            ? api.GetRepProductsAsync(productIds, cancellationToken)
+            : null;
+        Guid[] linkedIds = isGet
+            ? []
+            : [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(productIds)];
+        Task<ApiCallResult<RepProductDto[]>>? linkedTask = linkedIds.Length > 0
+            ? api.GetRepProductsAsync(linkedIds, cancellationToken)
+            : null;
+        Task<ApiCallResult<RepCategoryDto[]>>? categoriesTask =
+            !IsReview || CompetitorNotes.Any(note => note.CategoryId is not null)
+                ? api.GetRepCategoriesAsync(cancellationToken)
+                : null;
+        Task<ApiCallResult<RepProductMatchesDto>>? foundTask =
+            !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
+                ? api.FindRepProductsAsync(ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken)
+                : null;
+
+        List<Task> wave1 = [hubTask];
+        if (productsTask is not null)
+            wave1.Add(productsTask);
+        if (linkedTask is not null)
+            wave1.Add(linkedTask);
+        if (categoriesTask is not null)
+            wave1.Add(categoriesTask);
+        if (foundTask is not null)
+            wave1.Add(foundTask);
+        if (wave1.Count > 1)
+            await Task.WhenAll(wave1);
+
+        ApiCallResult<RepLocationDto> hub = RecordAccess(await hubTask);
         if (hub.Value is null)
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
 
         if (FollowUpOf is { } followUpOf && Hub.IsAssigned)
         {
-            ApiCallResult<FollowUpStartDto> start = await api.GetFollowUpStartAsync(
-                LocationId, followUpOf, cancellationToken);
+            ApiCallResult<FollowUpStartDto> start = await ReadAccessAsync(
+                api.GetFollowUpStartAsync(LocationId, followUpOf, cancellationToken));
             if (start.Value is null)
                 return StaffAccessFilter.Failure(start.StatusCode);
             Original = start.Value.Original;
@@ -516,25 +556,32 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
         else if (!IsReview && Hub.IsAssigned)
         {
-            ApiCallResult<SuggestedStockDto> suggested = await api.GetSuggestedStockAsync(LocationId, cancellationToken);
+            ApiCallResult<SuggestedStockDto> suggested = await ReadAccessAsync(
+                api.GetSuggestedStockAsync(LocationId, cancellationToken));
             if (suggested.Value is null)
                 return StaffAccessFilter.Failure(suggested.StatusCode);
             LastCheckedAt = suggested.Value.LastCheckedAt;
             SuggestOnNewForm(suggested.Value.Items);
         }
 
-        if (ProductIds.Any())
+        if (isGet)
         {
-            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(ProductIds, cancellationToken);
+            productIds = [.. ProductIds];
+            if (productIds.Length > 0)
+                productsTask = api.GetRepProductsAsync(productIds, cancellationToken);
+        }
+
+        if (productsTask is not null)
+        {
+            ApiCallResult<RepProductDto[]> products = RecordAccess(await productsTask);
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
         }
 
-        Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(Products.Keys)];
-        if (linkedIds.Length > 0)
+        if (linkedTask is not null)
         {
-            ApiCallResult<RepProductDto[]> linked = await api.GetRepProductsAsync(linkedIds, cancellationToken);
+            ApiCallResult<RepProductDto[]> linked = RecordAccess(await linkedTask);
             if (linked.Value is null)
                 return StaffAccessFilter.Failure(linked.StatusCode);
             foreach (RepProductDto product in linked.Value)
@@ -552,9 +599,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (orderingId is { } id && Products.GetValueOrDefault(id) is { IsOrderable: true } orderable)
             Ordering = orderable;
 
-        if (!IsReview || CompetitorNotes.Any(note => note.CategoryId is not null))
+        if (categoriesTask is not null)
         {
-            ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
+            ApiCallResult<RepCategoryDto[]> categories = RecordAccess(await categoriesTask);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             Categories = categories.Value;
@@ -571,10 +618,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 NoteField(i, nameof(note.CategoryId)), "The category that you chose is no longer available. Choose another.");
         }
 
-        if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
+        if (foundTask is not null)
         {
-            ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
+            ApiCallResult<RepProductMatchesDto> found = RecordAccess(await foundTask);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;

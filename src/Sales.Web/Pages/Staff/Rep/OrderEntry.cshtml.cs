@@ -310,8 +310,26 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (Tab is not (LowTab or ReviewTab))
             Tab = PadTab;
 
-        ApiCallResult<DraftOrderDto> order = await ReadAccessAsync(
-            api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken));
+        Task<ApiCallResult<DraftOrderDto>> orderTask =
+            api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken);
+        Task<ApiCallResult<RepCategoryDto[]>>? categoriesTask = null;
+        Task<ApiCallResult<RepRangeDto[]>>? rangesTask = null;
+        Task<ApiCallResult<RepProductMatchesDto>>? foundTask = null;
+        if (Tab == PadTab)
+        {
+            categoriesTask = api.GetRepCategoriesAsync(cancellationToken);
+            rangesTask = api.GetRepRangesAsync(cancellationToken);
+            foundTask = api.FindRepProductsAsync(
+                Search,
+                CategoryId,
+                RangeId,
+                Pages,
+                cancellationToken,
+                orderableOnly: string.IsNullOrWhiteSpace(Search));
+            await Task.WhenAll(orderTask, categoriesTask, rangesTask, foundTask);
+        }
+
+        ApiCallResult<DraftOrderDto> order = RecordAccess(await orderTask);
         if (order.StatusCode == HttpStatusCode.Conflict && OrderId is { } closedId)
         {
             ProblemMessage = $"You can no longer change Order {closedId}, because it was accepted or cancelled.";
@@ -337,19 +355,13 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         if (Tab == PadTab)
         {
-            ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
-            ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);
-            ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                Search,
-                CategoryId,
-                RangeId,
-                Pages,
-                cancellationToken,
-                orderableOnly: string.IsNullOrWhiteSpace(Search));
+            ApiCallResult<RepCategoryDto[]> categories = RecordAccess(await categoriesTask!);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
+            ApiCallResult<RepRangeDto[]> ranges = RecordAccess(await rangesTask!);
             if (ranges.Value is null)
                 return StaffAccessFilter.Failure(ranges.StatusCode);
+            ApiCallResult<RepProductMatchesDto> found = RecordAccess(await foundTask!);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Categories = categories.Value;

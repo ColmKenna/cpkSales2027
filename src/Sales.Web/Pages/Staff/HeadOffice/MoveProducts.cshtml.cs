@@ -84,16 +84,31 @@ public sealed class MoveProductsModel(SalesAuthorizedApiClient api) : StaffDataP
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryProductsDto> products = await ReadAccessAsync(
-            api.GetCategoryProductsAsync(CategoryId, Filter, After, cancellationToken));
+        Task<ApiCallResult<CategoryProductsDto>> productsTask =
+            api.GetCategoryProductsAsync(CategoryId, Filter, After, cancellationToken);
+        Task<ApiCallResult<CategoryPageDto>>? destinationTask = DestinationId is { } destinationId
+            ? api.GetCategoryAsync(destinationId, null, cancellationToken)
+            : null;
+        Task<ApiCallResult<CategoryMatchesDto>>? matchesTask = string.IsNullOrWhiteSpace(Search)
+            ? null
+            : api.SearchCategoriesAsync(Search, cancellationToken);
+
+        List<Task> tasks = [productsTask];
+        if (destinationTask is not null)
+            tasks.Add(destinationTask);
+        if (matchesTask is not null)
+            tasks.Add(matchesTask);
+        if (tasks.Count > 1)
+            await Task.WhenAll(tasks);
+
+        ApiCallResult<CategoryProductsDto> products = RecordAccess(await productsTask);
         if (products.Value is null)
             return StaffAccessFilter.Failure(products.StatusCode);
 
         Products = products.Value;
-        if (DestinationId is { } destinationId)
+        if (destinationTask is not null)
         {
-            ApiCallResult<CategoryPageDto> destination = await ReadAccessAsync(
-                api.GetCategoryAsync(destinationId, null, cancellationToken));
+            ApiCallResult<CategoryPageDto> destination = RecordAccess(await destinationTask);
             if (destination.Value is null)
                 return StaffAccessFilter.Failure(destination.StatusCode);
 
@@ -101,11 +116,10 @@ public sealed class MoveProductsModel(SalesAuthorizedApiClient api) : StaffDataP
             IsDestinationArchived = destination.Value.IsArchived;
         }
 
-        if (string.IsNullOrWhiteSpace(Search))
+        if (matchesTask is null)
             return Page();
 
-        ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken));
+        ApiCallResult<CategoryMatchesDto> matches = RecordAccess(await matchesTask);
         if (matches.Value is null)
             return StaffAccessFilter.Failure(matches.StatusCode);
 
