@@ -4,7 +4,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Lists the active Ranges and leads to creating one.</summary>
-public sealed class RangesModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RangesModel(HeadOfficeRangeClient api) : StaffDataPageModel
 {
     public RangeDto[] Ranges { get; private set; } = [];
 

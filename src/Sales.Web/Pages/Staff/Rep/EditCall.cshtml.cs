@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     Corrects a call that the signed-in rep recorded. The rep can change or remove what is there, but not add to
 ///     it. Nothing is stored until they save.
 /// </summary>
-public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class EditCallModel(RepClient api) : StaffDataPageModel
 {
     /// <summary>A product on the call. Only its id and Remove are sent for one whose values cannot be changed.</summary>
     public sealed class StockLine

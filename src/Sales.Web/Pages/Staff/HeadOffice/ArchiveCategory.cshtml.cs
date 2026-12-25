@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Archives a category. When it holds subcategories or products, the reader either moves them first with the
 ///     pages for that, or archives everything at once: they choose where the products go and type the category's name.
 /// </summary>
-public sealed class ArchiveCategoryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ArchiveCategoryModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 

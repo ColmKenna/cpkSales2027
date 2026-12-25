@@ -8,7 +8,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     A location's contacts. Replacing the main contact takes two steps: choosing the new one opens this
 ///     page with a question that names who would be replaced, and only the answer changes anything.
 /// </summary>
-public sealed class LocationDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 

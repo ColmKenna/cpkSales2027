@@ -10,7 +10,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     shows the top of the tree, where a category in any branch can be found by name. After a subcategory is
 ///     added, the page asks which of the category's own products belong in it.
 /// </summary>
-public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CategoriesModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
 

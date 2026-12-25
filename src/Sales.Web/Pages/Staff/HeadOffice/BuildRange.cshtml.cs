@@ -9,7 +9,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Creates a Range, or adds products to one. The reader filters the catalogue, and every match starts ticked, so
 ///     that only the exceptions need attention. Only the products ticked on the page are saved.
 /// </summary>
-public sealed class BuildRangeModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class BuildRangeModel(
+    HeadOfficeRangeClient ranges, HeadOfficeCatalogClient catalog) : StaffDataPageModel
 {
     /// <summary>A filter as it was when the listed products were found.</summary>
     public sealed class ShownFilter
@@ -86,7 +87,7 @@ public sealed class BuildRangeModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     private async Task<IActionResult> CreateAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<RangeDto> result = await ReadAccessAsync(api.CreateRangeAsync(Name!, ProductIds, cancellationToken));
+        ApiCallResult<RangeDto> result = await ReadAccessAsync(ranges.CreateRangeAsync(Name!, ProductIds, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name), "An active Range already has this name. Enter another one.");
@@ -103,7 +104,7 @@ public sealed class BuildRangeModel(SalesAuthorizedApiClient api) : StaffDataPag
     private async Task<IActionResult> AddAsync(int rangeId, CancellationToken cancellationToken)
     {
         ApiCallResult<AddedToRangeDto> result = await ReadAccessAsync(
-            api.AddToRangeAsync(rangeId, ProductIds, cancellationToken));
+            ranges.AddToRangeAsync(rangeId, ProductIds, cancellationToken));
         if (result.Value is not { } added)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -117,7 +118,7 @@ public sealed class BuildRangeModel(SalesAuthorizedApiClient api) : StaffDataPag
     {
         if (RangeId is { } rangeId)
         {
-            ApiCallResult<RangeDetailsDto> range = await ReadAccessAsync(api.GetRangeAsync(rangeId, null, cancellationToken));
+            ApiCallResult<RangeDetailsDto> range = await ReadAccessAsync(ranges.GetRangeAsync(rangeId, null, cancellationToken));
             if (range.Value is null)
                 return StaffAccessFilter.Failure(range.StatusCode);
             if (range.Value.Range.IsArchived)
@@ -126,7 +127,7 @@ public sealed class BuildRangeModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         // Without a filter only the choices are shown. The whole catalogue is never offered already ticked.
-        ApiCallResult<FoundProductsDto> result = await ReadAccessAsync(api.SearchProductsAsync(
+        ApiCallResult<FoundProductsDto> result = await ReadAccessAsync(catalog.SearchProductsAsync(
             new ProductSearchDto(
                 Shown.Search, Shown.BrandId, Shown.SupplierId, Shown.CategoryId, NotInRangeId: RangeId),
             null,

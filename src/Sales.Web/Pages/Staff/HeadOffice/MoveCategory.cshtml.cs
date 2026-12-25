@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Moves a category with everything beneath it, in two steps: choosing a destination opens this page with what
 ///     would move, and only confirming it changes anything.
 /// </summary>
-public sealed class MoveCategoryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class MoveCategoryModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 

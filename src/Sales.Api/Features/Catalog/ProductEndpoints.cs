@@ -1,8 +1,10 @@
+using Sales.Api.Features.Visits;
+
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
-///     a price, mark a product as discontinuing or in run-out, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
+///     a price, mark a product as discontinuing, in run-out or temporarily unavailable, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -16,6 +18,7 @@ internal static class ProductEndpoints
         ProductAvailability Availability,
         ProductAvailability MarkedAs,
         RunOutDetails? RunOut,
+        ExpectedBackDetails? ExpectedBack,
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
@@ -51,10 +54,13 @@ internal static class ProductEndpoints
 
     /// <summary>
     ///     RunOutQuantity is what there is left to sell, and Unit is what it is in, as the caller saw the product. They
-    ///     are for RunOut only.
+    ///     are for RunOut only. ExpectedBack is for TemporarilyUnavailable only, and null when nobody knows the day.
     /// </summary>
     private sealed record MarkProduct(
-        ProductAvailability? MarkedAs, decimal? RunOutQuantity = null, UnitOfMeasure Unit = UnitOfMeasure.Each);
+        ProductAvailability? MarkedAs,
+        decimal? RunOutQuantity = null,
+        UnitOfMeasure Unit = UnitOfMeasure.Each,
+        DateOnly? ExpectedBack = null);
 
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
@@ -130,6 +136,7 @@ internal static class ProductEndpoints
             product.Availability,
             product.MarkedAs,
             product.RunOut,
+            product.ExpectedBack,
             path,
             product.Prices,
             product.ScheduledPrices,
@@ -191,7 +198,11 @@ internal static class ProductEndpoints
     }
 
     private static async Task<IResult> MarkAsync(
-        Guid productId, MarkProduct request, ProductStore products, CancellationToken cancellationToken)
+        Guid productId,
+        MarkProduct request,
+        ProductStore products,
+        BusinessCalendar calendar,
+        CancellationToken cancellationToken)
     {
         if (request.MarkedAs == ProductAvailability.RunOut)
         {
@@ -209,10 +220,19 @@ internal static class ProductEndpoints
 
         // Unavailable is not a choice here: it follows from the product's ranges and what is left of it.
         if (request.MarkedAs is not { } markedAs ||
-            markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing))
-            return Problem(nameof(request.MarkedAs), "A product can be marked as Active, Discontinuing or RunOut.");
+            markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing or
+                ProductAvailability.TemporarilyUnavailable))
+            return Problem(
+                nameof(request.MarkedAs),
+                "A product can be marked as Active, Discontinuing, RunOut or TemporarilyUnavailable.");
 
-        return await products.MarkAsync(productId, markedAs, cancellationToken)
+        // Reps and customers read the day without its year, so it must be the next one with that name.
+        DateOnly? expectedBack = markedAs == ProductAvailability.TemporarilyUnavailable ? request.ExpectedBack : null;
+        if (expectedBack <= calendar.Today || expectedBack >= calendar.Today.AddYears(1))
+            return Problem(
+                nameof(request.ExpectedBack), "Expected Back must be after today, in Ireland, and less than a year away.");
+
+        return await products.MarkAsync(productId, markedAs, expectedBack, cancellationToken)
             ? Results.Ok(request)
             : Results.NotFound();
     }

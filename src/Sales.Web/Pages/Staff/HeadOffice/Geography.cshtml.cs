@@ -4,7 +4,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class GeographyModel(HeadOfficeGeographyClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int? RegionId { get; set; }
     [BindProperty(SupportsGet = true)] public int? CountyId { get; set; }

@@ -4,7 +4,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-public sealed class CustomersModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CustomersModel(HeadOfficeCustomerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public string? After { get; set; }
 

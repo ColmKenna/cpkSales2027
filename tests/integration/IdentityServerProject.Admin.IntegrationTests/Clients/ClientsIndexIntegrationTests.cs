@@ -24,14 +24,6 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
         return mock.Object;
     }
 
-    private static ListResult<ClientListItem> EmptyResult(int pageNumber = 1, int pageSize = 10) => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = pageNumber,
-        PageSize = pageSize
-    };
-
     private static ClientListItem MakeItem(string suffix, bool enabled = true) => new()
     {
         ClientId = $"client-{suffix}",
@@ -45,7 +37,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     [Fact]
     public async Task Should_RenderAdminLayoutSidebarWithClientsNavItemActive_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ClientListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Clients");
         IDocument document = await GetDocumentAsync(response);
@@ -59,7 +51,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     [Fact]
     public async Task Should_RenderPageTitleAndSubtitle_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ClientListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Clients");
         IDocument document = await GetDocumentAsync(response);
@@ -75,7 +67,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     [Fact]
     public async Task Should_RenderTableColumnHeaders_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ClientListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Clients");
         IDocument document = await GetDocumentAsync(response);
@@ -155,7 +147,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     [Fact]
     public async Task Should_RenderEmptyStateMessage_When_GetWithNoClientsExist()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ClientListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Clients");
         IDocument document = await GetDocumentAsync(response);

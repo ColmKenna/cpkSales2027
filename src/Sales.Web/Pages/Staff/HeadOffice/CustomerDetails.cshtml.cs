@@ -8,7 +8,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     A customer's locations. Adding one takes two steps, because a town's name can be in several counties:
 ///     search for the town, then choose it and name the location.
 /// </summary>
-public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CustomerDetailsModel(
+    HeadOfficeCustomerClient customers, HeadOfficeGeographyClient geography) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 
@@ -38,7 +39,7 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
             return await LoadAsync(cancellationToken);
 
         return await FinishPostAsync(
-            api.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken),
+            customers.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken),
             nameof(Name),
             "This customer already has a location with this name in the town.",
             created => $"Added {created.Name} in {created.Town.Name}, {created.Town.County}.",
@@ -49,7 +50,7 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         (CustomerDetailsDto? customer, IActionResult? failure) = await ReadOrFailAsync(
-            api.GetCustomerAsync(CustomerId, After, cancellationToken));
+            customers.GetCustomerAsync(CustomerId, After, cancellationToken));
         if (failure is not null)
             return failure;
 
@@ -57,6 +58,6 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
         if (string.IsNullOrWhiteSpace(Town))
             return Page();
 
-        return await LoadPageAsync(api.FindTownsAsync(Town, cancellationToken), towns => Towns = towns);
+        return await LoadPageAsync(geography.FindTownsAsync(Town, cancellationToken), towns => Towns = towns);
     }
 }

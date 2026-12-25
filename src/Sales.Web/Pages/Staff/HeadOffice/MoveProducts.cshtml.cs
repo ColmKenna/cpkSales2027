@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Moves many products from one category to another. The reader filters the category's own products, chooses
 ///     where they go, and unticks the ones that should stay. Only the products ticked on the page are moved.
 /// </summary>
-public sealed class MoveProductsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class MoveProductsModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 

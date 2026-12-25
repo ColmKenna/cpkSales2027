@@ -41,12 +41,14 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
 
     /// <summary>
     ///     Lists the locations that the rep owns and whose name, town and customer together contain every word
-    ///     of the search. Returns null when the location to continue after does not exist.
+    ///     of the search. Returns null when the location to continue after does not exist or is not owned by
+    ///     the rep.
     /// </summary>
     public async Task<RepLocationMatches?> SearchAsync(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
-        IQueryable<Location> locations = coverage.OwnedBy(repId);
+        IQueryable<Location> owned = coverage.OwnedBy(repId);
+        IQueryable<Location> locations = owned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
@@ -55,7 +57,7 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
 
         if (afterLocationId.HasValue)
         {
-            var last = await db.Locations.AsNoTracking()
+            var last = await owned
                 .Where(l => l.Id == afterLocationId)
                 .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
                 .SingleOrDefaultAsync(cancellationToken);

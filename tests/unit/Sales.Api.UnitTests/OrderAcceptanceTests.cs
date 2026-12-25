@@ -89,7 +89,7 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
         var store = new DraftOrderStore(
             _db,
             new CoverageStore(_db, new GeographyStore(_db), new RepStore(_db), _clock),
-            new RepProductStore(_db),
+            new RepProductStore(_db, TimeProvider.System),
             _cutOff,
             _clock);
         Assert.Equal(CutOff, (await store.ReadAsync(_shop, Colm, order)).Order!.CutOffAt);
