@@ -28,7 +28,7 @@
     }
     <details class="closure" open="@(Model.Entered is not null)">
         <summary>@(closure is null ? "Record a temporary closure" : "Change the days")</summary>
-        <p>Orders are not affected.</p>
+        <p>Orders are not affected. Visits that are planned on these days need another day.</p>
         <form method="post" class="form-row" asp-page-handler="Closure" asp-fragment="@ClosureCard.Fragment">
             <input type="hidden" name="@firstSeen" value="@Iso(closure?.Days.StartsOn)" />
             <input type="hidden" name="@lastSeen" value="@Iso(closure?.Days.EndsOn)" />

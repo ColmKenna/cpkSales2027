@@ -32,4 +32,13 @@ internal sealed class Rep
     ///     they never go over <see cref="FreePerMonth" />.
     /// </summary>
     public int FreeRevision { get; set; }
+
+    /// <summary>
+    ///     How long the rep works on a day. Null until a manager sets it together with <see cref="TravelMinutes" />, and
+    ///     then <see cref="WorkingDay.Usual" /> applies.
+    /// </summary>
+    public int? WorkingDayMinutes { get; set; }
+
+    /// <summary>The Travel Allowance that counts for each of the rep's visits.</summary>
+    public int? TravelMinutes { get; set; }
 }
