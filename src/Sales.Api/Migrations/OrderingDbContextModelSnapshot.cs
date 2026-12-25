@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225062724_AddPositions";
+    public override string LastMigrationId => "20261225064437_AddTownMoves";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -833,6 +833,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("CountyId")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
                 b.Property<double?>("Latitude")
                     .HasColumnType("float");
 
@@ -856,6 +859,38 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Towns");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.TownMove", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("FromCountyId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("MovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("MovedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("FromCountyId");
+
+                b.HasIndex("TownId");
+
+                b.ToTable("TownMoves");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Orders.Order", b =>
@@ -1599,6 +1634,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("County");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.TownMove", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.County", "FromCounty")
+                    .WithMany()
+                    .HasForeignKey("FromCountyId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("FromCounty");
+
+                b.Navigation("Town");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>

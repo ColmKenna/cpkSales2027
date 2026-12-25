@@ -42,6 +42,29 @@ public sealed class HeadOfficeGeographyClient(HttpClient httpClient, ILogger<Hea
         int townId, PositionDto? position, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<TownDetailsDto>($"{TownPath(townId)}/position", new { position }, cancellationToken);
 
+    /// <summary>Archives a town, so that new locations can't be in it, or makes it active again.</summary>
+    public Task<ApiCallResult<TownDetailsDto>> SetTownArchivedAsync(
+        int townId, bool isArchived, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<TownDetailsDto>($"{TownPath(townId)}/archived", new { isArchived }, cancellationToken);
+
+    /// <summary>Deletes a town. Refused while anything depends on it.</summary>
+    public Task<ApiCallResult<TownDetailsDto>> DeleteTownAsync(int townId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<TownDetailsDto>(TownPath(townId), cancellationToken);
+
+    /// <summary>Reads where a town could go and, once a county is chosen, what moving it there would do.</summary>
+    public Task<ApiCallResult<TownMoveFormDto>> PreviewTownMoveAsync(
+        int townId, int? countyId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TownMoveFormDto>(
+            QueryHelpers.AddQueryString(
+                $"{TownPath(townId)}/move",
+                new Dictionary<string, string?> { ["countyId"] = countyId?.ToString(CultureInfo.InvariantCulture) }),
+            cancellationToken);
+
+    /// <summary>Moves a town to another county, if that still does what was agreed to.</summary>
+    public Task<ApiCallResult<TownDetailsDto>> MoveTownAsync(
+        int townId, int countyId, AgreedTownMoveDto agreed, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<TownDetailsDto>($"{TownPath(townId)}/county", new { countyId, agreed }, cancellationToken);
+
     private static string TownPath(int townId) =>
         string.Create(CultureInfo.InvariantCulture, $"{GeographyPath}/towns/{townId}");
 }
