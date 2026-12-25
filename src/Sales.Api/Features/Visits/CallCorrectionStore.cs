@@ -76,8 +76,8 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
             {
                 // It was a visit after all. The other way round, a visit due that it completed stays done.
                 var day = DateOnly.FromDateTime(BusinessCalendar.ToLocal(call.CapturedAtUtc).DateTime);
-                foreach (VisitDue due in await db.OpenVisitDues(locationId, day).ToListAsync(cancellationToken))
-                    (due.State, due.CallId) = (VisitDueState.Done, call.Id);
+                foreach (VisitDue due in await db.VisitDuesMadeOn(locationId, day).ToListAsync(cancellationToken))
+                    (due.State, due.CallId, due.MissedReason) = (VisitDueState.Done, call.Id, null);
             }
 
             try

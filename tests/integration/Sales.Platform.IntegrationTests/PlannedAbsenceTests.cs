@@ -108,7 +108,7 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
             await SendAsync(("Decision", "Extend"), ("ExtendTo", $"{Monday:yyyy-MM-dd}")));
         Assert.Contains("Choose who covers.", await SendAsync(("Decision", "Cover")));
         Assert.Contains(
-            "This could not be saved.", await SendAsync(("Decision", "Cover"), ("CoveringRepId", rep.Subject)));
+            "Choose another rep to cover.", await SendAsync(("Decision", "Cover"), ("CoveringRepId", rep.Subject)));
         DateOnly later = Today.AddDays(30);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, path, page,
             [.. seen, ("VisitIds", ids[0]), ("Decision", "Extend"), ("ExtendTo", $"{later:yyyy-MM-dd}")]));
@@ -123,9 +123,9 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, all, page,
             [.. both, ("Decision", "Cover"), ("CoveringRepId", cover.Subject)]));
         string done = Flat(await ReadAsync(manager, path));
-        Assert.Contains("Saved for 1 visit: another rep covers. 1 visit left unchanged.", done);
+        Assert.Contains("Saved for 1 visit: another rep covers, and can see it now. 1 visit left unchanged.", done);
         Assert.Contains("Every visit has a decision.", done);
-        Assert.Contains("<strong>Cover:</strong> Emer Walsh covers", done);
+        Assert.Contains($"<strong>Cover:</strong> Emer Walsh covers, until {Short(Today.AddDays(20))}", done);
         Assert.Contains($"<strong>Extend:</strong> Extended to {Short(later)}", done);
         string settled = await ReadAbsenceAsync();
         Assert.DoesNotContain("Needs a decision", settled);
@@ -143,6 +143,67 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
 
         async Task<string> ReadAbsenceAsync() =>
             Regex.Match(Flat(await ReadAsync(manager, Page)), "<strong>Dara Quinn</strong>.*?</li>").Value;
+    }
+
+    [Fact]
+    public async Task Should_OpenTheLocationToTheCoveringRep_When_AManagerDecidesCover()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        (StaffSite.Account cover, _) = await site.AddRepAsync();
+        StaffSite.Account away = site.CreateAccount([StaffRoles.Rep]);
+        (rep.Name, cover.Name, away.Name) = ("Colm Kelly", "Aoife Nolan", "Brian Daly");
+        await AddVisitAsync(shop, Monday);
+        using HttpClient manager = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+        using HttpClient owner = site.Browser(rep), browser = site.Browser(cover);
+        string form = await ReadAsync(manager, Page), hub = $"/rep/locations/{shop}";
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(manager, Page, form, Form(away, Today, Today.AddDays(40), "")));
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(manager, Page, form, Form(rep, Monday, Monday.AddDays(2), "")));
+        string path = Regex.Match(
+            Flat(await ReadAsync(manager, Page)), @"<strong>Colm Kelly</strong>.*?href=""([^""]+/visits)""").Groups[1].Value;
+        string page = Flat(await ReadAsync(manager, path));
+        string id = Regex.Match(page, @"<li id=""visit-(\d+)""").Groups[1].Value;
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(hub));
+        Assert.DoesNotContain("Covering for other reps", await ReadAsync(browser, "/rep/home"));
+
+        // One who is off all that time can't cover.
+        Assert.Contains($"· off {Short(Today)} to {Short(Today.AddDays(40))}</option>", page);
+        Assert.Contains("The covering rep is off themselves until it is due.", await DecideAsync(path, away));
+        Assert.Contains(
+            "Nothing was saved. Murphy's Pharmacy, Rathdrum, Wicklow: The covering rep is off", await DecideAsync($"{path}?handler=All", away));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, path, page, Fields(cover)));
+        Assert.Contains("Other reps cover 1 visit", await ReadAsync(manager, Page));
+
+        string until = Short(Today.AddDays(20));
+        string home = Flat(await ReadAsync(browser, "/rep/home"));
+        Assert.Contains($"<strong>Covering for Colm Kelly</strong> until {until}", home);
+        Assert.Contains($"Visit due: By {until} · No day yet", home);
+        Assert.Contains($"Covering for Colm Kelly until {until}.", await ReadAsync(browser, hub));
+        Assert.Contains("· Covering for Colm Kelly", await ReadAsync(browser, "/rep/locations"));
+        foreach (string open in new[] { "calls/new", "orders" })
+            await AssertStatusAsync(HttpStatusCode.OK, browser.GetAsync($"{hub}/{open}"));
+
+        // The covering rep chooses the day, and the owner sees it but can't.
+        string planner = $"/rep/planner?week={Monday:yyyy-MM-dd}", week = await ReadAsync(browser, planner);
+        Assert.Contains("<strong>Covering for Colm Kelly</strong>", week);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{planner}&handler=Schedule", week,
+            ("locationId", $"{shop}"), ("day", $"{Monday:yyyy-MM-dd}")));
+        Assert.Contains($"Scheduled for {Name(Monday)}", await ReadAsync(browser, "/rep/home"));
+        string own = await ReadAsync(owner, planner);
+        Assert.Contains($"Aoife Nolan covers until {until} · Scheduled for {Name(Monday)}", own);
+        Assert.DoesNotContain(@"name=""locationId"" value=", own);
+        Assert.Contains("given to another rep", await PostPageAsync(owner, $"{planner}&handler=Schedule", own,
+            ("locationId", $"{shop}"), ("from", $"{Monday:yyyy-MM-dd}"), ("day", $"{Monday.AddDays(4):yyyy-MM-dd}")));
+
+        (string, string)[] Fields(StaffSite.Account who) =>
+        [
+            ("seenStart", $"{Monday:yyyy-MM-dd}"), ("seenEnd", $"{Monday.AddDays(2):yyyy-MM-dd}"), ("VisitIds", id),
+            ("Decision", "Cover"), ("CoveringRepId", who.Subject)
+        ];
+
+        async Task<string> DecideAsync(string address, StaffSite.Account who) =>
+            Flat(await PostPageAsync(manager, address, page, Fields(who)));
     }
 
     [Fact]

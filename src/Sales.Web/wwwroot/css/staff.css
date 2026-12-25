@@ -338,6 +338,27 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+/* Only a visit that was missed has a reason. */
+.missed-visits li:not(:has([value="Missed"]:checked)) .missed-only {
+    display: none;
+}
+
+.missed-visits h2 {
+    margin-top: 1.5rem;
+}
+
+.missed-visits .tier-product a, #decided .tier-product a {
+    color: var(--accent);
+}
+
+.missed-visits li > .choices {
+    margin: 0;
+}
+
+.missed-visits li > .missed-only {
+    flex: 1 1 100%;
+}
+
 .decision-form {
     flex: 2 1 24rem;
 }

@@ -17,6 +17,7 @@
         <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.Today)">This week</a>
     }
     <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.WeekStartsOn.AddDays(7))">Next week</a>
+    <a class="btn btn-secondary" asp-page="./CycleEnd">Cycle End Digest</a>
 </nav>
 @if (Model.Late is { } late)
 {
@@ -79,6 +80,10 @@
                                     <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                        aria-current="@Model.Current(location)">@location.Location.Name</a>
                                     <div>@location.Location.Town.Name · @(location.MinutesOn(day) is { } minutes ? DayLoad.Format(minutes) : "No duration")@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
+                                    @if (location.Cover is { } cover)
+                                    {
+                                        <div><strong>@cover.Text</strong></div>
+                                    }
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
                                        aria-label="Open @location.Location.Name">Open Location</a>
                                     @if (canMove)
@@ -131,6 +136,21 @@
                     </ul>
                 }
             </div>
+        }
+        @if (planner.HandedOver.Length > 0)
+        {
+            <h3>Covered by other reps</h3>
+            <p>Another rep makes these visits because you are off.</p>
+            <ul class="visits" id="handed-over" role="list">
+                @foreach (HandedOverVisitDto visit in planner.HandedOver)
+                {
+                    <li>
+                        <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                        <div>@visit.Town</div>
+                        <div>@visit.Text</div>
+                    </li>
+                }
+            </ul>
         }
     </section>
 </div>

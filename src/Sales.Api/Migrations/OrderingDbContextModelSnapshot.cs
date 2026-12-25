@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225222816_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261225231511_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2124,14 +2124,29 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly?>("ExtendedFrom")
                     .HasColumnType("date");
 
+                b.Property<DateOnly?>("KeptDueBy")
+                    .HasColumnType("date");
+
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
                 b.Property<int?>("Minutes")
                     .HasColumnType("int");
 
+                b.Property<string>("MissedReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
                 b.Property<DateOnly?>("ScheduledOn")
                     .HasColumnType("date");
+
+                b.Property<DateTime?>("SettledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SettledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<DateOnly>("StartsOn")
                     .HasColumnType("date");

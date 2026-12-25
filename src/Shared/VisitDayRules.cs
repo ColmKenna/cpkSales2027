@@ -11,11 +11,19 @@ internal static class VisitDayRules
     /// <param name="isOff">Whether the rep is off for the whole day.</param>
     /// <param name="closedFrom">The first day on which the location is temporarily closed, or null when it isn't.</param>
     /// <param name="closedUntil">The last day of that closure.</param>
+    /// <param name="coverEndsOn">The last day on which the rep covers the visit, or null when it is their own.</param>
     public static string? FindProblem(
-        DateOnly day, DateOnly today, DateOnly startsOn, bool isOff, DateOnly? closedFrom, DateOnly? closedUntil) =>
+        DateOnly day,
+        DateOnly today,
+        DateOnly startsOn,
+        bool isOff,
+        DateOnly? closedFrom,
+        DateOnly? closedUntil,
+        DateOnly? coverEndsOn) =>
         day < today ? "This day has passed."
         : day > today.AddYears(1) ? "This day is more than a year away."
         : day < startsOn ? "The visit is not due yet on this day."
+        : day > coverEndsOn ? "Your cover for this visit ends before this day."
         : isOff ? "You are off on this day."
         : day >= closedFrom && day <= closedUntil ? "The Location is temporarily closed on this day."
         : null;
