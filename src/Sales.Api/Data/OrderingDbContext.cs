@@ -47,6 +47,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
+    public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
+    public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
+    public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<Call> Calls => Set<Call>();
@@ -123,6 +126,29 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasKey(l => new { l.LocationId, l.ContactId });
             link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Restrict);
             link.HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LocationProfile>(profile =>
+        {
+            profile.Property(p => p.Name).HasMaxLength(LocationProfileRules.MaxNameLength);
+            UseCaseSensitiveCollation(
+                profile.Property(p => p.NormalizedName).HasMaxLength(LocationProfileRules.MaxNameLength));
+            profile.HasIndex(p => p.NormalizedName).IsUnique();
+        });
+
+        modelBuilder.Entity<LocationProfileThreshold>(threshold =>
+        {
+            threshold.HasKey(t => new { t.ProfileId, t.ProductId });
+            threshold.HasOne(t => t.Profile).WithMany().HasForeignKey(t => t.ProfileId).OnDelete(DeleteBehavior.Cascade);
+            threshold.HasOne(t => t.Product).WithMany().HasForeignKey(t => t.ProductId).OnDelete(DeleteBehavior.Cascade);
+            threshold.Property(t => t.Threshold).HasPrecision(9, Quantities.MaxDecimals);
+        });
+
+        modelBuilder.Entity<LocationProfileLink>(link =>
+        {
+            link.HasKey(l => new { l.LocationId, l.ProfileId });
+            link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Cascade);
+            link.HasOne(l => l.Profile).WithMany().HasForeignKey(l => l.ProfileId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Rep>(rep =>
