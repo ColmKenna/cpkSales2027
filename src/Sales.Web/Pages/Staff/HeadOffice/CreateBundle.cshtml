@@ -81,7 +81,8 @@
                 <span id="price-help" class="source">An Order with two full sets gets this price twice, and so on.</span>
                 <span id="price-error" asp-validation-for="Price"></span>
             </div>
-            <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
+            <partial name="_PromotionReach" model="Model.ReachFields" />
+            <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
             <button class="btn btn-primary" type="submit">Create Bundle</button>
         </form>
     </section>

@@ -1,11 +1,12 @@
 using System.Text.Json.Serialization;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Pricing;
 
 /// <summary>
-///     An offer on the products of an order. Its terms never change, because submitted orders refer to them. It counts for
-///     every customer from when it is created until Head Office ends it.
+///     An offer on the products of an order. Its terms never change, because submitted orders refer to them. It counts
+///     for its audience from the start of its first day to the end of its last one, unless Head Office ends it early.
 /// </summary>
 internal abstract class Promotion
 {
@@ -17,11 +18,45 @@ internal abstract class Promotion
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
 
-    /// <summary>When Head Office ended it, or null while it runs.</summary>
+    /// <summary>The first day on which it counts, in Ireland.</summary>
+    public DateOnly StartsOn { get; set; }
+
+    /// <summary>The last day on which it counts, or null when it runs until Head Office ends it.</summary>
+    public DateOnly? EndsOn { get; set; }
+
+    /// <summary>
+    ///     When Head Office ended it, which can be before it started. Null does not mean that it runs, because
+    ///     <see cref="EndsOn" /> can have passed. See <see cref="PromotionQueries.LiveFor" />.
+    /// </summary>
     public DateTimeOffset? EndedAtUtc { get; init; }
+
+    /// <summary>
+    ///     The tiers whose customers it is for. It is for every customer when this and <see cref="Customers" /> are both
+    ///     empty, and never has both.
+    /// </summary>
+    public ICollection<PromotionPriceTier> PriceTiers { get; set; } = [];
+
+    /// <summary>The customers that it is for, with all of their locations.</summary>
+    public ICollection<PromotionCustomer> Customers { get; set; } = [];
 
     /// <summary>The products that it names. Whoever may not see one of them may not see its terms either.</summary>
     public abstract IEnumerable<Guid> NamedProductIds { get; }
+}
+
+/// <summary>A tier whose customers a promotion is for. Customers that get or lose the tier later follow it.</summary>
+internal sealed class PromotionPriceTier
+{
+    public int PromotionId { get; init; }
+    public required int TierId { get; init; }
+    public PriceTier Tier { get; init; } = null!;
+}
+
+/// <summary>A customer that a promotion is for.</summary>
+internal sealed class PromotionCustomer
+{
+    public int PromotionId { get; init; }
+    public required int CustomerId { get; init; }
+    public Customer Customer { get; init; } = null!;
 }
 
 /// <summary>

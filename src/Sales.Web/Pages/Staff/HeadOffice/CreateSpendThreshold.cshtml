@@ -41,7 +41,8 @@
         <p class="source">What the Order comes to counts after its other offers, but before any price that the rep lowers.
             The amount comes off once. If an Order reaches several Spend Thresholds, it gets the one that takes the most
             off. The products keep their own prices.</p>
-        <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
+        <partial name="_PromotionReach" model="Model.ReachFields" />
+        <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
         <button class="btn btn-primary" type="submit">Create Spend Threshold</button>
     </form>
 </section>

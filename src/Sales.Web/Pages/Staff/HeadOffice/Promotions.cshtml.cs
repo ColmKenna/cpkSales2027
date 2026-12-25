@@ -3,7 +3,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Lists the promotions that run now, and ends one after asking.</summary>
+/// <summary>Lists the live and the scheduled promotions, and ends or cancels one after asking.</summary>
 public sealed class PromotionsModel(HeadOfficePromotionClient api) : StaffDataPageModel
 {
     /// <summary>The promotion that the reader is asked about, or that they said to end.</summary>
@@ -33,7 +33,7 @@ public sealed class PromotionsModel(HeadOfficePromotionClient api) : StaffDataPa
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = "The promotion has ended. Submitted Orders that have it keep it.";
+        StatusMessage = "The promotion does not count any more. Submitted Orders that have it keep it.";
         return RedirectToPage("./Promotions", new { End = (int?)null });
     }
 }

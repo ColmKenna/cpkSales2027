@@ -642,6 +642,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .HasValue<SpendThresholdPromotion>("SpendThreshold");
             promotion.Property("Shape").HasMaxLength(20);
 
+            promotion.HasMany(p => p.PriceTiers).WithOne().HasForeignKey(chosen => chosen.PromotionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            promotion.HasMany(p => p.Customers).WithOne().HasForeignKey(chosen => chosen.PromotionId)
+                .OnDelete(DeleteBehavior.Cascade);
+
             // Every shape shares the table, so the database lets the columns of each one be empty.
             promotion.ToTable(table =>
             {
@@ -655,7 +660,23 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 table.HasCheckConstraint(
                     "CK_Promotions_SpendThreshold",
                     "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
+                table.HasCheckConstraint("CK_Promotions_Period", "EndsOn IS NULL OR EndsOn >= StartsOn");
             });
+        });
+
+        // A promotion without any of these is for everyone, so the last one must not disappear with its tier or customer.
+        modelBuilder.Entity<PromotionPriceTier>(chosen =>
+        {
+            chosen.ToTable("PromotionPriceTiers");
+            chosen.HasKey(c => new { c.PromotionId, c.TierId });
+            chosen.HasOne(c => c.Tier).WithMany().HasForeignKey(c => c.TierId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PromotionCustomer>(chosen =>
+        {
+            chosen.ToTable("PromotionCustomers");
+            chosen.HasKey(c => new { c.PromotionId, c.CustomerId });
+            chosen.HasOne(c => c.Customer).WithMany().HasForeignKey(c => c.CustomerId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<BuyXGetYPromotion>(promotion =>
