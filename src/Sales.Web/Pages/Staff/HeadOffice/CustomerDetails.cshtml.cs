@@ -49,6 +49,12 @@ public sealed class CustomerDetailsModel(
             return await LoadAsync(cancellationToken);
         }
 
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(nameof(TownId), "This town can't take new locations any more. Choose another.");
+            return await LoadAsync(cancellationToken);
+        }
+
         if (result.Value is not { } created)
             return StaffAccessFilter.Failure(result.StatusCode);
 

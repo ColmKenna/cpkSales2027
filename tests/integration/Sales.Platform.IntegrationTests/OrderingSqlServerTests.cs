@@ -760,6 +760,47 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneMove_When_TheTownIsMovedToTwoCountiesAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int wexford = (await geography.AddAsync("Wexford", region, null)).Place!.Id;
+        int kildare = (await geography.AddAsync("Kildare", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.County, wicklow), new StaffMember("colm", "Colm", null), "manager",
+            [new ExpectedMove(null, 1)]));
+
+        MoveTownStatus[] results = await Task.WhenAll(MoveAsync(wexford), MoveAsync(kildare));
+
+        Assert.Equal([MoveTownStatus.Moved, MoveTownStatus.ImpactChanged], results.Order());
+        Assert.Equal(
+            results[0] == MoveTownStatus.Moved ? "Wexford" : "Kildare",
+            (await geography.FindTownAsync(town))!.Town.County);
+        Assert.Equal(wicklow, (await db.TownMoves.AsNoTracking().SingleAsync()).FromCountyId);
+        Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
+        Assert.Equal(DeleteTownStatus.InUse, (await geography.DeleteTownAsync(town)).Status);
+
+        async Task<MoveTownStatus> MoveAsync(int county)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var places = new GeographyStore(own);
+            var owners = new CoverageStore(own, places, new RepStore(own), TimeProvider.System);
+            return await new TownMoveStore(own, places, owners, TimeProvider.System).MoveAsync(
+                town, county, new AgreedTownMove(wicklow, 1, 1, "colm", null), "office");
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneLevelOfBranches_When_LocationsChooseEachOtherAtOnce()
     {
         await MigrateAsync();
