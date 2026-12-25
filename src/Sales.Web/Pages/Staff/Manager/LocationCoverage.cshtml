@@ -58,7 +58,7 @@
                     {
                         <tr>
                             <td>@due.PeriodText</td>
-                            <td>@due.StateText</td>
+                            <td class="@(due.HandoverText is null ? null : "cell-wrap")">@due.StateText@(due.HandoverText is { } handover ? $" · {handover}" : null)</td>
                         </tr>
                     }
                 </tbody>

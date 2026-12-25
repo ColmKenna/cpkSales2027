@@ -39,9 +39,9 @@ public sealed class PlannedAbsenceStoreTests : IAsyncLifetime
         _shop = await AddShopAsync("Murphy's", Colm);
         _second = await AddShopAsync("Byrne's", Colm);
         _aoifes = await AddShopAsync("Kelly's", Aoife);
-        _visits = new AbsenceVisitStore(_db, coverage, reps, _clock);
+        _visits = new AbsenceVisitStore(_db, reps, _clock);
         _store = new PlannedAbsenceStore(
-            _db, coverage, reps, new RepWorkingDayStore(_db, reps), _visits, _clock);
+            _db, reps, new RepWorkingDayStore(_db, reps), _visits, _clock);
         _schedule = new VisitScheduleStore(_db, coverage, _clock);
 
         async Task<int> AddShopAsync(string name, StaffMember rep)

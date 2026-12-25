@@ -7,6 +7,8 @@ namespace Sales.Web.Services;
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
+/// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
+/// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 public sealed record PlannedVisitDto(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -14,7 +16,9 @@ public sealed record PlannedVisitDto(
     bool IsOverdue,
     DateOnly? ScheduledOn,
     bool NeedsDay,
-    int? Minutes = null)
+    int? Minutes = null,
+    bool IsLeft = false,
+    string? InheritedFrom = null)
 {
     public bool IsDone => State == "Done";
 }
@@ -58,6 +62,20 @@ public sealed record RepCoverDto(string ForRepName, DateOnly EndsOn)
     public static string Describe(string forRepName) => $"Covering for {forRepName}";
 }
 
+/// <summary>A rep's part at a location that went to somebody else, where a visit was left with them to finish.</summary>
+/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
+/// <param name="IsVisitOpen">Whether they have still to make the visit.</param>
+public sealed record RepHandoverDto(string? OwnerName, bool IsVisitOpen)
+{
+    public const string FinishVisit = "Handover — finish visit";
+
+    /// <summary>Such as "This Location is Aoife's now."</summary>
+    public string OwnerText => DescribeOwner(OwnerName);
+
+    public static string DescribeOwner(string? ownerName) =>
+        ownerName is null ? "This Location has no rep now." : $"This Location is {ownerName}'s now.";
+}
+
 /// <summary>A visit of the rep's own that another rep makes, because the rep is off.</summary>
 /// <param name="ScheduledOn">The day that they chose, or null while they have not.</param>
 /// <param name="CoverEndsOn">The last day on which they can make it.</param>
@@ -85,6 +103,16 @@ public sealed record PlannedLocationDto(
 {
     /// <summary>Set when the rep covers the visits there for its owner. Null when it is their own.</summary>
     public RepCoverDto? Cover { get; init; }
+
+    /// <summary>How open visits came to the rep, or stayed with them, when the location changed hands. Usually nothing.</summary>
+    public IEnumerable<string> HandoverTexts =>
+    [
+        .. Visits.Any(visit => visit is { IsLeft: true, State: "Open" })
+            ? [RepHandoverDto.FinishVisit]
+            : Array.Empty<string>(),
+        .. Visits.Where(visit => !visit.IsLeft).Select(visit => visit.InheritedFrom).OfType<string>().Distinct()
+            .Select(VisitDueDto.DescribeInherited)
+    ];
 
     /// <summary>The visits that need a day, first deadline first.</summary>
     public IEnumerable<PlannedVisitDto> Unscheduled => Visits.Where(visit => visit.NeedsDay);

@@ -61,7 +61,6 @@ internal enum EndAbsenceStatus
 /// <summary>Records, extends and ends the Planned Absences of reps.</summary>
 internal sealed class PlannedAbsenceStore(
     OrderingDbContext db,
-    CoverageStore coverage,
     RepStore reps,
     RepWorkingDayStore workingDays,
     AbsenceVisitStore visits,
@@ -271,12 +270,12 @@ internal sealed class PlannedAbsenceStore(
     private async Task<int> UnscheduleAsync(PlannedAbsence absence, CancellationToken cancellationToken)
     {
         DateOnly from = absence.StartsOn > Today ? absence.StartsOn : Today, until = absence.EndsOn;
-        IQueryable<Location> owned = coverage.OwnedBy(absence.RepId);
+        IQueryable<VisitDue> held = db.VisitsHeldBy(absence.RepId);
         var lost = await db.VisitsOf(absence.RepId, Today)
             .Where(due => due.State == VisitDueState.Open && due.ScheduledOn >= from && due.ScheduledOn <= until)
             .Select(due => new
             {
-                due.Id, due.LocationId, due.ScheduledOn, IsOwn = owned.Any(own => own.Id == due.LocationId)
+                due.Id, due.LocationId, due.ScheduledOn, IsOwn = held.Any(own => own.Id == due.Id)
             })
             .ToListAsync(cancellationToken);
         if (lost.Count == 0)

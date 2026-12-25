@@ -75,13 +75,33 @@ public sealed record CoveredVisitDto(
     public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
 }
 
+/// <summary>A visit that the rep has to finish at a location that went to somebody else.</summary>
+/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
+/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
+public sealed record LeftVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    string? OwnerName,
+    VisitDueDto Due,
+    DateOnly? ScheduledOn)
+{
+    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
+}
+
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
 /// </param>
 /// <param name="Covering">The visits that the rep covers for others and has still to make, first due date first.</param>
+/// <param name="Left">The visits that the rep has to finish at locations that went to others, first due date first.</param>
 /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
 public sealed record RepHomeDto(
-    RepDayDto Today, NotSuppliedOrderDto[] NotSupplied, CoveredVisitDto[] Covering, int CycleDecisions)
+    RepDayDto Today,
+    NotSuppliedOrderDto[] NotSupplied,
+    CoveredVisitDto[] Covering,
+    LeftVisitDto[] Left,
+    int CycleDecisions)
 {
     /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
     public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
@@ -95,8 +115,10 @@ public sealed record RepHomeDto(
 /// <param name="IsClosed">Whether it is closed for good.</param>
 /// <param name="IsSpecialist">Whether the rep is only a Specialist there, and not its Primary Rep.</param>
 /// <param name="CoveringFor">The Primary Rep that the rep covers a visit for, or null.</param>
+/// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 public sealed record RepLocationMatchDto(
-    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor);
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
+    bool IsFinishing);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -178,6 +200,7 @@ public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep,
 /// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
 /// <param name="Specialist">Null unless the rep is a Specialist there.</param>
 /// <param name="Cover">Null unless the rep covers a visit there.</param>
+/// <param name="Handover">Null unless the location went to somebody else and a visit was left with the rep.</param>
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
@@ -191,6 +214,7 @@ public sealed record RepLocationDto(
     bool IsAssigned,
     SpecialistRoleDto? Specialist,
     RepCoverDto? Cover,
+    RepHandoverDto? Handover,
     RepPositionDto[] Positions,
     ClosureStateDto? Closure,
     DateTimeOffset? ClosedAt,

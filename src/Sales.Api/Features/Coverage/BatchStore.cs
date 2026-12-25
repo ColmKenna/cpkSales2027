@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -25,11 +26,13 @@ internal sealed record BatchLocation(CustomerSummary Customer, LocationSummary L
 /// <param name="Locations">
 ///     Those locations. Empty when there are more than <see cref="BatchLimits.MaxLocations" />.
 /// </param>
+/// <param name="OpenVisits">Those of them that wait for a visit, which can move too or stay with the rep.</param>
 /// <param name="Counties">The areas to filter by.</param>
 internal sealed record ReassignableLocations(
     int Owned,
     int Matching,
     IReadOnlyList<BatchLocation> Locations,
+    IReadOnlyList<OpenVisit> OpenVisits,
     IReadOnlyList<OwnedCounty> Counties,
     IReadOnlyList<FilterChoice> Profiles,
     IReadOnlyList<FilterChoice> Types);
@@ -70,6 +73,9 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
             towns.Sum(town => town.Count),
             count,
             count > BatchLimits.MaxLocations ? [] : await ReadAsync(matching, cancellationToken),
+            count > BatchLimits.MaxLocations
+                ? []
+                : await db.ReadOpenVisitsAsync(matching, new BusinessCalendar(timeProvider).Today, cancellationToken),
             [
                 .. towns
                     .GroupBy(town => new { town.Key.CountyId, town.Key.County, town.Key.Region })
@@ -97,12 +103,17 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
     ///     the previous assignments in the history. Returns the batch's id, or null when the other rep does not own all of
     ///     the locations any more. Nothing changes then.
     /// </summary>
+    /// <param name="leaveVisitsAt">
+    ///     The locations whose open visits stay with the rep who has them now. Those of the others move to the new owner.
+    ///     Null when nobody was asked: then only visits that were left with a rep before stay.
+    /// </param>
     public async Task<int?> ReassignAsync(
         string name,
         string fromRepId,
         StaffMember to,
         IReadOnlyCollection<int> locationIds,
         string assignedById,
+        IReadOnlySet<int>? leaveVisitsAt = null,
         CancellationToken cancellationToken = default)
     {
         int[] ids = [.. locationIds.Distinct()];
@@ -137,7 +148,11 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
                 ]
             };
             db.AssignmentBatches.Add(batch);
-            await db.SaveChangesAsync(cancellation);
+            await db.SaveNewOwnersAsync(
+                db.Locations.Where(l => ids.Contains(l.Id)),
+                new BusinessCalendar(timeProvider).Today,
+                leaveVisitsAt,
+                cancellation);
             return batch.Id;
         }, cancellationToken);
     }

@@ -195,20 +195,21 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [InlineData(false)]
     public async Task Should_KeepTheOtherAssignment_When_AnotherManagerSavesFirst(bool isAssignedAlready)
     {
+        await AddLocationsAsync(_rathdrum, 1);
         if (isAssignedAlready)
             await AssignAsync(_wicklow, Colm);
+        ExpectedMove[] agreed = [new(isAssignedAlready ? Colm.Id : null, 1)];
         await using OrderingDbContext other = _database.CreateContext();
         bool hasRun = false;
-        await using OrderingDbContext db = _database.CreateContext(new BeforeSaveInterceptor(async () =>
+        await using OrderingDbContext db = _database.CreateContext(new BeforeTransactionInterceptor(async () =>
         {
-            // The first save adds the rep. The second is the assignment itself.
-            if (hasRun || !await other.Reps.AnyAsync(rep => rep.Id == Aoife.Id))
+            if (hasRun)
                 return;
             hasRun = true;
-            Assert.Equal(AssignStatus.Assigned, await StoreOn(other).AssignAsync(_wicklow, Brian, "first", []));
+            Assert.Equal(AssignStatus.Assigned, await StoreOn(other).AssignAsync(_wicklow, Brian, "first", agreed));
         }));
 
-        Assert.Equal(AssignStatus.ImpactChanged, await StoreOn(db).AssignAsync(_wicklow, Aoife, "second", []));
+        Assert.Equal(AssignStatus.ImpactChanged, await StoreOn(db).AssignAsync(_wicklow, Aoife, "second", agreed));
 
         Assert.True(hasRun);
         Assert.Equal("Brian via Wicklow", Describe(await OwnerAsync(_wicklow)));

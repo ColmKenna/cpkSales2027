@@ -202,14 +202,16 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             cancellationToken);
 
     /// <summary>Reassigns the locations, or none of them when the first rep does not own them all: a conflict.</summary>
+    /// <param name="leaveVisitsAt">Those of the locations whose open visits stay with the first rep.</param>
     internal Task<ApiCallResult<SavedBatchDto>> ReassignAsBatchAsync(
         string name,
         string fromRepId,
         string toRepId,
         IReadOnlyList<int> locationIds,
+        IReadOnlyList<int> leaveVisitsAt,
         CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<SavedBatchDto>(
-            BatchesPath, new { name, fromRepId, toRepId, locationIds }, cancellationToken);
+            BatchesPath, new { name, fromRepId, toRepId, locationIds, leaveVisitsAt }, cancellationToken);
 
     /// <summary>Reads the batches, latest first.</summary>
     internal Task<ApiCallResult<BatchPageDto>> GetBatchesAsync(int? after, CancellationToken cancellationToken) =>

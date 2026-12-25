@@ -8,6 +8,10 @@
 {
     <div><strong>@cover.Text</strong> until @VisitDueDto.Format(cover.EndsOn)</div>
 }
+@foreach (string handover in location.HandoverTexts)
+{
+    <div><strong>@handover</strong></div>
+}
 @if (location.Unscheduled.Any() && location.UnscheduledMinutes is { } minutes)
 {
     <div>Takes @DayLoad.Format(minutes)</div>

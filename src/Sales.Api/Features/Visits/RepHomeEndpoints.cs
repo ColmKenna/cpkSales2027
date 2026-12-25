@@ -45,6 +45,7 @@ internal static class RepHomeEndpoints
         RepDay Today,
         IReadOnlyList<NotSuppliedOrder> NotSupplied,
         IReadOnlyList<CoveredVisit> Covering,
+        IReadOnlyList<LeftVisit> Left,
         int CycleDecisions);
 
     private sealed record ChangedOrder(int Id);
@@ -85,6 +86,7 @@ internal static class RepHomeEndpoints
             await home.ReadTodayAsync(repId, cancellationToken),
             await notSupplied.ReadAsync(repId, cancellationToken),
             await home.ReadCoveringAsync(repId, cancellationToken),
+            await home.ReadLeftAsync(repId, cancellationToken),
             await cycleEnd.CountWaitingAsync(repId, cancellationToken)));
     }
 

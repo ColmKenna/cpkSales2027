@@ -275,6 +275,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
             due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique();
+            due.HasOne(d => d.LeftWith).WithMany().HasForeignKey(d => d.LeftWithId).OnDelete(DeleteBehavior.Restrict);
+            due.HasOne(d => d.InheritedFrom).WithMany().HasForeignKey(d => d.InheritedFromId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(due.Property(d => d.LeftWithId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(due.Property(d => d.InheritedFromId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.SettledById).HasMaxLength(Order.MaxSubjectIdLength));
             due.Property(d => d.SettledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.MissedReason).HasMaxLength(CycleEndRules.MaxReasonLength);

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225231603_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261225235320_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2125,8 +2125,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateOnly?>("ExtendedFrom")
                     .HasColumnType("date");
 
+                b.Property<string>("InheritedFromId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<DateOnly?>("KeptDueBy")
                     .HasColumnType("date");
+
+                b.Property<string>("LeftWithId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
@@ -2158,6 +2168,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("CallId");
+
+                b.HasIndex("InheritedFromId");
+
+                b.HasIndex("LeftWithId");
 
                 b.HasIndex("LocationId", "StartsOn")
                     .IsUnique();
@@ -3212,11 +3226,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("CallId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "InheritedFrom")
+                    .WithMany()
+                    .HasForeignKey("InheritedFromId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "LeftWith")
+                    .WithMany()
+                    .HasForeignKey("LeftWithId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", null)
                     .WithMany()
                     .HasForeignKey("LocationId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("InheritedFrom");
+
+                b.Navigation("LeftWith");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>
