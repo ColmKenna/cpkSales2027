@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> logger)
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
+    private const string AllowancesPath = "/api/v1/staff/manager/discount-allowances";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -32,6 +33,15 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             ? _sender.PutAsync<PermissionChangeDto>(path, cancellationToken)
             : _sender.DeleteAsync<PermissionChangeDto>(path, cancellationToken);
     }
+
+    /// <summary>Reads every current rep with how far they may lower prices.</summary>
+    internal Task<ApiCallResult<DiscountAllowanceDto[]>> GetDiscountAllowancesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<DiscountAllowanceDto[]>(AllowancesPath, cancellationToken);
+
+    internal Task<ApiCallResult<DiscountAllowanceDto>> SetDiscountAllowanceAsync(
+        string repId, decimal percent, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<DiscountAllowanceDto>(
+            $"{AllowancesPath}/{Uri.EscapeDataString(repId)}", new { percent }, cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(

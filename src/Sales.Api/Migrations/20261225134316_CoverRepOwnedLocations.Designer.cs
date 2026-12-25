@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225124531_CoverRepOwnedLocations")]
-partial class _20261225124531_CoverRepOwnedLocations
+[Migration("20261225134316_CoverRepOwnedLocations")]
+partial class _20261225134316_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -549,6 +549,10 @@ partial class _20261225124531_CoverRepOwnedLocations
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal>("DiscountPercent")
+                    .HasPrecision(4, 2)
+                    .HasColumnType("decimal(4,2)");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1592,6 +1596,18 @@ partial class _20261225124531_CoverRepOwnedLocations
 
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal?>("OverridePrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("OverrideReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<decimal?>("PriceBeforeOverride")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)

@@ -1,3 +1,4 @@
+@using System.Globalization
 @using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.Rep.QuantityPopover
 @{
@@ -34,3 +35,17 @@
     }
     <span id="order-quantity-error">@Html.ValidationMessage(QuantityPopover.FieldName)</span>
 </div>
+@if (Model.PriceKind != OrderEntryModel.FixedPriceKind && BreakPrompt.ListFor(Model.Product) is { Length: > 0 } prompts)
+{
+    decimal? quantity = Units.Read(Model.Quantity);
+    BreakPrompt? shown = quantity is { } entered ? BreakPrompt.Find(Model.Product, entered) : null;
+    <div id="break-prompts" role="status" data-quantity="@Model.FieldId" data-minimum="@Units.Format(measure.Minimum)" data-step="@Units.Format(measure.Step)">
+        @foreach (BreakPrompt prompt in prompts)
+        {
+            <p class="break-prompt" hidden="@(prompt != shown)" data-from="@prompt.From.ToString(CultureInfo.InvariantCulture)"
+               data-below="@Units.Format(prompt.Below)" data-target="@Units.Format(prompt.Target)"
+               data-one="@Units.Suffix(1m, prompt.Unit)" data-many="@Units.Suffix(2m, prompt.Unit)"><span>@(prompt == shown ? prompt.MoreText(quantity!.Value) : null)</span> @prompt.OfferText</p>
+        }
+    </div>
+    <script src="~/js/break-prompt.js" asp-append-version="true" defer></script>
+}

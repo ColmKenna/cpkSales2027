@@ -68,9 +68,11 @@ internal static class Units
     public static string LabelSuffix(string unit) => unit == Each ? string.Empty : $" ({NameMany(unit)})";
 
     /// <summary>A quantity with its unit, such as "2.5 kg" or "3".</summary>
-    public static string Describe(decimal quantity, string unit) => unit == Each
-        ? Format(quantity)
-        : $"{Format(quantity)} {(quantity == 1m ? NameOne(unit) : NameMany(unit))}";
+    public static string Describe(decimal quantity, string unit) => Format(quantity) + Suffix(quantity, unit);
+
+    /// <summary>What <see cref="Describe" /> puts after the number, such as " kg". Empty for Each.</summary>
+    public static string Suffix(decimal quantity, string unit) =>
+        unit == Each ? string.Empty : $" {(quantity == 1m ? NameOne(unit) : NameMany(unit))}";
 
     /// <summary>A quantity without zeros at the end, and with a decimal point whatever the server's language is.</summary>
     public static string Format(decimal quantity) => quantity.ToString("0.###", CultureInfo.InvariantCulture);

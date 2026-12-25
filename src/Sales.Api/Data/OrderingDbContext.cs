@@ -194,6 +194,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
             rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
+            rep.Property(r => r.DiscountPercent).HasPrecision(4, 2);
         });
 
         modelBuilder.Entity<LocationPosition>(position =>
@@ -394,6 +395,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
+            line.Property(l => l.OverridePrice).HasPrecision(18, 2);
+            line.Property(l => l.OverrideReason).HasMaxLength(CallLimits.MaxOverrideReasonLength);
+            line.Property(l => l.PriceBeforeOverride).HasPrecision(18, 2);
             line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
             line.Property(l => l.QuantityBeforeRunOut).HasPrecision(9, Quantities.MaxDecimals);
 
