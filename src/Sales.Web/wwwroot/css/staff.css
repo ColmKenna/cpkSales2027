@@ -74,7 +74,7 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
-h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .places + .form-row {
+h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
