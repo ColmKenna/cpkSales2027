@@ -233,6 +233,8 @@ else if (!isEmpty || !isConfirming)
                             {
                                 <partial name="_AvailabilityNotice" model="@AvailabilityNotice.SinceAdded(gone, line.NeedsNewQuantity
                                     ? "It is also sold differently now, so remove it."
+                                    : gone.IsRemovedAtCutOff
+                                    ? "It comes off the Order at the order cut-off, unless it is back on sale by then. Until then, you can only lower its quantity or remove it."
                                     : "It stays on the Order, but you can only lower its quantity or remove it.")" />
                             }
                             else if (line is { NeedsNewQuantity: true, Product: { } changed })

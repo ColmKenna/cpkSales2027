@@ -2,7 +2,7 @@ using System.Security.Claims;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>Visits service registration and the endpoint behind a rep's Home page.</summary>
+/// <summary>Visits service registration and the endpoints behind a rep's Home page.</summary>
 internal static class RepHomeEndpoints
 {
     public static IServiceCollection AddVisitsFeature(this IServiceCollection services)
@@ -15,6 +15,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<HeadOfficeOrderStore>();
         services.AddScoped<DespatchStore>();
         services.AddScoped<RepHomeStore>();
+        services.AddScoped<NotSuppliedStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<RepProductStore>();
         services.AddScoped<StockSuggestionStore>();
@@ -25,10 +26,44 @@ internal static class RepHomeEndpoints
         return services;
     }
 
-    public static void MapRepHomeEndpoints(this RouteGroupBuilder rep) => rep.MapGet("/home", ReadAsync);
+    private sealed record RepHome(RepDay Today, IReadOnlyList<NotSuppliedOrder> NotSupplied);
 
-    // The caller is the only rep whose day can be asked for.
+    private sealed record ChangedOrder(int Id);
+
+    public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
+    {
+        rep.MapGet("/home", ReadAsync);
+        RouteGroupBuilder told = rep.MapGroup("/locations/{locationId:int}/orders/{orderId:int}/told");
+        told.MapPut("/", TellAsync);
+        told.MapDelete("/", UndoAsync);
+    }
+
+    // The caller is the only rep whose home can be asked for.
     private static async Task<IResult> ReadAsync(
-        ClaimsPrincipal user, RepHomeStore store, CancellationToken cancellationToken) =>
-        Results.Ok(await store.ReadTodayAsync(user.FindFirstValue("sub")!, cancellationToken));
+        ClaimsPrincipal user, RepHomeStore home, NotSuppliedStore notSupplied, CancellationToken cancellationToken)
+    {
+        string repId = user.FindFirstValue("sub")!;
+        return Results.Ok(new RepHome(
+            await home.ReadTodayAsync(repId, cancellationToken),
+            await notSupplied.ReadAsync(repId, cancellationToken)));
+    }
+
+    private static async Task<IResult> TellAsync(
+        int locationId,
+        int orderId,
+        ClaimsPrincipal user,
+        NotSuppliedStore store,
+        CancellationToken cancellationToken) =>
+        Describe(orderId, await store.TellAsync(locationId, user.FindFirstValue("sub")!, orderId, cancellationToken));
+
+    private static async Task<IResult> UndoAsync(
+        int locationId,
+        int orderId,
+        ClaimsPrincipal user,
+        NotSuppliedStore store,
+        CancellationToken cancellationToken) =>
+        Describe(orderId, await store.UndoAsync(locationId, user.FindFirstValue("sub")!, orderId, cancellationToken));
+
+    private static IResult Describe(int orderId, bool found) =>
+        found ? Results.Ok(new ChangedOrder(orderId)) : Results.NotFound();
 }

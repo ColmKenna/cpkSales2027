@@ -56,6 +56,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
+    public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
@@ -214,6 +215,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.RemovedLines).WithOne().HasForeignKey(l => l.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.NotSuppliedLines).WithOne().HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.Replacements).WithOne().HasForeignKey(r => r.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -234,6 +237,16 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<NotSuppliedLine>(line =>
+        {
+            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+            line.Property(l => l.UnitPrice).HasPrecision(18, 2);
+            line.Property(l => l.RemovedAtUtc).HasConversion(UtcDateTime);
+            line.Property(l => l.ToldAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<OrderReplacement>(replacement =>

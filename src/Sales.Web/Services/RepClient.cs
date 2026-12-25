@@ -11,9 +11,22 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
-    /// <summary>Reads what the signed-in rep has recorded today.</summary>
-    internal Task<ApiCallResult<RepDayDto>> GetRepDayAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<RepDayDto>(RepHomePath, cancellationToken);
+    /// <summary>Reads what the signed-in rep has recorded today, and which orders of theirs lost products.</summary>
+    internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
+
+    /// <summary>
+    ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it
+    ///     again is safe.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> TellNotSuppliedAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.PutAsync<ChangedOrderDto>($"{RepOrderPath(locationId, orderId)}/told", cancellationToken);
+
+    /// <summary>Takes back <see cref="TellNotSuppliedAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> UndoToldAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>($"{RepOrderPath(locationId, orderId)}/told", cancellationToken);
 
     /// <summary>Searches the locations that the signed-in rep owns, or lists them all when there is no search.</summary>
     internal Task<ApiCallResult<RepLocationMatchesDto>> FindRepLocationsAsync(
