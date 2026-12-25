@@ -63,4 +63,33 @@ internal static class AbsenceRules
         : extendTo > (absentUntil > today ? absentUntil : today).AddYears(1)
             ? "The new due date must be within a year after the absence."
         : null;
+
+    /// <summary>
+    ///     The last day on which another rep can cover a visit: its deadline, or the last day off when that is later.
+    /// </summary>
+    public static DateOnly LastCoverDay(DateOnly deadline, DateOnly absentUntil) =>
+        deadline > absentUntil ? deadline : absentUntil;
+
+    /// <summary>Says why a rep can't cover a visit, or null when they can.</summary>
+    /// <param name="startsOn">The day on which the visit is first due.</param>
+    /// <param name="deadline">The deadline of the visit.</param>
+    /// <param name="absentUntil">The last day on which its own rep is off.</param>
+    /// <param name="daysOff">When the covering rep is off for whole days themselves.</param>
+    public static string? FindCoverProblem(
+        DateOnly startsOn,
+        DateOnly deadline,
+        DateOnly absentUntil,
+        DateOnly today,
+        IEnumerable<(DateOnly StartsOn, DateOnly EndsOn)> daysOff)
+    {
+        DateOnly last = LastCoverDay(deadline, absentUntil);
+        if (last < today)
+            return "It is too late to cover this visit. Extend its due date instead.";
+
+        DateOnly firstFree = startsOn > today ? startsOn : today;
+        foreach ((DateOnly offFrom, DateOnly offUntil) in daysOff.OrderBy(days => days.StartsOn))
+            if (offFrom <= firstFree && LastDeadline(offUntil) >= firstFree)
+                firstFree = LastDeadline(offUntil).AddDays(1);
+        return firstFree > last ? "The covering rep is off themselves until it is due. Choose another rep." : null;
+    }
 }

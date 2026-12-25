@@ -12,8 +12,14 @@ internal sealed record AbsentDays(DateOnly StartsOn, DateOnly EndsOn, int? Minut
 
 /// <param name="AffectedVisits">How many visits the rep can't make as planned, decided ones included.</param>
 /// <param name="UndecidedVisits">How many of them need a manager's decision.</param>
+/// <param name="CoveredVisits">How many of them another rep still covers.</param>
 internal sealed record RepAbsence(
-    int Id, string RepName, AbsentDays Days, int AffectedVisits = 0, int UndecidedVisits = 0);
+    int Id,
+    string RepName,
+    AbsentDays Days,
+    int AffectedVisits = 0,
+    int UndecidedVisits = 0,
+    int CoveredVisits = 0);
 
 internal enum RecordAbsenceStatus
 {
@@ -69,14 +75,16 @@ internal sealed class PlannedAbsenceStore(
     public DateOnly Today => _calendar.Today;
 
     /// <summary>
-    ///     Lists the absences of all reps that have not ended, first day first, and those that ended lately and still
-    ///     need a decision about a visit.
+    ///     Lists the absences of all reps that have not ended, first day first, those that ended lately and still need a
+    ///     decision about a visit, and those because of which another rep still covers one.
     /// </summary>
     public async Task<IReadOnlyList<RepAbsence>> ListAsync(CancellationToken cancellationToken = default)
     {
         DateOnly today = Today, earliest = today.AddDays(-DaysToDecide);
+        IQueryable<VisitCover> covers = db.CoversNow(today);
         var absences = await db.PlannedAbsences.AsNoTracking()
-            .Where(absence => absence.EndsOn >= earliest)
+            .Where(absence => absence.EndsOn >= earliest ||
+                covers.Any(cover => cover.AbsenceId == absence.Id && !cover.IsDone))
             .OrderBy(absence => absence.StartsOn).ThenBy(absence => absence.Rep.Name).ThenBy(absence => absence.Id)
             .Select(absence => new
             {
@@ -95,8 +103,10 @@ internal sealed class PlannedAbsenceStore(
                     absence.Id, absence.RepId, absence.Days.StartsOn, absence.Days.EndsOn, cancellationToken)
                 : [];
             int undecided = affected.Count(visit => visit.NeedsDecision);
-            if (absence.Days.EndsOn >= today || undecided > 0)
-                listed.Add(new RepAbsence(absence.Id, absence.RepName, absence.Days, affected.Count, undecided));
+            int covered = affected.Count(visit => visit.CoverEndsOn >= today);
+            if (absence.Days.EndsOn >= today || undecided > 0 || covered > 0)
+                listed.Add(new RepAbsence(
+                    absence.Id, absence.RepName, absence.Days, affected.Count, undecided, covered));
         }
 
         return listed;
@@ -170,7 +180,7 @@ internal sealed class PlannedAbsenceStore(
     /// <summary>
     ///     Ends an absence yesterday, so that the rep works again from today, or removes it when it has not begun before
     ///     today. Visits that lost their day because of it don't get it back. Removing an absence also takes back what
-    ///     was decided because of it. The decisions about one that had begun stay.
+    ///     was decided because of it. The decisions about one that had begun stay, and so do its covers.
     /// </summary>
     /// <param name="seen">The days that the caller saw, so that nobody's change is undone unseen.</param>
     public Task<EndAbsenceStatus> EndAsync(
@@ -187,6 +197,11 @@ internal sealed class PlannedAbsenceStore(
                 await db.AbsenceVisits.Where(visit => visit.AbsenceId == id).ToListAsync(cancellation);
             if (absence.StartsOn >= today)
             {
+                await visits.ClearDaysAsync(
+                    await db.CoversNow(today).Where(cover => cover.AbsenceId == id && !cover.IsDone)
+                        .Select(cover => cover.VisitDueId)
+                        .ToListAsync(cancellation),
+                    cancellation);
                 db.AbsenceVisits.RemoveRange(decisions);
                 db.PlannedAbsences.Remove(absence);
             }
@@ -250,31 +265,34 @@ internal sealed class PlannedAbsenceStore(
     }
 
     /// <summary>
-    ///     Takes the rep's visits off the days that they are off, remembers which they were, and returns how many visits
-    ///     that is.
+    ///     Takes the visits that the rep makes off the days that they are off, and returns how many visits that is.
+    ///     Remembers which of them are the rep's own. One that they cover stays with the absence that it is covered for.
     /// </summary>
     private async Task<int> UnscheduleAsync(PlannedAbsence absence, CancellationToken cancellationToken)
     {
         DateOnly from = absence.StartsOn > Today ? absence.StartsOn : Today, until = absence.EndsOn;
         IQueryable<Location> owned = coverage.OwnedBy(absence.RepId);
-        IQueryable<VisitDue> scheduled = db.VisitDues.Where(due =>
-            due.State == VisitDueState.Open && due.ScheduledOn >= from && due.ScheduledOn <= until &&
-            owned.Any(own => own.Id == due.LocationId));
-        var lost = await scheduled.Select(due => new { due.Id, due.LocationId, due.ScheduledOn })
+        var lost = await db.VisitsOf(absence.RepId, Today)
+            .Where(due => due.State == VisitDueState.Open && due.ScheduledOn >= from && due.ScheduledOn <= until)
+            .Select(due => new
+            {
+                due.Id, due.LocationId, due.ScheduledOn, IsOwn = owned.Any(own => own.Id == due.LocationId)
+            })
             .ToListAsync(cancellationToken);
         if (lost.Count == 0)
             return 0;
 
         Dictionary<int, AbsenceVisit> known = await db.AbsenceVisits.Where(visit => visit.AbsenceId == absence.Id)
             .ToDictionaryAsync(visit => visit.VisitDueId, cancellationToken);
-        foreach (var due in lost)
+        foreach (var due in lost.Where(due => due.IsOwn))
         {
             if (!known.TryGetValue(due.Id, out AbsenceVisit? visit))
                 db.AbsenceVisits.Add(visit = new AbsenceVisit { Absence = absence, VisitDueId = due.Id });
             visit.WasScheduledOn = due.ScheduledOn;
         }
 
-        await scheduled.ExecuteUpdateAsync(
+        int[] ids = [.. lost.Select(due => due.Id)];
+        await db.VisitDues.Where(due => ids.Contains(due.Id)).ExecuteUpdateAsync(
             due => due.SetProperty(d => d.ScheduledOn, (DateOnly?)null), cancellationToken);
 
         // The rep makes one visit to a location on a day, however many visits due it completes.

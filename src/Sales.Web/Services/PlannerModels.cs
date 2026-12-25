@@ -45,6 +45,30 @@ public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDura
 /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
 public sealed record ScheduledVisitDto(string Location, DateOnly? DueBy);
 
+/// <summary>A rep's part at a location where they cover visits for the owner, who is off.</summary>
+/// <param name="EndsOn">The last day on which the rep can work there.</param>
+public sealed record RepCoverDto(string ForRepName, DateOnly EndsOn)
+{
+    /// <summary>Such as "Covering for Colm".</summary>
+    public string Text => Describe(ForRepName);
+
+    /// <summary>Such as "Covering for Colm until Fri 16 Oct 2026".</summary>
+    public string FullText => $"{Text} until {VisitDueDto.Format(EndsOn)}";
+
+    public static string Describe(string forRepName) => $"Covering for {forRepName}";
+}
+
+/// <summary>A visit of the rep's own that another rep makes, because the rep is off.</summary>
+/// <param name="ScheduledOn">The day that they chose, or null while they have not.</param>
+/// <param name="CoverEndsOn">The last day on which they can make it.</param>
+public sealed record HandedOverVisitDto(
+    int LocationId, string Location, string Town, string RepName, DateOnly? ScheduledOn, DateOnly CoverEndsOn)
+{
+    /// <summary>Such as "Aoife covers until Fri 16 Oct 2026 · Scheduled for Tuesday 13 October".</summary>
+    public string Text => $"{RepName} covers until {VisitDueDto.Format(CoverEndsOn)} · " +
+        (ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet");
+}
+
 /// <summary>A location that the planner shows, with its visits, first deadline first.</summary>
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
 /// <param name="Position">The location's own position, or null while it has none.</param>
@@ -59,6 +83,9 @@ public sealed record PlannedLocationDto(
     int? Minutes,
     PlannedVisitDto[] Visits)
 {
+    /// <summary>Set when the rep covers the visits there for its owner. Null when it is their own.</summary>
+    public RepCoverDto? Cover { get; init; }
+
     /// <summary>The visits that need a day, first deadline first.</summary>
     public IEnumerable<PlannedVisitDto> Unscheduled => Visits.Where(visit => visit.NeedsDay);
 
@@ -99,7 +126,7 @@ public sealed record PlannedLocationDto(
     public string? FindProblem(DateOnly day, DateOnly today, DateOnly? from, bool isOff) =>
         Visits.Where(visit => from is null ? visit.NeedsDay : visit.ScheduledOn == from)
             .Select(visit => (DateOnly?)visit.StartsOn).Min() is { } startsOn
-            ? VisitDayRules.FindProblem(day, today, startsOn, isOff, Closure?.StartsOn, Closure?.EndsOn)
+            ? VisitDayRules.FindProblem(day, today, startsOn, isOff, Closure?.StartsOn, Closure?.EndsOn, Cover?.EndsOn)
             : null;
 
     /// <summary>
@@ -137,6 +164,9 @@ public sealed record PlannerDto(
 {
     /// <summary>When the rep is off in the week. They don't overlap.</summary>
     public AbsentDaysDto[] Absences { get; init; } = [];
+
+    /// <summary>The rep's own visits that others still have to make while the rep is off.</summary>
+    public HandedOverVisitDto[] HandedOver { get; init; } = [];
 
     public IEnumerable<DateOnly> Days => Enumerable.Range(0, 7).Select(WeekStartsOn.AddDays);
 

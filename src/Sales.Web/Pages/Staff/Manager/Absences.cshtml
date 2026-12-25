@@ -117,6 +117,10 @@
                         {
                             <div class="notice"><span><strong>Needs a decision:</strong> @absence.UndecidedVisits of @AbsenceVisitsModel.CountVisits(absence.AffectedVisits)</span></div>
                         }
+                        @if (absence.CoveredVisits > 0)
+                        {
+                            <div>Other reps cover @AbsenceVisitsModel.CountVisits(absence.CoveredVisits)</div>
+                        }
                     </div>
                     @if (absence.AffectedVisits > 0)
                     {

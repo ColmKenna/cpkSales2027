@@ -92,6 +92,7 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
                 visitId,
                 data => (extendTo is { } date && data.Absence.Visits.FirstOrDefault(v => v.Id == visitId) is { } visit
                     ? AbsenceRules.FindExtensionProblem(date, visit.EndsOn, end, data.Absence.Today)
+                    : Decision == "Cover" ? FindCoverProblem(data, visitId, onlyUndecided)
                     : null) ?? "This could not be saved. Check it and try again.",
                 cancellationToken);
         if (result.Value is not { } decided)
@@ -102,10 +103,28 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
             : $"Saved for {CountVisits(decided.Count)}: " + Decision switch
             {
                 "Extend" => "a later due date.",
-                "Cover" => "another rep covers.",
+                "Cover" => "another rep covers, and can see it now.",
                 _ => "the due date stays."
             } + (decided.Skipped > 0 ? $" {CountVisits(decided.Skipped)} left unchanged." : "");
         return RedirectToPage(new { Id });
+    }
+
+    /// <summary>Says why the chosen rep can't cover, or null when nothing on the page explains it.</summary>
+    private string? FindCoverProblem(AbsenceVisitPageDto data, int? visitId, bool onlyUndecided)
+    {
+        if (Array.Find(data.Reps, rep => rep.Id == CoveringRepId) is not { } rep)
+            return "Choose another rep to cover.";
+
+        foreach (AffectedVisitDto visit in data.Absence.Visits.Where(v =>
+                     visitId is null ? !onlyUndecided || v.NeedsDecision : v.Id == visitId))
+            if (AbsenceRules.FindCoverProblem(
+                    visit.StartsOn,
+                    visit.EndsOn,
+                    data.Absence.Days.EndsOn,
+                    data.Absence.Today,
+                    rep.DaysOff.Select(days => (days.StartsOn, days.EndsOn))) is { } problem)
+                return visitId is null ? $"Nothing was saved. {visit.Location.FullName}: {problem}" : problem;
+        return null;
     }
 
     /// <param name="describe">Says what was wrong, once the page is loaded.</param>
