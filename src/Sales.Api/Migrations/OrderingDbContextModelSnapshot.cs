@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225040524_KeepLinesNotSupplied";
+    public override string LastMigrationId => "20261225042016_AddNotSuppliedTold";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1082,6 +1082,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int");
 
                 b.Property<DateTime>("RemovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("ToldAtUtc")
                     .HasColumnType("datetime2");
 
                 b.Property<int>("Unit")

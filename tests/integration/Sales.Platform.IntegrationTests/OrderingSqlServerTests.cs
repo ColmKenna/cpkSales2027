@@ -1496,6 +1496,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(product, Assert.Single(remaining.Lines).ProductId);
         Assert.Equal((retired, 4m, NotSuppliedReason.Retired),
             (remaining.NotSupplied.Single().ProductId, remaining.NotSupplied.Single().Quantity, remaining.NotSupplied.Single().Reason));
+        var notSupplied = new NotSuppliedStore(
+            db, new RepProductStore(db, TimeProvider.System), new BusinessCalendar(TimeProvider.System), TimeProvider.System);
+        Assert.Equal("Old plasters", Assert.Single(Assert.Single(await notSupplied.ReadAsync("rep-a")).Lines).Product!.Name);
+        Assert.True(await notSupplied.TellAsync(location, "rep-a", shortened));
+        Assert.NotNull(Assert.Single(await notSupplied.ReadAsync("rep-a")).ToldAt);
+        Assert.True(await notSupplied.UndoAsync(location, "rep-a", shortened));
+        Assert.Null(Assert.Single(await notSupplied.ReadAsync("rep-a")).ToldAt);
 
         // An application that was stopped at the cut-off catches up when it starts.
         int waiting = await AddPendingAsync(submitted.AddDays(-2));

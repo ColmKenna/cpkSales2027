@@ -70,7 +70,7 @@
             @foreach (NotSuppliedLineDto line in order.NotSupplied)
             {
                 <li>
-                    <div><strong>@line.Product.Name</strong> @line.Product.Sku</div>
+                    <div><strong>@line.Product!.Name</strong> @line.Product.Sku</div>
                     <span>@line.Text</span>
                 </li>
             }

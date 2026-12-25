@@ -14,9 +14,10 @@ public sealed record DespatchEntryDto(Guid ProductId, decimal Quantity);
 public sealed record RecordedDespatchDto(string Despatched);
 
 /// <summary>A line that was taken off an order at its cut-off.</summary>
+/// <param name="Product">Null when the signed-in rep may not see it. Head Office sees every product.</param>
 /// <param name="Reason">NoActiveRange or Retired.</param>
 public sealed record NotSuppliedLineDto(
-    Guid ProductId, SavedProductDto Product, decimal Quantity, string Unit, string Reason)
+    Guid ProductId, SavedProductDto? Product, decimal Quantity, string Unit, string Reason)
 {
     /// <summary>Such as "3 not supplied: retired".</summary>
     public string Text => $"{Units.Describe(Quantity, Unit)} not supplied: " +
