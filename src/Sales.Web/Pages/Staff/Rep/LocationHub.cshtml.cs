@@ -5,7 +5,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>One location, for the rep who owns it or used to.</summary>
-public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
+public sealed class LocationHubModel(RepClient api) : ClosurePageModel
 {
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
@@ -29,7 +29,11 @@ public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
     /// <summary>Why a position was not saved.</summary>
     public string? PositionProblem { get; private set; }
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);
+    public override ClosureStateDto? Closure => Hub?.Closure;
+
+    private protected override object LocationRoute => new { LocationId };
+
+    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
 
     /// <summary>Saves what the rep's device read. One that is far away is saved only once the rep confirms it.</summary>
     /// <param name="latitude">A number as text with a decimal point, as the script writes it. So are the other two.</param>
@@ -54,7 +58,7 @@ public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
         if (captured.Far is not null)
         {
             (ToConfirm, Far) = (reading, captured.Far);
-            return await ShowAsync(cancellationToken);
+            return await LoadAsync(cancellationToken);
         }
 
         PositionMessage = "Position saved.";
@@ -63,7 +67,7 @@ public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
         Task<IActionResult> RefuseAsync(string problem)
         {
             PositionProblem = problem;
-            return ShowAsync(cancellationToken);
+            return LoadAsync(cancellationToken);
         }
     }
 
@@ -76,7 +80,7 @@ public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
         {
             PositionProblem =
                 "Someone set another position while you had this page open, so nothing changed. This is the position now.";
-            return await ShowAsync(cancellationToken);
+            return await LoadAsync(cancellationToken);
         }
 
         if (result.Value is null)
@@ -86,9 +90,13 @@ public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
         return ShowPosition();
     }
 
+    private protected override Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
+        ClosedDaysDto? days, ClosedDaysDto? replaces, CancellationToken cancellationToken) =>
+        api.SetClosureAsync(LocationId, days, replaces, cancellationToken);
+
     private RedirectToPageResult ShowPosition() => RedirectToPage(null, null, new { LocationId }, "position");
 
-    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RepLocationDto> result = await ReadAccessAsync(
             api.GetRepLocationAsync(LocationId, cancellationToken));

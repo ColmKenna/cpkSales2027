@@ -19,6 +19,10 @@
 </nav>
 <h1>@location.Name</h1>
 <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
+@if (Model.Closure!.Text is { } closed)
+{
+    <div class="alert alert-warning"><strong>@closed</strong>. Orders carry on. <a href="#@ClosureCard.Fragment">See the closure</a></div>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -200,6 +204,8 @@
         }
     }
 </section>
+<partial name="_ClosureCard"
+         model='new ClosureCard(Model.Closure, "a rep", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
 <section class="card">
     <h2>Contacts</h2>
     @if (Model.InactiveMain is { } inactiveMain)

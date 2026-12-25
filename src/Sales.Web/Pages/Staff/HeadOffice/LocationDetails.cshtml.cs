@@ -6,12 +6,14 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     A location's type, Location Profiles and Master Location, the defaults that follow, and its contacts. Replacing
-///     the main contact or marking them inactive takes two steps: choosing it opens this page with a question that
-///     names who is affected, and only the answer changes anything.
+///     A location's type, Location Profiles and Master Location, the defaults that follow, its temporary closure and
+///     its contacts. Replacing the main contact or marking them inactive takes two steps: choosing it opens this page
+///     with a question that names who is affected, and only the answer changes anything.
 /// </summary>
-public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDataPageModel
+public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : ClosurePageModel
 {
+    private ClosureStateDto? _closure;
+
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
@@ -48,6 +50,10 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
     public LocationDetailsDto Details { get; private set; } = null!;
 
     public LocationOverviewDto Overview { get; private set; } = null!;
+
+    public override ClosureStateDto? Closure => _closure;
+
+    private protected override object LocationRoute => new { CustomerId, LocationId };
 
     public ContactDto? MainContact => FindContact(Details.MainContactId) ?? InactiveMain;
 
@@ -165,6 +171,10 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         return Finish(result, contact => $"{contact.Name} is now the main contact.");
     }
 
+    private protected override Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
+        ClosedDaysDto? days, ClosedDaysDto? replaces, CancellationToken cancellationToken) =>
+        api.SetClosureAsync(CustomerId, LocationId, days, replaces, cancellationToken);
+
     private async Task<IActionResult> SetActiveAsync(bool isActive, CancellationToken cancellationToken)
     {
         // An unreadable new main contact must not count as none.
@@ -197,7 +207,7 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         return RedirectToPage(new { CustomerId, LocationId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<LocationDetailsDto> result = await ReadAccessAsync(
             api.GetLocationAsync(CustomerId, LocationId, cancellationToken));
@@ -209,8 +219,14 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         if (overview.Value is null)
             return StaffAccessFilter.Failure(overview.StatusCode);
 
+        ApiCallResult<ClosureStateDto> closure = await ReadAccessAsync(
+            api.GetClosureAsync(CustomerId, LocationId, cancellationToken));
+        if (closure.Value is null)
+            return StaffAccessFilter.Failure(closure.StatusCode);
+
         Details = result.Value;
         Overview = overview.Value;
+        _closure = closure.Value;
         return Page();
     }
 

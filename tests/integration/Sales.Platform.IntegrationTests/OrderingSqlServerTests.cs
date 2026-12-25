@@ -796,6 +796,37 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneClosure_When_TwoPeopleRecordOneAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+
+        SetClosureStatus[] recorded = await Task.WhenAll(RecordAsync(7, "one"), RecordAsync(14, "two"));
+
+        Assert.Equal([SetClosureStatus.Saved, SetClosureStatus.ClosureChanged], recorded.Order());
+        TemporaryClosure closure = Assert.Single(await db.TemporaryClosures.ToListAsync());
+        Assert.Equal(today.AddDays(closure.ChangedById == "one" ? 7 : 14), closure.EndsOn);
+
+        async Task<SetClosureStatus> RecordAsync(int days, string by)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            return (await new TemporaryClosureStore(own, coverage, TimeProvider.System).SetByHeadOfficeAsync(
+                customer, shop, by, new ClosedDays(today, today.AddDays(days)), replaces: null)).Status;
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneMove_When_TheTownIsMovedToTwoCountiesAtOnce()
     {
         await MigrateAsync();
@@ -1515,7 +1546,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
         await AssignAsync(new PlaceKey(CoverageLevel.County, county), "rep-a", new ExpectedMove(null, 2 * perTown));
         await AssignAsync(new PlaceKey(CoverageLevel.Town, arklow), "rep-b", new ExpectedMove("rep-a", perTown));
-        var store = new RepLocationStore(db, coverage, new LocationPositionStore(db, coverage, TimeProvider.System));
+        var store = new RepLocationStore(
+            db,
+            coverage,
+            new LocationPositionStore(db, coverage, TimeProvider.System),
+            new TemporaryClosureStore(db, coverage, TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
         await store.SearchAsync("rep-a", "murphy 0000", null);
