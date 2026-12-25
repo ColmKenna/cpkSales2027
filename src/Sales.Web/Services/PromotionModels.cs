@@ -9,6 +9,9 @@ namespace Sales.Web.Services;
 [JsonDerivedType(typeof(SpendThresholdTermsDto), "SpendThreshold")]
 public abstract record PromotionTermsDto(string Name)
 {
+    /// <summary>Which of the four kinds it is, such as "Bundle".</summary>
+    [JsonIgnore] public abstract string ShapeName { get; }
+
     /// <summary>The whole offer in one line.</summary>
     [JsonIgnore] public abstract string Text { get; }
 
@@ -36,6 +39,8 @@ public sealed record BuyXGetYTermsDto(
     decimal RewardPrice,
     int? MaxRepeats) : PromotionTermsDto(Name)
 {
+    public override string ShapeName => "Buy X Get Y";
+
     public bool IsFree => RewardPrice == 0m;
 
     /// <summary>Such as "Buy 10 SPF30, get 2 Aftersun free" or "Buy 10 from Suncare, get 2 Aftersun at €5.00 each".</summary>
@@ -60,6 +65,8 @@ public sealed record BuyXGetYTermsDto(
 /// <param name="Price">What one set of the items costs, without tax.</param>
 public sealed record BundleTermsDto(string Name, decimal Price, BundleItemTermsDto[] Items) : PromotionTermsDto(Name)
 {
+    public override string ShapeName => "Bundle";
+
     /// <summary>Such as "1 Aftersun + 1 Lip Balm + 1 SPF30 for €18.00".</summary>
     public override string Text =>
         $"{string.Join(" + ", Items.Select(item => $"{Units.Describe(item.Quantity, item.Unit)} {item.ProductName}"))} for {Price:C}";
@@ -81,6 +88,8 @@ public sealed record BundleItemTermsDto(string ProductName, decimal Quantity, st
 public sealed record MixAndMatchTermsDto(
     string Name, int Quantity, decimal Price, string? SourceName, string[] ProductNames) : PromotionTermsDto(Name)
 {
+    public override string ShapeName => "Mix and Match";
+
     /// <summary>Such as "Any 3 from Suncare for €25.00" or "Any 3 from Aftersun, Lip Balm or SPF30 for €25.00".</summary>
     public override string Text => $"Any {Quantity} from {ChoiceText} for {Price:C}";
 
@@ -104,6 +113,8 @@ public sealed record MixAndMatchTermsDto(
 /// <param name="Discount">What it takes off the Order.</param>
 public sealed record SpendThresholdTermsDto(string Name, decimal MinimumSpend, decimal Discount) : PromotionTermsDto(Name)
 {
+    public override string ShapeName => "Spend Threshold";
+
     /// <summary>Such as "Spend €500.00, get €25.00 off".</summary>
     public override string Text => $"Spend {MinimumSpend:C}, get {Discount:C} off";
 

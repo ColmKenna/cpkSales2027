@@ -15,7 +15,7 @@ namespace Sales.Api.Features.Pricing;
 /// <param name="Others">How many other products earn the new promotion by themselves.</param>
 /// <param name="OthersBeaten">For how many of those the other promotion wins too.</param>
 internal sealed record PromotionOverlap(
-    CurrentPromotion Promotion,
+    PromotionSummary Promotion,
     IReadOnlyList<OrderedProduct> Order,
     decimal? Spend,
     decimal Saving,
@@ -44,9 +44,9 @@ internal sealed class PromotionOverlaps(OrderingDbContext db)
             .OrderBy(p => p.Id)
             .ToListAsync(cancellationToken);
         IEnumerable<PromotionOverlap> overlaps = added is SpendThresholdPromotion spend
-            ? others.OfType<SpendThresholdPromotion>().Select(other => Compare(spend, other, today)).OfType<PromotionOverlap>()
+            ? others.OfType<SpendThresholdPromotion>().Select(other => Compare(spend, other)).OfType<PromotionOverlap>()
             : await CompareOnProductsAsync(
-                added, [.. others.Where(other => other is not SpendThresholdPromotion)], today, cancellationToken);
+                added, [.. others.Where(other => other is not SpendThresholdPromotion)], cancellationToken);
         return [.. overlaps.OrderByDescending(overlap => overlap.Saving)];
     }
 
@@ -73,15 +73,15 @@ internal sealed class PromotionOverlaps(OrderingDbContext db)
     }
 
     private static PromotionOverlap? Compare(
-        SpendThresholdPromotion added, SpendThresholdPromotion other, DateOnly today) =>
+        SpendThresholdPromotion added, SpendThresholdPromotion other) =>
         OrderOffers.FindSpendThreshold(added.MinimumSpend, added.MinimumSpend, [other, added]) is { } best &&
         best.Promotion == other
             ? new PromotionOverlap(
-                CurrentPromotion.Of(other, today), [], added.MinimumSpend, best.Worth, added.OrderDiscount, 0, 0)
+                PromotionSummary.Of(other), [], added.MinimumSpend, best.Worth, added.OrderDiscount, 0, 0)
             : null;
 
     private async Task<IReadOnlyList<PromotionOverlap>> CompareOnProductsAsync(
-        Promotion added, Promotion[] others, DateOnly today, CancellationToken cancellationToken)
+        Promotion added, Promotion[] others, CancellationToken cancellationToken)
     {
         // Orders ignore a promotion on an archived range too.
         others = [.. others.Where(other =>
@@ -153,7 +153,7 @@ internal sealed class PromotionOverlaps(OrderingDbContext db)
                 .ThenBy(trial => products[trial.Lines[0].ProductId].Name, StringComparer.OrdinalIgnoreCase)
                 .First();
             overlaps.Add(new PromotionOverlap(
-                CurrentPromotion.Of(other, today),
+                PromotionSummary.Of(other),
                 [.. example.Select(line => new OrderedProduct(products[line.ProductId].Name, line.Quantity, line.Unit))],
                 null,
                 saving,

@@ -58,9 +58,17 @@ public sealed class HeadOfficePromotionClient(HttpClient httpClient, ILogger<Hea
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
-    /// <summary>Lists the live promotions, and then the scheduled ones.</summary>
-    public Task<ApiCallResult<PromotionDto[]>> GetPromotionsAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<PromotionDto[]>(PromotionsPath, cancellationToken);
+    /// <summary>Lists the promotions with one of the <see cref="PromotionStatusNames" />.</summary>
+    /// <param name="after">The ended promotion to continue after, or null for the first page.</param>
+    public Task<ApiCallResult<PromotionPageDto>> GetPromotionsAsync(
+        string status, int? after, CancellationToken cancellationToken) =>
+        _sender.GetAsync<PromotionPageDto>(
+            QueryHelpers.AddQueryString(PromotionsPath, new Dictionary<string, string?>
+            {
+                ["status"] = status,
+                ["after"] = after?.ToString(CultureInfo.InvariantCulture)
+            }),
+            cancellationToken);
 
     /// <summary>Reads the Price Tiers and Customers that a new promotion can be for.</summary>
     /// <param name="find">Part of the name of Customers to find, or null to find none.</param>

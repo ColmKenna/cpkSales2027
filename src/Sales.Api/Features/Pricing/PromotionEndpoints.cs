@@ -59,8 +59,7 @@ internal static class PromotionEndpoints
     public static void MapPromotionEndpoints(this RouteGroupBuilder headOffice)
     {
         RouteGroupBuilder promotions = headOffice.MapGroup("/promotions");
-        promotions.MapGet("/", async (PromotionStore store, CancellationToken cancellationToken) =>
-            Results.Ok(await store.ListAsync(cancellationToken)));
+        promotions.MapGet("/", ListAsync);
         promotions.MapGet("/audience-choices", ReadChoicesAsync);
         promotions.MapPost("/", AddAsync);
         promotions.MapPost("/bundles", AddBundleAsync);
@@ -68,6 +67,16 @@ internal static class PromotionEndpoints
         promotions.MapPost("/spend-thresholds", AddSpendThresholdAsync);
         promotions.MapPost("/{promotionId:int}/end", EndAsync);
     }
+
+    /// <param name="after">The ended promotion to continue after. The other lists have one page.</param>
+    private static async Task<IResult> ListAsync(
+        PromotionStore store,
+        CancellationToken cancellationToken,
+        PromotionStatus status = PromotionStatus.Live,
+        int? after = null) =>
+        Enum.IsDefined(status)
+            ? Results.Ok(await store.ListAsync(status, after, cancellationToken))
+            : Results.BadRequest();
 
     private static async Task<IResult> ReadChoicesAsync(
         string? find, int[] customerIds, PromotionStore store, CancellationToken cancellationToken) =>
