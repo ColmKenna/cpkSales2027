@@ -43,7 +43,7 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Assigned Deal, Assigned Tier A. They count for every Location.", await ReadAsync(office, details));
 
         string pad = await ReadAsync(browser, search);
-        Assert.Contains($"{8.5m:C} each — Assigned Deal (better than your tier price {10.8m:C})", pad);
+        Assert.Contains($"{8.5m:C} each — Assigned Deal (better than the Assigned Tier A price {10.8m:C})", pad);
         Assert.Contains($"{9m:C} each — Assigned Tier A (better than the base price {10m:C})", pad);
         string popover = await ReadAsync(browser, $"{search}&productId={spf30}");
         Assert.Contains($"<strong>{8.5m:C}</strong> each (tier price, without tax)", popover);
@@ -51,7 +51,7 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
             ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "2"));
         string order = started.Headers.Location!.OriginalString.Split('?')[0];
         string review = await ReadAsync(browser, $"{order}?tab=review");
-        Assert.Contains($"2 at {8.5m:C} each — Assigned Deal (better than your tier price {10.8m:C}): <strong>{17m:C}</strong>", review);
+        Assert.Contains($"2 at {8.5m:C} each — Assigned Deal (better than the Assigned Tier A price {10.8m:C}): <strong>{17m:C}</strong>", review);
 
         // A submitted order keeps its price when the customer loses the tiers.
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", review,

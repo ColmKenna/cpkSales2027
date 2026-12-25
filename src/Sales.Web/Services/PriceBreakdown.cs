@@ -17,9 +17,20 @@ public sealed record PriceCandidate(string Name, string ComparedName, decimal Pr
 public sealed record PriceBreakdown(PriceCandidate[] Candidates, PriceCandidate Winner, PriceCandidate? RunnerUp)
 {
     /// <summary>What gives the price, such as "Tier A (better than the base price €12.00)".</summary>
-    public string SourceText => RunnerUp is null
-        ? Winner.Name
-        : $"{Winner.Name} (better than {RunnerUp.ComparedName} {RunnerUp.Price:C})";
+    public string SourceText
+    {
+        get
+        {
+            if (RunnerUp is null)
+                return Winner.Name;
+
+            // When one tier beats another, "your tier price" could be either.
+            string compared = RunnerUp.ComparedName == Winner.ComparedName
+                ? $"the {RunnerUp.Name} price"
+                : RunnerUp.ComparedName;
+            return $"{Winner.Name} (better than {compared} {RunnerUp.Price:C})";
+        }
+    }
 
     /// <summary>Explains the price of one unit on a line with this quantity.</summary>
     public static PriceBreakdown For(RepProductDto product, decimal quantity)

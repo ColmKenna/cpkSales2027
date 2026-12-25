@@ -557,8 +557,9 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     font-weight: 400;
 }
 
-.line-price th {
-    overflow-wrap: anywhere;
+/* Only a long tier name is split. A price stays in one piece. */
+.line-price td {
+    overflow-wrap: normal;
 }
 
 .line-price thead th {
