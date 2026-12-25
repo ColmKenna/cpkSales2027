@@ -41,4 +41,7 @@ internal sealed class Location
     public int? MasterLocationId { get; set; }
 
     public Location? MasterLocation { get; init; }
+
+    /// <summary>The times that it was closed for good. It is closed now when one of them was not reopened.</summary>
+    public ICollection<PermanentClosure> PermanentClosures { get; init; } = [];
 }

@@ -10,5 +10,6 @@ internal static class DirectoryProjections
     public static readonly Expression<Func<Location, LocationSummary>> ToLocationSummary = l => new LocationSummary(
         l.Id,
         l.Name,
-        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name));
+        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+        l.PermanentClosures.Any(c => c.ReopenedAtUtc == null));
 }

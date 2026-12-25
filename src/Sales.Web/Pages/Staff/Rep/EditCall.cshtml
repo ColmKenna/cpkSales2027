@@ -25,7 +25,7 @@
 }
 <p class="call-help">
     Correct or remove what you recorded. You cannot add to a saved Call.
-    @if (call.IsAssigned)
+    @if (call.CanRecord)
     {
         <text>If you forgot something, <a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@call.Id">record a follow-up Call</a>.</text>
     }
@@ -74,13 +74,17 @@
                 {
                     SavedStockLineDto saved = Model.FindSaved(Model.Stock[i])!;
                     string name = saved.Product?.Name ?? "Unavailable product";
+                    LowStockHint? hint = EditCallModel.CanChange(saved)
+                        ? LowStockHint.For(
+                            Model.LowStockLevels.GetValueOrDefault(saved.ProductId), Html.IdFor(m => m.Stock[i].Count), Model.Stock[i].Count, saved.Unit)
+                        : null;
                     <li class="@(saved.IsNotChecked ? "in-person-only" : null)">
                         <partial name="_SavedProduct" model="saved.Product" />
                         <div class="stock-line">
                             <input type="hidden" asp-for="Stock[i].ProductId" />
                             @if (EditCallModel.CanChange(saved))
                             {
-                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
+                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" aria-describedby="@hint?.Id" /> Low</label>
                                 <div class="field">
                                     <label asp-for="Stock[i].Count">Count@(Units.LabelSuffix(saved.Unit))</label>
                                     <input asp-for="Stock[i].Count" type="text" inputmode="@Units.InputMode(saved.Unit)" autocomplete="off"
@@ -93,6 +97,7 @@
                                 <label><strong>@saved.StockText</strong></label>
                             }
                             <label><input asp-for="Stock[i].Remove" class="remove" aria-label="Remove: @name" /> Remove</label>
+                            <partial name="_LowStockHint" model="hint" />
                         </div>
                         <span id="count-error-@i" asp-validation-for="Stock[i].Count"></span>
                     </li>
@@ -136,3 +141,4 @@
         <a class="btn btn-secondary" asp-page="./SavedCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Cancel</a>
     </div>
 </form>
+<script src="~/js/low-stock.js" asp-append-version="true" defer></script>

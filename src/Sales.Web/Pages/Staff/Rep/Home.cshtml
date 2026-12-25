@@ -84,7 +84,7 @@
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
                             <partial name="_RecordedOrder"
-                                     model="new RecordedOrderRow(activity.LocationId, order, order.DescribeAction(isAssigned: true))" />
+                                     model="new RecordedOrderRow(activity.LocationId, order, order.DescribeAction(canDraft: true))" />
                         }
                     </div>
                 </li>

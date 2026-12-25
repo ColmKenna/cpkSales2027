@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -69,6 +70,32 @@ public sealed partial class LocationPositionTests(StaffSite site) : IClassFixtur
 
         Assert.Contains("Someone set another position while you had this page open", html);
         Assert.Contains("52.93400, -6.22440", html);
+    }
+
+    [Fact]
+    public async Task Should_KeepThePositionAsItIs_When_TheLocationIsClosedForGood()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{location}";
+        string open = await CaptureAsync(browser, hub, await ReadAsync(browser, hub), "52.9339", "-6.2244", "10");
+        await CloseAsync(location);
+
+        string closed = await ReadAsync(browser, hub);
+        Assert.Contains("<strong>Confirmed on site</strong>", closed);
+        Assert.DoesNotContain("Set location from GPS", closed);
+        Assert.DoesNotContain("Remove this position", closed);
+
+        // The forms that were open already are refused.
+        const string problem = "This Location was closed for good while you had this page open";
+        string moved = await PostPageAsync(browser, $"{hub}?handler=Position", open,
+            ("latitude", "52.9340"), ("longitude", "-6.2244"), ("accuracy", "10"));
+        Assert.Contains(problem, moved);
+        Assert.Contains("52.93390, -6.22440", moved);
+        string reverted = await PostPageAsync(browser, $"{hub}?handler=Revert", open,
+            ("positionId", PositionId().Match(open).Groups[1].Value));
+        Assert.Contains(problem, reverted);
+        Assert.Contains("52.93390, -6.22440", reverted);
     }
 
     [Theory]
@@ -158,6 +185,15 @@ public sealed partial class LocationPositionTests(StaffSite site) : IClassFixtur
         using HttpClient browser = site.Browser(site.CreateAccount(["Head Office User"]));
         return await FollowAsync(browser, path, await PostAsync(
             browser, path, await ReadAsync(browser, path), ("Position", position)));
+    }
+
+    private async Task CloseAsync(int location)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        int customer = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>()
+            .Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
+        Assert.NotNull(await scope.ServiceProvider.GetRequiredService<PermanentClosureStore>()
+            .SetAsync(customer, location, true, "office"));
     }
 
     private async Task<int> FindTownAsync(int location)
