@@ -65,6 +65,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
     public DbSet<PlannedAbsence> PlannedAbsences => Set<PlannedAbsence>();
+    public DbSet<AbsenceVisit> AbsenceVisits => Set<AbsenceVisit>();
     public DbSet<VisitDue> VisitDues => Set<VisitDue>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
@@ -252,6 +253,19 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(absence.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(absence.Property(a => a.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
             absence.Property(a => a.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<AbsenceVisit>(visit =>
+        {
+            // Both go when the absence is removed, or when the visit due is not in the location's plan any more.
+            visit.HasOne(v => v.Absence).WithMany().HasForeignKey(v => v.AbsenceId).OnDelete(DeleteBehavior.Cascade);
+            visit.HasOne<VisitDue>().WithMany().HasForeignKey(v => v.VisitDueId).OnDelete(DeleteBehavior.Cascade);
+            visit.HasOne(v => v.CoveringRep).WithMany().HasForeignKey(v => v.CoveringRepId)
+                .OnDelete(DeleteBehavior.Restrict);
+            visit.HasIndex(v => new { v.AbsenceId, v.VisitDueId }).IsUnique();
+            UseCaseSensitiveCollation(visit.Property(v => v.CoveringRepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(visit.Property(v => v.DecidedById).HasMaxLength(Order.MaxSubjectIdLength));
+            visit.Property(v => v.DecidedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<VisitDue>(due =>

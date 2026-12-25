@@ -30,7 +30,8 @@ internal static class PlannedAbsenceEndpoints
         IReadOnlyList<AbsentDays> Existing,
         AbsentDays? Extended);
 
-    private sealed record EndedAbsence(int Id);
+    /// <param name="IsRemoved">Whether nothing is left of it, because it had not begun before today.</param>
+    private sealed record EndedAbsence(int Id, bool IsRemoved);
 
     public static void MapPlannedAbsenceEndpoints(this RouteGroupBuilder manager)
     {
@@ -93,12 +94,14 @@ internal static class PlannedAbsenceEndpoints
         int? minutesOff,
         ClaimsPrincipal user,
         PlannedAbsenceStore store,
-        CancellationToken cancellationToken) =>
-        await store.EndAsync(
-            id, new AbsentDays(startsOn, endsOn, minutesOff), user.FindFirstValue("sub")!, cancellationToken) ==
-        EndAbsenceStatus.Ended
-            ? Results.Ok(new EndedAbsence(id))
-            : Results.Conflict();
+        CancellationToken cancellationToken)
+    {
+        EndAbsenceStatus status = await store.EndAsync(
+            id, new AbsentDays(startsOn, endsOn, minutesOff), user.FindFirstValue("sub")!, cancellationToken);
+        return status == EndAbsenceStatus.AbsenceChanged
+            ? Results.Conflict()
+            : Results.Ok(new EndedAbsence(id, status == EndAbsenceStatus.Removed));
+    }
 
     private static IResult Refuse(string problem) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(RecordAbsence.EndsOn)] = [problem] });

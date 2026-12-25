@@ -77,6 +77,75 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
     }
 
     [Fact]
+    public async Task Should_FlagTheAbsenceUntilEveryVisitIsDecided_When_VisitsAreAffected()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        (StaffSite.Account cover, _) = await site.AddRepAsync();
+        (rep.Name, cover.Name) = ("Dara Quinn", "Emer Walsh");
+        await AddVisitAsync(shop, Monday);
+        await AddVisitAsync(shop, Monday.AddDays(1), startsDaysAgo: 40);
+        using HttpClient manager = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+        using HttpClient browser = site.Browser(rep);
+        string form = await ReadAsync(manager, Page);
+        await AssertStatusAsync(
+            HttpStatusCode.Redirect, PostAsync(manager, Page, form, Form(rep, Monday, Monday.AddDays(2), "")));
+        string flagged = await ReadAbsenceAsync();
+        Assert.Contains("Needs a decision:</strong> 2 of 2 visits", flagged);
+        string path = Regex.Match(flagged, @"href=""([^""]+/visits)""").Groups[1].Value;
+        string page = Flat(await ReadAsync(manager, path));
+        Assert.Contains($"Was scheduled for {Short(Monday)}", page);
+        Assert.DoesNotContain($@"<option value=""{rep.Subject}""", page);
+        string[] ids = [.. Regex.Matches(page, @"<li id=""visit-(\d+)""").Select(match => match.Groups[1].Value)];
+        Assert.Equal(2, ids.Length);
+        (string, string)[] seen =
+            [("seenStart", $"{Monday:yyyy-MM-dd}"), ("seenEnd", $"{Monday.AddDays(2):yyyy-MM-dd}")];
+
+        // One visit at a time, with what is wrong beside it.
+        Assert.Contains("Choose what happens.", await SendAsync(("Decision", "")));
+        Assert.Contains("Enter the new due date.", await SendAsync(("Decision", "Extend"), ("ExtendTo", "soon")));
+        Assert.Contains(
+            "The new due date must be after the absence.",
+            await SendAsync(("Decision", "Extend"), ("ExtendTo", $"{Monday:yyyy-MM-dd}")));
+        Assert.Contains("Choose who covers.", await SendAsync(("Decision", "Cover")));
+        Assert.Contains(
+            "This could not be saved.", await SendAsync(("Decision", "Cover"), ("CoveringRepId", rep.Subject)));
+        DateOnly later = Today.AddDays(30);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, path, page,
+            [.. seen, ("VisitIds", ids[0]), ("Decision", "Extend"), ("ExtendTo", $"{later:yyyy-MM-dd}")]));
+        Assert.Contains("Saved for 1 visit: a later due date.", await ReadAsync(manager, path));
+        Assert.Contains($"By {Short(later)}", Flat(await ReadAsync(browser, $"/rep/planner?week={Monday:yyyy-MM-dd}")));
+        Assert.Contains("Needs a decision:</strong> 1 of 2 visits", await ReadAbsenceAsync());
+
+        // The rest together, without touching the first.
+        string all = $"{path}?handler=All";
+        (string, string)[] both = [.. seen, ("VisitIds", ids[0]), ("VisitIds", ids[1])];
+        Assert.Contains("Choose what happens.", await PostPageAsync(manager, all, page, both));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, all, page,
+            [.. both, ("Decision", "Cover"), ("CoveringRepId", cover.Subject)]));
+        string done = Flat(await ReadAsync(manager, path));
+        Assert.Contains("Saved for 1 visit: another rep covers. 1 visit left unchanged.", done);
+        Assert.Contains("Every visit has a decision.", done);
+        Assert.Contains("<strong>Cover:</strong> Emer Walsh covers", done);
+        Assert.Contains($"<strong>Extend:</strong> Extended to {Short(later)}", done);
+        string settled = await ReadAbsenceAsync();
+        Assert.DoesNotContain("Needs a decision", settled);
+        Assert.Contains("See decisions", settled);
+
+        // The absence that the page shows is the one that is decided about.
+        Assert.Contains("This absence was changed while you had this page open", await PostPageAsync(manager, path, page,
+            ("seenStart", $"{Monday:yyyy-MM-dd}"), ("seenEnd", $"{Monday:yyyy-MM-dd}"), ("VisitIds", ids[0]),
+            ("Decision", "Keep")));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(manager, path, page, ("Decision", "Keep")));
+        await AssertStatusAsync(HttpStatusCode.NotFound, manager.GetAsync($"{Page}/999999/visits"));
+
+        async Task<string> SendAsync(params (string, string)[] fields) =>
+            Flat(await PostPageAsync(manager, path, page, [.. seen, ("VisitIds", ids[0]), .. fields]));
+
+        async Task<string> ReadAbsenceAsync() =>
+            Regex.Match(Flat(await ReadAsync(manager, Page)), "<strong>Dara Quinn</strong>.*?</li>").Value;
+    }
+
+    [Fact]
     public async Task Should_ShortenTheWorkingDay_When_TheRepIsOffForPartOfADay()
     {
         (StaffSite.Account rep, int shop) = await site.AddRepAsync();
@@ -127,11 +196,16 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
                 other.PostAsJsonAsync(Endpoint, new { repId = rep.Subject, startsOn = Monday, endsOn = Monday }));
             await AssertStatusAsync(HttpStatusCode.Forbidden,
                 other.DeleteAsync($"{Endpoint}/1?startsOn={Monday:yyyy-MM-dd}&endsOn={Monday:yyyy-MM-dd}"));
+            await AssertStatusAsync(HttpStatusCode.Forbidden, other.GetAsync($"{Endpoint}/1/visits"));
+            await AssertStatusAsync(HttpStatusCode.Forbidden,
+                other.PutAsJsonAsync($"{Endpoint}/1/visits", new { visitIds = new[] { 1 }, decision = "Keep" }));
         }
 
         await AssertStatusAsync(HttpStatusCode.Forbidden, page.GetAsync(Page));
         await AssertStatusAsync(HttpStatusCode.BadRequest,
             api.PostAsJsonAsync(Endpoint, new { repId = rep.Subject, startsOn = Monday }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            api.PutAsJsonAsync($"{Endpoint}/1/visits", new { visitIds = new[] { 1 }, decision = "Keep" }));
     }
 
     private static (string, string)[] Form(StaffSite.Account rep, DateOnly first, DateOnly last, string hours) =>
@@ -148,13 +222,13 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
 
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
 
-    private async Task AddVisitAsync(int shop, DateOnly scheduledOn)
+    private async Task AddVisitAsync(int shop, DateOnly scheduledOn, int startsDaysAgo = 5)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
         db.VisitDues.Add(new VisitDue
         {
-            LocationId = shop, StartsOn = Today.AddDays(-5), EndsOn = Today.AddDays(20), State = VisitDueState.Open,
+            LocationId = shop, StartsOn = Today.AddDays(-startsDaysAgo), EndsOn = Today.AddDays(20), State = VisitDueState.Open,
             ScheduledOn = scheduledOn
         });
         await db.SaveChangesAsync();

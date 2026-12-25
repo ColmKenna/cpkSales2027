@@ -67,14 +67,16 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         ];
         foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
         {
+            // A deadline that a manager extended stays, unless the period lasts longer than that now.
+            DateOnly oldDeadline = due.EndsOn;
+            due.SetDeadline(endsOn, due.ExtendedFrom is null ? null : due.EndsOn);
+
             // The day that was on time is in a later period now.
-            if (due.ScheduledOn is { } day && day <= due.EndsOn && day > endsOn)
+            if (due.ScheduledOn is { } day && day <= oldDeadline && day > due.EndsOn)
             {
                 planned.Add((day, due.Minutes));
                 (due.ScheduledOn, due.Minutes) = (null, null);
             }
-
-            due.EndsOn = endsOn;
         }
 
         foreach (CyclePeriod period in changes.Missing)
@@ -106,7 +108,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             await db.VisitDues.Where(due => due.LocationId == locationId).LoadAsync(cancellationToken);
             foreach ((DateOnly day, int? minutes) in planned)
                 if (db.VisitDues.Local.SingleOrDefault(due =>
-                        due.LocationId == locationId && due.StartsOn <= day && due.EndsOn >= day &&
+                        due.LocationId == locationId && due.StartsOn <= day && due.PeriodEndsOn >= day &&
                         due.NeedsDay(_calendar.Today)) is { } due)
                     (due.ScheduledOn, due.Minutes) = (day, minutes);
         }
@@ -184,11 +186,11 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
                 location.Id,
                 [
                     .. saved.Values.Where(due =>
-                        due.State == VisitDueState.Open && due.EndsOn >= today && !starts.Contains(due.StartsOn))
+                        due.State == VisitDueState.Open && due.PeriodEndsOn >= today && !starts.Contains(due.StartsOn))
                 ],
                 [
                     .. wanted.Where(period => saved.TryGetValue(period.StartsOn, out VisitDue? due) &&
-                            due.State == VisitDueState.Open && due.EndsOn != period.EndsOn)
+                            due.State == VisitDueState.Open && due.PeriodEndsOn != period.EndsOn)
                         .Select(period => (saved[period.StartsOn], period.EndsOn))
                 ],
                 [.. wanted.Where(period => !saved.ContainsKey(period.StartsOn))]);

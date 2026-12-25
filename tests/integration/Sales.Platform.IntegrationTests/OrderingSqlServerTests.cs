@@ -899,13 +899,53 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             result.Status is ScheduleVisitStatus.Saved or ScheduleVisitStatus.NotAllowed));
         Assert.All(await db.VisitDues.AsNoTracking().ToListAsync(), due => Assert.Null(due.ScheduledOn));
 
-        async Task<RecordAbsenceResult> RecordAsync(int first, int last)
+        // Two managers decide about the visits that were on the day, at the same time.
+        var visits = new AbsenceVisitStore(db, CoverageOn(db), new RepStore(db), TimeProvider.System);
+        AbsenceDecisions affected = (await visits.FindAsync(saved.Id))!;
+        int[] ids = [.. affected.Visits.Select(visit => visit.Id)];
+        Assert.True(ids.Length >= 2);
+        DecideVisitsResult[] results = await Task.WhenAll(
+            DecideAsync(new VisitDecision(AbsenceDecision.Extend)),
+            DecideAsync(new VisitDecision(AbsenceDecision.Cover, CoveringRep: new StaffMember("rep-b", "Aoife", null))));
+        Assert.All(results, result => Assert.Equal((DecideVisitsStatus.Decided, ids.Length), (result.Status, result.Count)));
+        await AssertDecidedAsync();
+
+        // Absences that become one keep one decision for each visit.
+        await RecordAsync(8, 9);
+        Assert.Equal(RecordAbsenceStatus.Recorded,
+            (await RecordAsync(1, 9, new AbsentDays(today.AddDays(1), today.AddDays(9), null))).Status);
+        Assert.Single(await db.PlannedAbsences.AsNoTracking().ToListAsync());
+        await AssertDecidedAsync();
+
+        async Task AssertDecidedAsync()
+        {
+            AbsenceVisit[] decided = await db.AbsenceVisits.AsNoTracking().ToArrayAsync();
+            Assert.Equal(ids.Order(), decided.Select(visit => visit.VisitDueId).Order());
+            Assert.Single(decided.Select(visit => visit.Decision).Distinct());
+            foreach (VisitDue due in await db.VisitDues.AsNoTracking().Where(due => ids.Contains(due.Id)).ToListAsync())
+                Assert.Equal(
+                    decided.Single(visit => visit.VisitDueId == due.Id).ExtendedTo ?? today.AddDays(20), due.EndsOn);
+        }
+
+        async Task<DecideVisitsResult> DecideAsync(VisitDecision decision)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new AbsenceVisitStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System)
+                .DecideAsync(saved.Id, affected.Days, ids, decision, onlyUndecided: false, "manager");
+        }
+
+        async Task<RecordAbsenceResult> RecordAsync(int first, int last, AbsentDays? extended = null)
         {
             await using OrderingDbContext own = CreateRetryingContext();
             var reps = new RepStore(own);
             return await new PlannedAbsenceStore(
-                    own, CoverageOn(own), reps, new RepWorkingDayStore(own, reps), TimeProvider.System)
-                .RecordAsync(rep, new AbsentDays(today.AddDays(first), today.AddDays(last), null), null, "manager");
+                    own,
+                    CoverageOn(own),
+                    reps,
+                    new RepWorkingDayStore(own, reps),
+                    new AbsenceVisitStore(own, CoverageOn(own), reps, TimeProvider.System),
+                    TimeProvider.System)
+                .RecordAsync(rep, new AbsentDays(today.AddDays(first), today.AddDays(last), null), extended, "manager");
         }
 
         async Task<ScheduleVisitResult> ScheduleAsync(int shop)
