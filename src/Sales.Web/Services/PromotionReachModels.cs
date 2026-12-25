@@ -17,14 +17,13 @@ public sealed record TierChoiceDto(int Id, string Name);
 public sealed record AudienceChoicesDto(
     DateOnly Today, TierChoiceDto[] PriceTiers, CustomerDto[] Chosen, CustomerDto[] Found, bool HasMore);
 
-/// <summary>A promotion that is live, or that is scheduled for a later day.</summary>
+/// <summary>What a promotion offers, to whom and on which days.</summary>
 /// <param name="EndsOn">The last day, or null when it runs until Head Office ends it.</param>
 /// <param name="PriceTiers">The names of the tiers whose Customers it is for.</param>
 /// <param name="Customers">The names of the Customers that it is for.</param>
 public sealed record PromotionDto(
     int Id,
     PromotionTermsDto Terms,
-    bool IsLive,
     DateOnly StartsOn,
     DateOnly? EndsOn,
     string[] PriceTiers,

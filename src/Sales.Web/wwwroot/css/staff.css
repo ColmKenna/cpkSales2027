@@ -82,7 +82,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -468,6 +468,10 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     gap: .25rem;
     margin-bottom: 1rem;
     border-bottom: 1px solid var(--border-control);
+}
+
+.actions + .tabs {
+    margin-top: 1.25rem;
 }
 
 .tabs a {
