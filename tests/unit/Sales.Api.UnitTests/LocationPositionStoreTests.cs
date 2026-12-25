@@ -155,6 +155,35 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_EnterAPositionOnlyWhereThereIsNone_When_HeadOfficeReadsItFromAMap()
+    {
+        int customer = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
+        await _geography.SetTownPositionAsync(_town, Rathdrum);
+
+        EnterPositionResult far = await EnterAsync(Arklow);
+        Assert.Equal(EnterPositionStatus.Far, far.Status);
+        Assert.Equal("Rathdrum", far.Far!.Town);
+        Assert.Empty(await _store.ReadAsync(_shop, Colm));
+
+        Assert.Equal(EnterPositionStatus.Saved, (await EnterAsync(Arklow, isConfirmed: true)).Status);
+        Assert.Equal(EnterPositionStatus.Saved, (await EnterAsync(Arklow)).Status);
+        Assert.Equal(EnterPositionStatus.HasPosition, (await EnterAsync(Shop)).Status);
+        RepPosition entered = Assert.Single(await _store.ReadAsync(_shop, Colm));
+        Assert.Equal(Arklow, new GeoPosition(entered.Latitude, entered.Longitude));
+        Assert.Equal((null, null), (entered.AccuracyMetres, entered.RepName));
+
+        // The rep's own reading on site takes its place, and Head Office can't replace that.
+        Assert.Null((await CaptureAsync(Shop))!.Far);
+        Assert.Equal(2, (await _store.ReadAsync(_shop, Colm)).Count);
+        Assert.Equal(EnterPositionStatus.HasPosition, (await EnterAsync(NextDoor)).Status);
+        Assert.Equal(EnterPositionStatus.NotFound,
+            (await _store.EnterMissingAsync(customer + 1, _shop, Shop, false, "office")).Status);
+
+        Task<EnterPositionResult> EnterAsync(GeoPosition position, bool isConfirmed = false) =>
+            _store.EnterMissingAsync(customer, _shop, position, isConfirmed, "office");
+    }
+
+    [Fact]
     public void Should_MeasureTheSameBothWays_When_PositionsAreFarApart()
     {
         // Dublin to London is about 464 km, and the other side of the earth is half its circumference.

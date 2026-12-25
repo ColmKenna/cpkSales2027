@@ -121,6 +121,7 @@ headOffice.MapCustomerEndpoints();
 headOffice.MapContactEndpoints();
 headOffice.MapLocationProfileEndpoints();
 headOffice.MapLocationSetupEndpoints();
+headOffice.MapLocationGapEndpoints();
 headOffice.MapCategoryEndpoints();
 headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();

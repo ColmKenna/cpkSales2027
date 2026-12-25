@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225064437_AddTownMoves";
+    public override string LastMigrationId => "20261225070306_AddEnteredPositions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1228,11 +1228,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
-                b.Property<double>("AccuracyMetres")
+                b.Property<double?>("AccuracyMetres")
                     .HasColumnType("float");
 
                 b.Property<DateTime>("CapturedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<string>("EnteredById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<double>("Latitude")
                     .HasColumnType("float");
@@ -1244,7 +1249,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("float");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -1811,8 +1815,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("Location");
 

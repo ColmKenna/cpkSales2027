@@ -77,6 +77,17 @@ internal sealed class CoverageStore(
              current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
     }
 
+    /// <summary>The locations that nobody owns now.</summary>
+    public IQueryable<Location> Unassigned()
+    {
+        IQueryable<TerritoryAssignment> current = Current;
+        return db.Locations.AsNoTracking().Where(l =>
+            !current.Any(a => a.LocationId == l.Id) &&
+            !current.Any(a => a.TownId == l.TownId) &&
+            !current.Any(a => a.CountyId == l.Town.CountyId) &&
+            !current.Any(a => a.RegionId == l.Town.County.RegionId));
+    }
+
     /// <summary>Works out from the assignment history whether a rep owns a location or has ever owned it.</summary>
     public async Task<RepOwnership> ReadOwnershipAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
