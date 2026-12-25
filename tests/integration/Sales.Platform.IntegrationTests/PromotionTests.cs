@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
+using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -12,6 +15,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string PromotionsPage = "/head-office/promotions";
     private const string CreatePage = $"{PromotionsPage}/new";
+    private const string BundlePage = $"{PromotionsPage}/new-bundle";
     private const string PromotionsApi = "/api/v1/staff/head-office/promotions";
 
     [Fact]
@@ -146,6 +150,112 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_TakeTheSavingOffARepsOrder_When_ItHasAWholeBundle()
+    {
+        Guid spf30 = await AddProductAsync("Bundle SPF30", 10m), aftersun = await AddProductAsync("Bundle Aftersun", 8m),
+            balm = await AddProductAsync("Bundle Lip Balm", 6m);
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        Assert.Contains($@"href=""{BundlePage}""", await ReadAsync(office, PromotionsPage));
+        Assert.Contains("Choose at least 2 products.", await ReadAsync(office, BundlePage));
+
+        // Each product that is chosen joins those before it, and cannot be chosen twice.
+        string page = await ReadAsync(office, $"{BundlePage}?Products={spf30}&Find=Bundle+");
+        Assert.Contains($"{BundlePage}?Products={spf30},{aftersun}", Uri.UnescapeDataString(page));
+        Assert.DoesNotContain($"{spf30},{spf30}", Uri.UnescapeDataString(page));
+        Assert.DoesNotContain("The offer", page);
+        string form = $"{BundlePage}?Products={spf30},{aftersun},{balm}";
+        page = await ReadAsync(office, form);
+        Assert.Contains($"{BundlePage}?Products={spf30},{balm}", Uri.UnescapeDataString(page));
+
+        Assert.Contains("Enter a whole number, 1 or more",
+            await PostPageAsync(office, form, page, Bundle("Summer Starter", "18", (spf30, "1"), (aftersun, "1.5"), (balm, "1"))));
+        string refused = await PostPageAsync(
+            office, form, page, Bundle("Summer Starter", "24", (spf30, "1"), (aftersun, "1"), (balm, "1")));
+        Assert.Contains($"Enter less than {24m:C}, which is what", refused);
+        Assert.Contains(@"value=""Summer Starter""", refused);
+        (string, string)[] terms = Bundle("Summer Starter", "18.00", (spf30, "1"), (aftersun, "1"), (balm, "1"));
+        Assert.Contains("nothing was saved", await PostPageAsync(
+            office, form, page, [.. terms.Select(field => field.Item1 == "Items[1].Unit" ? (field.Item1, "Litre") : field)]));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, terms));
+        string list = await ReadAsync(office, PromotionsPage);
+        Assert.Contains("Summer Starter is live.", list);
+        Assert.Contains($"1 Bundle Aftersun + 1 Bundle Lip Balm + 1 Bundle SPF30 for {18m:C}", list);
+        Assert.Contains("A live promotion already has this name.", await PostPageAsync(office, form, page, terms));
+
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, spf30, "2"), review = $"{order}?tab=review";
+        string draft = await ReadAsync(browser, review);
+        foreach (Guid product in new[] { aftersun, balm })
+        {
+            Assert.DoesNotContain("Offers on this Order", draft);
+            await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+                browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "1")));
+            draft = await ReadAsync(browser, review);
+        }
+
+        Assert.Contains($"1 set for {18m:C}: <strong>{6m:C} off</strong>", draft);
+        Assert.Contains($"Total without tax: <strong>{28m:C}</strong>", draft);
+
+        string offers = draft[draft.IndexOf("ReviewedOffers[0].PromotionId", StringComparison.Ordinal)..];
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", draft, [
+            ("Reviewed[0].ProductId", $"{spf30}"), ("Reviewed[0].Quantity", "2"), ("Reviewed[0].UnitPrice", "10.00"),
+            ("Reviewed[1].ProductId", $"{aftersun}"), ("Reviewed[1].Quantity", "1"), ("Reviewed[1].UnitPrice", "8.00"),
+            ("Reviewed[2].ProductId", $"{balm}"), ("Reviewed[2].Quantity", "1"), ("Reviewed[2].UnitPrice", "6.00"),
+            ("ReviewedOffers[0].PromotionId", offers.Split(@"value=""")[1].Split('"')[0]),
+            ("ReviewedOffers[0].Quantity", "1"), ("ReviewedOffers[0].Discount", "6.00")]));
+        foreach (string saved in new[]
+                 {
+                     await ReadAsync(browser, $"{order}/details"),
+                     await ReadAsync(office, $"/head-office/orders/{order.Split('/')[^1]}")
+                 })
+        {
+            Assert.Contains($"1 set for {18m:C}: <strong>{6m:C} off</strong>", saved);
+            Assert.Contains($"{28m:C}", saved);
+        }
+
+        // A set that lost a product at the cut-off is not a full set any more.
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            int orderId = int.Parse(order.Split('/')[^1], CultureInfo.InvariantCulture);
+            await db.LocationOrderLines.Where(line => line.OrderId == orderId && line.ProductId == balm).ExecuteDeleteAsync();
+        }
+
+        Assert.Contains("Its share for what could be supplied", await ReadAsync(browser, $"{order}/details"));
+    }
+
+    [Theory]
+    [InlineData("not-an-id")]
+    [InlineData("00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000001")]
+    public async Task Should_RefuseTheAddress_When_ItIsNotAListOfDifferentProducts(string products)
+    {
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, office.GetAsync($"{BundlePage}?Products={products}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, office.GetAsync($"{BundlePage}?Products={Guid.NewGuid()}"));
+    }
+
+    [Fact]
+    public async Task Should_RefuseABundle_When_TheRequestIsNotOne()
+    {
+        Guid first = await AddProductAsync("Refused bundle A", 8m), second = await AddProductAsync("Refused bundle B", 8m);
+        object one = new { productId = first, quantity = 1 }, two = new { productId = second, quantity = 1 };
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        foreach (object body in new object[]
+                 {
+                     new { name = "", price = 5, items = new[] { one, two } },
+                     new { name = "A", price = 5 },
+                     new { name = "A", price = 5, items = new[] { one } },
+                     new { name = "A", price = 5, items = new[] { one, one } },
+                     new { name = "A", price = 5, items = new[] { one, null } },
+                     new { name = "A", price = 0, items = new[] { one, two } },
+                     new { name = "A", price = 16, items = new[] { one, two } },
+                     new { name = "A", price = 5, items = new[] { one, new { productId = second, quantity = 0 } } }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{PromotionsApi}/bundles", body));
+    }
+
+    [Fact]
     public async Task Should_RefuseTerms_When_TheRequestIsNotAnOffer()
     {
         Guid product = await AddProductAsync("Refused offer", 8m);
@@ -171,15 +281,26 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     {
         StaffSite.Account account = site.CreateAccount([role]);
         using HttpClient browser = site.Browser(account), api = site.Api(account);
-        foreach (string page in new[] { PromotionsPage, CreatePage })
+        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage })
             await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(page));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(PromotionsApi));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(PromotionsApi, new { name = "Refused" }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PostAsJsonAsync($"{PromotionsApi}/bundles", new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsync($"{PromotionsApi}/1/end", null));
     }
 
     private static (string, string)[] Terms(string name, string buy, string get, params (string, string)[] more) =>
         [("Name", name), ("BuyQuantity", buy), ("BuyUnit", "Each"), ("GetQuantity", get), ("GetUnit", "Each"), .. more];
+
+    private static (string, string)[] Bundle(string name, string price, params (Guid Product, string Quantity)[] items) =>
+    [
+        ("Name", name), ("Price", price),
+        .. items.SelectMany((item, i) => new[]
+        {
+            ($"Items[{i}].ProductId", $"{item.Product}"), ($"Items[{i}].Unit", "Each"), ($"Items[{i}].Quantity", item.Quantity)
+        })
+    ];
 
     private async Task CreateAsync(object promotion)
     {

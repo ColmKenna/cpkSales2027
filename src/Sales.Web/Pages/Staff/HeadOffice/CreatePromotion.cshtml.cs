@@ -6,13 +6,19 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>A search for one of a promotion's products.</summary>
+/// <param name="Page">The page that searches.</param>
 /// <param name="Field">The query parameter for the words to search for.</param>
 /// <param name="Text">The words, or null before a search.</param>
 /// <param name="Found">Null before a search.</param>
 /// <param name="Route">What the address keeps while the reader searches.</param>
-/// <param name="ChosenField">The query parameter for the product that they choose.</param>
+/// <param name="Choose">The address values once the reader chooses a product, or null when it is chosen already.</param>
 public sealed record PromotionProductSearch(
-    string Field, string? Text, ProductMatchesDto? Found, Dictionary<string, string> Route, string ChosenField);
+    string Page,
+    string Field,
+    string? Text,
+    ProductMatchesDto? Found,
+    Dictionary<string, string> Route,
+    Func<Guid, Dictionary<string, string>?> Choose);
 
 /// <summary>
 ///     Creates a Buy X Get Y promotion. The address says what was chosen to buy and to get, and the terms are asked for
@@ -82,9 +88,20 @@ public sealed class CreatePromotionModel(
     /// <summary>What the quantity to buy is in. A Range counts products that are sold as Each.</summary>
     public string UnitToBuy => BuyProduct?.Measure.Unit ?? Units.Each;
 
-    public PromotionProductSearch BuySearch => new(nameof(FindBuy), FindBuy, Found, RouteFor(buy: false, get: true), nameof(BuyProductId));
+    public PromotionProductSearch BuySearch =>
+        SearchFor(nameof(FindBuy), FindBuy, RouteFor(buy: false, get: true), nameof(BuyProductId));
 
-    public PromotionProductSearch GetSearch => new(nameof(FindGet), FindGet, Found, RouteFor(buy: true, get: false), nameof(GetProductId));
+    public PromotionProductSearch GetSearch =>
+        SearchFor(nameof(FindGet), FindGet, RouteFor(buy: true, get: false), nameof(GetProductId));
+
+    private PromotionProductSearch SearchFor(
+        string field, string? text, Dictionary<string, string> route, string chosenField) => new(
+        "./CreatePromotion",
+        field,
+        text,
+        Found,
+        route,
+        productId => new Dictionary<string, string>(route) { [chosenField] = $"{productId}" });
 
     /// <summary>The route values that keep what was chosen to buy, to get or both.</summary>
     internal Dictionary<string, string> RouteFor(bool buy, bool get)

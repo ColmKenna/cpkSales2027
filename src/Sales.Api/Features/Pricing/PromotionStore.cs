@@ -23,6 +23,9 @@ internal sealed record NewPromotion(
     decimal RewardPrice,
     int? MaxRepeats);
 
+/// <summary>A product for a new bundle. The unit is the one that the caller saw.</summary>
+internal sealed record NewBundleItem(Guid ProductId, decimal Quantity, UnitOfMeasure Unit);
+
 internal enum AddPromotionStatus
 {
     Added,
@@ -33,11 +36,13 @@ internal enum AddPromotionStatus
     /// <summary>A product is sold by another unit than the caller saw.</summary>
     UnitChanged,
 
-    /// <summary>Nobody could order the reward's quantity, because of the product's minimum or step.</summary>
-    RewardQuantityNotAllowed,
+    /// <summary>
+    ///     Nobody could order the quantity of the reward or of a product in the bundle, because of its minimum or step.
+    /// </summary>
+    QuantityNotAllowed,
 
-    /// <summary>The reward's price is not below its base price.</summary>
-    RewardPriceNotLower,
+    /// <summary>The price of the reward or the bundle is not below what it costs at base prices.</summary>
+    PriceNotLower,
 
     /// <summary>A promotion that runs now has the name.</summary>
     DuplicateName
@@ -49,7 +54,11 @@ internal static class PromotionQueries
 {
     /// <summary>Loads what <see cref="PromotionTerms.Of" /> needs.</summary>
     public static IQueryable<Promotion> WithNames(this IQueryable<Promotion> promotions) =>
-        promotions.Include(p => p.TriggerProduct).Include(p => p.TriggerRange).Include(p => p.RewardProduct);
+        promotions
+            .Include(p => ((BuyXGetYPromotion)p).TriggerProduct)
+            .Include(p => ((BuyXGetYPromotion)p).TriggerRange)
+            .Include(p => ((BuyXGetYPromotion)p).RewardProduct)
+            .Include(p => ((BundlePromotion)p).Items).ThenInclude(item => item.Product);
 }
 
 /// <summary>
@@ -70,36 +79,25 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
     public async Task<AddPromotionResult> AddAsync(NewPromotion added, CancellationToken cancellationToken = default)
     {
         Guid[] productIds = [added.RewardProductId, .. added.TriggerProductId is { } id ? [id] : Array.Empty<Guid>()];
-        var products = await db.CatalogItems.AsNoTracking()
-            .Where(item => productIds.Contains(item.Id))
-            .Select(item => new
-            {
-                item.Id, item.UnitPrice, Measure = new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)
-            })
-            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        Dictionary<Guid, SoldProduct> products = await ReadProductsAsync(productIds, cancellationToken);
         if (productIds.Any(productId => !products.ContainsKey(productId)) ||
             (added.TriggerRangeId is { } rangeId &&
              !await db.ProductRanges.AnyAsync(r => r.Id == rangeId && !r.IsArchived, cancellationToken)))
             return new AddPromotionResult(AddPromotionStatus.NotFound);
 
-        var reward = products[added.RewardProductId];
+        SoldProduct reward = products[added.RewardProductId];
         if (reward.Measure.Unit != added.RewardUnit ||
             (added.TriggerProductId is { } triggerId && products[triggerId].Measure.Unit != added.TriggerUnit))
             return new AddPromotionResult(AddPromotionStatus.UnitChanged);
         if (!reward.Measure.Allows(added.RewardQuantity))
-            return new AddPromotionResult(AddPromotionStatus.RewardQuantityNotAllowed);
+            return new AddPromotionResult(AddPromotionStatus.QuantityNotAllowed);
         if (added.RewardPrice >= reward.UnitPrice)
-            return new AddPromotionResult(AddPromotionStatus.RewardPriceNotLower);
+            return new AddPromotionResult(AddPromotionStatus.PriceNotLower);
 
-        string normalizedName = NameRules.Normalize(added.Name);
-        IQueryable<Promotion> same = db.Promotions.Where(p => p.NormalizedName == normalizedName && p.EndedAtUtc == null);
-        if (await same.AnyAsync(cancellationToken))
-            return new AddPromotionResult(AddPromotionStatus.DuplicateName);
-
-        var promotion = new Promotion
+        return await InsertAsync(new BuyXGetYPromotion
         {
             Name = added.Name,
-            NormalizedName = normalizedName,
+            NormalizedName = NameRules.Normalize(added.Name),
             TriggerProductId = added.TriggerProductId,
             TriggerRangeId = added.TriggerRangeId,
             TriggerQuantity = added.TriggerQuantity,
@@ -110,7 +108,58 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
             RewardPrice = added.RewardPrice,
             MaxRepeats = added.MaxRepeats,
             CreatedAtUtc = timeProvider.GetUtcNow()
-        };
+        }, cancellationToken);
+    }
+
+    /// <summary>Creates a bundle of different products, already checked by <see cref="PromotionEndpoints" />.</summary>
+    /// <param name="price">What one set costs, without tax.</param>
+    public async Task<AddPromotionResult> AddBundleAsync(
+        string name, decimal price, IReadOnlyCollection<NewBundleItem> items, CancellationToken cancellationToken = default)
+    {
+        Dictionary<Guid, SoldProduct> products =
+            await ReadProductsAsync([.. items.Select(item => item.ProductId)], cancellationToken);
+        if (products.Count != items.Count)
+            return new AddPromotionResult(AddPromotionStatus.NotFound);
+        if (items.Any(item => products[item.ProductId].Measure.Unit != item.Unit))
+            return new AddPromotionResult(AddPromotionStatus.UnitChanged);
+        if (items.Any(item => !products[item.ProductId].Measure.Allows(item.Quantity)))
+            return new AddPromotionResult(AddPromotionStatus.QuantityNotAllowed);
+        if (price >= items.Sum(item => Quantities.Cost(item.Quantity, products[item.ProductId].UnitPrice)))
+            return new AddPromotionResult(AddPromotionStatus.PriceNotLower);
+
+        return await InsertAsync(new BundlePromotion
+        {
+            Name = name,
+            NormalizedName = NameRules.Normalize(name),
+            BundlePrice = price,
+            Items =
+            [
+                .. items.Select(item => new BundleItem
+                {
+                    ProductId = item.ProductId, Quantity = item.Quantity, Unit = item.Unit
+                })
+            ],
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        }, cancellationToken);
+    }
+
+    private sealed record SoldProduct(Guid Id, decimal UnitPrice, ProductMeasure Measure);
+
+    private Task<Dictionary<Guid, SoldProduct>> ReadProductsAsync(Guid[] productIds, CancellationToken cancellationToken) =>
+        db.CatalogItems.AsNoTracking()
+            .Where(item => productIds.Contains(item.Id))
+            .Select(item => new SoldProduct(
+                item.Id, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+
+    /// <summary>Adds a promotion unless one that runs now has its name.</summary>
+    private async Task<AddPromotionResult> InsertAsync(Promotion promotion, CancellationToken cancellationToken)
+    {
+        IQueryable<Promotion> same =
+            db.Promotions.Where(p => p.NormalizedName == promotion.NormalizedName && p.EndedAtUtc == null);
+        if (await same.AnyAsync(cancellationToken))
+            return new AddPromotionResult(AddPromotionStatus.DuplicateName);
+
         return await db.TryInsertAsync(promotion, () => same.AnyAsync(cancellationToken), cancellationToken)
             ? new AddPromotionResult(AddPromotionStatus.Added, promotion.Id)
             : new AddPromotionResult(AddPromotionStatus.DuplicateName);
