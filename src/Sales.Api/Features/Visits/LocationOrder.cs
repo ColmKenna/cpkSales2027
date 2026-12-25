@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
@@ -75,6 +76,11 @@ internal sealed class LocationOrder
     /// <summary>Products that were on the order and that the rep took off again.</summary>
     public ICollection<RemovedOrderLine> RemovedLines { get; init; } = [];
 
+    /// <summary>
+    ///     The promotions that apply to a submitted order. A draft has none, because it always follows those that run now.
+    /// </summary>
+    public ICollection<LocationOrderOffer> Offers { get; init; } = [];
+
     /// <summary>What was taken off the order at its cut-off.</summary>
     public ICollection<NotSuppliedLine> NotSuppliedLines { get; init; } = [];
 
@@ -86,8 +92,8 @@ internal sealed class LocationOrder
 }
 
 /// <summary>
-///     One product on an order for a location. A product can have two lines: one that the customer pays for, and one that
-///     the rep gives free of charge.
+///     One product on an order for a location. A product can have three lines: one that the customer pays for, one that
+///     the rep gives free of charge, and one that promotions give.
 /// </summary>
 internal sealed class LocationOrderLine
 {
@@ -97,6 +103,18 @@ internal sealed class LocationOrderLine
 
     /// <summary>Whether the rep gives it free of charge. Its price is then zero.</summary>
     public bool IsFree { get; init; }
+
+    /// <summary>
+    ///     Whether it is the free reward of one or more of the order's <see cref="LocationOrder.Offers" />. Its price is
+    ///     then zero, and it does not count towards what the rep may give. Only a submitted order stores it.
+    /// </summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>
+    ///     Whether an offer on a submitted order uses the line, as what was bought or as the reward. The rep cannot lower
+    ///     its price then.
+    /// </summary>
+    public bool IsInOffer { get; set; }
 
     /// <summary>
     ///     The day in Ireland on which the rep last gave more on a free line. The whole line counts towards what they may
@@ -140,6 +158,23 @@ internal sealed class LocationOrderLine
     public decimal QuantityBeforeRunOut { get; init; }
 }
 
+/// <summary>
+///     A promotion that applies to a submitted order. A free reward is on the order as a line. A reward at a lower price
+///     stays on the line that the customer pays for, whose own price does not change.
+/// </summary>
+internal sealed class LocationOrderOffer
+{
+    public int OrderId { get; init; }
+    public required int PromotionId { get; init; }
+    public Promotion Promotion { get; init; } = null!;
+
+    /// <summary>How much of the reward the order gets, in the promotion's unit.</summary>
+    public required decimal Quantity { get; set; }
+
+    /// <summary>What the offer takes off the order's total. Zero for a free reward.</summary>
+    public required decimal Discount { get; set; }
+}
+
 /// <summary>A product that a rep took off an order, so that the Low tab can say so.</summary>
 internal sealed class RemovedOrderLine
 {
@@ -155,7 +190,10 @@ internal enum NotSuppliedReason
     NoActiveRange = 1,
 
     /// <summary>Head Office had retired the product, whatever ranges it was in.</summary>
-    Retired
+    Retired,
+
+    /// <summary>It was the free reward of an offer, and nothing else on the order could be supplied.</summary>
+    OnlyRewardLeft
 }
 
 /// <summary>
@@ -170,6 +208,9 @@ internal sealed class NotSuppliedLine
 
     /// <summary>Whether the rep gave it free of charge.</summary>
     public bool IsFree { get; init; }
+
+    /// <summary>Whether it was the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
 
     public required decimal Quantity { get; init; }
     public required UnitOfMeasure Unit { get; init; }

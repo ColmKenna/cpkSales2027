@@ -1,0 +1,123 @@
+@page "/head-office/promotions/new"
+@model Sales.Web.Pages.Staff.HeadOffice.CreatePromotionModel
+@{
+    ViewData["Title"] = "Create a promotion";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Promotions">Promotions</a>
+    <span aria-current="page">Create a promotion</span>
+</nav>
+<h1>Create a Buy X Get Y promotion</h1>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>What must the Customer buy?</h2>
+    @if (Model.HasBuy)
+    {
+        <p><strong>@(Model.BuyRange is { } range ? $"Any products from {range.Name}" : Model.BuyProduct!.Name)</strong> @Model.BuyProduct?.Sku</p>
+        @if (Model.BuyRange is not null)
+        {
+            <p>Everything on the Order from this Range counts together. Products sold by weight, volume or length don't count.</p>
+        }
+        <a class="btn btn-secondary" asp-page="./CreatePromotion" asp-all-route-data="Model.RouteFor(buy: false, get: true)">Choose something else to buy</a>
+    }
+    else
+    {
+        <partial name="_PromotionProductSearch" model="Model.BuySearch" />
+        @if (Model.Ranges.Length > 0)
+        {
+            <form method="get" class="form-row" asp-page="./CreatePromotion">
+                @foreach ((string field, string value) in Model.RouteFor(buy: false, get: true))
+                {
+                    <input type="hidden" name="@field" value="@value" />
+                }
+                <div class="field">
+                    <label for="buy-range">Or any products from a Range</label>
+                    <select id="buy-range" name="BuyRangeId">
+                        @foreach (RangeDto choice in Model.Ranges)
+                        {
+                            <option value="@choice.Id">@choice.Name</option>
+                        }
+                    </select>
+                </div>
+                <button class="btn btn-secondary" type="submit">Choose Range</button>
+            </form>
+        }
+    }
+</section>
+@if (Model.HasBuy)
+{
+    <section class="card">
+        <h2>What do they get?</h2>
+        @if (Model.GetProduct is { } reward)
+        {
+            <p><strong>@reward.Name</strong> @reward.Sku, Base Price @reward.PriceText</p>
+            <a class="btn btn-secondary" asp-page="./CreatePromotion" asp-all-route-data="Model.RouteFor(buy: true, get: false)">Choose another product to get</a>
+        }
+        else
+        {
+            @if (Model.BuyProductId is { } same)
+            {
+                <p><a class="btn btn-secondary" asp-page="./CreatePromotion" asp-route-buyProductId="@same" asp-route-getProductId="@same">More of the same product</a></p>
+            }
+            <partial name="_PromotionProductSearch" model="Model.GetSearch" />
+        }
+    </section>
+}
+@if (Model.HasBuy && Model.GetProduct is { } get)
+{
+    <section class="card">
+        <h2>The offer</h2>
+        <form method="post" class="promotion-form" asp-page="./CreatePromotion" asp-all-route-data="Model.RouteFor(buy: true, get: true)">
+            <input type="hidden" name="BuyUnit" value="@Model.UnitToBuy" />
+            <input type="hidden" name="GetUnit" value="@get.Measure.Unit" />
+            <div class="field">
+                <label for="name">Promotion name</label>
+                <input id="name" name="Name" value="@Model.Name" required maxlength="@PromotionRules.MaxNameLength"
+                       autocomplete="off" aria-describedby="name-help name-error" aria-invalid="@Model.InvalidField("Name")" />
+                <span id="name-help" class="source">Reps see it on the Order, such as "Summer Aftersun offer".</span>
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label for="buy-quantity">Quantity to buy@(Units.LabelSuffix(Model.UnitToBuy))</label>
+                    <input id="buy-quantity" name="BuyQuantity" value="@Model.BuyQuantity" type="text" required
+                           inputmode="@Units.InputMode(Model.UnitToBuy)" autocomplete="off"
+                           aria-describedby="buy-quantity-error" aria-invalid="@Model.InvalidField("BuyQuantity")" />
+                    <span id="buy-quantity-error" asp-validation-for="BuyQuantity"></span>
+                </div>
+                <div class="field">
+                    <label for="get-quantity">Quantity to get@(Units.LabelSuffix(get.Measure.Unit))</label>
+                    <input id="get-quantity" name="GetQuantity" value="@Model.GetQuantity" type="text" required
+                           inputmode="@Units.InputMode(get.Measure.Unit)" autocomplete="off"
+                           aria-describedby="get-quantity-error" aria-invalid="@Model.InvalidField("GetQuantity")" />
+                    <span id="get-quantity-error" asp-validation-for="GetQuantity"></span>
+                </div>
+            </div>
+            <fieldset class="choices">
+                <legend>What does the reward cost?</legend>
+                <label><input type="radio" name="Reward" value="@CreatePromotionModel.Free" checked="@(Model.Reward == CreatePromotionModel.Free)" /> Free. It goes on the Order by itself</label>
+                <label><input type="radio" name="Reward" value="@CreatePromotionModel.Discounted" checked="@(Model.Reward == CreatePromotionModel.Discounted)" /> A lower price. It counts when the rep puts it on the Order</label>
+            </fieldset>
+            <div class="field discounted-only">
+                <label for="reward-price">Price of the reward@(Units.Per(get.Measure.Unit)), without tax</label>
+                <input id="reward-price" name="RewardPrice" value="@Model.RewardPrice" type="text" inputmode="decimal"
+                       autocomplete="off" aria-describedby="reward-price-error" aria-invalid="@Model.InvalidField("RewardPrice")" />
+                <span id="reward-price-error" asp-validation-for="RewardPrice"></span>
+            </div>
+            <div class="field">
+                <label for="max-repeats">Most times on one Order (optional)</label>
+                <input id="max-repeats" name="MaxRepeats" value="@Model.MaxRepeats" type="text" inputmode="numeric"
+                       autocomplete="off" aria-describedby="max-repeats-help max-repeats-error" aria-invalid="@Model.InvalidField("MaxRepeats")" />
+                <span id="max-repeats-help" class="source">Without a limit, twice the quantity to buy gets twice the reward, and so on.</span>
+                <span id="max-repeats-error" asp-validation-for="MaxRepeats"></span>
+            </div>
+            <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
+            <button class="btn btn-primary" type="submit">Create promotion</button>
+        </form>
+    </section>
+}

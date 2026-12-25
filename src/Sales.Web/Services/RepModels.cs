@@ -191,7 +191,6 @@ public sealed record PriceStepDto(decimal FromQuantity, decimal Price);
 /// <param name="IsRemovedAtCutOff">
 ///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
 /// </param>
-/// <param name="IsTierPrice">Whether one of the Customer's Price Tiers gives the price, because it is below the Base Price.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -202,12 +201,8 @@ public sealed record RepProductDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false,
-    bool IsTierPrice = false)
+    bool IsRemovedAtCutOff = false)
 {
-    /// <summary>Which price <see cref="UnitPrice" /> is.</summary>
-    public string PriceKind => IsTierPrice ? "tier price" : "base price";
-
     /// <summary>
     ///     The quantity breaks that make it cheaper than <see cref="UnitPrice" /> here, smallest quantity first. Each has
     ///     a lower price than the ones before it.
@@ -397,6 +392,15 @@ public sealed record DraftOrderLineDto(
     /// </summary>
     public bool IsFree { get; init; }
 
+    /// <summary>Whether it is what offers give free. The rep cannot change it.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Whether an offer uses the line, so that it takes no other discount and an override has no effect.</summary>
+    public bool IsInOffer { get; init; }
+
+    /// <summary>The override that the line has the price of, unless it costs no more without it.</summary>
+    internal PriceOverrideDto? ActiveOverride => IsInOffer ? null : Override;
+
     /// <summary>The most that a free line can have now. Null on a line that is paid for.</summary>
     public decimal? MostFree { get; init; }
 
@@ -413,6 +417,8 @@ public sealed record DraftOrderLineDto(
     /// <summary>Says why the rep cannot give a price, or returns null when they can.</summary>
     internal string? FindPriceProblem(decimal? price)
     {
+        if (IsInOffer)
+            return InOfferText;
         if (price is not { } entered || !CatalogLimits.IsPrice(entered))
             return "Enter a price above zero, such as 9.25, with at most two decimal places.";
         if (entered >= ResolvedPrice)
@@ -421,6 +427,10 @@ public sealed record DraftOrderLineDto(
             ? $"Enter {FloorPrice:C} or more. Your discount allowance doesn't go lower."
             : null;
     }
+
+    /// <summary>Says why the price cannot go down, in words that the rep can also use with the customer.</summary>
+    internal const string InOfferText =
+        "This product is part of an offer on this Order, and an offer can't be combined with another discount.";
 
     public string QuantityText => Units.Describe(Quantity, Unit);
 
@@ -474,6 +484,9 @@ public sealed record DraftOrderDto(
     /// <summary>How much of <see cref="FreePerMonth" /> is left in this month.</summary>
     public decimal FreeRemaining { get; init; }
 
+    /// <summary>The offers that apply or that the order has earned, which are fixed once it is submitted.</summary>
+    public DraftOrderOfferDto[] Offers { get; init; } = [];
+
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
@@ -485,6 +498,19 @@ internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
 }
 
 public sealed record ReviewedLineDto(Guid ProductId, decimal Quantity, decimal UnitPrice);
+public sealed record ReviewedOfferDto(int PromotionId, decimal Quantity, decimal Discount);
+
+/// <summary>A promotion on an order that the rep is building.</summary>
+/// <param name="Earned">How much of the reward the order could have. One that is not free must be put on the order.</param>
+public sealed record DraftOrderOfferDto(
+    int PromotionId, PromotionTermsDto? Terms, decimal Earned, decimal Quantity, decimal Discount)
+    : OrderOfferDto(Terms, Quantity, Discount)
+{
+    /// <summary>Such as "Add up to 2 more Aftersun at €5.00 each". Null when the order has everything that it earned.</summary>
+    public string? MoreText => Terms is not null && Earned > Quantity
+        ? $"Add up to {Units.Describe(Earned - Quantity, Terms.RewardUnit)}{(Quantity > 0m ? " more" : null)} {Terms.RewardName} at {Units.RateText(Terms.RewardPrice, Terms.RewardUnit)}"
+        : null;
+}
 public sealed record ChangedOrderDto(int Id);
 
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
@@ -566,7 +592,8 @@ public sealed record SavedOrderRecordDto(
     string? RepName,
     OrderCallDto? Call,
     SavedNotSuppliedDto? NotSupplied,
-    SavedOrderLineDto[] Lines)
+    SavedOrderLineDto[] Lines,
+    OrderOfferDto[] Offers)
 {
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
@@ -589,5 +616,5 @@ public sealed record SavedOrderRecordDto(
         _ => null
     };
 
-    public decimal Total => Lines.Sum(line => line.Total);
+    public decimal Total => Lines.Sum(line => line.Total) - Offers.Sum(offer => offer.Discount);
 }

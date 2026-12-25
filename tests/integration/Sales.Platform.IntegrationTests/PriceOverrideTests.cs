@@ -100,7 +100,7 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
         string draft = await ReadAsync(browser, review);
         Assert.Contains($"6 at {9.25m:C} each — your Price Override (better than the base price {10m:C}): <strong>{55.5m:C}</strong>", draft);
         Assert.Contains($"Reason for {9.25m:C}: Match local competitor", draft);
-        Assert.Contains($"<strong>{9.25m:C}</strong> each (your Price Override, without tax)",
+        Assert.Contains($"<strong>{9.25m:C} each</strong> — your Price Override (better than the base price {10m:C})</p>",
             await ReadAsync(browser, $"{review}&productId={product}"));
 
         await SubmitAsync(browser, order, draft, product, "9.25");
@@ -108,6 +108,18 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains($"6 at {9.25m:C} each (your Price Override, instead of {10m:C}): <strong>{55.5m:C}</strong>", pending);
         Assert.Contains(@"value=""9.25""", pending);
         Assert.Contains("Remove Price Override", pending);
+
+        // Whoever opens the saved order sees that the price was lowered, and why.
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        foreach (string saved in new[]
+                 {
+                     await ReadAsync(browser, $"{order}/details"),
+                     await ReadAsync(office, $"/head-office/orders/{order.Split('/')[^1]}")
+                 })
+        {
+            Assert.Contains($"6 at {9.25m:C} each (Price Override, instead of {10m:C}): <strong>{55.5m:C}</strong>", saved);
+            Assert.Contains($"Reason for {9.25m:C}: Match local competitor", saved);
+        }
 
         // The page showed a draft, so it can no longer change the order.
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, apply, pending, Entry("9.75")));
@@ -119,6 +131,9 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
             browser, $"{order}?handler=RemoveOverride&tab=review&priceFor={product}", pending, ("WasPending", "true")));
         Assert.Contains($"6 at {10m:C} each (fixed price): <strong>{60m:C}</strong>", await ReadAsync(browser, review));
+        string removed = await ReadAsync(browser, $"{order}/details");
+        Assert.Contains($"6 at {10m:C} each: <strong>{60m:C}</strong>", removed);
+        Assert.DoesNotContain("Reason for", removed);
     }
 
     [Fact]

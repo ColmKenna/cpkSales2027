@@ -13,6 +13,9 @@ internal sealed record RepNotSuppliedLine(
 {
     /// <summary>Whether it was free of charge.</summary>
     public bool IsFree { get; init; }
+
+    /// <summary>Whether it was the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
 }
 
 /// <summary>
@@ -58,7 +61,14 @@ internal sealed class NotSuppliedStore(
                 Town = order.Location.Town.Name,
                 Lines = order.NotSuppliedLines.Select(line => new
                 {
-                    line.ProductId, line.IsFree, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                    line.ProductId,
+                    line.IsFree,
+                    line.IsReward,
+                    line.Quantity,
+                    line.Unit,
+                    line.Reason,
+                    line.RemovedAtUtc,
+                    line.ToldAtUtc
                 }).ToList()
             })
             .ToListAsync(cancellationToken);
@@ -90,11 +100,12 @@ internal sealed class NotSuppliedStore(
                                 visible.GetValueOrDefault(line.ProductId),
                                 line.Quantity,
                                 line.Unit,
-                                line.Reason) { IsFree = line.IsFree })
+                                line.Reason) { IsFree = line.IsFree, IsReward = line.IsReward })
                             .OrderBy(line => line.Product is null)
                             .ThenBy(line => line.Product?.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(line => line.Product?.Sku, StringComparer.Ordinal)
                             .ThenBy(line => line.IsFree)
+                            .ThenBy(line => line.IsReward)
                     ]))
         ];
     }

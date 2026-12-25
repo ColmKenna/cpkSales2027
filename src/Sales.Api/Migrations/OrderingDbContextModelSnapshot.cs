@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225135009_GiveProductsFree";
+    public override string LastMigrationId => "20261225151045_AddPromotions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1340,6 +1340,79 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.Promotion", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("EndedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int?>("MaxRepeats")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal>("RewardPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("RewardProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("RewardQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("RewardUnit")
+                    .HasColumnType("int");
+
+                b.Property<Guid?>("TriggerProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("TriggerQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int?>("TriggerRangeId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TriggerUnit")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.HasIndex("RewardProductId");
+
+                b.HasIndex("TriggerProductId");
+
+                b.HasIndex("TriggerRangeId");
+
+                b.ToTable("Promotions", t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "(TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
             {
                 b.Property<Guid>("ProductId")
@@ -1604,8 +1677,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("IsFree")
                     .HasColumnType("bit");
 
+                b.Property<bool>("IsReward")
+                    .HasColumnType("bit");
+
                 b.Property<DateOnly?>("GivenOn")
                     .HasColumnType("date");
+
+                b.Property<bool>("IsInOffer")
+                    .HasColumnType("bit");
 
                 b.Property<decimal?>("OverridePrice")
                     .HasPrecision(18, 2)
@@ -1634,13 +1713,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId", "IsFree");
+                b.HasKey("OrderId", "ProductId", "IsFree", "IsReward");
 
                 var index = b.HasIndex("ProductId");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Quantity", "Unit", "QuantityBeforeRunOut" });
 
                 b.ToTable("LocationOrderLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("Discount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(13, 3)
+                    .HasColumnType("decimal(13,3)");
+
+                b.HasKey("OrderId", "PromotionId");
+
+                b.HasIndex("PromotionId");
+
+                b.ToTable("LocationOrderOffers");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationPosition", b =>
@@ -1699,6 +1801,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("IsFree")
                     .HasColumnType("bit");
 
+                b.Property<bool>("IsReward")
+                    .HasColumnType("bit");
+
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
@@ -1719,7 +1824,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId", "IsFree");
+                b.HasKey("OrderId", "ProductId", "IsFree", "IsReward");
 
                 b.HasIndex("ProductId");
 
@@ -2307,6 +2412,31 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Tier");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.Promotion", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "RewardProduct")
+                    .WithMany()
+                    .HasForeignKey("RewardProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "TriggerProduct")
+                    .WithMany()
+                    .HasForeignKey("TriggerProductId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "TriggerRange")
+                    .WithMany()
+                    .HasForeignKey("TriggerRangeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("RewardProduct");
+
+                b.Navigation("TriggerProduct");
+
+                b.Navigation("TriggerRange");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -2463,6 +2593,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("Offers")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.Promotion", "Promotion")
+                    .WithMany()
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Promotion");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationPosition", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")
@@ -2610,6 +2757,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Lines");
 
                 b.Navigation("NotSuppliedLines");
+
+                b.Navigation("Offers");
 
                 b.Navigation("RemovedLines");
 
