@@ -45,6 +45,10 @@
     <p>@(tier.ProductCount == 0
             ? tier.IsPriceList ? "None yet, so this tier has no effect." : "None yet, so the default discount applies to every product."
             : ProductCount.Describe(tier.ProductCount))</p>
+    @if (tier.DriftedCount > 0)
+    {
+        <p class="notice">@(tier.DriftedCount == 1 ? "1 fixed price has" : $"{tier.DriftedCount} fixed prices have") drifted, because the Base Price has changed since.</p>
+    }
     <div class="actions">
         <a class="btn btn-primary" asp-page="./PriceTierProducts" asp-route-tierId="@tier.Id">Set prices for products</a>
     </div>
@@ -70,7 +74,12 @@
                             <td class="cell-wrap"><a asp-page="./ProductDetails" asp-route-productId="@price.Product.Id">@price.Product.Sku</a></td>
                             <td class="cell-wrap">@price.Product.Name</td>
                             <td>@price.Product.PriceText</td>
-                            <td class="cell-wrap">@price.OwnText@(price.Problem is null ? "" : $". {price.Problem}")</td>
+                            <td class="cell-wrap">@price.OwnText@(price.Problem is null ? "" : $". {price.Problem}")
+                                @if (price.DriftText is not null)
+                                {
+                                    <div class="notice"><span><strong>Drifted.</strong> @price.DriftText</span></div>
+                                }
+                            </td>
                             <td>@price.PriceText</td>
                             <td class="cell-action">
                                 <form method="post" class="actions" asp-page-handler="Remove" asp-route-tierId="@tier.Id">

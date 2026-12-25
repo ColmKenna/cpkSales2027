@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225112510_AddPriceTiers";
+    public override string LastMigrationId => "20261225114502_AddBasePriceWhenSet";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1287,6 +1287,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<decimal?>("BasePriceWhenSet")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
                 b.Property<decimal?>("FixedPrice")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
@@ -1304,6 +1308,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("PriceTierProducts", t =>
                     {
+                        t.HasCheckConstraint("CK_PriceTierProducts_BasePriceWhenSet", "(FixedPrice IS NULL AND BasePriceWhenSet IS NULL) OR (FixedPrice IS NOT NULL AND BasePriceWhenSet IS NOT NULL)");
+
                         t.HasCheckConstraint("CK_PriceTierProducts_OnePrice", "(FixedPrice IS NULL AND PercentOff IS NOT NULL) OR (FixedPrice IS NOT NULL AND PercentOff IS NULL)");
                     });
             });

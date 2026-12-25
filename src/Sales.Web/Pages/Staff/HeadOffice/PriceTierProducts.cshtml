@@ -63,6 +63,10 @@
                             {
                                 <div class="notice">@price.OwnText. @price.Problem</div>
                             }
+                            @if (price.DriftText is not null)
+                            {
+                                <div class="notice"><span><strong>Drifted.</strong> @price.DriftText</span></div>
+                            }
                         </div>
                         <div class="stock-line">
                             <input type="hidden" name="Lines[@i].ProductId" value="@line.ProductId" />

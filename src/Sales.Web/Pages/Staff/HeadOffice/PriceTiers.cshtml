@@ -49,12 +49,13 @@
     {
         <partial name="_DataTable" model='new DataTableModel(
             "Price Tiers",
-            ["Price Tier", "Default", "Products with their own price"],
+            ["Price Tier", "Default", "Products with their own price", "Drifted fixed prices"],
             Model.Tiers
                 .Select(tier => (IReadOnlyList<string>)[
                     tier.Name,
                     tier.KindText,
-                    tier.ProductCount == 0 ? "None" : ProductCount.Describe(tier.ProductCount)
+                    tier.ProductCount == 0 ? "None" : ProductCount.Describe(tier.ProductCount),
+                    tier.DriftedCount == 0 ? "None" : ProductCount.Describe(tier.DriftedCount)
                 ])
                 .ToArray(),
             AriaLabelledBy: "tiers-heading",

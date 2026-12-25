@@ -6,14 +6,17 @@ namespace Sales.Api.Features.Pricing;
 
 /// <param name="PercentOff">Null for a price-list tier.</param>
 /// <param name="ProductCount">How many products the tier has its own price for.</param>
-internal sealed record PriceTierSummary(int Id, string Name, decimal? PercentOff, int ProductCount);
+/// <param name="DriftedCount">How many of its fixed prices were set when the product had another base price.</param>
+internal sealed record PriceTierSummary(int Id, string Name, decimal? PercentOff, int ProductCount, int DriftedCount);
 
 /// <summary>What a product costs in a tier.</summary>
 /// <param name="Product">The product with its base price.</param>
 /// <param name="Own">The tier's own terms for the product.</param>
 /// <param name="OwnUnit">The unit that those terms were set for. Null when there are none.</param>
+/// <param name="BasePriceWhenSet">What the base price was when a fixed price was set. Null without a fixed price.</param>
 /// <param name="Price">The price that the tier gives, for one of the product's current unit.</param>
-internal sealed record TierPrice(CatalogItemSummary Product, TierTerms Own, UnitOfMeasure? OwnUnit, decimal Price);
+internal sealed record TierPrice(
+    CatalogItemSummary Product, TierTerms Own, UnitOfMeasure? OwnUnit, decimal? BasePriceWhenSet, decimal Price);
 
 /// <summary>A tier with products and their prices. Next is the SKU of the last one, when there are more.</summary>
 internal sealed record PriceTierPrices(PriceTierSummary Tier, IReadOnlyList<TierPrice> Prices, string? Next);
@@ -60,7 +63,7 @@ internal sealed class PriceTierStore(OrderingDbContext db)
             tier,
             () => db.PriceTiers.AnyAsync(t => t.NormalizedName == tier.NormalizedName, cancellationToken),
             cancellationToken);
-        return added ? new PriceTierSummary(tier.Id, name, percentOff, 0) : null;
+        return added ? new PriceTierSummary(tier.Id, name, percentOff, 0, 0) : null;
     }
 
     public async Task<ChangePriceTierStatus> RenameAsync(
@@ -128,10 +131,10 @@ internal sealed class PriceTierStore(OrderingDbContext db)
             Guid[] ids = [.. changes.Select(change => change.ProductId)];
             if (await db.PriceTiers.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tierId, cancellation) is not { } tier)
                 return ChangePriceTierStatus.NotFound;
-            Dictionary<Guid, UnitOfMeasure> units = await db.CatalogItems
+            var products = await db.CatalogItems
                 .Where(item => ids.Contains(item.Id))
-                .ToDictionaryAsync(item => item.Id, item => item.Unit, cancellation);
-            if (units.Count < changes.Count)
+                .ToDictionaryAsync(item => item.Id, item => new { item.Unit, item.UnitPrice }, cancellation);
+            if (products.Count < changes.Count)
                 return ChangePriceTierStatus.NotFound;
             if (tier.PercentOff is null && changes.Any(change => change.Terms.PercentOff is not null))
                 return ChangePriceTierStatus.WrongKind;
@@ -141,7 +144,7 @@ internal sealed class PriceTierStore(OrderingDbContext db)
                 .ToDictionaryAsync(own => own.ProductId, cancellation);
             foreach (TierTermsChange change in changes)
             {
-                UnitOfMeasure unit = units[change.ProductId];
+                UnitOfMeasure unit = products[change.ProductId].Unit;
                 if (change.Terms.FixedPrice is not null && change.Unit != unit)
                     return ChangePriceTierStatus.UnitChanged;
 
@@ -167,6 +170,7 @@ internal sealed class PriceTierStore(OrderingDbContext db)
                 own.FixedPrice = change.Terms.FixedPrice;
                 own.PercentOff = change.Terms.PercentOff;
                 own.Unit = unit;
+                own.BasePriceWhenSet = change.Terms.FixedPrice is null ? null : products[change.ProductId].UnitPrice;
             }
 
             await db.SaveChangesAsync(cancellation);
@@ -192,7 +196,7 @@ internal sealed class PriceTierStore(OrderingDbContext db)
                     new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
                 Own = db.PriceTierProducts
                     .Where(own => own.TierId == tierId && own.ProductId == item.Id)
-                    .Select(own => new { own.FixedPrice, own.PercentOff, own.Unit })
+                    .Select(own => new { own.FixedPrice, own.PercentOff, own.Unit, own.BasePriceWhenSet })
                     .SingleOrDefault()
             })
             .ToListAsync(cancellationToken);
@@ -209,6 +213,7 @@ internal sealed class PriceTierStore(OrderingDbContext db)
                         row.Product,
                         own,
                         row.Own?.Unit,
+                        row.Own?.BasePriceWhenSet,
                         TierPricing.Resolve(
                             row.Product.UnitPrice, row.Product.Measure.Unit, tier.PercentOff, own, row.Own?.Unit));
                 })
@@ -218,5 +223,11 @@ internal sealed class PriceTierStore(OrderingDbContext db)
 
     private IQueryable<PriceTierSummary> Summaries(IQueryable<PriceTier> tiers) =>
         tiers.Select(tier => new PriceTierSummary(
-            tier.Id, tier.Name, tier.PercentOff, db.PriceTierProducts.Count(own => own.TierId == tier.Id)));
+            tier.Id,
+            tier.Name,
+            tier.PercentOff,
+            db.PriceTierProducts.Count(own => own.TierId == tier.Id),
+            // A price for another unit than the product's is not in use, so it has not drifted.
+            db.PriceTierProducts.Count(own => own.TierId == tier.Id && own.Unit == own.Product.Unit &&
+                own.FixedPrice != null && own.BasePriceWhenSet != own.Product.UnitPrice)));
 }

@@ -567,9 +567,16 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             own.HasOne(o => o.Product).WithMany().HasForeignKey(o => o.ProductId).OnDelete(DeleteBehavior.Cascade);
             own.Property(o => o.FixedPrice).HasPrecision(18, 2);
             own.Property(o => o.PercentOff).HasPrecision(4, 2);
-            own.ToTable(table => table.HasCheckConstraint(
-                "CK_PriceTierProducts_OnePrice",
-                "(FixedPrice IS NULL AND PercentOff IS NOT NULL) OR (FixedPrice IS NOT NULL AND PercentOff IS NULL)"));
+            own.Property(o => o.BasePriceWhenSet).HasPrecision(18, 2);
+            own.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_PriceTierProducts_OnePrice",
+                    "(FixedPrice IS NULL AND PercentOff IS NOT NULL) OR (FixedPrice IS NOT NULL AND PercentOff IS NULL)");
+                table.HasCheckConstraint(
+                    "CK_PriceTierProducts_BasePriceWhenSet",
+                    "(FixedPrice IS NULL AND BasePriceWhenSet IS NULL) OR (FixedPrice IS NOT NULL AND BasePriceWhenSet IS NOT NULL)");
+            });
         });
 
         modelBuilder.Entity<Order>(order =>

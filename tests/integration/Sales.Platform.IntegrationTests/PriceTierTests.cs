@@ -160,6 +160,41 @@ public sealed class PriceTierTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains($"Fixed at {9m:C} per kg", await ReadAsync(browser, tier));
     }
 
+    [Fact]
+    public async Task Should_FlagTheFixedPrice_When_TheBasePriceChangedSinceItWasSet()
+    {
+        Guid product = (await AddAsync("Drifting", 10m, 1))[0];
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string tier = await AddTierAsync(browser, "Drift deal", null);
+        string form = $"{tier}/products?Search=Drifting";
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(browser, form, await ReadAsync(browser, form), Line(0, product, "9")));
+        Assert.DoesNotContain("rifted", await ReadAsync(browser, tier));
+
+        await ChangeBasePriceAsync(12m, 10m);
+        string page = await ReadAsync(browser, tier);
+        Assert.Contains("1 fixed price has drifted", page);
+        string rise = $"Base Price changed from {10m:C} to {12m:C}. Now 25% off the current Base Price.";
+        Assert.Contains(rise, page);
+        Assert.Contains(rise, await ReadAsync(browser, form));
+        Assert.Contains("<td>1 product</td><td>1 product</td>",
+            string.Concat((await ReadAsync(browser, TiersPage)).Split('\n').Select(text => text.Trim())));
+
+        await ChangeBasePriceAsync(8m, 12m);
+        Assert.Contains("Now 12.5% above the current Base Price.", await ReadAsync(browser, tier));
+        await ChangeBasePriceAsync(9m, 8m);
+        Assert.Contains("Now the same as the current Base Price.", await ReadAsync(browser, tier));
+        await ChangeBasePriceAsync(10m, 9m);
+        Assert.DoesNotContain("rifted", await ReadAsync(browser, tier));
+
+        async Task ChangeBasePriceAsync(decimal price, decimal replaces)
+        {
+            await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+            Assert.Equal(ChangeBasePriceStatus.Changed, (await scope.ServiceProvider.GetRequiredService<ProductStore>()
+                .ChangeBasePriceAsync(product, price, replaces)).Status);
+        }
+    }
+
     [Theory]
     [InlineData(StaffRoles.Rep)]
     [InlineData(StaffRoles.Manager)]
