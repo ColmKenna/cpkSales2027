@@ -75,10 +75,11 @@ public sealed class PlannerModelTests
             Closure = new ClosedDaysDto(Today.AddDays(3), Today.AddDays(4))
         };
 
-        Assert.Equal("The visit is not due yet on this day.", location.FindProblem(Today, Today, null));
-        Assert.Null(location.FindProblem(Today, Today, Today.AddDays(1)));
-        Assert.Null(location.FindProblem(Today.AddDays(2), Today, null));
-        Assert.Equal("The Location is temporarily closed on this day.", location.FindProblem(Today.AddDays(4), Today, null));
+        Assert.Equal("The visit is not due yet on this day.", location.FindProblem(Today, Today, null, isOff: false));
+        Assert.Null(location.FindProblem(Today, Today, Today.AddDays(1), isOff: false));
+        Assert.Null(location.FindProblem(Today.AddDays(2), Today, null, isOff: false));
+        Assert.Equal("The Location is temporarily closed on this day.", location.FindProblem(Today.AddDays(4), Today, null, isOff: false));
+        Assert.Equal("You are off on this day.", location.FindProblem(Today.AddDays(2), Today, null, isOff: true));
     }
 
     [Fact]
@@ -100,6 +101,27 @@ public sealed class PlannerModelTests
         Assert.Null(planner.LoadOn(Today));
         Assert.Null(planner.LoadOn(Today.AddDays(-1)));
         Assert.Equal((45, null), (planner.Locations[4].UnscheduledMinutes, planner.Locations[2].UnscheduledMinutes));
+    }
+
+    [Fact]
+    public void Should_ShortenTheWorkingDay_When_TheRepIsOffForPartOfIt()
+    {
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 20),
+            [At(1, "Arklow", Visit(-9, 9, 0), Visit(-9, 9, 1), Visit(-9, 9, 2)) with { Minutes = 250 }])
+        {
+            Absences =
+            [
+                new AbsentDaysDto(Today.AddDays(-3), Today, null),
+                new AbsentDaysDto(Today.AddDays(1), Today.AddDays(1), 240)
+            ]
+        };
+
+        Assert.True(planner.IsOff(Today));
+        Assert.Null(planner.LoadOn(Today));
+        Assert.False(planner.IsOff(Today.AddDays(1)));
+        Assert.Equal(240, planner.MinutesOff(Today.AddDays(1)));
+        Assert.Equal("4h 30m of 4h · Over by 30m", planner.LoadOn(Today.AddDays(1))!.Text);
+        Assert.Equal("4h 30m of 8h", planner.LoadOn(Today.AddDays(2))!.Text);
     }
 
     [Theory]

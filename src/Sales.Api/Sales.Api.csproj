@@ -22,6 +22,7 @@
         <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
         <Compile Include="..\Shared\BrandRules.cs" Link="Shared\BrandRules.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
+        <Compile Include="..\Shared\AbsenceRules.cs" Link="Shared\AbsenceRules.cs" />
         <Compile Include="..\Shared\BatchLimits.cs" Link="Shared\BatchLimits.cs" />
         <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
