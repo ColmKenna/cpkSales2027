@@ -14,7 +14,6 @@ public readonly record struct SecretRevealHandle(string Value)
 
     public bool IsEmpty => string.IsNullOrWhiteSpace(Value);
     public static SecretRevealHandle Create(string? value) => new(value ?? string.Empty);
-    public static explicit operator SecretRevealHandle(string? value) => Create(value);
     public static implicit operator string(SecretRevealHandle handle) => handle.Value;
     public bool Equals(SecretRevealHandle other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 

@@ -10,21 +10,18 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace IdentityServerProject.Data;
 
-public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IDataProtectionKeyContext
+public class ApplicationDbContext(
+    DbContextOptions<ApplicationDbContext> options,
+    ICurrentRolesCacheInvalidator? currentRolesCacheInvalidator = null)
+    : IdentityDbContext<ApplicationUser>(options), IDataProtectionKeyContext
 {
     private static readonly CurrentRolesTransactionInterceptor TransactionInterceptor = new();
 
-    private readonly ICurrentRolesCacheInvalidator _currentRolesCacheInvalidator;
+    private readonly ICurrentRolesCacheInvalidator _currentRolesCacheInvalidator =
+        currentRolesCacheInvalidator ?? NoOpCurrentRolesCacheInvalidator.Instance;
     private Guid? _pendingTransactionId;
     private bool _pendingInvalidateAll;
     private HashSet<string>? _pendingUserIds;
-
-    public ApplicationDbContext(
-        DbContextOptions<ApplicationDbContext> options,
-        ICurrentRolesCacheInvalidator? currentRolesCacheInvalidator = null) : base(options)
-    {
-        _currentRolesCacheInvalidator = currentRolesCacheInvalidator ?? NoOpCurrentRolesCacheInvalidator.Instance;
-    }
 
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<SecretRevealRecord> SecretRevealRecords => Set<SecretRevealRecord>();
