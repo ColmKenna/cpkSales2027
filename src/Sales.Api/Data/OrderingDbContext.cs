@@ -324,7 +324,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new
             {
                 i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId, i.HasLeftRange,
-                i.MarkedAs
+                i.MarkedAs, i.ExpectedBack
             });
             item.Property(i => i.MarkedAs).IsConcurrencyToken();
             item.Property(i => i.RunOutQuantity).HasPrecision(12, Quantities.MaxDecimals);
@@ -337,7 +337,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasIndex(i => new { i.Name, i.Sku }).IncludeProperties(i => new
             {
                 i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.CategoryId, i.RestrictionGroupId,
-                i.HasLeftRange, i.MarkedAs
+                i.HasLeftRange, i.MarkedAs, i.ExpectedBack
             });
             item.HasOne(i => i.RestrictionGroup).WithMany().HasForeignKey(i => i.RestrictionGroupId)
                 .OnDelete(DeleteBehavior.Restrict);

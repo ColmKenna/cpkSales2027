@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Sales.Api.Migrations;
 
 /// <inheritdoc />
-public partial class _20261225011117_CoverRepProductSearch : Migration
+public partial class _20261225024818_CoverRepProductSearch : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -14,7 +14,7 @@ public partial class _20261225011117_CoverRepProductSearch : Migration
             name: "IX_CatalogItems_Name_Sku",
             table: "CatalogItems",
             columns: new[] { "Name", "Sku" })
-            .Annotation("SqlServer:Include", new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs" });
+            .Annotation("SqlServer:Include", new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
     }
 
     /// <inheritdoc />

@@ -566,7 +566,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     {
         ProductRecord read = (await new ProductStore(_db, TimeProvider.System).FindAsync(_plasters))!;
         Assert.Equal((remaining, availability), (read.RunOut!.Remaining, read.Availability));
-        RepProduct seen = Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_plasters]));
+        RepProduct seen = Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Colm, [_plasters]));
         Assert.Equal((remaining, availability), (seen.RunOutRemaining!.Value, seen.Availability));
         PublicCatalogItem? listed = await new CatalogStore(_db, TimeProvider.System).FindByIdAsync(_plasters);
         Assert.Equal(remaining > 0m ? remaining : null, listed?.RunOutRemaining);
@@ -587,7 +587,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private DraftOrderStore StoreOn(OrderingDbContext db) => new(
         db,
         new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System),
-        new RepProductStore(db),
+        new RepProductStore(db, TimeProvider.System),
         TestCutOff.FarAway(),
         TimeProvider.System);
 

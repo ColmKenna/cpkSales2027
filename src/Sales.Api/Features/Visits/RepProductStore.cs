@@ -7,8 +7,10 @@ using Sales.Api.Features.Catalog;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable can be counted
-///     but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
+///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable, for
+///     good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
+///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
+///     has passed.
 /// </summary>
 internal sealed record RepProduct(
     Guid Id,
@@ -17,9 +19,11 @@ internal sealed record RepProduct(
     decimal UnitPrice,
     ProductMeasure Measure,
     ProductAvailability Availability = ProductAvailability.Active,
-    decimal? RunOutRemaining = null)
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null)
 {
-    internal bool IsOrderable => Availability != ProductAvailability.Unavailable;
+    internal bool IsOrderable =>
+        Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
 }
 
 /// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
@@ -29,7 +33,7 @@ internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string
 internal sealed record RepRange(int Id, string Name);
 
 /// <summary>Finds products for a rep. Restricted products that the rep has no permission for are never included.</summary>
-internal sealed class RepProductStore(OrderingDbContext db)
+internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public const int PageLimit = 20;
 
@@ -53,14 +57,14 @@ internal sealed class RepProductStore(OrderingDbContext db)
     ///     in the category or beneath it when one is given, and that are in the active range when one is given.
     /// </summary>
     /// <param name="cursor">Opaque cursor from the previous page's <see cref="RepProductMatches.Next" />, or null for the first page.</param>
-    /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
+    /// <param name="excludeUnavailable">Whether to leave out unavailable products. Those that are coming back stay in.</param>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
         string? search,
         int? categoryId = null,
         int? rangeId = null,
         string? cursor = null,
-        bool orderableOnly = false,
+        bool excludeUnavailable = false,
         CancellationToken cancellationToken = default)
     {
         RepProductCursor? after = null;
@@ -90,10 +94,10 @@ internal sealed class RepProductStore(OrderingDbContext db)
             products = products.Where(item => db.ProductRanges.Any(r =>
                 r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
 
-        if (orderableOnly)
+        if (excludeUnavailable)
         {
-            IQueryable<CatalogItem> orderable = db.OrderableItems();
-            products = products.Where(item => orderable.Any(other => other.Id == item.Id));
+            IQueryable<CatalogItem> listed = db.ListedItems();
+            products = products.Where(item => listed.Any(other => other.Id == item.Id));
         }
 
         List<RepProduct> rows = await Describe(products
@@ -215,20 +219,22 @@ internal sealed class RepProductStore(OrderingDbContext db)
 
     private IQueryable<RepProduct> Describe(IQueryable<CatalogItem> products)
     {
-        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
         return products.Select(item => new RepProduct(
             item.Id,
             item.Sku,
             item.Name,
             item.UnitPrice,
             new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep),
-            orderable.Any(other => other.Id == item.Id)
+            listed.Any(other => other.Id == item.Id)
                 ? item.MarkedAs
                 : ProductAvailability.Unavailable,
             item.MarkedAs == ProductAvailability.RunOut
                 ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
-                : null));
+                : null,
+            item.ExpectedBack >= today ? item.ExpectedBack : null));
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

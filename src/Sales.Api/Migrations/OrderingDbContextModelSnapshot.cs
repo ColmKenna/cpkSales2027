@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225011117_CoverRepProductSearch";
+    public override string LastMigrationId => "20261225024818_CoverRepProductSearch";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -116,6 +116,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("CategoryId")
                     .HasColumnType("int");
 
+                b.Property<DateOnly?>("ExpectedBack")
+                    .HasColumnType("date");
+
                 b.Property<bool>("HasLeftRange")
                     .HasColumnType("bit");
 
@@ -181,7 +184,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 var index = b.HasIndex("Sku")
                     .IsUnique();
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId", "HasLeftRange", "MarkedAs" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.HasIndex("SupplierId");
 
@@ -191,7 +194,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 var index1 = b.HasIndex("Name", "Sku");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });

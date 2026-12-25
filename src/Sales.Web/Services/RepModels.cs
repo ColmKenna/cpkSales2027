@@ -1,0 +1,330 @@
+using System.Globalization;
+
+namespace Sales.Web.Services;
+
+/// <param name="State">Draft, Pending, Accepted or Cancelled.</param>
+/// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
+public sealed record RecordedOrderDto(int Id, string State, string Despatched)
+{
+    public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
+
+    public bool IsSubmitted => State != "Draft";
+
+    /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
+    /// <param name="isAssigned">Whether the location is the rep's now. A draft elsewhere can only be deleted.</param>
+    public string? DescribeAction(bool isAssigned) => State switch
+    {
+        "Draft" => isAssigned ? "Continue" : "Delete",
+        "Pending" => "Edit",
+        _ => null
+    };
+}
+
+/// <param name="CallId">Null for an order that was not taken on a call today.</param>
+/// <param name="Channel">InPerson or Phone for a call, and null without one.</param>
+public sealed record RecordedActivityDto(
+    DateTimeOffset At,
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    int? CallId,
+    string? Channel,
+    bool IsFollowUp,
+    RecordedOrderDto[] Orders)
+{
+    /// <summary>What the call is called on the page, or null when there was none.</summary>
+    public string? CallText => DescribeCall(Channel, IsFollowUp);
+
+    internal static string? DescribeCall(string? channel, bool isFollowUp = false) => (channel, isFollowUp) switch
+    {
+        (null, _) => null,
+        ("InPerson", false) => "In-person Call",
+        ("InPerson", true) => "Follow-up in-person Call",
+        (_, false) => $"{channel} Call",
+        _ => $"Follow-up {channel.ToLowerInvariant()} Call"
+    };
+}
+
+public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
+
+public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
+public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
+
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record LocationActivityDto(
+    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders)
+{
+    /// <summary>What the call is called on the page, or null when there was none.</summary>
+    public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
+}
+
+/// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+public sealed record RepLocationDto(
+    LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
+
+/// <param name="UnitPrice">The base price now, without tax.</param>
+/// <param name="Availability">
+///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
+///     not ordered.
+/// </param>
+/// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
+/// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
+public sealed record RepProductDto(
+    Guid Id,
+    string Sku,
+    string Name,
+    decimal UnitPrice,
+    MeasureDto Measure,
+    string Availability,
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null)
+{
+    /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
+    public string UnavailableReason =>
+        IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
+        : RunOutRemaining <= 0m ? "none left to order, and no restock"
+        : "no longer in an active Range";
+
+    /// <summary>What to say on its own about a product that cannot be ordered.</summary>
+    public string UnavailableNotice => IsComingBack ? BackInStock : $"{AvailabilityText}: {UnavailableReason}";
+
+    public string AvailabilityText => AvailabilityNames.Text(Availability);
+
+    public bool IsOrderable => !IsComingBack && Availability != AvailabilityNames.Unavailable;
+
+    private bool IsComingBack => Availability == AvailabilityNames.TemporarilyUnavailable;
+
+    private string BackInStock => AvailabilityNames.BackInStock(ExpectedBack);
+
+    /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
+    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
+}
+
+public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next);
+public sealed record RepCategoryDto(int Id, string[] Path);
+public sealed record RepRangeDto(int Id, string Name);
+
+/// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
+/// <param name="LastUnit">What the last count is in.</param>
+public sealed record SuggestedProductDto(
+    Guid Id,
+    string Sku,
+    string Name,
+    bool WasOnLastCheck,
+    decimal? LastCount,
+    string LastUnit,
+    bool WasLow,
+    bool IsOnRecentOrder)
+{
+    /// <summary>Why the product is on the list.</summary>
+    public string SourceText => string.Join(", ", new[]
+    {
+        WasOnLastCheck ? $"Last Stock Check: {DescribeStock(LastCount, LastUnit, WasLow)}" : null,
+        IsOnRecentOrder ? "Recent Order" : null
+    }.OfType<string>());
+
+    /// <summary>What a Stock Check says about a product.</summary>
+    internal static string DescribeStock(decimal? count, string unit, bool isLow) => (count, isLow) switch
+    {
+        (null, false) => "Not checked",
+        (null, true) => "Low, not counted",
+        _ => $"{Units.Describe(count.Value, unit)}{(isLow ? ", Low" : null)}"
+    };
+}
+
+/// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
+public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
+
+/// <summary>Another call that a call is linked to.</summary>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, string? RepName);
+
+/// <param name="Original">The call that the follow-up adds to.</param>
+/// <param name="NotChecked">What nobody has checked on that call or its follow-ups.</param>
+public sealed record FollowUpStartDto(LinkedCallDto Original, SuggestedProductDto[] NotChecked);
+
+/// <param name="Unit">What the count is in, as the rep saw it.</param>
+public sealed record StockEntryDto(Guid ProductId, decimal? Count, bool IsLow, string Unit);
+
+/// <param name="Unit">What the quantity is in, as the rep saw it.</param>
+public sealed record OrderEntryDto(Guid ProductId, decimal Quantity, string Unit);
+
+/// <param name="ProductIds">Empty unless the note is linked to products.</param>
+/// <param name="CategoryId">Null unless the note is linked to a category.</param>
+public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Link, Guid[] ProductIds, int? CategoryId);
+
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
+/// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
+public sealed record SaveCallDto(
+    Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf);
+
+public sealed record SavedCallDto(int Id, string Channel);
+
+/// <param name="Number">Which of the notes on the call it is.</param>
+public sealed record CompetitorNoteTextDto(int Number, string? Text);
+
+/// <param name="Revision">The one that the rep was shown. The correction is refused if there is a later one.</param>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
+/// <param name="CompetitorNotes">The notes that stay on the Call. One that is left out is removed.</param>
+public sealed record CorrectCallDto(
+    int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes);
+
+/// <param name="Product">
+///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
+/// </param>
+/// <param name="Unit">What the quantity is in.</param>
+/// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
+/// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
+/// <param name="NeedsNewQuantity">Whether how the product is sold changed, so that a draft cannot be submitted as it is.</param>
+public sealed record DraftOrderLineDto(
+    Guid ProductId,
+    RepProductDto? Product,
+    decimal Quantity,
+    string Unit,
+    decimal? UnitPrice,
+    decimal? UsualQuantity,
+    bool NeedsNewQuantity)
+{
+    public string QuantityText => Units.Describe(Quantity, Unit);
+
+    /// <summary>
+    ///     What the line costs, or null when nobody can tell: the rep may not see the product, or today's price is for
+    ///     another unit than the quantity.
+    /// </summary>
+    public decimal? Total => UnitPrice is { } price && (Product is null || Product.Measure.Unit == Unit)
+        ? Quantities.Cost(Quantity, price)
+        : null;
+}
+
+/// <param name="Unit">What the count is in.</param>
+/// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
+public sealed record LowProductDto(RepProductDto Product, decimal? Count, string Unit, bool WasRemoved)
+{
+    public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, isLow: true);
+}
+
+/// <param name="HasFollowUps">Whether it also has what follow-ups to the call found.</param>
+public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, LowProductDto[] Items);
+
+/// <param name="Id">Null when the order has not been started.</param>
+/// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
+/// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
+/// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
+public sealed record DraftOrderDto(
+    int? Id,
+    string State,
+    bool CanEdit,
+    LocationDto Location,
+    DraftOrderLineDto[] Lines,
+    LowProductsDto? Low,
+    DateTimeOffset CutOffAt)
+{
+    public bool IsPending => State == "Pending";
+
+    /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
+    public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
+}
+
+/// <summary>An order as a page showed it. The change is refused if the order has been submitted or closed since.</summary>
+internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
+{
+    public string State => IsPending ? "Pending" : "Draft";
+}
+
+public sealed record ReviewedLineDto(Guid ProductId, decimal Quantity, decimal UnitPrice);
+public sealed record ChangedOrderDto(int Id);
+
+/// <param name="Product">Null when the signed-in rep may not see it.</param>
+/// <param name="Unit">What the count is in.</param>
+public sealed record SavedStockLineDto(
+    Guid ProductId, SavedProductDto? Product, decimal? Count, string Unit, bool IsLow)
+{
+    public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, IsLow);
+
+    /// <summary>Whether it was saved as Not checked.</summary>
+    public bool IsNotChecked => Count is null && !IsLow;
+}
+
+/// <param name="Number">Tells the notes of one call apart. It stays the same when another note is removed.</param>
+/// <param name="Products">Has a null for each product that the signed-in rep may not see.</param>
+/// <param name="CategoryPath">Null when the note is not linked to a category, or the rep may not see it.</param>
+public sealed record SavedCompetitorNoteDto(
+    int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath);
+
+/// <param name="Revision">Goes up with every correction.</param>
+/// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+/// <param name="Original">The call that a follow-up adds to. Null when it is not a follow-up, or the rep may not see it.</param>
+/// <param name="FollowUps">The calls that add to this one, earliest first.</param>
+public sealed record SavedCallRecordDto(
+    int Id,
+    int Revision,
+    LocationDto Location,
+    bool IsAssigned,
+    string Channel,
+    DateTimeOffset At,
+    string? RepName,
+    string? PitchNotes,
+    SavedStockLineDto[] Stock,
+    SavedCompetitorNoteDto[] CompetitorNotes,
+    RecordedOrderDto[] Orders,
+    bool IsFollowUp,
+    LinkedCallDto? Original,
+    LinkedCallDto[] FollowUps)
+{
+    public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
+
+    /// <summary>Only the rep who recorded a Call can correct it.</summary>
+    public bool CanEdit => RepName is null;
+
+    public string StockHeading => Channel == "Phone" ? "Stock mentioned" : "Stock Check";
+}
+
+/// <param name="Channel">InPerson or Phone.</param>
+public sealed record OrderCallDto(int Id, string Channel)
+{
+    public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
+}
+
+/// <param name="State">Pending, Accepted or Cancelled.</param>
+/// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
+/// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
+/// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
+/// <param name="Call">Null when the order was taken without a call.</param>
+public sealed record SavedOrderRecordDto(
+    int Id,
+    LocationDto Location,
+    string State,
+    string Despatched,
+    DateTimeOffset TakenAt,
+    DateTimeOffset? SubmittedAt,
+    DateTimeOffset? AcceptedAt,
+    DateTimeOffset? CutOffAt,
+    string? RepName,
+    OrderCallDto? Call,
+    SavedOrderLineDto[] Lines)
+{
+    /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
+    public bool CanEdit => RepName is null && State == "Pending";
+
+    public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
+
+    /// <summary>What the state means for the location.</summary>
+    public string? StateText => (State, Despatched) switch
+    {
+        ("Pending", _) => "Submitted, and waiting for the order cut-off.",
+        (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
+        (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
+        ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
+        ("Cancelled", _) => "Nothing on this Order will be supplied.",
+        _ => null
+    };
+
+    public decimal Total => Lines.Sum(line => line.Total);
+}

@@ -11,7 +11,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     follow-up is recorded the same way, but starts from what is still not checked on the call that it adds to.
 /// </summary>
 [RequestFormLimits(ValueCountLimit = 2048)] // A full Call has more fields than a form can send by default.
-public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";

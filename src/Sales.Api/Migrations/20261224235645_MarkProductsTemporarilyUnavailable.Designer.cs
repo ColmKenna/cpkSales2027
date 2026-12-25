@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225011117_CoverRepProductSearch")]
-partial class _20261225011117_CoverRepProductSearch
+[Migration("20261224235645_MarkProductsTemporarilyUnavailable")]
+partial class _20261224235645_MarkProductsTemporarilyUnavailable
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -114,6 +114,9 @@ partial class _20261225011117_CoverRepProductSearch
                 b.Property<int?>("CategoryId")
                     .HasColumnType("int");
 
+                b.Property<DateOnly?>("ExpectedBack")
+                    .HasColumnType("date");
+
                 b.Property<bool>("HasLeftRange")
                     .HasColumnType("bit");
 
@@ -179,17 +182,13 @@ partial class _20261225011117_CoverRepProductSearch
                 var index = b.HasIndex("Sku")
                     .IsUnique();
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId", "HasLeftRange", "MarkedAs" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.HasIndex("SupplierId");
 
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs" });
 
                 b.ToTable("CatalogItems");
             });

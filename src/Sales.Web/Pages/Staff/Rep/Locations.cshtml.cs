@@ -5,7 +5,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>Searches the locations that are assigned to the signed-in rep.</summary>
-public sealed class LocationsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class LocationsModel(RepClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true), StringLength(CustomerDirectory.MaxNameLength)] public string? Search { get; set; }
 

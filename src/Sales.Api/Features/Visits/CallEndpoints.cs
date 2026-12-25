@@ -226,12 +226,12 @@ internal static class CallEndpoints
         ClaimsPrincipal user,
         RepProductStore store,
         CancellationToken cancellationToken,
-        bool orderableOnly = false) =>
+        bool excludeUnavailable = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
         (cursor is not null && !RepProductStore.TryParseCursor(cursor, out _))
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, cursor, orderableOnly, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, cursor, excludeUnavailable, cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
