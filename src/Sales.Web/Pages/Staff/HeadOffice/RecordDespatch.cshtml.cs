@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Copies what the warehouse reports that it sent of an accepted order. The form starts with everything that is
 ///     outstanding, sent today.
 /// </summary>
-public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RecordDespatchModel(HeadOfficeOrdersClient api) : StaffDataPageModel
 {
     private const string DateFormat = "yyyy-MM-dd";
 

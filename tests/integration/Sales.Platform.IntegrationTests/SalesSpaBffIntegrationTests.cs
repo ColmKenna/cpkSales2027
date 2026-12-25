@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -9,6 +8,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Duende.AccessTokenManagement;
 using Duende.AccessTokenManagement.OpenIdConnect;
+using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -319,7 +319,7 @@ public sealed class SalesSpaBffIntegrationTests
             compressedBytes.Length < rawBytes.Length,
             $"Expected compressed wire size ({compressedBytes.Length} bytes) to be smaller than raw size ({rawBytes.Length} bytes).");
 
-        byte[] decompressedBytes = DecompressBrotli(compressedBytes);
+        byte[] decompressedBytes = CompressionTestHelpers.DecompressBrotli(compressedBytes);
         Assert.Equal(rawBytes, decompressedBytes);
     }
 
@@ -347,7 +347,7 @@ public sealed class SalesSpaBffIntegrationTests
         byte[] rawBytes = webRoot.ReadAssetBytes(assetPath);
         Assert.True(compressedBytes.Length < rawBytes.Length);
 
-        byte[] decompressedBytes = DecompressGzip(compressedBytes);
+        byte[] decompressedBytes = CompressionTestHelpers.DecompressGzip(compressedBytes);
         Assert.Equal(rawBytes, decompressedBytes);
     }
 
@@ -474,24 +474,6 @@ public sealed class SalesSpaBffIntegrationTests
         using HttpResponseMessage apiResponse = await client.SendAsync(apiRequest);
         Assert.Equal(HttpStatusCode.BadRequest, apiResponse.StatusCode);
         Assert.Empty(apiResponse.Content.Headers.ContentEncoding);
-    }
-
-    private static byte[] DecompressBrotli(byte[] compressed)
-    {
-        using MemoryStream input = new(compressed);
-        using BrotliStream brotli = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        brotli.CopyTo(output);
-        return output.ToArray();
-    }
-
-    private static byte[] DecompressGzip(byte[] compressed)
-    {
-        using MemoryStream input = new(compressed);
-        using GZipStream gzip = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        gzip.CopyTo(output);
-        return output.ToArray();
     }
 
     private sealed class CapturingAuthenticationService : IAuthenticationService

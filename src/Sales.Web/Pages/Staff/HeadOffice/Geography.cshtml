@@ -44,7 +44,7 @@
                 <li>
                     @if (Model.LevelBelow is null)
                     {
-                        <span>@item.Name</span>
+                        <a asp-page="./TownDetails" asp-route-townId="@item.Id">@(item.IsArchived ? $"{item.Name} (archived)" : item.Name) <span>Manage →</span></a>
                     }
                     else
                     {

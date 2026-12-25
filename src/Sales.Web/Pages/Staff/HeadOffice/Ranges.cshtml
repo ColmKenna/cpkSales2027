@@ -1,7 +1,9 @@
 @page "/head-office/ranges"
 @model Sales.Web.Pages.Staff.HeadOffice.RangesModel
+@using System.Globalization
 @{
-    ViewData["Title"] = "Ranges";
+    string current = Model.Status!;
+    ViewData["Title"] = $"{current} Ranges";
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -11,24 +13,47 @@
 <h1>Ranges</h1>
 <p>A Range groups products that are sold together, such as a season's catalogue. Every rep can look at each active Range
     on the Order Pad.</p>
-<section class="card">
-    <h2>Active Ranges</h2>
-    <div class="actions">
-        <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="">Create a Range</a>
-    </div>
-    @if (Model.Ranges.Length == 0)
+<nav class="tabs" aria-label="Range status">
+    @foreach (string status in RangesModel.Statuses)
     {
-        <p>No Ranges yet.</p>
+        <a asp-page="./Ranges" asp-route-status="@status" aria-current="@(current == status ? "page" : null)">@status</a>
+    }
+</nav>
+<section class="card">
+    <h2 id="ranges-heading">@current Ranges</h2>
+    @if (current == RangesModel.Archived)
+    {
+        <p>Reps can't choose these on the Order Pad. Open one to un-archive or copy it.</p>
     }
     else
     {
-        <ul class="places">
-            @foreach (RangeDto range in Model.Ranges)
-            {
-                <li>
-                    <a asp-page="./RangeDetails" asp-route-rangeId="@range.Id">@range.Name <span>@ProductCount.Describe(range.ProductCount)</span></a>
-                </li>
-            }
-        </ul>
+        <div class="actions">
+            <a class="btn btn-primary" asp-page="./BuildRange" asp-route-rangeId="">Create a Range</a>
+        </div>
+    }
+    @if (Model.Ranges.Length == 0)
+    {
+        <p>No @current Ranges.</p>
+    }
+    else
+    {
+        <p>Available products can be ordered now, through any active Range. Unavailable includes products that are
+            Temporarily Unavailable.</p>
+        <partial name="_DataTable" model='new DataTableModel(
+            $"{current} Ranges",
+            ["Range", "Products", "Available", "Unavailable"],
+            Model.Ranges
+                .Select(listed => (IReadOnlyList<string>)[
+                    listed.Range.Name,
+                    listed.Range.ProductCount.ToString(CultureInfo.InvariantCulture),
+                    listed.Available.ToString(CultureInfo.InvariantCulture),
+                    listed.Unavailable.ToString(CultureInfo.InvariantCulture)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "ranges-heading",
+            WrapColumnIndexes: new HashSet<int> { 0 },
+            RowLinks: Model.Ranges
+                .Select(listed => Url.Page("./RangeDetails", new { rangeId = listed.Range.Id }))
+                .ToArray())' />
     }
 </section>

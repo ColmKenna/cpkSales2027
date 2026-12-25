@@ -12,11 +12,18 @@ internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
 /// <param name="Remaining">What has not been ordered since run-out began. Below zero when more was ordered than there was.</param>
 internal sealed record RunOutDetails(decimal Quantity, decimal Remaining, DateTimeOffset Since);
 
+/// <param name="HasPassed">Whether the day is over, so that reps and customers no longer see it.</param>
+internal sealed record ExpectedBackDetails(DateOnly Day, bool HasPassed);
+
 /// <summary>
 ///     A product with every base price it has had, newest first, and the ones that are still to start, soonest first.
 /// </summary>
-/// <param name="MarkedAs">What Head Office has marked it as, which shows only while the product can be ordered.</param>
+/// <param name="MarkedAs">
+///     What Head Office has marked it as, which shows only while the product is not unavailable.
+///     Unavailable means that it is retired.
+/// </param>
 /// <param name="RunOut">Null unless the product is marked as in run-out.</param>
+/// <param name="ExpectedBack">Null unless the product is marked as temporarily unavailable with a day.</param>
 internal sealed record ProductRecord(
     CatalogItemSummary Item,
     int? CategoryId,
@@ -24,6 +31,7 @@ internal sealed record ProductRecord(
     ProductAvailability Availability,
     ProductAvailability MarkedAs,
     RunOutDetails? RunOut,
+    ExpectedBackDetails? ExpectedBack,
     IReadOnlyList<BasePriceEntry> Prices,
     IReadOnlyList<ScheduledPrice> ScheduledPrices);
 
@@ -61,7 +69,19 @@ internal enum SetRunOutStatus
     NotFound,
 
     /// <summary>The product is not sold in the unit that the quantity is in.</summary>
-    UnitChanged
+    UnitChanged,
+
+    /// <summary>The product is retired, and the caller did not ask to bring it back.</summary>
+    Retired
+}
+
+internal enum MarkProductStatus
+{
+    Marked,
+    NotFound,
+
+    /// <summary>The product is retired, and the caller did not ask to bring it back.</summary>
+    Retired
 }
 
 internal enum SetRestrictionGroupStatus
@@ -73,13 +93,13 @@ internal enum SetRestrictionGroupStatus
 
 /// <summary>
 ///     Reads one product for Head Office, and changes its base prices, how it is sold, what it is marked as and its
-///     restriction group.
+///     restriction group. <see cref="ProductRetirementStore" /> retires it.
 /// </summary>
 internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
     {
-        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         var product = await db.CatalogItems.AsNoTracking()
             .Where(item => item.Id == productId)
@@ -90,11 +110,12 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 item.CategoryId,
                 item.RestrictionGroupId,
                 item.MarkedAs,
-                Availability = orderable.Any(other => other.Id == item.Id)
+                Availability = listed.Any(other => other.Id == item.Id)
                     ? item.MarkedAs
                     : ProductAvailability.Unavailable,
                 item.RunOutQuantity,
                 item.RunOutSinceUtc,
+                item.ExpectedBack,
                 RunOutRemaining = item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                     : null
@@ -119,6 +140,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             product.RunOutRemaining is { } remaining
                 ? new RunOutDetails(
                     product.RunOutQuantity!.Value, remaining, BusinessCalendar.ToLocal(product.RunOutSinceUtc!.Value))
+                : null,
+            product.ExpectedBack is { } day
+                ? new ExpectedBackDetails(day, HasPassed: day < new BusinessCalendar(timeProvider).Today)
                 : null,
             [
                 .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
@@ -154,11 +178,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         if (item.UnitPrice != replacesPrice)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
 
+        DateTimeOffset now = timeProvider.GetUtcNow();
         item.UnitPrice = price;
-        item.BasePrices.Add(new BasePrice
-        {
-            Price = price, Unit = item.Unit, EffectiveFromUtc = timeProvider.GetUtcNow()
-        });
+        item.BasePrices.Add(new BasePrice { Price = price, Unit = item.Unit, EffectiveFromUtc = now });
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -171,7 +193,19 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             db.ChangeTracker.Clear();
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
         }
+        catch (DbUpdateException)
+        {
+            // When the other request saved at this very instant, the history's unique index refuses this one first.
+            db.ChangeTracker.Clear();
+            if (await HasPriceFromAsync(productId, now, cancellationToken))
+                return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
+            throw;
+        }
     }
+
+    private Task<bool> HasPriceFromAsync(Guid productId, DateTimeOffset start, CancellationToken cancellationToken) =>
+        db.BasePrices.AnyAsync(
+            price => price.CatalogItemId == productId && price.EffectiveFromUtc == start, cancellationToken);
 
     /// <summary>
     ///     Gives a product a base price that starts when a later day begins in Ireland. Two prices cannot start on
@@ -263,10 +297,11 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             if (item.Unit != measure.Unit && item.MarkedAs == ProductAvailability.RunOut)
                 return new SetMeasureResult(SetMeasureStatus.InRunOut);
 
+            DateTimeOffset now = timeProvider.GetUtcNow();
             if (item.Unit != measure.Unit)
                 item.BasePrices.Add(new BasePrice
                 {
-                    Price = item.UnitPrice, Unit = measure.Unit, EffectiveFromUtc = timeProvider.GetUtcNow()
+                    Price = item.UnitPrice, Unit = measure.Unit, EffectiveFromUtc = now
                 });
             item.Unit = measure.Unit;
             item.MinimumQuantity = measure.Minimum;
@@ -280,23 +315,45 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             {
                 // The price, the unit or the availability changed after it was read above, and this depends on them all.
             }
+            catch (DbUpdateException)
+            {
+                // Another request added to the history at this very instant. The next attempt has a later one.
+                db.ChangeTracker.Clear();
+                if (!await HasPriceFromAsync(productId, now, cancellationToken))
+                    throw;
+            }
         }
     }
 
     /// <summary>
-    ///     Marks a product as active or discontinuing, which shows at once while it can be ordered, and ends its
-    ///     run-out. Returns false when there is no such product.
+    ///     Marks a product as active, discontinuing or temporarily unavailable, which shows at once unless it is
+    ///     unavailable, and ends its run-out.
     /// </summary>
-    public async Task<bool> MarkAsync(
-        Guid productId, ProductAvailability markedAs, CancellationToken cancellationToken = default) =>
-        await db.CatalogItems
-            .Where(item => item.Id == productId)
+    /// <param name="expectedBack">Around when a temporarily unavailable product should be back, if that is known.</param>
+    /// <param name="bringBack">Whether to change a retired product too, which ends its retirement.</param>
+    public async Task<MarkProductStatus> MarkAsync(
+        Guid productId,
+        ProductAvailability markedAs,
+        DateOnly? expectedBack = null,
+        bool bringBack = false,
+        CancellationToken cancellationToken = default)
+    {
+        int marked = await db.CatalogItems
+            .Where(item => item.Id == productId && (bringBack || item.MarkedAs != ProductAvailability.Unavailable))
             .ExecuteUpdateAsync(
                 item => item
                     .SetProperty(i => i.MarkedAs, markedAs)
+                    .SetProperty(i => i.ExpectedBack, expectedBack)
                     .SetProperty(i => i.RunOutQuantity, (decimal?)null)
                     .SetProperty(i => i.RunOutSinceUtc, (DateTimeOffset?)null),
-                cancellationToken) > 0;
+                cancellationToken);
+        if (marked > 0)
+            return MarkProductStatus.Marked;
+
+        return await db.CatalogItems.AnyAsync(item => item.Id == productId, cancellationToken)
+            ? MarkProductStatus.Retired
+            : MarkProductStatus.NotFound;
+    }
 
     /// <summary>
     ///     Puts a product in run-out with what there is left to sell. Orders submitted from this moment come out of the
@@ -304,8 +361,13 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
     ///     quantity that it began with, so what was ordered since still counts.
     /// </summary>
     /// <param name="unit">The unit that the quantity is in, which must be the product's.</param>
+    /// <param name="bringBack">Whether to change a retired product too, which ends its retirement.</param>
     public Task<SetRunOutStatus> SetRunOutAsync(
-        Guid productId, decimal quantity, UnitOfMeasure unit, CancellationToken cancellationToken = default) =>
+        Guid productId,
+        decimal quantity,
+        UnitOfMeasure unit,
+        bool bringBack = false,
+        CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(
             async cancellation =>
             {
@@ -314,6 +376,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                     .SingleOrDefaultAsync(cancellation);
                 if (product is null)
                     return SetRunOutStatus.NotFound;
+                if (product.MarkedAs == ProductAvailability.Unavailable && !bringBack)
+                    return SetRunOutStatus.Retired;
                 if (product.Unit != unit)
                     return SetRunOutStatus.UnitChanged;
 
@@ -330,7 +394,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                     await stored.ExecuteUpdateAsync(
                         item => item
                             .SetProperty(i => i.MarkedAs, ProductAvailability.RunOut)
-                            .SetProperty(i => i.RunOutSinceUtc, now),
+                            .SetProperty(i => i.RunOutSinceUtc, now)
+                            .SetProperty(i => i.ExpectedBack, (DateOnly?)null),
                         cancellation);
                 }
 

@@ -15,6 +15,19 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [GeneratedRegex(@"name=""SubmissionId"" value=""([^""]+)""")]
     private static partial Regex SubmissionId();
 
+    [GeneratedRegex(@"\.call-form:has\(\[value=""Phone""\]:checked\)\s+\.suggested[^{]*:not\(:focus-within\)[^{]*\{[^}]*display\s*:\s*none", RegexOptions.Singleline)]
+    private static partial Regex PhoneSuggestedRowFocusGuard();
+
+    [Fact]
+    public async Task Should_KeepFocusedSuggestedRowsVisible_When_EditingAPhoneCall()
+    {
+        using HttpClient browser = site.Browser();
+
+        string css = await browser.GetStringAsync("/css/staff.css");
+
+        Assert.Matches(PhoneSuggestedRowFocusGuard(), css);
+    }
+
     [Fact]
     public async Task Should_SaveOnlyAfterTheSummary_When_TheCallWasInPerson()
     {
@@ -368,6 +381,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Body("Phone", order: [Ordered(0)]),
             Body("Phone", order: [Ordered(100_000)]),
             Body("Phone", notes: null, order: [Ordered(1)]),
+            Body("Phone", replaced: [new { productId = Guid.NewGuid(), replacementId = product }]),
+            Body("Phone", order: [Ordered(1)], replaced: [new { productId = product, replacementId = product }]),
             Body("Phone", stock: [line], order: [.. Enumerable.Range(0, 100)
                 .Select(_ => new { productId = Guid.NewGuid(), quantity = 1 })])
         ];
@@ -388,8 +403,9 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Guid? submissionId = null,
             string? notes = "Notes",
             object?[]? stock = null,
-            object?[]? order = null) =>
-            new { submissionId = submissionId ?? Guid.NewGuid(), channel, pitchNotes = notes, stock, order };
+            object?[]? order = null,
+            object[]? replaced = null) =>
+            new { submissionId = submissionId ?? Guid.NewGuid(), channel, pitchNotes = notes, stock, order, replaced };
     }
 
     private static string PageFor(int location) => $"/rep/locations/{location}/calls/new";

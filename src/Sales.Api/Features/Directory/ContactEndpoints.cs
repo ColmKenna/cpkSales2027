@@ -7,6 +7,9 @@ internal static class ContactEndpoints
 {
     private sealed record CreateContact(string? Name);
 
+    /// <param name="NewMainContactId">Who replaces the location's main contact as they are marked inactive.</param>
+    private sealed record SetActive(bool IsActive, int? NewMainContactId);
+
     private sealed record ReplaceMainContact(int ContactId, int ReplacesContactId);
 
     public static IServiceCollection AddContactFeature(this IServiceCollection services)
@@ -21,6 +24,7 @@ internal static class ContactEndpoints
         location.MapGet("/", FindLocationAsync);
         location.MapPost("/contacts", CreateAsync);
         location.MapPut("/contacts/{contactId:int}", LinkAsync);
+        location.MapPut("/contacts/{contactId:int}/active", SetActiveAsync);
         location.MapPut("/main-contact", ReplaceMainAsync);
     }
 
@@ -50,10 +54,37 @@ internal static class ContactEndpoints
     }
 
     private static async Task<IResult> LinkAsync(
-        int customerId, int locationId, int contactId, ContactStore store, CancellationToken cancellationToken) =>
-        await store.LinkAsync(customerId, locationId, contactId, cancellationToken) is { } contact
-            ? Results.Ok(contact)
-            : Results.NotFound();
+        int customerId, int locationId, int contactId, ContactStore store, CancellationToken cancellationToken)
+    {
+        LinkContactResult result = await store.LinkAsync(customerId, locationId, contactId, cancellationToken);
+        return result.Status switch
+        {
+            LinkContactStatus.NotFound => Results.NotFound(),
+            LinkContactStatus.ContactInactive => Results.Conflict(),
+            _ => Results.Ok(result.Contact)
+        };
+    }
+
+    private static async Task<IResult> SetActiveAsync(
+        int customerId,
+        int locationId,
+        int contactId,
+        SetActive request,
+        ContactStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.NewMainContactId is { } newMainId && (request.IsActive || newMainId == contactId))
+            return Results.BadRequest();
+
+        SetContactActiveResult result = await store.SetActiveAsync(
+            customerId, locationId, contactId, request.IsActive, request.NewMainContactId, cancellationToken);
+        return result.Status switch
+        {
+            SetContactActiveStatus.NotFound => Results.NotFound(),
+            SetContactActiveStatus.NotReplaced => Results.Conflict(),
+            _ => Results.Ok(result.Change)
+        };
+    }
 
     private static async Task<IResult> ReplaceMainAsync(
         int customerId,
@@ -67,7 +98,8 @@ internal static class ContactEndpoints
         return result.Status switch
         {
             ReplaceMainContactStatus.NotFound => Results.NotFound(),
-            ReplaceMainContactStatus.MainContactChanged => Results.Conflict(),
+            ReplaceMainContactStatus.MainContactChanged or ReplaceMainContactStatus.ContactInactive =>
+                Results.Conflict(),
             _ => Results.Ok(result.Contact)
         };
     }

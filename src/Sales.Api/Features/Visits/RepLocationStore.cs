@@ -22,31 +22,38 @@ internal sealed record LocationActivity(
     bool IsFollowUp,
     IReadOnlyList<RecordedOrder> Orders);
 
+/// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
+internal sealed record RepMainContact(string Name, bool IsActive);
+
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
-///     was theirs before but is not now.
+///     was theirs before but is not now. Positions has the location's position and then the one before it, as far as
+///     there are any, and nothing for a former owner.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
     string Customer,
-    string? MainContact,
+    RepMainContact? MainContact,
     bool IsAssigned,
+    IReadOnlyList<RepPosition> Positions,
     IReadOnlyList<LocationActivity> Recent);
 
 /// <summary>Finds and opens locations for the rep who owns them.</summary>
-internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage)
+internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage, LocationPositionStore positions)
 {
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
     /// <summary>
     ///     Lists the locations that the rep owns and whose name, town and customer together contain every word
-    ///     of the search. Returns null when the location to continue after does not exist.
+    ///     of the search. Returns null when the location to continue after does not exist or is not owned by
+    ///     the rep.
     /// </summary>
     public async Task<RepLocationMatches?> SearchAsync(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
-        IQueryable<Location> locations = coverage.OwnedBy(repId);
+        IQueryable<Location> owned = coverage.OwnedBy(repId);
+        IQueryable<Location> locations = owned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
@@ -55,7 +62,7 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
 
         if (afterLocationId.HasValue)
         {
-            var last = await db.Locations.AsNoTracking()
+            var last = await owned
                 .Where(l => l.Id == afterLocationId)
                 .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
                 .SingleOrDefaultAsync(cancellationToken);
@@ -95,6 +102,8 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
         if (ownership == RepOwnership.Never && recent.Count == 0)
             return null;
 
+        IReadOnlyList<RepPosition> taken =
+            isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
         return await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new RepLocation(
@@ -103,8 +112,9 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                     l.Name,
                     new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
                 l.Customer.Name,
-                l.MainContact!.Name,
+                l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
+                taken,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }

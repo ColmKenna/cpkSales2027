@@ -8,7 +8,7 @@ internal static class CallEndpoints
 {
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
-        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf);
+        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced);
 
     private sealed record CompetitorNoteRequest(
         string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
@@ -48,7 +48,8 @@ internal static class CallEndpoints
             [
                 .. (request.CompetitorNotes ?? []).Select(note => new CompetitorNoteEntry(
                     CleanNotes(note.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
-            ]
+            ],
+            Replaced = request.Replaced ?? []
         };
         if (FindProblem(submission) is { } problem)
             return Refuse(problem.Field, problem.Message);
@@ -138,6 +139,12 @@ internal static class CallEndpoints
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
 
+        if (call.Replaced.Any(replaced => replaced.ProductId == replaced.ReplacementId ||
+                call.Order.All(line => line.ProductId != replaced.ReplacementId)))
+            return (nameof(SaveCall.Replaced), "Order each replacement, and not instead of itself.");
+        if (call.Replaced.DistinctBy(replaced => replaced.ProductId).Count() > CallLimits.MaxProducts)
+            return (nameof(SaveCall.Replaced), $"Replace up to {CallLimits.MaxProducts} products.");
+
         if (call.CompetitorNotes.Count > CallLimits.MaxCompetitorNotes)
             return (nameof(SaveCall.CompetitorNotes), $"Enter up to {CallLimits.MaxCompetitorNotes} competitor notes.");
         if (call.CompetitorNotes.Select(FindProblem).FirstOrDefault(p => p is not null) is { } noteProblem)
@@ -226,12 +233,12 @@ internal static class CallEndpoints
         ClaimsPrincipal user,
         RepProductStore store,
         CancellationToken cancellationToken,
-        bool orderableOnly = false) =>
+        bool excludeUnavailable = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
         pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, pages ?? 1, orderableOnly, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, pages ?? 1, excludeUnavailable, cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

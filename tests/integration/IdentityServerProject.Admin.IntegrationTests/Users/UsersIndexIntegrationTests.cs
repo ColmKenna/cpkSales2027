@@ -26,14 +26,6 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
         return mock.Object;
     }
 
-    private static ListResult<UserListItem> EmptyResult(int pageNumber = 1, int pageSize = 10) => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = pageNumber,
-        PageSize = pageSize
-    };
-
     private static UserListItem MakeItem(string suffix, bool lockedOut = false) => new()
     {
         Id = UserId.Create($"user-id-{suffix}"),
@@ -49,7 +41,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     [Fact]
     public async Task Should_ReturnSuccessStatusCode_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<UserListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Users");
 
@@ -59,7 +51,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     [Fact]
     public async Task Should_RenderAdminLayoutSidebarWithUsersNavItemActive_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<UserListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Users");
         IDocument document = await GetDocumentAsync(response);
@@ -73,7 +65,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     [Fact]
     public async Task Should_RenderPageTitleAndSubtitle_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<UserListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Users");
         IDocument document = await GetDocumentAsync(response);
@@ -89,7 +81,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     [Fact]
     public async Task Should_RenderTableColumnHeaders_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<UserListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Users");
         IDocument document = await GetDocumentAsync(response);
@@ -273,7 +265,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     [Fact]
     public async Task Should_RenderEmptyStateMessage_When_GetWithNoUsersExist()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<UserListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Users");
         IDocument document = await GetDocumentAsync(response);

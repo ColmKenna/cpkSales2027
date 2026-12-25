@@ -5,7 +5,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class GeographyModel(HeadOfficeGeographyClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int? RegionId { get; set; }
     [BindProperty(SupportsGet = true)] public int? CountyId { get; set; }
@@ -44,7 +44,8 @@ public sealed class GeographyModel(SalesAuthorizedApiClient api) : StaffDataPage
             api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ModelState.AddModelError(nameof(Name), $"A {Level} with this name already exists here.");
+            string archived = Listed == GeographyLevel.Town ? " It may be archived." : string.Empty;
+            ModelState.AddModelError(nameof(Name), $"A {Level} with this name already exists here.{archived}");
             return await LoadAsync(cancellationToken);
         }
 

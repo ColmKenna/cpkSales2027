@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Buffers.Text;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Orders;
@@ -10,7 +11,7 @@ public sealed class OrderStoreTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset StartTime = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
-    private readonly AdjustableTimeProvider _time = new() { UtcNow = StartTime };
+    private readonly FakeTimeProvider _time = new(StartTime);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private OrderStore _store = null!;
@@ -133,11 +134,9 @@ public sealed class OrderStoreTests : IAsyncLifetime
             () => _store.ListForUserAsync("alice", includeAll: false, limit: 2, Base64Url.EncodeToString(bytes)));
     }
 
-    private Task<OrderSummary> CreateAsync(string customer, int minute)
-    {
-        _time.UtcNow = StartTime.AddMinutes(minute);
-        return _store.CreateAsync(customer, SampleCatalog.StarterPackId, "Starter", 1, 10m);
-    }
+    private Task<OrderSummary> CreateAsync(string customer, int minute) =>
+        new OrderStore(_db, new FakeTimeProvider(StartTime.AddMinutes(minute)))
+            .CreateAsync(customer, SampleCatalog.StarterPackId, "Starter", 1, 10m);
 
     private async Task<Guid[]> ReadAllAsync(string subjectId, bool includeAll, int limit)
     {
@@ -152,13 +151,5 @@ public sealed class OrderStoreTests : IAsyncLifetime
         } while (cursor is not null);
 
         return [.. ids];
-    }
-
-    /// <summary>A clock that a test can move in either direction.</summary>
-    private sealed class AdjustableTimeProvider : TimeProvider
-    {
-        public DateTimeOffset UtcNow { get; set; }
-
-        public override DateTimeOffset GetUtcNow() => UtcNow;
     }
 }

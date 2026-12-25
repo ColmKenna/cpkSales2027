@@ -110,6 +110,12 @@ public static class OrdersEndpoints
                 [nameof(request.CatalogItemId)] = [$"Catalog item '{request.CatalogItemId}' was not found."]
             });
 
+        if (item.Availability == ProductAvailability.TemporarilyUnavailable)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.CatalogItemId)] = [$"{item.Name} is temporarily out of stock."]
+            });
+
         if (!item.Measure.Allows(request.Quantity))
             return QuantityProblem(item.Measure.Unit == UnitOfMeasure.Each
                 ? $"Quantity must be a whole number between 1 and {MaxQuantity}."

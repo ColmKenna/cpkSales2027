@@ -30,7 +30,7 @@
 }
 <section class="card">
     <h2>@order.StateName</h2>
-    <p>@HeadOfficeOrderDetailsDto.DescribeState(order.State)</p>
+    <p>@order.StateText</p>
     @if (order.DespatchWindow is not null)
     {
         <div class="actions despatch">
@@ -61,22 +61,41 @@
         }
     </dl>
 </section>
-<section class="card">
-    <h2>Products</h2>
-    <ul class="products" role="list">
-        @foreach (SavedOrderLineDto line in order.Lines)
-        {
-            <li>
-                <div>
-                    <strong>@line.Product!.Name</strong> @line.Product.Sku
-                    @if (order.State == "Accepted")
-                    {
-                        <div class="source"><partial name="_DespatchProgress" model="line" /></div>
-                    }
-                </div>
-                <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
-            </li>
-        }
-    </ul>
-    <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
-</section>
+@if (order.NotSupplied.Length > 0)
+{
+    <section class="card">
+        <h2>Not supplied</h2>
+        <p>Taken off at the order cut-off, because the product was Unavailable by then.</p>
+        <ul class="products" role="list">
+            @foreach (NotSuppliedLineDto line in order.NotSupplied)
+            {
+                <li>
+                    <div><strong>@line.Product!.Name</strong> @line.Product.Sku</div>
+                    <span>@line.Text</span>
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (order.Lines.Length > 0)
+{
+    <section class="card">
+        <h2>Products</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOrderLineDto line in order.Lines)
+            {
+                <li>
+                    <div>
+                        <strong>@line.Product!.Name</strong> @line.Product.Sku
+                        @if (order.State == "Accepted")
+                        {
+                            <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                        }
+                    </div>
+                    <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
+                </li>
+            }
+        </ul>
+        <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+    </section>
+}

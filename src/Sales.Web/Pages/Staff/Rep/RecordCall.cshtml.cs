@@ -11,7 +11,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     follow-up is recorded the same way, but starts from what is still not checked on the call that it adds to.
 /// </summary>
 [RequestFormLimits(ValueCountLimit = 2048)] // A full Call has more fields than a form can send by default.
-public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
@@ -58,6 +58,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         /// <summary>What the quantity is in: the product's unit when the rep entered it.</summary>
         public string Unit { get; set; } = Units.Each;
+
+        /// <summary>The products that the rep ordered this one instead of.</summary>
+        public List<Guid> Replaces { get; set; } = [];
 
         internal decimal Amount => Units.Read(Quantity) ?? 0m;
         internal string QuantityText => Units.Describe(Amount, Unit);
@@ -125,6 +128,12 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     /// <summary>The product whose quantity popover is open, or null when it is closed.</summary>
     public RepProductDto? Ordering { get; private set; }
+
+    /// <summary>
+    ///     The product that the popover's one is ordered instead of, or null when the rep did not choose it as a
+    ///     Replacement.
+    /// </summary>
+    public RepProductDto? Replacing { get; private set; }
 
     /// <summary>The popover that links products to a competitor note, or null when it is closed.</summary>
     public NoteProductPicker? Picker { get; private set; }
@@ -200,7 +209,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
                 [.. CompetitorNotes.Select(note => new CompetitorNoteEntryDto(
                     note.Text, note.Link, [.. note.ProductIds], note.CategoryId))],
-                FollowUpOf),
+                FollowUpOf,
+                [.. Order.SelectMany(line => line.Replaces.Distinct()
+                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))]),
             cancellationToken));
         if (result.Value is { } saved)
         {
@@ -252,17 +263,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     public Task<IActionResult> OnPostAddAsync(Guid productId, Mention mention, CancellationToken cancellationToken)
     {
         StockLine? line = Stock.Find(l => l.ProductId == productId);
-
-        // A phone call does not show or save the suggestions, so they must not take the place of a product.
-        bool isNew = line is null && FindOrdered(productId) is null;
-        if (isNew && Channel == Phone && ProductIds.Count() >= CallLimits.MaxProducts &&
-            Stock.FindLast(l => l.IsOnlySuggested && FindOrdered(l.ProductId) is null) is { } unused)
-            Stock.Remove(unused);
-        if (isNew && ProductIds.Count() >= CallLimits.MaxProducts)
-        {
-            ErrorMessage = $"A Call can have up to {CallLimits.MaxProducts} products.";
+        if (!MakeRoomFor(productId))
             return ShowAsync(cancellationToken);
-        }
 
         if (line is null)
             Stock.Add(line = new StockLine { ProductId = productId });
@@ -274,6 +276,23 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         return ShowAsync(cancellationToken);
     }
 
+    /// <summary>Checks that the call can hold a product. If it cannot, the page says so.</summary>
+    private bool MakeRoomFor(Guid productId)
+    {
+        if (ProductIds.Contains(productId))
+            return true;
+
+        // A phone call does not show or save the suggestions, so they must not take the place of a product.
+        if (Channel == Phone && ProductIds.Count() >= CallLimits.MaxProducts &&
+            Stock.FindLast(l => l.IsOnlySuggested && FindOrdered(l.ProductId) is null) is { } unused)
+            Stock.Remove(unused);
+        if (ProductIds.Count() < CallLimits.MaxProducts)
+            return true;
+
+        ErrorMessage = $"A Call can have up to {CallLimits.MaxProducts} products.";
+        return false;
+    }
+
     public Task<IActionResult> OnPostRemoveAsync(Guid productId, CancellationToken cancellationToken)
     {
         Stock.RemoveAll(line => line.ProductId == productId);
@@ -281,9 +300,11 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     /// <summary>Opens the popover that asks how many of a product to order.</summary>
-    public async Task<IActionResult> OnPostOrderAsync(Guid productId, CancellationToken cancellationToken)
+    /// <param name="replaces">The product that the rep orders it instead of, if any.</param>
+    public async Task<IActionResult> OnPostOrderAsync(
+        Guid productId, Guid? replaces, CancellationToken cancellationToken)
     {
-        IActionResult page = await ShowAsync(cancellationToken, productId);
+        IActionResult page = await ShowAsync(cancellationToken, productId, replaces);
 
         // A quantity in the unit that the product had before says nothing about the new one.
         OrderQuantity = FindOrdered(productId) is { } line && line.Unit == Ordering?.Measure.Unit ? line.Quantity : null;
@@ -291,11 +312,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     /// <summary>Puts a product on the order, or changes how much of it is ordered, and closes the popover.</summary>
-    public async Task<IActionResult> OnPostSetOrderAsync(Guid productId, CancellationToken cancellationToken)
+    /// <param name="replaces">The product that the rep orders it instead of, if any.</param>
+    public async Task<IActionResult> OnPostSetOrderAsync(
+        Guid productId, Guid? replaces, CancellationToken cancellationToken)
     {
         // The page reads the product as it is sold now, which decides what quantity it can have.
-        IActionResult page = await ShowAsync(cancellationToken, productId);
-        if (Ordering is not { Measure: var measure })
+        IActionResult page = await ShowAsync(cancellationToken, productId, replaces);
+        if (Ordering is not { Measure: var measure } ordered)
             return page;
 
         string? problem = (OrderUnit ?? Units.Each) == measure.Unit
@@ -308,8 +331,18 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         OrderLine? line = FindOrdered(productId);
+        if (line is null && !MakeRoomFor(productId))
+        {
+            Ordering = null;
+            return page;
+        }
+
+        // A Replacement may be new to the call, so the page has not read it on its own.
+        Products.TryAdd(productId, ordered);
         if (line is null)
             Order.Add(line = new OrderLine { ProductId = productId });
+        if (Replacing is { } original && !line.Replaces.Contains(original.Id))
+            line.Replaces.Add(original.Id);
         line.Quantity = Units.Format(Units.Read(OrderQuantity)!.Value);
         line.Unit = measure.Unit;
         Ordering = null;
@@ -423,6 +456,35 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         return page;
     }
 
+    /// <summary>What replaces a product on the call, ready to order.</summary>
+    /// <param name="hasId">Whether the page comes back to this list. Only one list of a product can have the id.</param>
+    /// <param name="isInStock">Whether it is beneath a product in the stock list, which orders only what is Low.</param>
+    internal ReplacementList ListReplacements(RepProductDto product, bool hasId, bool isInStock) => new(
+        product,
+        id => FindOrdered(id)?.QuantityText,
+        id => Url.Page(
+            null, "Order", new { LocationId, productId = id, replaces = product.Id }, null, null, ReplacementsId(product.Id)))
+    {
+        // While the popover is open, its box has the id.
+        Id = hasId && OrderingFieldId != ReplacementsId(product.Id) ? ReplacementsId(product.Id) : null,
+        CssClass = isInStock && FindOrdered(product.Id) is null && DescribeReplacements(product.Id) is null ? "low-only" : null,
+        IsInForm = true
+    };
+
+    /// <summary>The id of the box in the quantity popover, or null when it is closed.</summary>
+    internal string? OrderingFieldId =>
+        Ordering is null ? null : Replacing is null ? $"order-{Ordering.Id}" : ReplacementsId(Replacing.Id);
+
+    internal static string ReplacementsId(Guid productId) => $"replace-{productId}";
+
+    /// <summary>What is on the order instead of a product, such as "Suncream 200ml, 6", or null when nothing is.</summary>
+    internal string? DescribeReplacements(Guid productId) =>
+        Order.Where(line => line.Replaces.Contains(productId) && Products.ContainsKey(line.ProductId))
+            .Select(line => $"{Products[line.ProductId].Name}, {line.QuantityText}")
+            .ToArray() is { Length: > 0 } replacements
+            ? string.Join("; ", replacements)
+            : null;
+
     internal OrderLine? FindOrdered(Guid productId) => Order.Find(line => line.ProductId == productId);
 
     private IEnumerable<Guid> ProductIds =>
@@ -431,6 +493,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
     internal static string NoteField(int index, string field) => $"{nameof(CompetitorNotes)}[{index}].{field}";
+
+    internal static string ReplacesField(int index) => $"{nameof(Order)}[{index}].{nameof(OrderLine.Replaces)}";
 
     /// <summary>What a note is linked to, or null when it is linked to nothing.</summary>
     internal string? DescribeLink(CompetitorNote note) => note.Link switch
@@ -497,7 +561,9 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     internal static decimal? ReadCount(StockLine line) => Units.ReadCount(line.Count, line.CountUnit);
 
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
-    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken, Guid? orderingId = null)
+    /// <param name="replacesId">The product that the rep orders that one instead of, if any.</param>
+    private async Task<IActionResult> ShowAsync(
+        CancellationToken cancellationToken, Guid? orderingId = null, Guid? replacesId = null)
     {
         ApiCallResult<RepLocationDto> hub = await ReadAccessAsync(
             api.GetRepLocationAsync(LocationId, cancellationToken));
@@ -549,8 +615,15 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         // A product that the rep may no longer see or order has no popover. Its line says why.
-        if (orderingId is { } id && Products.GetValueOrDefault(id) is { IsOrderable: true } orderable)
-            Ordering = orderable;
+        if (orderingId is { } id)
+        {
+            Replacing = replacesId is { } originalId ? Products.GetValueOrDefault(originalId) : null;
+            RepProductDto? wanted = Products.GetValueOrDefault(id) ?? Replacing?.FindReplacement(id);
+            if (wanted is { IsOrderable: true })
+                Ordering = wanted;
+            else if (replacesId is not null)
+                ErrorMessage = "Nothing was added to the Draft Order, because that Replacement can no longer be ordered here.";
+        }
 
         if (!IsReview || CompetitorNotes.Any(note => note.CategoryId is not null))
         {

@@ -37,16 +37,23 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<AlternativeBrand> AlternativeBrands => Set<AlternativeBrand>();
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
+    public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
     public DbSet<County> Counties => Set<County>();
     public DbSet<Town> Towns => Set<Town>();
+    public DbSet<TownMove> TownMoves => Set<TownMove>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Location> Locations => Set<Location>();
+    public DbSet<LocationType> LocationTypes => Set<LocationType>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
+    public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
+    public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
+    public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
     public DbSet<Rep> Reps => Set<Rep>();
+    public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
@@ -55,6 +62,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
+    public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
+    public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
 
@@ -81,6 +90,17 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(town.Property(t => t.NormalizedName).HasMaxLength(GeographyLevel.MaxNameLength));
             town.HasOne(t => t.County).WithMany().HasForeignKey(t => t.CountyId).OnDelete(DeleteBehavior.Restrict);
             town.HasIndex(t => new { t.CountyId, t.NormalizedName }).IsUnique();
+            town.Ignore(t => t.Position);
+        });
+
+        modelBuilder.Entity<TownMove>(move =>
+        {
+            // A town can only be deleted while it has no locations, and then nobody owned anything through it.
+            move.HasOne(m => m.Town).WithMany().HasForeignKey(m => m.TownId).OnDelete(DeleteBehavior.Cascade);
+            move.HasOne(m => m.FromCounty).WithMany().HasForeignKey(m => m.FromCountyId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(move.Property(m => m.MovedById).HasMaxLength(Order.MaxSubjectIdLength));
+            move.Property(m => m.MovedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<Customer>(customer =>
@@ -101,8 +121,21 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             location.HasOne(l => l.Town).WithMany().HasForeignKey(l => l.TownId).OnDelete(DeleteBehavior.Restrict);
             location.HasOne(l => l.MainContact).WithMany().HasForeignKey(l => l.MainContactId)
                 .OnDelete(DeleteBehavior.Restrict);
+            location.HasOne(l => l.Type).WithMany().HasForeignKey(l => l.TypeId).OnDelete(DeleteBehavior.Restrict);
+            location.HasOne(l => l.MasterLocation).WithMany().HasForeignKey(l => l.MasterLocationId)
+                .OnDelete(DeleteBehavior.Restrict);
             location.HasIndex(l => new { l.CustomerId, l.NormalizedName, l.TownId }).IsUnique()
                 .IncludeProperties(l => l.Name);
+            location.ToTable(table => table.HasCheckConstraint(
+                "CK_Locations_NotOwnMaster", "MasterLocationId <> Id"));
+        });
+
+        modelBuilder.Entity<LocationType>(type =>
+        {
+            type.Property(t => t.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            UseCaseSensitiveCollation(
+                type.Property(t => t.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
+            type.HasIndex(t => t.NormalizedName).IsUnique();
         });
 
         modelBuilder.Entity<Contact>(contact =>
@@ -122,10 +155,43 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasOne(l => l.Contact).WithMany().HasForeignKey(l => l.ContactId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<LocationProfile>(profile =>
+        {
+            profile.Property(p => p.Name).HasMaxLength(LocationProfileRules.MaxNameLength);
+            UseCaseSensitiveCollation(
+                profile.Property(p => p.NormalizedName).HasMaxLength(LocationProfileRules.MaxNameLength));
+            profile.HasIndex(p => p.NormalizedName).IsUnique();
+        });
+
+        modelBuilder.Entity<LocationProfileThreshold>(threshold =>
+        {
+            threshold.HasKey(t => new { t.ProfileId, t.ProductId });
+            threshold.HasOne(t => t.Profile).WithMany().HasForeignKey(t => t.ProfileId).OnDelete(DeleteBehavior.Cascade);
+            threshold.HasOne(t => t.Product).WithMany().HasForeignKey(t => t.ProductId).OnDelete(DeleteBehavior.Cascade);
+            threshold.Property(t => t.Threshold).HasPrecision(9, Quantities.MaxDecimals);
+        });
+
+        modelBuilder.Entity<LocationProfileLink>(link =>
+        {
+            link.HasKey(l => new { l.LocationId, l.ProfileId });
+            link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Cascade);
+            link.HasOne(l => l.Profile).WithMany().HasForeignKey(l => l.ProfileId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<Rep>(rep =>
         {
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
             rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
+        });
+
+        modelBuilder.Entity<LocationPosition>(position =>
+        {
+            position.HasOne(p => p.Location).WithMany().HasForeignKey(p => p.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            position.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(position.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
+            position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<TerritoryAssignment>(assignment =>
@@ -212,6 +278,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.RemovedLines).WithOne().HasForeignKey(l => l.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.NotSuppliedLines).WithOne().HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.Replacements).WithOne().HasForeignKey(r => r.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<LocationOrderLine>(line =>
@@ -230,6 +300,25 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<NotSuppliedLine>(line =>
+        {
+            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+            line.Property(l => l.UnitPrice).HasPrecision(18, 2);
+            line.Property(l => l.RemovedAtUtc).HasConversion(UtcDateTime);
+            line.Property(l => l.ToldAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<OrderReplacement>(replacement =>
+        {
+            replacement.HasKey(r => new { r.OrderId, r.ProductId, r.ReplacementId });
+            replacement.HasOne<CatalogItem>().WithMany().HasForeignKey(r => r.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            replacement.HasOne<CatalogItem>().WithMany().HasForeignKey(r => r.ReplacementId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Despatch>(despatch =>
@@ -304,6 +393,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<ProductReplacement>(link =>
+        {
+            link.HasKey(l => new { l.ProductId, l.ReplacementId });
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ReplacementId).OnDelete(DeleteBehavior.Restrict);
+            link.ToTable(table => table.HasCheckConstraint(
+                "CK_ProductReplacements_NotItself", "ProductId <> ReplacementId"));
+        });
+
         modelBuilder.Entity<RestrictionPermission>(permission =>
         {
             permission.HasKey(p => new { p.RepId, p.RestrictionGroupId });
@@ -324,7 +422,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new
             {
                 i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId, i.HasLeftRange,
-                i.MarkedAs
+                i.MarkedAs, i.ExpectedBack
             });
             item.Property(i => i.MarkedAs).IsConcurrencyToken();
             item.Property(i => i.RunOutQuantity).HasPrecision(12, Quantities.MaxDecimals);

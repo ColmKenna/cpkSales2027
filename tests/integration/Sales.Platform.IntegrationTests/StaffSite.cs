@@ -66,10 +66,21 @@ public sealed class StaffSite : IAsyncLifetime
                         TokenEndpoint = Issuer + "/connect/token",
                         EndSessionEndpoint = Issuer + "/connect/endsession"
                     });
-                services.AddHttpClient<SalesAuthorizedApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
-                services.AddHttpClient<SalesPublicApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+                void AddTestApiClient<TClient>() where TClient : class =>
+                    services.AddHttpClient<TClient>(client => client.BaseAddress = new Uri("https://localhost"))
+                        .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+
+                AddTestApiClient<SalesAuthorizedApiClient>();
+                AddTestApiClient<HeadOfficeGeographyClient>();
+                AddTestApiClient<HeadOfficeCustomerClient>();
+                AddTestApiClient<HeadOfficeLocationProfileClient>();
+                AddTestApiClient<HeadOfficeCatalogClient>();
+                AddTestApiClient<HeadOfficeRangeClient>();
+                AddTestApiClient<HeadOfficeRestrictionGroupClient>();
+                AddTestApiClient<HeadOfficeOrdersClient>();
+                AddTestApiClient<ManagerClient>();
+                AddTestApiClient<RepClient>();
+                AddTestApiClient<SalesPublicApiClient>();
             });
         });
     }

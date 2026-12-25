@@ -74,11 +74,11 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
-h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .places + .form-row {
+h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a {
+.path, .path a, .pagination a, .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -126,8 +126,21 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .places div > span + * {
-    flex-shrink: 0;
     align-self: center;
+}
+
+.places div > span + :not(span) {
+    flex-shrink: 0;
+}
+
+/* A name and a link line up with the taller button beside them. */
+.places div:has(> .actions), .places .actions {
+    align-items: center;
+}
+
+/* Hidden words in a link scroll with the table instead of widening the page. */
+.table .cell-action {
+    position: relative;
 }
 
 /* A short link in a narrow column stays in one piece. */
@@ -182,6 +195,10 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .alert-error a {
     color: inherit;
+}
+
+.card h2 + .alert {
+    margin-top: 1rem;
 }
 
 .alert-warning {
@@ -286,9 +303,9 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     display: none;
 }
 
-/* A phone Call leaves out the suggestions that the rep has said nothing about. The Count box has a blank
-   placeholder, so that this can tell whether it is empty. */
-.call-form:has([value="Phone"]:checked) .suggested:not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
+/* A phone Call leaves out the suggestions that the rep has said nothing about, unless the rep is currently
+   editing the row. The Count box has a blank placeholder, so that this can tell whether it is empty. */
+.call-form:has([value="Phone"]:checked) .suggested:not(:focus-within):not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
     display: none;
 }
 
@@ -302,8 +319,9 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
-/* The quantity is only for a product that is marked as Run-out. */
-form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out {
+/* The quantity is only for a product that is marked as Run-out, and the day for one that is Temporarily Unavailable. */
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out,
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:checked)) .for-temporarily-unavailable {
     display: none;
 }
 
@@ -406,10 +424,24 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     font-weight: 700;
 }
 
-.products .notice {
+.notice {
+    display: flex;
+    gap: .375rem;
     border-left: .25rem solid #e8ad41;
     margin-top: .25rem;
     padding-left: .5rem;
+}
+
+.notice .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .order-total {
@@ -473,6 +505,71 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     flex-basis: 100%;
 }
 
+/* What replaces a product, on a line of its own beneath it. */
+.replacements {
+    flex-basis: 100%;
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.replacements > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.replacements > .products {
+    margin: 0;
+}
+
+.replacements > .products > li:first-child {
+    border-top: 0;
+}
+
+/* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
+.not-supplied > summary, .inactive > summary, .revert > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.not-supplied h3, .not-supplied li p {
+    margin: 0;
+}
+
+.not-supplied h3 {
+    font-size: 1rem;
+}
+
+.not-supplied h3 a {
+    color: var(--accent);
+}
+
+.not-supplied .counts li {
+    display: list-item;
+    border: 0;
+    padding: .25rem 0;
+}
+
+.not-supplied form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+
+.not-supplied .told {
+    background: var(--bg);
+}
+
+.not-supplied .told, .not-supplied .told a {
+    color: var(--muted);
+}
+
 .stock-line {
     display: flex;
     flex-wrap: wrap;
@@ -496,6 +593,15 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     color: var(--accent);
 }
 
+/* A location's position. */
+#set-position p {
+    margin: .5rem 0;
+}
+
+.revert p {
+    margin-top: 0;
+}
+
 /* Keeps the line breaks that the rep typed. */
 .typed {
     white-space: pre-line;
@@ -510,6 +616,13 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
 
     .places li > div {
         flex-wrap: wrap;
+    }
+
+    .places div > span + *,
+    .places div > span + :not(span) {
+        flex-shrink: 1;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .auth-controls {
