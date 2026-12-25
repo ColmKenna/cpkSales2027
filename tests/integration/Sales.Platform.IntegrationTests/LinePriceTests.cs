@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -92,6 +93,55 @@ public sealed class LinePriceTests(StaffSite site) : IClassFixture<StaffSite>
         string pad = await ReadAsync(browser, $"/rep/locations/{location}/orders?search=Tied");
         Assert.Contains($"{10m:C} each — base price (better than your tier price {11m:C})", pad);
         Assert.Equal(["Best price", "", ""], ReadBreakdown(pad).Select(row => row.Result));
+    }
+
+    [Fact]
+    public async Task Should_PriceWhatIsOnTheOrder_When_ARepLooksAtTheOrderPadAndLowTab()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = await AddProductAsync(location, "Padded SPF30", 2.40m);
+        await AddBreakAsync(product, 10, 2m);
+        using HttpClient browser = site.Browser(rep), api = site.Api(rep);
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync($"/api/v1/staff/rep/locations/{location}/calls",
+            new { submissionId = Guid.NewGuid(), channel = "Phone", stock = new[] { new { productId = product, isLow = true } } }));
+        string orders = $"/rep/locations/{location}/orders", none = $"<summary>{2.4m:C} each — base price</summary>";
+
+        // Until it is on the order, the price is for the least that can be ordered.
+        string low = await ReadAsync(browser, $"{orders}?tab=low");
+        Assert.Contains("<div>Not added</div>", low);
+        Assert.Contains(none, low);
+        string popover = await ReadAsync(browser, $"{orders}?search=Padded&productId={product}");
+        Assert.Contains(none, popover);
+        using HttpResponseMessage started = await PostAsync(browser, $"{orders}?handler=Set&productId={product}", popover,
+            ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "12"));
+        string order = started.Headers.Location!.OriginalString.Split('?')[0];
+
+        string line = $"12 at {2m:C} each — quantity break 10+ (better than the base price {2.4m:C}): <strong>{24m:C}</strong>";
+        await AssertBothTabsAsync(line);
+
+        // The price goes back up with the quantity that earned it.
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Set&productId={product}", popover, ("OrderQuantity", "4")));
+        await AssertBothTabsAsync($"4 at {2.4m:C} each — base price: <strong>{9.6m:C}</strong>");
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Set&productId={product}", popover, ("OrderQuantity", "12")));
+
+        // A submitted order keeps its price here as well, whatever today's is.
+        string review = await ReadAsync(browser, $"{order}?tab=review");
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", review,
+            ("Reviewed[0].ProductId", product.ToString()), ("Reviewed[0].Quantity", "12"), ("Reviewed[0].UnitPrice", "2.0")));
+        await AddBreakAsync(product, 5, 1m);
+        await AssertBothTabsAsync($"12 at {2m:C} each (fixed price): <strong>{24m:C}</strong>");
+
+        async Task AssertBothTabsAsync(string expected)
+        {
+            foreach (string tab in new[] { "search=Padded", "tab=low" })
+            {
+                string html = await ReadAsync(browser, $"{order}?{tab}");
+                Assert.Contains(expected, html);
+                Assert.DoesNotContain(none, html);
+            }
+        }
     }
 
     private static (string Name, string Price, string Result)[] ReadBreakdown(string html) =>

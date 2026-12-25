@@ -164,7 +164,7 @@
                 <li id="product-@product.Id">
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
-                        <partial name="_LinePrice" model="new LinePrice(product)" />
+                        <partial name="_LinePrice" model="Model.PriceOnOrder(product)" />
                         <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
@@ -211,6 +211,10 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                             @if (!cannotAdd)
                             {
                                 <div>@(quantity is not null ? $"Added ({quantity})" : replacedBy is not null ? $"Replaced ({replacedBy})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                                @if (item.Product.IsOrderable || Model.FindLine(item.Product.Id) is not null)
+                                {
+                                    <partial name="_LinePrice" model="Model.PriceOnOrder(item.Product)" />
+                                }
                                 <partial name="_BreakPrompt" model="Model.PriceDraftLine(item.Product)" />
                             }
                         </div>
@@ -244,14 +248,14 @@ else if (!isEmpty || !isConfirming)
                             {
                                 <div class="source">@line.QuantityText free of charge: <strong>@(0m.ToString("C"))</strong></div>
                             }
-                            else if (!isPending && line is { Product: { } priced, Total: { } lineTotal })
+                            else if (!isPending && line is { Product: { } priced, Total: not null })
                             {
-                                <partial name="_LinePrice" model="new LinePrice(priced, line.Quantity, lineTotal, line.Override?.Price)" />
+                                <partial name="_LinePrice" model="Model.PriceOnOrder(priced)" />
                                 <partial name="_BreakPrompt" model="Model.PriceDraftLine(priced)" />
                             }
-                            else if (line is { UnitPrice: { } price, Total: { } total })
+                            else if (line.Total is { } total)
                             {
-                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(line is { Override: not null, ResolvedPrice: { } before } ? $"your Price Override, instead of {before:C}" : OrderEntryModel.FixedPriceKind)): <strong>@total.ToString("C")</strong></div>
+                                <div class="source">@OrderEntryModel.DescribeFixedPrice(line): <strong>@total.ToString("C")</strong></div>
                             }
                             else
                             {
