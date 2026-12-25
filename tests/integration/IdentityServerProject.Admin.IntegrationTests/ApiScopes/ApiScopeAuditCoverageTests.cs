@@ -24,15 +24,6 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedApiScopeAsync(ApiScope scope)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.ApiScopes.Add(scope);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
         _factory.GetSingleAuditEntryAsync(AuditCategory.ApiScope, action, targetId);
@@ -58,7 +49,7 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task DeleteApiScopeAsync_ScopeExists_WritesSucceededAuditEvent()
     {
         string name = $"apiscope-audit-delete-{Guid.NewGuid():N}";
-        await SeedApiScopeAsync(new ApiScope { Name = name, DisplayName = "Delete Me", Enabled = true });
+        await _factory.SeedApiScopesAsync(new ApiScope { Name = name, DisplayName = "Delete Me", Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -75,7 +66,7 @@ public class ApiScopeAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task CreateAsync_NameCollision_WritesDeniedAuditEvent()
     {
         string name = $"apiscope-audit-create-collision-{Guid.NewGuid():N}";
-        await SeedApiScopeAsync(new ApiScope { Name = name, Enabled = true });
+        await _factory.SeedApiScopesAsync(new ApiScope { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {

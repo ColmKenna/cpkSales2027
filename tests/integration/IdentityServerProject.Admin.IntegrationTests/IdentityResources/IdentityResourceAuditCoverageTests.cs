@@ -24,15 +24,6 @@ public class IdentityResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedAsync(IdentityResource resource)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.IdentityResources.Add(resource);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
         _factory.GetSingleAuditEntryAsync(AuditCategory.IdentityResource, action, targetId);
@@ -58,7 +49,7 @@ public class IdentityResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task DeleteIdentityResourceAsync_NonEditableResource_WritesDeniedAuditEvent()
     {
         string name = $"idres-audit-noneditable-{Guid.NewGuid():N}";
-        await SeedAsync(new IdentityResource
+        await _factory.SeedIdentityResourcesAsync(new IdentityResource
         {
             Name = name,
             DisplayName = "Non-editable",
@@ -100,7 +91,7 @@ public class IdentityResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task DeleteIdentityResourceAsync_EditableResourceExists_WritesSucceededAuditEvent()
     {
         string name = $"idres-audit-delete-{Guid.NewGuid():N}";
-        await SeedAsync(new IdentityResource
+        await _factory.SeedIdentityResourcesAsync(new IdentityResource
         {
             Name = name,
             DisplayName = "Delete Me",

@@ -4,7 +4,6 @@ using AngleSharp.Html.Dom;
 using AngleSharp.Html.Parser;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
-using Duende.IdentityServer.EntityFramework.Mappers;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using IdentityServerProject.Services.AuditLogs;
@@ -278,7 +277,7 @@ public sealed class Task02SqlServerIntegrationTests
     public async Task Should_ProduceOnlyASerializedOutcome_When_ConcurrentEnableAndDelete()
     {
         string clientId = $"task02-client-race-{Guid.NewGuid():N}";
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "TASK-02 Client Race",
@@ -341,7 +340,7 @@ public sealed class Task02SqlServerIntegrationTests
     public async Task Should_IgnoreExpiredReplacementAndAllowExpiredTargetRemoval_When_RevokingSecrets()
     {
         string clientId = $"task02-secret-expiry-{Guid.NewGuid():N}";
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "TASK-02 Secret Expiry",
@@ -377,7 +376,7 @@ public sealed class Task02SqlServerIntegrationTests
     public async Task Should_AllowExactlyOneAndAuditOncePerAttempt_When_ConcurrentRevocationOfFinalTwoUsableSecrets()
     {
         string clientId = $"task02-secret-race-{Guid.NewGuid():N}";
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "TASK-02 Secret Race",
@@ -420,15 +419,6 @@ public sealed class Task02SqlServerIntegrationTests
         });
     }
 
-    private async Task SeedClientAsync(Client client)
-    {
-        await _factory.RunInScopeAsync(async services =>
-        {
-            ConfigurationDbContext db = services.GetRequiredService<ConfigurationDbContext>();
-            db.Clients.Add(client.ToEntity());
-            await db.SaveChangesAsync();
-        });
-    }
 
     private async Task<List<ClientSecret>> GetSecretIdsAsync(string clientId)
     {

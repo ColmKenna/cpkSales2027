@@ -1,20 +1,11 @@
 using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
-using Duende.IdentityServer.Validation;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
-using IdentityServerProject.Services.AuditLogs;
-using IdentityServerProject.Services.Caching;
-using IdentityServerProject.Services.Clients;
-using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Time.Testing;
 using Client = Duende.IdentityServer.Models.Client;
-using IdentityResource = Duende.IdentityServer.Models.IdentityResource;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Clients;
 
@@ -27,24 +18,11 @@ public class ClientsCloneIntegrationTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedIdentityScopesAsync()
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
-            if (!await db.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
-            {
-                db.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                db.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
-                await db.SaveChangesAsync();
-            }
-        });
-    }
 
     [Fact]
     public async Task Should_ExecuteEightReadCommandsWithoutPrefetch_When_ClonePageWithValidPost()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string tag = Guid.NewGuid().ToString("N");
         string sourceClientId = $"clone-page-source-{tag}";
         string clonedClientId = $"clone-page-target-{tag}";
