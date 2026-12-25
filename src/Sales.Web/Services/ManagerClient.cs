@@ -8,6 +8,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
+    private const string BatchesPath = $"{TerritoriesPath}/batches";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
@@ -50,6 +51,13 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             after,
             cancellationToken);
 
+    /// <summary>Reads who owns a location, why, and every assignment that has reached it.</summary>
+    internal Task<ApiCallResult<LocationCoverageDto>> GetLocationCoverageAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationCoverageDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/coverage"),
+            cancellationToken);
+
     /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
     internal Task<ApiCallResult<AssignmentFormDto>> GetAssignmentAsync(
         string level, int id, string? repId, CancellationToken cancellationToken)
@@ -80,6 +88,42 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         AgreedTransferDto agreed,
         CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<RepDto>(TransfersPath, new { fromRepId, toRepId, places, agreed }, cancellationToken);
+
+    /// <summary>Reads who locations can go between, and which of the first rep's the filter lets through.</summary>
+    internal Task<ApiCallResult<BatchFormDto>> FindBatchLocationsAsync(
+        string? fromRepId, LocationFilterDto filter, CancellationToken cancellationToken) =>
+        _sender.GetAsync<BatchFormDto>(
+            QueryHelpers.AddQueryString(
+                $"{BatchesPath}/new",
+                new Dictionary<string, string?>
+                {
+                    ["fromRepId"] = fromRepId,
+                    ["search"] = filter.Search,
+                    ["countyId"] = filter.CountyId?.ToString(CultureInfo.InvariantCulture),
+                    ["townId"] = filter.TownId?.ToString(CultureInfo.InvariantCulture),
+                    ["profileId"] = filter.ProfileId?.ToString(CultureInfo.InvariantCulture),
+                    ["typeId"] = filter.TypeId?.ToString(CultureInfo.InvariantCulture)
+                }),
+            cancellationToken);
+
+    /// <summary>Reassigns the locations, or none of them when the first rep does not own them all: a conflict.</summary>
+    internal Task<ApiCallResult<SavedBatchDto>> ReassignAsBatchAsync(
+        string name,
+        string fromRepId,
+        string toRepId,
+        IReadOnlyList<int> locationIds,
+        CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedBatchDto>(
+            BatchesPath, new { name, fromRepId, toRepId, locationIds }, cancellationToken);
+
+    /// <summary>Reads the batches, latest first.</summary>
+    internal Task<ApiCallResult<BatchPageDto>> GetBatchesAsync(int? after, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<BatchPageDto>(
+            BatchesPath, after?.ToString(CultureInfo.InvariantCulture), cancellationToken);
+
+    internal Task<ApiCallResult<BatchDetailsDto>> GetBatchAsync(int id, CancellationToken cancellationToken) =>
+        _sender.GetAsync<BatchDetailsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{id}"), cancellationToken);
 
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 

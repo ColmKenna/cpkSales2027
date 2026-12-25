@@ -58,6 +58,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
+    public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<CompetitorNote> CompetitorNotes => Set<CompetitorNote>();
@@ -248,6 +249,19 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 "CK_TerritoryAssignments_OnePlace",
                 "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +
                 "(CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN LocationId IS NULL THEN 0 ELSE 1 END) = 1"));
+        });
+
+        modelBuilder.Entity<AssignmentBatch>(batch =>
+        {
+            batch.Property(b => b.Name).HasMaxLength(BatchLimits.MaxNameLength);
+            batch.HasOne(b => b.FromRep).WithMany().HasForeignKey(b => b.FromRepId).OnDelete(DeleteBehavior.Restrict);
+            batch.HasOne(b => b.ToRep).WithMany().HasForeignKey(b => b.ToRepId).OnDelete(DeleteBehavior.Restrict);
+            batch.HasMany(b => b.Assignments).WithOne(a => a.Batch).HasForeignKey(a => a.BatchId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(batch.Property(b => b.FromRepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(batch.Property(b => b.ToRepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(batch.Property(b => b.CreatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            batch.Property(b => b.CreatedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<Call>(call =>

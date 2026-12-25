@@ -27,4 +27,9 @@ internal sealed class TerritoryAssignment
 
     /// <summary>When another assignment replaced this one, or null while it is current.</summary>
     public DateTimeOffset? EndedAtUtc { get; set; }
+
+    /// <summary>The batch that made the assignment, or null when it was made on its own or by a transfer.</summary>
+    public int? BatchId { get; init; }
+
+    public AssignmentBatch? Batch { get; init; }
 }
