@@ -67,9 +67,20 @@ public sealed class TwoFactorModel(
         if (await signInManager.UserManager.IsLockedOutAsync(user))
             return SignInResult.LockedOut;
 
-        return TwoFactorCode.TryParseAuthenticatorCode(Code, out string authenticatorCode)
-            ? await signInManager.TwoFactorAuthenticatorSignInAsync(
-                authenticatorCode, isPersistent: false, rememberClient: false)
-            : await signInManager.TwoFactorRecoveryCodeSignInAsync(TwoFactorCode.NormalizeRecoveryCode(Code));
+        if (TwoFactorCode.TryParseAuthenticatorCode(Code, out string authenticatorCode))
+            return await signInManager.TwoFactorAuthenticatorSignInAsync(
+                authenticatorCode, isPersistent: false, rememberClient: false);
+
+        // Identity records failed attempts for authenticator codes, but not for recovery codes.
+        SignInResult result = await signInManager.TwoFactorRecoveryCodeSignInAsync(
+            TwoFactorCode.NormalizeRecoveryCode(Code));
+        if (!result.Succeeded && !result.IsLockedOut && !result.IsNotAllowed && signInManager.UserManager.SupportsUserLockout)
+        {
+            await signInManager.UserManager.AccessFailedAsync(user);
+            if (await signInManager.UserManager.IsLockedOutAsync(user))
+                return SignInResult.LockedOut;
+        }
+
+        return result;
     }
 }
