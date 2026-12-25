@@ -23,6 +23,9 @@ internal static class CallLimits
     /// <summary>How many different products an Order can have. One that starts on a Call begins with fewer.</summary>
     public const int MaxOrderLines = 200;
 
+    /// <summary>For why a rep lowered the price of a line.</summary>
+    public const int MaxOverrideReasonLength = 200;
+
     /// <summary>How many times a rep can ask for more of the products that a search or a category lists.</summary>
     public const int MaxProductPages = 50;
 }

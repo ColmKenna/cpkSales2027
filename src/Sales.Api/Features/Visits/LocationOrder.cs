@@ -106,6 +106,21 @@ internal sealed class LocationOrderLine
     public decimal? UnitPrice { get; set; }
 
     /// <summary>
+    ///     A lower price that the rep gave the customer, for one of <see cref="Unit" />, or null. A draft uses it only
+    ///     while it is below today's price. On a submitted order it is <see cref="UnitPrice" />.
+    /// </summary>
+    public decimal? OverridePrice { get; set; }
+
+    /// <summary>Why the rep lowered the price. Null without an <see cref="OverridePrice" />.</summary>
+    public string? OverrideReason { get; set; }
+
+    /// <summary>
+    ///     The fixed price that a submitted line has again when the rep takes the <see cref="OverridePrice" /> away. Null
+    ///     without one, and on a draft.
+    /// </summary>
+    public decimal? PriceBeforeOverride { get; set; }
+
+    /// <summary>
     ///     How much of the quantity was ordered before the product's latest run-out began, and so does not come out of
     ///     what was left then. Zero on a line that was submitted later.
     /// </summary>
