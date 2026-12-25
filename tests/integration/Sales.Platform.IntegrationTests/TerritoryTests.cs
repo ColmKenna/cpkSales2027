@@ -76,6 +76,33 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
     }
 
     [Fact]
+    public async Task Should_ShowTheOwnerItsSourceAndTheHistory_When_OpeningALocation()
+    {
+        Area area = await AddAreaAsync(rathdrum: 1, arklow: 0);
+        StaffSite.Account colm = AddRep("Colm");
+        StaffSite.Account aoife = AddRep("Aoife");
+        int shop = await FirstLocationAsync(area.RathdrumId);
+        string coverage = $"{Page}/location/{shop}/coverage";
+        using HttpClient browser = Manager();
+        string town = await browser.GetStringAsync($"{Page}?townId={area.RathdrumId}");
+        Assert.Contains($@"href=""{coverage}""", town);
+        string unassigned = Text(await browser.GetStringAsync(coverage));
+        Assert.Contains("Effective owner: Unassigned", unassigned);
+        Assert.Contains("Nobody has been assigned to this Location", unassigned);
+
+        await AssignAsync(browser, $"{Page}/county/{area.CountyId}", colm);
+        await AssignAsync(browser, $"{Page}/town/{area.RathdrumId}", aoife);
+
+        string page = Text(await browser.GetStringAsync(coverage));
+        Assert.Contains("Effective owner: Aoife (via Rathdrum)", page);
+        const string time = @"\d+ \w{3} \d{4}, \d\d:\d\d";
+        Assert.Matches(
+            $@"Aoife Owner now Rathdrum \(Town\) {time} Still assigned " +
+            $@"Colm Owner before Wicklow \(County\) {time} Still assigned", page);
+        Assert.DoesNotContain("Town moves", page);
+    }
+
+    [Fact]
     public async Task Should_AssignNothingAndShowTheNewImpact_When_LocationsChangedAfterThePreview()
     {
         Area area = await AddAreaAsync(rathdrum: 1, arklow: 0);
@@ -132,6 +159,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
 
             await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(Territories));
             await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(assignment));
+            await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync($"{Territories}/locations/1/coverage"));
             await AssertStatusAsync(
                 HttpStatusCode.Forbidden,
                 api.PutAsJsonAsync(assignment, new { repId = rep.Subject, moving = Array.Empty<object>() }));
@@ -162,6 +190,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
             api.PutAsJsonAsync($"{Territories}/town/{area.RathdrumId}/assignment", valid with { repId = "nobody" }));
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/town/99999"));
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/planet/1"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/location/99999/coverage"));
     }
 
     [Fact]

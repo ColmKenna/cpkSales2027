@@ -38,6 +38,11 @@ public sealed partial class TownMoveTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains("Moved Arklow to Wexford.", saved);
         Assert.Contains(">Wexford</a>", saved);
 
+        using HttpClient manager = site.Browser(site.CreateAccount(["Sales Manager"]));
+        string coverage = await ReadAsync(manager, $"/manager/territories/location/{setup.Shop}/coverage");
+        Assert.Contains("Effective owner: <strong>Brian (via Wexford)</strong>", coverage);
+        Assert.Contains("Arklow moved from Wicklow to Wexford on", coverage);
+
         // The rep who had it keeps read-only access, as after any other change of owner.
         using HttpClient colm = site.Browser(setup.Colm);
         Assert.Contains("No longer assigned to you", await ReadAsync(colm, $"/rep/locations/{setup.Shop}"));

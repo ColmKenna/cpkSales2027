@@ -50,6 +50,13 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             after,
             cancellationToken);
 
+    /// <summary>Reads who owns a location, why, and every assignment that has reached it.</summary>
+    internal Task<ApiCallResult<LocationCoverageDto>> GetLocationCoverageAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationCoverageDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/coverage"),
+            cancellationToken);
+
     /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
     internal Task<ApiCallResult<AssignmentFormDto>> GetAssignmentAsync(
         string level, int id, string? repId, CancellationToken cancellationToken)

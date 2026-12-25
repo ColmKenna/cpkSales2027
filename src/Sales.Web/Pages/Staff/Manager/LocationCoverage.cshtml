@@ -1,0 +1,98 @@
+@page "/manager/territories/location/{id:int}/coverage"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.LocationCoverageModel
+@{
+    CoveredPlaceDto location = Model.Location;
+    CoveredPlaceDto[] path = Model.Coverage.Path;
+    ViewData["Title"] = $"Coverage of {location.Name}";
+}
+@functions {
+    private async Task WriteTime(DateTimeOffset at)
+    {
+        <time datetime="@at.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@at.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    @for (int i = 0; i < path.Length - 1; i++)
+    {
+        <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo(path.Take(i + 1))">@path[i].Name</a>
+    }
+    <span aria-current="page">@location.Name</span>
+</nav>
+<h1>@location.Name</h1>
+<p>@location.Customer · @string.Join(", ", path[..^1].Reverse().Select(place => place.Name))</p>
+<section class="card">
+    <h2>Location Coverage</h2>
+    <p>Effective owner: <strong>@location.OwnerText</strong></p>
+    <a class="btn btn-secondary" asp-page="./AssignTerritory" asp-route-level="location"
+       asp-route-id="@location.Id">Assign @location.Name</a>
+</section>
+<section class="card">
+    <h2 id="history-heading">Assignment history</h2>
+    @if (Model.Coverage.Assignments.Length == 0)
+    {
+        <p>Nobody has been assigned to this Location or to an area around it.</p>
+    }
+    else
+    {
+        <p>Every assignment that has reached this Location, latest first. When several apply at once, the most
+            specific one decides the owner.</p>
+        <div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Rep</th>
+                        <th scope="col">Owner</th>
+                        <th scope="col">Assigned to</th>
+                        <th scope="col">From</th>
+                        <th scope="col">Until</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (AssignmentPeriodDto period in Model.Coverage.Assignments)
+                    {
+                        <tr>
+                            <td class="cell-wrap">@period.RepName</td>
+                            <td>
+                                @if (period.Effect == "OwnerNow")
+                                {
+                                    <strong>@period.EffectText</strong>
+                                }
+                                else
+                                {
+                                    @period.EffectText
+                                }
+                            </td>
+                            <td class="cell-wrap">@period.PlaceText</td>
+                            <td>@{ await WriteTime(period.From); }</td>
+                            <td>
+                                @if (period.Until is { } until)
+                                {
+                                    await WriteTime(until);
+                                }
+                                else
+                                {
+                                    <text>Still assigned</text>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Model.Coverage.TownMoves.Length > 0)
+    {
+        <h3>Town moves</h3>
+        <p>An area's assignments count only while @path[^2].Name was in that area.</p>
+        <ul class="impact">
+            @foreach (CountyChangeDto move in Model.Coverage.TownMoves)
+            {
+                <li>@path[^2].Name moved from @move.FromCounty to @move.ToCounty on @{ await WriteTime(move.At); }</li>
+            }
+        </ul>
+    }
+</section>

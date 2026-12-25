@@ -64,7 +64,7 @@
                             <td class="cell-wrap">
                                 @if (item.IsLocation)
                                 {
-                                    <text>@item.Name (@item.Customer)</text>
+                                    <a asp-page="./LocationCoverage" asp-route-id="@item.Id">@item.Name</a> <text>(@item.Customer)</text>
                                 }
                                 else
                                 {
