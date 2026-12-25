@@ -8,6 +8,8 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
 
     private const string LocationTypesPath = "/api/v1/staff/head-office/location-types";
 
+    private const string GapsPath = "/api/v1/staff/head-office/location-gaps";
+
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
     public Task<ApiCallResult<CustomerListDto>> GetCustomersAsync(
@@ -99,6 +101,25 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
     public Task<ApiCallResult<LocationTypeDto>> AddLocationTypeAsync(
         string name, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<LocationTypeDto>(LocationTypesPath, new { name }, cancellationToken);
+
+    /// <param name="gap">The <see cref="LocationGapDto.Id" /> of the gap to list the locations of.</param>
+    public Task<ApiCallResult<LocationGapPageDto>> GetLocationGapsAsync(
+        string gap, int? afterLocationId, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<LocationGapPageDto>(
+            $"{GapsPath}/{Uri.EscapeDataString(gap)}",
+            afterLocationId?.ToString(CultureInfo.InvariantCulture),
+            cancellationToken);
+
+    /// <summary>
+    ///     Enters a position from a map for a location that has none. Answers 409 when it has another one by now.
+    /// </summary>
+    /// <param name="isConfirmed">Whether the caller has seen that it is far from the location's town.</param>
+    public Task<ApiCallResult<CapturedPositionDto>> EnterPositionAsync(
+        int customerId, int locationId, PositionDto position, bool isConfirmed, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<CapturedPositionDto>(
+            $"{LocationPath(customerId, locationId)}/position",
+            new { position.Latitude, position.Longitude, isConfirmed },
+            cancellationToken);
 
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");

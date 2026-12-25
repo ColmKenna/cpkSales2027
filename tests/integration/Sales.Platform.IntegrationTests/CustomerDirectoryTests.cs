@@ -327,8 +327,8 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
 
         string html = await browser.GetStringAsync($"/head-office/customers/{customerId}?town=Atlantis");
 
-        Assert.Contains("No town starts with", html);
-        Assert.Contains(@"<a href=""/head-office/geography"">add the town</a>", html);
+        Assert.Contains("No active town starts with", html);
+        Assert.Contains(@"<a href=""/head-office/geography"">add or un-archive the town</a>", html);
         Assert.DoesNotContain("Location name", html);
         using HttpResponseMessage unknown = await browser.GetAsync("/head-office/customers/999999");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);

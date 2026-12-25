@@ -87,20 +87,30 @@ public sealed record LocationActivityDto(
 /// <param name="IsActive">False when they need a replacement.</param>
 public sealed record RepMainContactDto(string Name, bool IsActive);
 
-/// <summary>A position that a rep took with their device at a location.</summary>
-/// <param name="AccuracyMetres">How far out the device said that it could be.</param>
-/// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
+/// <summary>A position that a rep took with their device at a location, or that Head Office entered from a map.</summary>
+/// <param name="AccuracyMetres">How far out the device said that it could be. Null when Head Office entered it.</param>
+/// <param name="RepName">Who took it, or null when the signed-in rep or Head Office did.</param>
 public sealed record RepPositionDto(
-    int Id, double Latitude, double Longitude, double AccuracyMetres, string? RepName, DateTimeOffset CapturedAt)
+    int Id, double Latitude, double Longitude, double? AccuracyMetres, string? RepName, DateTimeOffset CapturedAt)
 {
+    public string PrecisionText => AccuracyMetres is null ? "Entered from a map" : "Confirmed on site";
+
     /// <summary>Such as "3 Dec 2026, 09:15 by you".</summary>
     public string TakenText =>
-        $"{CapturedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} by {RepName ?? "you"}";
+        $"{CapturedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} by {RepName ?? (AccuracyMetres is null ? "Head Office" : "you")}";
 
     /// <summary>Such as "52.93290, -6.22440, to within about 12 m".</summary>
-    public string PlaceText => string.Create(
-        CultureInfo.InvariantCulture,
-        $"{new PositionDto(Latitude, Longitude)}, to within about {Math.Max(1, Math.Ceiling(AccuracyMetres)):0} m");
+    public string PlaceText
+    {
+        get
+        {
+            var position = new PositionDto(Latitude, Longitude);
+            return AccuracyMetres is { } metres
+                ? string.Create(
+                    CultureInfo.InvariantCulture, $"{position}, to within about {Math.Max(1, Math.Ceiling(metres)):0} m")
+                : position.ToString();
+        }
+    }
 }
 
 /// <summary>What a rep's device read, for a location of theirs.</summary>
