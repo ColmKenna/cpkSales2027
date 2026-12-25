@@ -17,6 +17,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<RepHomeStore>();
         services.AddScoped<NotSuppliedStore>();
         services.AddScoped<PlannerStore>();
+        services.AddScoped<VisitScheduleStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
@@ -39,10 +40,19 @@ internal static class RepHomeEndpoints
 
     private sealed record ChangedOrder(int Id);
 
+    /// <param name="From">The day that the visit is moved from, or null when it still needs a day.</param>
+    /// <param name="Day">The day to visit on, or null to only take the visit off its day.</param>
+    /// <param name="IsLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
+    private sealed record SetVisitDay(DateOnly? From, DateOnly? Day, bool IsLateConfirmed);
+
+    /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
+    private sealed record ScheduledVisit(string Location, DateOnly? DueBy);
+
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapGet("/home", ReadAsync);
         rep.MapGet("/planner", ReadPlannerAsync);
+        rep.MapPut("/planner/locations/{locationId:int}/day", ScheduleAsync);
         RouteGroupBuilder told = rep.MapGroup("/locations/{locationId:int}/orders/{orderId:int}/told");
         told.MapPut("/", TellAsync);
         told.MapDelete("/", UndoAsync);
@@ -62,6 +72,32 @@ internal static class RepHomeEndpoints
     private static async Task<IResult> ReadPlannerAsync(
         DateOnly? week, ClaimsPrincipal user, PlannerStore planner, CancellationToken cancellationToken) =>
         Results.Ok(await planner.ReadAsync(user.FindFirstValue("sub")!, week, cancellationToken));
+
+    /// <summary>Answers 409 when the visit is not on the day that the caller saw, or was made or cancelled since.</summary>
+    private static async Task<IResult> ScheduleAsync(
+        int locationId,
+        SetVisitDay request,
+        ClaimsPrincipal user,
+        VisitScheduleStore store,
+        CancellationToken cancellationToken)
+    {
+        ScheduleVisitResult result = await store.SetDayAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            request.From,
+            request.Day,
+            request.IsLateConfirmed,
+            cancellationToken);
+        return result.Status switch
+        {
+            ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
+                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy)),
+            ScheduleVisitStatus.NotFound => Results.NotFound(),
+            ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
+                new Dictionary<string, string[]> { [nameof(request.Day)] = [result.Problem!] }),
+            _ => Results.Conflict()
+        };
+    }
 
     private static async Task<IResult> TellAsync(
         int locationId,

@@ -34,6 +34,7 @@
                 <a class="day-mark pin @(days.Length == 0 ? "day-none" : PlannerDto.Style(days[0]))"
                    style="@map.Place(location.Position!)" href="@Model.Link(selected: location.Location.Id)"
                    data-location="@location.Location.Id" aria-current="@Model.Current(location)"
+                   data-visit="@Model.VisitToMove(location)" data-from="@Model.DayToMove(location)"
                    title="@location.Location.Name"
                    aria-label="@location.Location.Name, @location.Location.Town.Name: @when">@(days.Length == 0 ? null : PlannerDto.Mark(days[0]))</a>
             }
@@ -46,7 +47,7 @@
             <li data-location="@location.Location.Id" aria-current="@Model.Current(location)">
                 <strong>@location.Location.Name</strong>
                 <div>@location.Location.Town.Name, @location.Location.Town.County</div>
-                <partial name="_PlannedLocation" model="new PlannedLocationDetails(location, planner.Today)" />
+                <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, location)" />
             </li>
         }
     </ul>
@@ -59,11 +60,11 @@
     <ul class="visits" role="list">
         @foreach (PlannedLocationDto location in missing)
         {
-            <li>
+            <li data-visit="@Model.VisitToMove(location)" data-from="@Model.DayToMove(location)">
                 <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                    aria-current="@Model.Current(location)">@location.Location.Name</a>
                 <div>@location.Location.Town.Name, @location.Location.Town.County</div>
-                <partial name="_PlannedLocation" model="new PlannedLocationDetails(location, planner.Today)" />
+                <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, location)" />
             </li>
         }
     </ul>

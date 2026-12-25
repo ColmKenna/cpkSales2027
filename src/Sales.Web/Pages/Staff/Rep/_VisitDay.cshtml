@@ -1,0 +1,43 @@
+@model Sales.Web.Pages.Staff.Rep.VisitDayForm
+@{
+    PlannerDto planner = Model.Page.Planner;
+    PlannedLocationDto location = Model.Location;
+    DateOnly[] days = [.. planner.Days.Where(day => day >= planner.Today && day != Model.From)];
+    string? week = PlannerModel.Iso(planner.WeekStartsOn);
+}
+@* The styles only show this for the Location that is selected. *@
+<div class="visit-day">
+    @if (days.Length > 0)
+    {
+        <form method="post" asp-page-handler="Schedule" asp-route-week="@week" asp-route-view="@Model.Page.View">
+            <input type="hidden" name="locationId" value="@location.Location.Id" />
+            <input type="hidden" name="from" value="@PlannerModel.Iso(Model.From)" />
+            <label>
+                @(Model.From is null ? "Schedule on…" : "Move to…")
+                <select name="day" required>
+                    <option value="">Choose a day</option>
+                    @foreach (DateOnly day in days)
+                    {
+                        string? problem = location.FindProblem(day, planner.Today, Model.From);
+                        <option value="@PlannerModel.Iso(day)" disabled="@(problem is not null)">@PlannerDto.Name(day)@(problem is null ? null : $": {problem}")</option>
+                    }
+                </select>
+            </label>
+            <button class="btn btn-primary" type="submit"
+                    aria-label="@(Model.From is null ? "Schedule" : "Move") @location.Location.Name">@(Model.From is null ? "Schedule" : "Move")</button>
+        </form>
+    }
+    else if (Model.From is null)
+    {
+        <p>This week has passed. Go to a later week to choose a day.</p>
+    }
+    @if (Model.From is { } scheduled)
+    {
+        <form method="post" asp-page-handler="Unschedule" asp-route-week="@week" asp-route-view="@Model.Page.View">
+            <input type="hidden" name="locationId" value="@location.Location.Id" />
+            <input type="hidden" name="from" value="@PlannerModel.Iso(scheduled)" />
+            <button class="btn btn-secondary" type="submit"
+                    aria-label="Take @location.Location.Name off this day">Take off this day</button>
+        </form>
+    }
+</div>

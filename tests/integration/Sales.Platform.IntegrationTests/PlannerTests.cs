@@ -59,6 +59,70 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_GiveTheVisitItsDay_When_TheRepSchedulesMovesAndTakesItOff()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        DateOnly monday = Today.AddDays(8 - (Today.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)Today.DayOfWeek));
+        DateOnly tuesday = monday.AddDays(1), friday = monday.AddDays(4), saturday = monday.AddDays(5);
+        await AddVisitAsync(shop, Today.AddDays(-9), monday.AddDays(3), null);
+        await CloseAsync(shop, rep.Subject, saturday);
+        using HttpClient browser = site.Browser(rep);
+        string week = $"week={monday:yyyy-MM-dd}&view=List", schedule = $"{Page}?{week}&handler=Schedule";
+
+        string page = Flat(await ReadAsync(browser, $"{Page}?{week}"));
+        Assert.Contains($@"<li data-visit=""{shop}"">", page);
+        Assert.Contains($@"<option value=""{tuesday:yyyy-MM-dd}"">{Name(tuesday)}</option>", page);
+        Assert.Contains($"{Name(saturday)}: The Location is temporarily closed on this day.</option>", page);
+
+        page = await FollowAsync(schedule, page, null, tuesday);
+        Assert.Contains($"Murphy's Pharmacy is scheduled for {Name(tuesday)}.", page);
+        Assert.Contains("No visits are waiting for a day.", page);
+        Assert.Contains($@"<li data-visit=""{shop}"" data-from=""{tuesday:yyyy-MM-dd}"">", page);
+        Assert.Equal(tuesday, await ScheduledOnAsync(shop));
+
+        // The due date is Thursday, so Friday needs a confirmation.
+        string question = Flat(await PostPageAsync(browser, schedule, page, Fields(tuesday, friday)));
+        Assert.Contains(
+            $"Murphy's Pharmacy is due by {monday.AddDays(3).ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture)}.", question);
+        Assert.Equal(tuesday, await ScheduledOnAsync(shop));
+        page = await FollowAsync(schedule, question, tuesday, friday, ("isLateConfirmed", "true"));
+        Assert.Contains($"is scheduled for {Name(friday)}.", page);
+
+        string refused = await PostPageAsync(browser, schedule, page, Fields(friday, saturday));
+        Assert.Contains("The visit was not scheduled. The Location is temporarily closed on this day.", refused);
+        string changed = await PostPageAsync(browser, schedule, page, Fields(tuesday, monday));
+        Assert.Contains("This visit was moved, made or cancelled while you had this page open", changed);
+        Assert.Equal(friday, await ScheduledOnAsync(shop));
+
+        page = await FollowAsync($"{Page}?{week}&handler=Unschedule", page, friday, null);
+        Assert.Contains("Murphy's Pharmacy is off its day and needs another.", page);
+        Assert.Null(await ScheduledOnAsync(shop));
+
+        // Another rep can't schedule it, and a day is needed.
+        (StaffSite.Account other, _) = await site.AddRepAsync();
+        using HttpClient stranger = site.Browser(other);
+        string theirs = await ReadAsync(stranger, Page);
+        await AssertStatusAsync(HttpStatusCode.NotFound, PostAsync(stranger, schedule, theirs, Fields(null, tuesday)));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, schedule, page, Fields(null, null)));
+
+        (string, string)[] Fields(DateOnly? from, DateOnly? day) =>
+        [
+            ("locationId", $"{shop}"), ("from", $"{from:yyyy-MM-dd}"), ("day", $"{day:yyyy-MM-dd}")
+        ];
+
+        async Task<string> FollowAsync(
+            string action, string html, DateOnly? from, DateOnly? day, params (string, string)[] more)
+        {
+            using HttpResponseMessage response =
+                await PostAsync(browser, action, html, [.. Fields(from, day), .. more]);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            string address = response.Headers.Location!.ToString();
+            Assert.Equal($"{Page}?{week}&selected={shop}", address);
+            return Flat(await ReadAsync(browser, address));
+        }
+    }
+
+    [Fact]
     public async Task Should_BeEmpty_When_NothingIsDue()
     {
         (StaffSite.Account rep, _) = await site.AddRepAsync();
@@ -86,7 +150,26 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
 
-    // Reps can't schedule a visit in the site yet, so it is saved directly.
+    private async Task<DateOnly?> ScheduledOnAsync(int shop)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        return db.VisitDues.Single(due => due.LocationId == shop).ScheduledOn;
+    }
+
+    private async Task CloseAsync(int shop, string repId, DateOnly day)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        db.TemporaryClosures.Add(new TemporaryClosure
+        {
+            LocationId = shop, StartsOn = day, EndsOn = day, ChangedById = repId, RepId = repId,
+            ChangedAtUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
+    // Visits due come from a Visit Frequency in the site. Here they are saved directly, with the days that they need.
     private async Task AddVisitAsync(int shop, DateOnly startsOn, DateOnly endsOn, DateOnly? scheduledOn)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

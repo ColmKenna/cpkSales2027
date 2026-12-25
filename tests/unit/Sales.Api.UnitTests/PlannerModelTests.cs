@@ -57,7 +57,28 @@ public sealed class PlannerModelTests
         Assert.Equal("Not visited", location.DescribeResult(Today.AddDays(-1), Today));
         Assert.Null(location.DescribeResult(Today, Today));
         Assert.Equal("Visited", location.DescribeResult(Today.AddDays(1), Today));
-        Assert.Equal([Today.AddDays(-1), Today, Today.AddDays(1)], location.Days);
+        Assert.Equal([Today, Today.AddDays(1)], location.Days);
+        Assert.Equal(Today.AddDays(-1), location.MissedDay);
+        Assert.Equal([false, true, false], new[] { -1, 0, 1 }.Select(day => location.CanMove(Today.AddDays(day))));
+
+        // The missed visit comes first when the rep picks the Location.
+        Assert.Null(location.DayToMove);
+        Assert.Equal(Today, At(1, "Arklow", Visit(-9, 9, scheduledOn: 0)).DayToMove);
+        Assert.False(At(1, "Arklow", Visit(-9, 9, 0, "Done")).CanSchedule);
+    }
+
+    [Fact]
+    public void Should_SayWhyADayIsNotOffered_When_TheVisitCannotBeMadeOnIt()
+    {
+        PlannedLocationDto location = At(1, "Arklow", Visit(2, 20), Visit(-5, 8, scheduledOn: 1)) with
+        {
+            Closure = new ClosedDaysDto(Today.AddDays(3), Today.AddDays(4))
+        };
+
+        Assert.Equal("The visit is not due yet on this day.", location.FindProblem(Today, Today, null));
+        Assert.Null(location.FindProblem(Today, Today, Today.AddDays(1)));
+        Assert.Null(location.FindProblem(Today.AddDays(2), Today, null));
+        Assert.Equal("The Location is temporarily closed on this day.", location.FindProblem(Today.AddDays(4), Today, null));
     }
 
     [Fact]
@@ -108,5 +129,5 @@ public sealed class PlannerModelTests
 
     private static PlannedVisitDto Visit(int starts, int ends, int? scheduledOn = null, string state = "Open") =>
         new(Today.AddDays(starts), Today.AddDays(ends), state, state == "Open" && ends < 0,
-            scheduledOn is { } day ? Today.AddDays(day) : null);
+            scheduledOn is { } day ? Today.AddDays(day) : null, state == "Open" && scheduledOn is null or < 0);
 }

@@ -1,5 +1,4 @@
 @page "/rep/planner"
-@using System.Globalization
 @model Sales.Web.Pages.Staff.Rep.PlannerModel
 @{
     ViewData["Title"] = "Planner";
@@ -19,29 +18,57 @@
     }
     <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.WeekStartsOn.AddDays(7))">Next week</a>
 </nav>
+@if (Model.Late is { } late)
+{
+    <div class="alert alert-warning" id="late-visit" role="alert">
+        <strong>@late.Location @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
+        @PlannerDto.Name(late.Day) is after that. Nothing is saved yet.
+    </div>
+    <form method="post" class="actions" asp-page-handler="Schedule" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View">
+        <input type="hidden" name="locationId" value="@late.LocationId" />
+        <input type="hidden" name="from" value="@PlannerModel.Iso(late.From)" />
+        <input type="hidden" name="day" value="@PlannerModel.Iso(late.Day)" />
+        <input type="hidden" name="isLateConfirmed" value="true" />
+        <button class="btn btn-primary" type="submit">Schedule it anyway</button>
+        <a class="btn btn-secondary" href="@Model.Link()">Don't schedule it</a>
+    </form>
+}
+@if (Model.Problem is not null)
+{
+    <div class="alert alert-error planner-message" role="alert">@Model.Problem</div>
+}
+@if (Model.Message is not null)
+{
+    <div class="alert alert-success planner-message" id="planner-saved" role="status">@Model.Message</div>
+}
 <div class="planner" id="planner">
     <section class="card" aria-labelledby="week-heading">
         <h2 id="week-heading">@planner.WeekText</h2>
-        <p>Scheduling visits onto days is not available yet.</p>
+        <p>Select a Location to choose its day<span id="drag-help" hidden>, or drag it onto a day</span>.</p>
         <ol class="week" role="list">
             @foreach (DateOnly day in planner.Days)
             {
-                <li class="@(day == planner.Today ? "today" : null)">
+                <li class="@(day == planner.Today ? "today" : null)" data-day="@(day >= planner.Today ? PlannerModel.Iso(day) : null)">
                     <h3>
                         <span class="day-mark @PlannerDto.Style(day)" aria-hidden="true">@PlannerDto.Mark(day)</span>
-                        <time datetime="@day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@PlannerDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
+                        <time datetime="@PlannerModel.Iso(day)">@PlannerDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
                     </h3>
                     @if (planner.On(day).Any())
                     {
                         <ul class="visits" role="list">
                             @foreach (PlannedLocationDto location in planner.On(day))
                             {
-                                <li>
+                                bool canMove = location.CanMove(day);
+                                <li data-visit="@(canMove ? location.Location.Id : null)" data-from="@(canMove ? PlannerModel.Iso(day) : null)">
                                     <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                        aria-current="@Model.Current(location)">@location.Location.Name</a>
                                     <div>@location.Location.Town.Name@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
                                        aria-label="Open @location.Location.Name">Open Location</a>
+                                    @if (canMove)
+                                    {
+                                        <partial name="_VisitDay" model="new VisitDayForm(Model, location, day)" />
+                                    }
                                 </li>
                             }
                         </ul>
@@ -54,7 +81,7 @@
             }
         </ol>
     </section>
-    <section class="card" aria-labelledby="unscheduled-heading">
+    <section class="card" id="unscheduled" aria-labelledby="unscheduled-heading">
         <h2 id="unscheduled-heading">Unscheduled visits</h2>
         <nav class="tabs" aria-label="Show as">
             @foreach (PlannerView view in Enum.GetValues<PlannerView>())
@@ -79,10 +106,10 @@
                     <ul class="visits" role="list">
                         @foreach (PlannedLocationDto location in town.Locations)
                         {
-                            <li>
+                            <li data-visit="@location.Location.Id">
                                 <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                    aria-current="@Model.Current(location)">@location.Location.Name</a>
-                                <partial name="_PlannedLocation" model="new PlannedLocationDetails(location, planner.Today)" />
+                                <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, location)" />
                             </li>
                         }
                     </ul>
@@ -91,4 +118,11 @@
         }
     </section>
 </div>
+@* The script fills this in when a visit is dropped on a day, or back on the unscheduled ones. *@
+<form method="post" id="dropped-visit" hidden asp-page-handler="Schedule" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View"
+      data-unschedule="@Url.Page("./Planner", "Unschedule", new { week = PlannerModel.Iso(planner.WeekStartsOn), view = Model.View })">
+    <input type="hidden" name="locationId" />
+    <input type="hidden" name="from" />
+    <input type="hidden" name="day" />
+</form>
 <script src="~/js/planner.js" asp-append-version="true" defer></script>

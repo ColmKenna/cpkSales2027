@@ -26,6 +26,20 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>
+    ///     Schedules a visit of the signed-in rep, moves it, or takes it off its day. Sending it again is safe. It is a
+    ///     conflict when the visit is not on the day that they saw, or was made or cancelled since.
+    /// </summary>
+    /// <param name="from">The day that the visit is moved from, or null when it still needs a day.</param>
+    /// <param name="day">The day to visit on, or null for none.</param>
+    /// <param name="isLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
+    internal Task<ApiCallResult<ScheduledVisitDto>> ScheduleVisitAsync(
+        int locationId, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ScheduledVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{locationId}/day"),
+            new { from, day, isLateConfirmed },
+            cancellationToken);
+
+    /// <summary>
     ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it
     ///     again is safe.
     /// </summary>

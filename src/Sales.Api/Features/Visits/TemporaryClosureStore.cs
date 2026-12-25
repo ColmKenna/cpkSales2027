@@ -156,6 +156,14 @@ internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore 
             closure.ChangedAtUtc = timeProvider.GetUtcNow();
         }
 
+        // Nobody can visit on a day that is closed now, so the rep has to choose another.
+        if (days is not null)
+            await db.VisitDues
+                .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open &&
+                    due.ScheduledOn >= today && due.ScheduledOn >= days.StartsOn && due.ScheduledOn <= days.EndsOn)
+                .ExecuteUpdateAsync(
+                    due => due.SetProperty(d => d.ScheduledOn, (DateOnly?)null), cancellationToken);
+
         await db.SaveChangesAsync(cancellationToken);
         return new SetClosureResult(SetClosureStatus.Saved);
     }

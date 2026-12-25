@@ -7,8 +7,9 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
+/// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
 internal sealed record PlannedVisit(
-    DateOnly StartsOn, DateOnly EndsOn, VisitDueState State, bool IsOverdue, DateOnly? ScheduledOn);
+    DateOnly StartsOn, DateOnly EndsOn, VisitDueState State, bool IsOverdue, DateOnly? ScheduledOn, bool NeedsDay);
 
 /// <summary>A location that the planner shows, with its visits, first deadline first.</summary>
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
@@ -30,8 +31,8 @@ internal sealed record RepPlanner(DateOnly Today, DateOnly WeekStartsOn, IReadOn
 internal sealed class PlannerStore(OrderingDbContext db, CoverageStore coverage, BusinessCalendar calendar)
 {
     /// <summary>
-    ///     Reads the visits that are scheduled in a week, and those that have no day yet and can be made by the end of
-    ///     it, overdue ones included. They are the visits at the locations that the rep owns: a specialist only helps
+    ///     Reads the visits that are scheduled in a week, and those that need a day and can be made by the end of it,
+    ///     overdue ones included. They are the visits at the locations that the rep owns: a specialist only helps
     ///     there. Locations without such visits are left out.
     /// </summary>
     /// <param name="day">Any day of the week, or null for this week. It is kept within a year from today.</param>
@@ -47,7 +48,8 @@ internal sealed class PlannerStore(OrderingDbContext db, CoverageStore coverage,
         ILookup<int, PlannedVisit> visits = (await db.VisitDues.AsNoTracking()
                 .Where(due => owned.Any(own => own.Id == due.LocationId))
                 .Where(due =>
-                    (due.State == VisitDueState.Open && due.ScheduledOn == null && due.StartsOn <= sunday) ||
+                    (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
+                        due.StartsOn <= sunday) ||
                     (due.State != VisitDueState.Cancelled && due.ScheduledOn >= monday && due.ScheduledOn <= sunday))
                 .OrderBy(due => due.EndsOn)
                 .Select(due => new
@@ -58,7 +60,8 @@ internal sealed class PlannerStore(OrderingDbContext db, CoverageStore coverage,
                         due.EndsOn,
                         due.State,
                         due.State == VisitDueState.Open && due.EndsOn < today,
-                        due.ScheduledOn)
+                        due.ScheduledOn,
+                        due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today))
                 })
                 .ToListAsync(cancellationToken))
             .ToLookup(row => row.LocationId, row => row.Visit);
