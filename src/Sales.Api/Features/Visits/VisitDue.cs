@@ -14,7 +14,10 @@ internal enum VisitDueState
     Done,
 
     /// <summary>The location was closed for good before anyone visited.</summary>
-    Cancelled
+    Cancelled,
+
+    /// <summary>The rep said that nobody will make it any more. See <see cref="CycleEndStore" />.</summary>
+    Missed
 }
 
 /// <summary>
@@ -58,6 +61,20 @@ internal sealed class VisitDue
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
 
+    /// <summary>The rep who last said, after its last day, whether it stays overdue or was missed.</summary>
+    public string? SettledById { get; set; }
+
+    public DateTimeOffset? SettledAtUtc { get; set; }
+
+    /// <summary>
+    ///     The deadline that had passed when the rep kept the visit overdue. It differs from <see cref="EndsOn" /> once
+    ///     that moves, so that the rep is asked again. Null when they have not kept it.
+    /// </summary>
+    public DateOnly? KeptDueBy { get; set; }
+
+    /// <summary>Why it was missed, or null when the rep gave no reason.</summary>
+    public string? MissedReason { get; set; }
+
     /// <param name="extendedTo">A later deadline than the end of the period. An earlier one, or null, changes nothing.</param>
     public void SetDeadline(DateOnly periodEndsOn, DateOnly? extendedTo)
     {
@@ -80,10 +97,17 @@ internal sealed record VisitDueSummary(DateOnly StartsOn, DateOnly EndsOn, Visit
 internal static class VisitDueQueries
 {
     /// <summary>
-    ///     The visits that a location was still waiting for on a day, overdue ones included. A visit on that day
-    ///     completes them all.
+    ///     The visits that a location was still waiting for on a day, overdue ones included.
     /// </summary>
     public static IQueryable<VisitDue> OpenVisitDues(this OrderingDbContext db, int locationId, DateOnly day) =>
         db.VisitDues.Where(
             due => due.LocationId == locationId && due.State == VisitDueState.Open && due.StartsOn <= day);
+
+    /// <summary>
+    ///     The visits that a visit to a location on a day completes: those that were open, and one that was marked as
+    ///     missed too early, because its last day had not passed.
+    /// </summary>
+    public static IQueryable<VisitDue> VisitDuesMadeOn(this OrderingDbContext db, int locationId, DateOnly day) =>
+        db.VisitDues.Where(due => due.LocationId == locationId && due.StartsOn <= day &&
+            (due.State == VisitDueState.Open || (due.State == VisitDueState.Missed && due.EndsOn >= day)));
 }

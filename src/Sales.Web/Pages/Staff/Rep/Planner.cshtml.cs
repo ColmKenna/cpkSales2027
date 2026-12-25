@@ -115,7 +115,7 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
         IActionResult page = await LoadAsync(cancellationToken);
         if (page is PageResult)
             Problem = status == HttpStatusCode.Conflict
-                ? "This visit was moved, made or cancelled while you had this page open, so nothing was saved. " +
+                ? "This visit was moved, made, cancelled or given to another rep while you had this page open, so nothing was saved. " +
                 "This is your planner now."
                 : describeRefusal();
         return page;

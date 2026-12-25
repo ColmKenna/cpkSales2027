@@ -9,7 +9,8 @@ internal static class AbsenceVisitEndpoints
     /// <summary>More visits than a rep has open, so a request with more is a mistake.</summary>
     private const int MaxVisits = 5000;
 
-    private sealed record CoveringRep(string Id, string Name, string? Email);
+    /// <param name="DaysOff">When they are off for whole days themselves, now or later, first day first.</param>
+    private sealed record CoveringRep(string Id, string Name, string? Email, IEnumerable<AbsentDays> DaysOff);
 
     /// <param name="Reps">Who can cover: every current rep but the one who is off.</param>
     private sealed record AbsenceVisitPage(AbsenceDecisions Absence, IEnumerable<CoveringRep> Reps);
@@ -45,9 +46,16 @@ internal static class AbsenceVisitEndpoints
         if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
+        StaffMember[] others = [.. reps.Where(rep => rep.Id != absence.RepId)];
+        ILookup<string, (DateOnly StartsOn, DateOnly EndsOn)> daysOff =
+            await store.ReadDaysOffAsync([.. others.Select(rep => rep.Id)], cancellationToken);
         return Results.Ok(new AbsenceVisitPage(
             absence,
-            reps.Where(rep => rep.Id != absence.RepId).Select(rep => new CoveringRep(rep.Id, rep.Name, rep.Email))));
+            others.Select(rep => new CoveringRep(
+                rep.Id,
+                rep.Name,
+                rep.Email,
+                daysOff[rep.Id].Select(days => new AbsentDays(days.StartsOn, days.EndsOn, null))))));
     }
 
     /// <summary>Answers 409 when the absence is not the one that the caller saw any more.</summary>

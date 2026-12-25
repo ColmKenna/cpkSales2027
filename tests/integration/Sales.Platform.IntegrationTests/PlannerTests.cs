@@ -93,7 +93,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
         string refused = await PostPageAsync(browser, schedule, page, Fields(friday, saturday));
         Assert.Contains("The visit was not scheduled. The Location is temporarily closed on this day.", refused);
         string changed = await PostPageAsync(browser, schedule, page, Fields(tuesday, monday));
-        Assert.Contains("This visit was moved, made or cancelled while you had this page open", changed);
+        Assert.Contains("This visit was moved, made, cancelled or given to another rep while you had this page open", changed);
         Assert.Equal(friday, await ScheduledOnAsync(shop));
 
         page = await FollowAsync($"{Page}?{week}&handler=Unschedule", page, friday, null);

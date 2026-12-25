@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225222838_CoverRepProductSearch")]
-partial class _20261225222838_CoverRepProductSearch
+[Migration("20261225225456_AddCycleEndDecisions")]
+partial class _20261225225456_AddCycleEndDecisions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261225222838_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2122,14 +2118,29 @@ partial class _20261225222838_CoverRepProductSearch
                 b.Property<DateOnly?>("ExtendedFrom")
                     .HasColumnType("date");
 
+                b.Property<DateOnly?>("KeptDueBy")
+                    .HasColumnType("date");
+
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
                 b.Property<int?>("Minutes")
                     .HasColumnType("int");
 
+                b.Property<string>("MissedReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
                 b.Property<DateOnly?>("ScheduledOn")
                     .HasColumnType("date");
+
+                b.Property<DateTime?>("SettledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SettledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<DateOnly>("StartsOn")
                     .HasColumnType("date");

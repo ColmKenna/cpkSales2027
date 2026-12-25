@@ -25,6 +25,20 @@ internal sealed record RecordedActivity(
 /// <summary>What a rep has recorded on a day, earliest first.</summary>
 internal sealed record RepDay(DateOnly Date, IReadOnlyList<RecordedActivity> Activities);
 
+/// <summary>A visit that the rep covers and has still to make.</summary>
+/// <param name="ForRepName">The owner, who is off.</param>
+/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
+/// <param name="CoverEndsOn">The last day on which the rep can work at the location.</param>
+internal sealed record CoveredVisit(
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    string ForRepName,
+    VisitDueSummary Due,
+    DateOnly? ScheduledOn,
+    DateOnly CoverEndsOn);
+
 /// <summary>Reads what a rep's Home page shows.</summary>
 internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calendar)
 {
@@ -99,5 +113,28 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 [new RecordedOrder(order.Id, order.State, order.Despatched)]));
 
         return new RepDay(today, [.. onCalls.Concat(onTheirOwn).OrderBy(activity => activity.At)]);
+    }
+
+    /// <summary>Lists the visits that the rep covers for others and has still to make, first deadline first.</summary>
+    public async Task<IReadOnlyList<CoveredVisit>> ReadCoveringAsync(
+        string repId, CancellationToken cancellationToken = default)
+    {
+        DateOnly today = calendar.Today;
+        return await (
+                from cover in db.CoversNow(today)
+                where cover.RepId == repId && cover.IsOpen
+                join due in db.VisitDues on cover.VisitDueId equals due.Id
+                join location in db.Locations on cover.LocationId equals location.Id
+                orderby due.EndsOn, location.Name, due.Id
+                select new CoveredVisit(
+                    location.Id,
+                    location.Name,
+                    location.Customer.Name,
+                    location.Town.Name,
+                    cover.AbsentRepName,
+                    new VisitDueSummary(due.StartsOn, due.EndsOn, due.State, due.EndsOn < today),
+                    due.ScheduledOn >= today ? due.ScheduledOn : null,
+                    cover.EndsOn))
+            .ToListAsync(cancellationToken);
     }
 }
