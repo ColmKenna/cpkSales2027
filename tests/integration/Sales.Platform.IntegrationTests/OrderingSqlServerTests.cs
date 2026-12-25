@@ -61,6 +61,8 @@ public sealed class OrderingSqlServerFixture : IAsyncLifetime
 public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     : IClassFixture<OrderingSqlServerFixture>, IAsyncLifetime
 {
+    private static readonly DateTimeOffset FixedUtcNow = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
     private readonly string _connectionString = sqlServer.ConnectionStringFor($"Ordering_{Guid.NewGuid():N}");
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
@@ -163,7 +165,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         foreach (string sku in skus)
             await catalog.TryAddAsync(sku, "Item", 1m);
 
-        var orders = new OrderStore(db, new FixedTimeProvider());
+        var orders = new OrderStore(db, new FakeTimeProvider(FixedUtcNow));
         List<Guid> created = [];
         for (int i = 0; i < 5; i++)
             created.Add((await orders.CreateAsync("alice", Guid.NewGuid(), "Item", 1, 1m)).Id);
@@ -414,11 +416,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         await db.Database.MigrateAsync();
 
-        var products = new ProductStore(db, new FixedTimeProvider());
+        var products = new ProductStore(db, new FakeTimeProvider(FixedUtcNow));
         Assert.Equal([new BasePriceEntry(12m, UnitOfMeasure.Each, null)], (await products.FindAsync(product))!.Prices);
         await products.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
         Assert.Equal(
-            [new BasePriceEntry(12.50m, UnitOfMeasure.Each, new FixedTimeProvider().GetUtcNow()), new BasePriceEntry(12m, UnitOfMeasure.Each, null)],
+            [new BasePriceEntry(12.50m, UnitOfMeasure.Each, FixedUtcNow), new BasePriceEntry(12m, UnitOfMeasure.Each, null)],
             (await products.FindAsync(product))!.Prices);
     }
 
@@ -1600,11 +1602,6 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         HttpClient client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, identity);
         return client;
-    }
-
-    private sealed class FixedTimeProvider : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
     }
 
     private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor

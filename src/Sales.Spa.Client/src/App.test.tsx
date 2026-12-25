@@ -913,6 +913,99 @@ describe('Order form validation and alerts', () => {
       expect(screen.getByRole('status').textContent).toBe('');
     });
   });
+
+  it('shows quantity unit label, hint, and error-first aria-describedby for measured items while keeping Each unchanged', async () => {
+    const measuredCatalog: CatalogItem[] = [
+      {
+        id: 'item-each',
+        sku: 'SKU-100',
+        name: 'Widget Pro',
+        unitPrice: 29.99,
+        measure: each,
+        availability: 'Active',
+        runOutRemaining: null
+      },
+      {
+        id: 'item-kg',
+        sku: 'SKU-200',
+        name: 'Loose Leaf Tea',
+        unitPrice: 4.8,
+        measure: { unit: 'Kilogram', minimum: 1, step: 0.5 },
+        availability: 'Active',
+        runOutRemaining: null
+      },
+      {
+        id: 'item-litre',
+        sku: 'SKU-300',
+        name: 'Olive Oil',
+        unitPrice: 12.5,
+        measure: { unit: 'Litre', minimum: 0.5, step: 0.25 },
+        availability: 'Active',
+        runOutRemaining: null
+      },
+      {
+        id: 'item-metre',
+        sku: 'SKU-400',
+        name: 'Canvas Roll',
+        unitPrice: 9.0,
+        measure: { unit: 'Metre', minimum: 2, step: 1 },
+        availability: 'Active',
+        runOutRemaining: null
+      }
+    ];
+
+    await renderSignedInApp({ catalog: measuredCatalog });
+
+    const select = screen.getByLabelText('Catalog Item') as HTMLSelectElement;
+
+    // Each item: static Quantity label, no hint, no aria-describedby before error
+    let qtyInput = screen.getByLabelText('Quantity') as HTMLInputElement;
+    expect(document.getElementById('qty-input-hint')).toBeNull();
+    expect(qtyInput.getAttribute('aria-describedby')).toBeNull();
+
+    // Kilogram item: unit label, visible hint, pre-error aria-describedby
+    fireEvent.change(select, { target: { value: 'item-kg' } });
+    qtyInput = screen.getByLabelText('Quantity (kg)') as HTMLInputElement;
+    expect(document.getElementById('qty-input-hint')?.textContent).toBe(
+      'Order from 1 kg, in steps of 0.5 kg, up to 1000.'
+    );
+    expect(qtyInput.getAttribute('aria-describedby')).toBe('qty-input-hint');
+
+    // Invalid step triggers error-first aria-describedby preserving the hint
+    fireEvent.change(qtyInput, { target: { value: '1.2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Order' }));
+    expect(document.getElementById('qty-input-error')?.textContent).toBe(
+      'Enter a quantity from 1 kg, in steps of 0.5 kg, up to 1000.'
+    );
+    expect(qtyInput.getAttribute('aria-describedby')).toBe('qty-input-error qty-input-hint');
+
+    // Editing quantity clears the error and restores hint-only aria-describedby
+    fireEvent.change(qtyInput, { target: { value: '1.5' } });
+    expect(document.getElementById('qty-input-error')).toBeNull();
+    expect(qtyInput.getAttribute('aria-describedby')).toBe('qty-input-hint');
+
+    // Litre item
+    fireEvent.change(select, { target: { value: 'item-litre' } });
+    qtyInput = screen.getByLabelText('Quantity (litres)') as HTMLInputElement;
+    expect(document.getElementById('qty-input-hint')?.textContent).toBe(
+      'Order from 0.5 litres, in steps of 0.25 litres, up to 1000.'
+    );
+    expect(qtyInput.getAttribute('aria-describedby')).toBe('qty-input-hint');
+
+    // Metre item
+    fireEvent.change(select, { target: { value: 'item-metre' } });
+    qtyInput = screen.getByLabelText('Quantity (metres)') as HTMLInputElement;
+    expect(document.getElementById('qty-input-hint')?.textContent).toBe(
+      'Order from 2 metres, in steps of 1 metre, up to 1000.'
+    );
+    expect(qtyInput.getAttribute('aria-describedby')).toBe('qty-input-hint');
+
+    // Empty catalog selection removes unit suffix and hint
+    fireEvent.change(select, { target: { value: '' } });
+    qtyInput = screen.getByLabelText('Quantity') as HTMLInputElement;
+    expect(document.getElementById('qty-input-hint')).toBeNull();
+    expect(qtyInput.getAttribute('aria-describedby')).toBeNull();
+  });
 });
 
 describe('App render isolation and DataTable memoization', () => {

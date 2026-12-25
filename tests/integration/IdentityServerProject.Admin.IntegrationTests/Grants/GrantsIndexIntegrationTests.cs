@@ -23,14 +23,6 @@ public class GrantsIndexIntegrationTests(AdminPageFactory<IGrantListService> fix
         return mock.Object;
     }
 
-    private static ListResult<GrantListItem> EmptyResult(int pageNumber = 1, int pageSize = 10) => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = pageNumber,
-        PageSize = pageSize
-    };
-
     private static GrantListItem MakeItem(string key, string clientId, string clientName, string subjectId) => new()
     {
         Key = GrantKey.Create(key),
@@ -85,7 +77,7 @@ public class GrantsIndexIntegrationTests(AdminPageFactory<IGrantListService> fix
     [Fact]
     public async Task Should_RenderEmptyState_When_GetIndexWithNoItems()
     {
-        IGrantListService service = MockService(EmptyResult());
+        IGrantListService service = MockService(ListResultTestHelpers.EmptyListResult<GrantListItem>());
         using HttpClient client = CreateClient(service);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Grants");

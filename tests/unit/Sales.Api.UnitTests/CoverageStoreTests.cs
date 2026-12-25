@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
@@ -120,13 +121,13 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_KeepEveryAssignmentInTheHistory_When_RepsChange()
     {
-        var clock = new ManualClock();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero));
         CoverageStore store = StoreOn(_db, clock);
-        DateTimeOffset start = clock.Now;
+        DateTimeOffset start = clock.GetUtcNow();
         Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(_wicklow, Colm, "manager-1", []));
-        clock.Now = start.AddDays(1);
+        clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(_wicklow, Aoife, "manager-2", []));
-        clock.Now = start.AddDays(2);
+        clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(_wicklow, Aoife, "manager-3", []));
 
         var history = await _db.TerritoryAssignments.AsNoTracking().OrderBy(a => a.Id)
@@ -332,11 +333,5 @@ public sealed class CoverageStoreTests : IAsyncLifetime
                 CoverageLevel.Location,
                 (await customers.AddLocationAsync(_customerId, $"Shop {i:D2}", town.Id)).Location!.Id));
         return [.. added];
-    }
-
-    private sealed class ManualClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

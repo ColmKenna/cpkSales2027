@@ -1,9 +1,9 @@
-using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
+using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -570,8 +570,8 @@ public sealed partial class SalesWebIntegrationTests
             $"Expected compressed site.css ({expectedEncoding}) <= 2 KB, got {compressedBytes.Length} B.");
 
         byte[] decompressedBytes = expectedEncoding == "br"
-            ? DecompressBrotli(compressedBytes)
-            : DecompressGzip(compressedBytes);
+            ? CompressionTestHelpers.DecompressBrotli(compressedBytes)
+            : CompressionTestHelpers.DecompressGzip(compressedBytes);
         Assert.Equal(rawBytes, decompressedBytes);
     }
 
@@ -617,23 +617,5 @@ public sealed partial class SalesWebIntegrationTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         Assert.Empty(response.Content.Headers.ContentEncoding);
-    }
-
-    private static byte[] DecompressBrotli(byte[] compressed)
-    {
-        using MemoryStream input = new(compressed);
-        using BrotliStream brotli = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        brotli.CopyTo(output);
-        return output.ToArray();
-    }
-
-    private static byte[] DecompressGzip(byte[] compressed)
-    {
-        using MemoryStream input = new(compressed);
-        using GZipStream gzip = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        gzip.CopyTo(output);
-        return output.ToArray();
     }
 }

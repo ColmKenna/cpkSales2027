@@ -1,0 +1,122 @@
+namespace Sales.Web.Services;
+
+public sealed record CategoryLinkDto(int Id, string Name);
+public sealed record MovedProductsDto(int Count, CategoryLinkDto Destination)
+{
+    /// <summary>What happened, for the person who chose the products.</summary>
+    /// <param name="chosen">How many products they chose.</param>
+    public string Describe(int chosen)
+    {
+        if (Count == 0)
+            return "Nothing was moved, because those products are no longer in this category.";
+
+        string moved = $"Moved {Count} {(Count == 1 ? "product" : "products")} to {Destination.Name}.";
+        return (chosen - Count) switch
+        {
+            <= 0 => moved,
+            1 => $"{moved} 1 other was no longer in this category.",
+            int others => $"{moved} {others} others were no longer in this category."
+        };
+    }
+}
+
+/// <param name="Path">From the top of the tree to the category that moves.</param>
+/// <param name="Destination">From the top of the tree to the new parent. Empty for the top itself.</param>
+/// <param name="Status">Allowed, AlreadyThere, InsideItself, DestinationArchived or DuplicateName.</param>
+public sealed record CategoryMoveDto(
+    CategoryLinkDto[] Path, CategoryLinkDto[] Destination, string Status, int Subcategories, int Products);
+
+/// <param name="Path">From the top of the tree to the category that is archived.</param>
+/// <param name="Destination">From the top of the tree to where its products go. Empty before it is chosen.</param>
+/// <param name="Status">Allowed, AlreadyArchived, NeedsDestination, DestinationInside or DestinationArchived.</param>
+/// <param name="Subcategories">How many are archived along with it, at every level.</param>
+/// <param name="Products">How many go to the destination, from every level.</param>
+public sealed record CategoryArchiveDto(
+    CategoryLinkDto[] Path, CategoryLinkDto[] Destination, string Status, int Subcategories, int Products);
+public sealed record SubcategoryDto(int Id, string Name, int ProductsBeneath, bool IsArchived);
+public sealed record CategoryPageDto(
+    CategoryLinkDto[] Path,
+    int ProductsBeneath,
+    int ProductsHere,
+    SubcategoryDto[] Subcategories,
+    CatalogItemDto[] Products,
+    string? Next,
+    bool IsArchived,
+    bool IsParentArchived);
+/// <param name="Path">From the top of the tree to the category that the products are directly in.</param>
+/// <param name="Matching">How many products match the search, on every page.</param>
+/// <param name="Next">The SKU to continue after. Null on the last page.</param>
+public sealed record CategoryProductsDto(CategoryLinkDto[] Path, int Matching, CatalogItemDto[] Products, string? Next);
+public sealed record BasePriceDto(decimal Price, string Unit, DateTimeOffset? EffectiveFromUtc);
+public sealed record ScheduledPriceDto(decimal Price, DateOnly StartsOn);
+public sealed record CancelledPriceDto(DateOnly StartsOn);
+public sealed record ProductRestrictionDto(int? RestrictionGroupId);
+public sealed record ProductListItemDto(int Id, string Name, bool IsArchived);
+
+/// <summary>An entry of a product list, with how many products have it.</summary>
+public sealed record ProductListSummaryDto(int Id, string Name, bool IsArchived, int ProductCount)
+{
+    public bool IsUsed => ProductCount > 0;
+}
+
+public sealed record ProductClassificationDto(
+    int? ProfileId, int[] AttributeIds, int? PrimaryBrandId, int[] AlternativeBrandIds, int? SupplierId);
+
+/// <summary>The entries that a product's classification can use: every active one, and the product's own.</summary>
+public sealed record ClassificationChoicesDto(
+    ProductListItemDto[] Profiles,
+    ProductListItemDto[] Attributes,
+    ProductListItemDto[] Brands,
+    ProductListItemDto[] Suppliers);
+/// <param name="Quantity">What there was to sell when run-out began.</param>
+/// <param name="Remaining">What has not been ordered since. Below zero when more was ordered than there was.</param>
+public sealed record RunOutDto(decimal Quantity, decimal Remaining, DateTimeOffset Since);
+/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
+/// <param name="MarkedAs">Active, Discontinuing or RunOut, as Head Office chose. It shows only while the product can be ordered.</param>
+/// <param name="RunOut">Null unless the product is marked as RunOut.</param>
+public sealed record ProductDetailsDto(
+    CatalogItemDto Item,
+    string Availability,
+    string MarkedAs,
+    RunOutDto? RunOut,
+    CategoryLinkDto[] CategoryPath,
+    BasePriceDto[] Prices,
+    ScheduledPriceDto[] ScheduledPrices,
+    int? RestrictionGroupId,
+    RestrictionGroupDto[] RestrictionGroups,
+    ProductClassificationDto Classification,
+    ClassificationChoicesDto Choices,
+    ProductRangeChoiceDto[] Ranges)
+{
+    public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
+
+    /// <summary>Whether nothing is left of a product in run-out, which makes it unavailable whatever its Ranges are.</summary>
+    public bool IsSoldOut => RunOut is { Remaining: <= 0m };
+}
+public sealed record MarkedProductDto(string MarkedAs);
+public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
+public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
+
+/// <summary>What to find products by. A product must match every part that is given.</summary>
+/// <param name="BrandId">The product's primary brand or one of its alternative brands.</param>
+/// <param name="CategoryId">The category that the product is in or beneath.</param>
+/// <param name="NotInRangeId">A Range that the product is not in.</param>
+internal sealed record ProductSearchDto(
+    string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
+
+/// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
+/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
+public sealed record ProductMatchDto(
+    CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability)
+{
+    public string AvailabilityText => AvailabilityNames.Text(Availability);
+}
+
+/// <param name="Matching">How many products match the search, on every page.</param>
+/// <param name="Next">The SKU to continue after. Null on the last page.</param>
+public sealed record ProductMatchesDto(int Matching, ProductMatchDto[] Items, string? Next);
+
+/// <summary>What a search can be narrowed by.</summary>
+public sealed record SearchChoicesDto(
+    ProductListItemDto[] Brands, ProductListItemDto[] Suppliers, CategoryMatchDto[] Categories);
+public sealed record FoundProductsDto(ProductMatchesDto Products, SearchChoicesDto Choices);

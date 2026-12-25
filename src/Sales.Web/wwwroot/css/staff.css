@@ -126,8 +126,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .places div > span + * {
-    flex-shrink: 0;
     align-self: center;
+}
+
+.places div > span + :not(span) {
+    flex-shrink: 0;
 }
 
 /* A short link in a narrow column stays in one piece. */
@@ -286,9 +289,9 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     display: none;
 }
 
-/* A phone Call leaves out the suggestions that the rep has said nothing about. The Count box has a blank
-   placeholder, so that this can tell whether it is empty. */
-.call-form:has([value="Phone"]:checked) .suggested:not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
+/* A phone Call leaves out the suggestions that the rep has said nothing about, unless the rep is currently
+   editing the row. The Count box has a blank placeholder, so that this can tell whether it is empty. */
+.call-form:has([value="Phone"]:checked) .suggested:not(:focus-within):not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
     display: none;
 }
 
@@ -510,6 +513,13 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
 
     .places li > div {
         flex-wrap: wrap;
+    }
+
+    .places div > span + *,
+    .places div > span + :not(span) {
+        flex-shrink: 1;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .auth-controls {
