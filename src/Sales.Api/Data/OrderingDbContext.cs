@@ -5,6 +5,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -38,6 +39,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
+    public DbSet<PriceTier> PriceTiers => Set<PriceTier>();
+    public DbSet<PriceTierProduct> PriceTierProducts => Set<PriceTierProduct>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -547,6 +550,26 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
             // Finds the prices that are due, which are few among every price there has been.
             price.HasIndex(p => p.EffectiveFromUtc).HasFilter("IsScheduled = 1");
+        });
+
+        modelBuilder.Entity<PriceTier>(tier =>
+        {
+            tier.Property(t => t.Name).HasMaxLength(PriceTierRules.MaxNameLength);
+            UseCaseSensitiveCollation(tier.Property(t => t.NormalizedName).HasMaxLength(PriceTierRules.MaxNameLength));
+            tier.HasIndex(t => t.NormalizedName).IsUnique();
+            tier.Property(t => t.PercentOff).HasPrecision(4, 2);
+        });
+
+        modelBuilder.Entity<PriceTierProduct>(own =>
+        {
+            own.HasKey(o => new { o.TierId, o.ProductId });
+            own.HasOne(o => o.Tier).WithMany().HasForeignKey(o => o.TierId).OnDelete(DeleteBehavior.Cascade);
+            own.HasOne(o => o.Product).WithMany().HasForeignKey(o => o.ProductId).OnDelete(DeleteBehavior.Cascade);
+            own.Property(o => o.FixedPrice).HasPrecision(18, 2);
+            own.Property(o => o.PercentOff).HasPrecision(4, 2);
+            own.ToTable(table => table.HasCheckConstraint(
+                "CK_PriceTierProducts_OnePrice",
+                "(FixedPrice IS NULL AND PercentOff IS NOT NULL) OR (FixedPrice IS NOT NULL AND PercentOff IS NULL)"));
         });
 
         modelBuilder.Entity<Order>(order =>
