@@ -99,7 +99,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             Assert.Equal(0, details.CorsOriginsCount);
             Assert.Equal(1, details.SecretsCount);
             Assert.Equal(3, details.AllowedScopesCount);
-            Assert.Equal(new[] { "openid", "profile", "coop.market.api" }, details.AllowedScopes);
+            Assert.Equal(["openid", "profile", "coop.market.api"], details.AllowedScopes);
         });
     }
 
@@ -304,7 +304,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         Assert.Equal(1, details.CorsOriginsCount);
         Assert.Equal(1, details.SecretsCount);
         Assert.Equal(3, details.AllowedScopesCount);
-        Assert.Equal(new[] { "openid", "profile", "coop.market.api" }, details.AllowedScopes);
+        Assert.Equal(["openid", "profile", "coop.market.api"], details.AllowedScopes);
         Assert.True(details.CanDelete);
         Assert.Null(details.DeleteBlockReason);
 
@@ -585,7 +585,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.Equal("Updated Basics Name", persisted.ClientName);
             Assert.Equal("Updated Basics Description", persisted.Description);
-            Assert.Equal(new[] { "authorization_code" }, persisted.AllowedGrantTypes.Select(g => g.GrantType));
+            Assert.Equal(["authorization_code"], persisted.AllowedGrantTypes.Select(g => g.GrantType));
             Assert.Equal(2, persisted.RedirectUris.Count);
             Assert.Single(persisted.PostLogoutRedirectUris);
             Assert.Single(persisted.AllowedCorsOrigins);

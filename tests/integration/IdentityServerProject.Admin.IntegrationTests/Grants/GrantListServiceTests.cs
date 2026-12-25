@@ -72,7 +72,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
 
         PersistedGrant grant = MakeGrant($"{tag}-key", clientId, $"{tag}-user-1");
 
-        await SeedAsync(new[] { grant }, new[] { client });
+        await SeedAsync([grant], [client]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -94,7 +94,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
         PersistedGrant g1 = MakeGrant($"{tag}-key-1", $"{tag}-client", $"{tag}-target-user");
         PersistedGrant g2 = MakeGrant($"{tag}-key-2", $"{tag}-client", $"{tag}-other-user");
 
-        await SeedAsync(new[] { g1, g2 });
+        await SeedAsync([g1, g2]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -132,12 +132,11 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
         second.Data = new string('y', 65_536);
 
         await SeedAsync(
-            new[] { first, second },
-            new[]
-            {
+            [first, second],
+            [
                 new Client { ClientId = firstClientId, ClientName = "First client" },
                 new Client { ClientId = secondClientId, ClientName = "Second client" }
-            });
+            ]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -185,7 +184,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
         string grantKey = $"{tag}-key";
         PersistedGrant grant = MakeGrant(grantKey, $"{tag}-client", $"{tag}-user");
 
-        await SeedAsync(new[] { grant });
+        await SeedAsync([grant]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -219,7 +218,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
         PersistedGrant third = MakeGrant($"{tag}-key-3", $"{tag}-client", subjectId);
         third.CreationTime = sharedCreationTime;
 
-        await SeedAsync(new[] { first, second, third });
+        await SeedAsync([first, second, third]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -232,8 +231,8 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
                 Pagination.From(2, 2));
 
             Assert.Equal(3, page1.TotalCount);
-            Assert.Equal(new[] { third.Key, second.Key }, page1.Items.Select(i => i.Key.Value).ToArray());
-            Assert.Equal(new[] { first.Key }, page2.Items.Select(i => i.Key.Value).ToArray());
+            Assert.Equal([third.Key, second.Key], page1.Items.Select(i => i.Key.Value).ToArray());
+            Assert.Equal([first.Key], page2.Items.Select(i => i.Key.Value).ToArray());
         });
     }
 
@@ -267,7 +266,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
             Data = "{}"
         };
 
-        await SeedAsync(new[] { expiringGrant, nonExpiringGrant });
+        await SeedAsync([expiringGrant, nonExpiringGrant]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -317,7 +316,7 @@ public class GrantListServiceTests : IClassFixture<AdminWebFactory>
             "refresh_token");
         PersistedGrant other = MakeGrant($"{tag}-key-2", $"{tag}-client-beta", $"{tag}-subject-beta",
             "user_consent");
-        await SeedAsync(new[] { target, other });
+        await SeedAsync([target, other]);
 
         await _factory.RunInScopeAsync(async sp =>
         {

@@ -49,9 +49,9 @@ public class LayoutPresentationStateTests
             new("jane")
         });
 
-        Assert.Equal(new[] { false, true, true }, trail.Select(item => item.NeedsSeparator));
-        Assert.Equal(new[] { true, true, false }, trail.Select(item => item.IsLink));
-        Assert.Equal(new[] { "Admin", "Users", "jane" }, trail.Select(item => item.Text));
+        Assert.Equal([false, true, true], trail.Select(item => item.NeedsSeparator));
+        Assert.Equal([true, true, false], trail.Select(item => item.IsLink));
+        Assert.Equal(["Admin", "Users", "jane"], trail.Select(item => item.Text));
     }
 
     [Fact]

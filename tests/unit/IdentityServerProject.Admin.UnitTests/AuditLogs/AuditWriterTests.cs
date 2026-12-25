@@ -46,11 +46,11 @@ public class AuditWriterTests : IDisposable
         context.TraceIdentifier = "trace-123";
         if (ip != null) context.Connection.RemoteIpAddress = IPAddress.Parse(ip);
 
-        var identity = new ClaimsIdentity(new[]
-        {
+        var identity = new ClaimsIdentity(
+        [
             new Claim(ClaimTypes.NameIdentifier, subjectId),
             new Claim(ClaimTypes.Name, name)
-        }, "TestAuth");
+        ], "TestAuth");
         context.User = new ClaimsPrincipal(identity);
         return context;
     }
@@ -73,7 +73,7 @@ public class AuditWriterTests : IDisposable
     public async Task Should_FallBackToSubClaim_When_WriteWithActorWithOnlySubClaim()
     {
         var context = new DefaultHttpContext();
-        var identity = new ClaimsIdentity(new[] { new Claim("sub", "subject-from-sub-claim") }, "TestAuth");
+        var identity = new ClaimsIdentity([new Claim("sub", "subject-from-sub-claim")], "TestAuth");
         context.User = new ClaimsPrincipal(identity);
         AuditWriter writer = CreateWriter(context);
 

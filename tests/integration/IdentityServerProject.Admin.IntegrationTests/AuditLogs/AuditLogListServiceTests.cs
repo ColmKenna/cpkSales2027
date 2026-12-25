@@ -51,11 +51,11 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnEntriesOrderedByTimestampDescending_When_GetAuditLogEntries()
     {
         string tag = $"audit-order-{Guid.NewGuid():N}";
-        await SeedAsync(new[]
-        {
+        await SeedAsync(
+        [
             MakeEntry(tag, $"{tag}-older", timestamp: DateTime.UtcNow.AddHours(-2)),
             MakeEntry(tag, $"{tag}-newer", timestamp: DateTime.UtcNow.AddHours(-1))
-        });
+        ]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -64,7 +64,7 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
                 await service.GetAuditLogEntriesAsync(new AuditLogFilter { ActorSubjectId = tag },
                     Pagination.From(1, 10));
 
-            Assert.Equal(new[] { $"{tag}-newer", $"{tag}-older" }, result.Items.Select(item => item.Action.Value));
+            Assert.Equal([$"{tag}-newer", $"{tag}-older"], result.Items.Select(item => item.Action.Value));
         });
     }
 
@@ -78,7 +78,7 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
             $"{tag}-correlation");
         AuditLogEntry unrelated = MakeEntry($"{tag}-other", "Delete", $"{tag}-other-target", "User",
             AuditOutcome.Failed, $"{tag}-other-correlation");
-        await SeedAsync(new[] { matching, wrongOutcome, unrelated });
+        await SeedAsync([matching, wrongOutcome, unrelated]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -108,11 +108,11 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_UsePrefixMatchingForActorAndTarget_When_GetAuditLogEntries(bool actor)
     {
         string tag = $"audit-partial-{Guid.NewGuid():N}";
-        await SeedAsync(new[]
-        {
+        await SeedAsync(
+        [
             MakeEntry($"{tag}-Alice-Admin", "Update", $"{tag}-target-123"),
             MakeEntry($"{tag}-other", "Update", $"{tag}-other")
-        });
+        ]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -142,7 +142,7 @@ public class AuditLogListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnEmptyResultWhenNoFilterMatches_When_GetAuditLogEntries()
     {
         string tag = $"audit-nomatch-{Guid.NewGuid():N}";
-        await SeedAsync(new[] { MakeEntry(tag, "Update", category: "Client") });
+        await SeedAsync([MakeEntry(tag, "Update", category: "Client")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {

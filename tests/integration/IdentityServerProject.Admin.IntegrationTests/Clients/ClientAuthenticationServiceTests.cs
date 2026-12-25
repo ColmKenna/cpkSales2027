@@ -66,9 +66,9 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
             Assert.NotNull(result);
             Assert.True(result!.RequirePkce);
             Assert.True(result.RequireClientSecret);
-            Assert.Equal(new[] { "authorization_code" }, result.GrantTypes);
-            Assert.Equal(new[] { "https://localhost:5001/signin-oidc" }, result.RedirectUris);
-            Assert.Equal(new[] { "https://localhost:5001" }, result.AllowedCorsOrigins);
+            Assert.Equal(["authorization_code"], result.GrantTypes);
+            Assert.Equal(["https://localhost:5001/signin-oidc"], result.RedirectUris);
+            Assert.Equal(["https://localhost:5001"], result.AllowedCorsOrigins);
             Assert.False(result.HasDrifted);
         });
     }
@@ -106,9 +106,9 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
 
             ClientAuthenticationModel? result = await service.GetClientAuthenticationAsync(ClientId.Create(clientId));
             Assert.NotNull(result);
-            Assert.Equal(new[] { "https://new.example.com/callback" }, result!.RedirectUris);
+            Assert.Equal(["https://new.example.com/callback"], result!.RedirectUris);
             Assert.DoesNotContain("https://old.example.com/callback", result.RedirectUris);
-            Assert.Equal(new[] { "https://new.example.com" }, result.AllowedCorsOrigins);
+            Assert.Equal(["https://new.example.com"], result.AllowedCorsOrigins);
         });
     }
 
@@ -143,7 +143,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
 
             ClientAuthenticationModel? result = await service.GetClientAuthenticationAsync(ClientId.Create(clientId));
             Assert.NotNull(result);
-            Assert.Equal(new[] { "client_credentials" }, result!.GrantTypes);
+            Assert.Equal(["client_credentials"], result!.GrantTypes);
         });
     }
 
@@ -331,18 +331,18 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
                 .Include(c => c.Properties)
                 .SingleAsync(c => c.ClientId == clientId);
 
-            Assert.Equal(new[] { "https://new.example.com/callback" },
+            Assert.Equal(["https://new.example.com/callback"],
                 persisted.RedirectUris.Select(u => u.RedirectUri));
-            Assert.Equal(new[] { "https://new.example.com/signout" },
+            Assert.Equal(["https://new.example.com/signout"],
                 persisted.PostLogoutRedirectUris.Select(u => u.PostLogoutRedirectUri));
-            Assert.Equal(new[] { "https://new.example.com" },
+            Assert.Equal(["https://new.example.com"],
                 persisted.AllowedCorsOrigins.Select(o => o.Origin));
             Assert.Equal(
-                new[] { "api.read", "openid", "profile" },
+                ["api.read", "openid", "profile"],
                 persisted.AllowedScopes.Select(s => s.Scope).Order(StringComparer.Ordinal));
             Assert.Single(persisted.ClientSecrets);
             Assert.Contains(persisted.Claims, c => c.Type == "tenant" && c.Value == "acme");
-            Assert.Equal(new[] { "google" },
+            Assert.Equal(["google"],
                 persisted.IdentityProviderRestrictions.Select(r => r.Provider));
             Assert.Contains(persisted.Properties, p => p.Key == "custom:tag" && p.Value == "keep-me");
         });
@@ -395,7 +395,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
                 .SingleAsync(c => c.ClientId == clientId);
 
             Assert.False(persisted.RequireClientSecret);
-            Assert.Equal(new[] { "https://original.example.com/callback" },
+            Assert.Equal(["https://original.example.com/callback"],
                 persisted.RedirectUris.Select(u => u.RedirectUri));
         });
     }

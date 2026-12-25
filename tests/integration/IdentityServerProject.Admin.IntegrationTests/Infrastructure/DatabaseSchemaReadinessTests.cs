@@ -29,15 +29,15 @@ public sealed class DatabaseSchemaReadinessTests
     [Fact]
     public async Task Should_ContainAuditFilterIndexes_When_FullyMigratedIdentityDatabase()
     {
-        string[] expectedIndexes = new[]
-        {
+        string[] expectedIndexes =
+        [
             "IX_AuditLogEntries_ActorSubjectId_Timestamp",
             "IX_AuditLogEntries_TargetId_Timestamp",
             "IX_AuditLogEntries_Category_Action_Timestamp",
             "IX_AuditLogEntries_Outcome_Timestamp",
             "IX_AuditLogEntries_Action_Timestamp",
             "IX_AuditLogEntries_CorrelationId"
-        };
+        ];
 
         await using var connection = new SqlConnection(_factory.IdentityConnectionString);
         await connection.OpenAsync();
@@ -68,12 +68,12 @@ public sealed class DatabaseSchemaReadinessTests
     [Fact]
     public async Task Should_ContainPersistedGrantsFilterIndexes_When_FullyMigratedOperationalDatabase()
     {
-        string[] expectedIndexes = new[]
-        {
+        string[] expectedIndexes =
+        [
             "IX_PersistedGrants_SubjectId_CreationTime_Id",
             "IX_PersistedGrants_ClientId_CreationTime_Id",
             "IX_PersistedGrants_Type_CreationTime_Id"
-        };
+        ];
 
         await using var connection = new SqlConnection(_factory.OperationalConnectionString);
         await connection.OpenAsync();
@@ -149,7 +149,7 @@ public sealed class DatabaseSchemaReadinessTests
         Assert.Equal(("Id", true), keyColumns[1]);
 
         string[] expectedIncludedColumns =
-        {
+        [
             "Key",
             "Type",
             "SubjectId",
@@ -157,7 +157,7 @@ public sealed class DatabaseSchemaReadinessTests
             "ClientId",
             "Description",
             "Expiration"
-        };
+        ];
 
         Assert.Equal(expectedIncludedColumns.Length, includedColumns.Count);
         foreach (string expectedColumn in expectedIncludedColumns)
@@ -285,7 +285,7 @@ public sealed class DatabaseSchemaReadinessTests
     public async Task Should_ContainAdminListDisplayNameAndUniqueIndexes_When_FullyMigratedConfigurationDatabase()
     {
         (string Table, string Index, bool ExpectUnique)[] expectedIndexes =
-        {
+        [
             ("dbo.Clients", "IX_Clients_ClientId", true),
             ("dbo.Clients", "IX_Clients_ClientName", false),
             ("dbo.ApiResources", "IX_ApiResources_Name", true),
@@ -294,7 +294,7 @@ public sealed class DatabaseSchemaReadinessTests
             ("dbo.ApiScopes", "IX_ApiScopes_DisplayName", false),
             ("dbo.IdentityResources", "IX_IdentityResources_Name", true),
             ("dbo.IdentityResources", "IX_IdentityResources_DisplayName", false)
-        };
+        ];
 
         await using var connection = new SqlConnection(_factory.ConfigurationConnectionString);
         await connection.OpenAsync();

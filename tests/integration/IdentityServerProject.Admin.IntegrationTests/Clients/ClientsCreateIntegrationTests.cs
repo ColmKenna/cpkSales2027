@@ -40,8 +40,8 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
             ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
             if (!await db.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
             {
-                db.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                db.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
+                db.IdentityResources.Add(new IdentityResource("openid", ["sub"]).ToEntity());
+                db.IdentityResources.Add(new IdentityResource("profile", ["name"]).ToEntity());
                 await db.SaveChangesAsync();
             }
         });

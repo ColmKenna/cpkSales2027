@@ -181,7 +181,7 @@ public sealed class Task02SqlServerIntegrationTests
             actor.HttpContext = new DefaultHttpContext
             {
                 User = new ClaimsPrincipal(new ClaimsIdentity(
-                    new[] { new Claim(ClaimTypes.NameIdentifier, admin!.Id) }, "Task02"))
+                    [new Claim(ClaimTypes.NameIdentifier, admin!.Id)], "Task02"))
             };
 
             RoleChangeResult result = await services.GetRequiredService<IUserDetailsService>()

@@ -95,7 +95,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
         IDocument document = await GetDocumentAsync(response);
 
         var headers = document.QuerySelectorAll("ck-responsive-col-head").Select(h => h.TextContent.Trim()).ToList();
-        Assert.Equal(new[] { "User", "Email", "Status", "Actions" }, headers);
+        Assert.Equal(["User", "Email", "Status", "Actions"], headers);
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     {
         var result = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("alpha"), MakeItem("beta") },
+            Items = [MakeItem("alpha"), MakeItem("beta")],
             TotalCount = 2,
             PageNumber = 1,
             PageSize = 10
@@ -127,7 +127,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     {
         var result = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("locked", true) },
+            Items = [MakeItem("locked", true)],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -151,7 +151,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     {
         var result = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("active") },
+            Items = [MakeItem("active")],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -177,14 +177,14 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     {
         var page1 = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("page1-item") },
+            Items = [MakeItem("page1-item")],
             TotalCount = 2,
             PageNumber = 1,
             PageSize = 1
         };
         var page2 = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("page2-item") },
+            Items = [MakeItem("page2-item")],
             TotalCount = 2,
             PageNumber = 2,
             PageSize = 1
@@ -246,7 +246,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
     {
         var result = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("match-1"), MakeItem("match-2") },
+            Items = [MakeItem("match-1"), MakeItem("match-2")],
             TotalCount = 5,
             PageNumber = 1,
             PageSize = 2
@@ -289,7 +289,7 @@ public class UsersIndexIntegrationTests(AdminPageFactory<IUserListService> fixtu
         var mockService = new Mock<IUserListService>();
         var result = new ListResult<UserListItem>
         {
-            Items = new[] { MakeItem("locked", true) },
+            Items = [MakeItem("locked", true)],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10

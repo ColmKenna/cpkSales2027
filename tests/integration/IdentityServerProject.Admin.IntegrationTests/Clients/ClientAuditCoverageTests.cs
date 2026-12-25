@@ -57,8 +57,8 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
             if (!await configDb.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
             {
-                configDb.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                configDb.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
+                configDb.IdentityResources.Add(new IdentityResource("openid", ["sub"]).ToEntity());
+                configDb.IdentityResources.Add(new IdentityResource("profile", ["name"]).ToEntity());
                 await configDb.SaveChangesAsync();
             }
         });

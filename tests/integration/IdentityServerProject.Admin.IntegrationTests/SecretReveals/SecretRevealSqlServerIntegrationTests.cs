@@ -109,7 +109,7 @@ public sealed class SecretRevealSqlServerIntegrationTests
         provider.GetRequiredService<IHttpContextAccessor>().HttpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
-                new[] { new Claim(ClaimTypes.NameIdentifier, actorSubjectId) }, "SqlSecretRevealTests"))
+                [new Claim(ClaimTypes.NameIdentifier, actorSubjectId)], "SqlSecretRevealTests"))
         };
         return provider;
     }

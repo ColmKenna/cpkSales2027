@@ -41,7 +41,7 @@ public class StylesheetSeparationTests(AdminWebFactory fixture) : IClassFixture<
     {
         string[] sheets = await StylesheetsAsync(url, "anonymous");
 
-        Assert.Equal(new[] { "/css/shared.css", "/css/public.css" }, sheets);
+        Assert.Equal(["/css/shared.css", "/css/public.css"], sheets);
     }
 
     [Theory]
@@ -52,6 +52,6 @@ public class StylesheetSeparationTests(AdminWebFactory fixture) : IClassFixture<
     {
         string[] sheets = await StylesheetsAsync(url);
 
-        Assert.Equal(new[] { "/css/shared.css", "/css/admin.css" }, sheets);
+        Assert.Equal(["/css/shared.css", "/css/admin.css"], sheets);
     }
 }

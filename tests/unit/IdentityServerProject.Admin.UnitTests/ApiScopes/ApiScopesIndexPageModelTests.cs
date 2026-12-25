@@ -16,11 +16,11 @@ public class ApiScopesIndexPageModelTests
 
     private static ListResult<ApiScopeListItem> MakeResult(int pageNumber = 1, int pageSize = 10) => new()
     {
-        Items = new[]
-        {
+        Items =
+        [
             new ApiScopeListItem
                 { Name = "sales.read", DisplayName = "Read Sales Data", Enabled = true, ClientReferenceCount = 2 }
-        },
+        ],
         TotalCount = 1,
         PageNumber = pageNumber,
         PageSize = pageSize

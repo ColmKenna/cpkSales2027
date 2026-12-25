@@ -81,7 +81,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
         IDocument document = await GetDocumentAsync(response);
 
         var headers = document.QuerySelectorAll("ck-responsive-col-head").Select(h => h.TextContent.Trim()).ToList();
-        Assert.Equal(new[] { "Name", "Display Name", "Scopes", "Status", "Actions" }, headers);
+        Assert.Equal(["Name", "Display Name", "Scopes", "Status", "Actions"], headers);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     {
         var result = new ListResult<ApiResourceListItem>
         {
-            Items = new[] { MakeItem("alpha", scopeCount: 3), MakeItem("beta", scopeCount: 1) },
+            Items = [MakeItem("alpha", scopeCount: 3), MakeItem("beta", scopeCount: 1)],
             TotalCount = 2,
             PageNumber = 1,
             PageSize = 10
@@ -113,7 +113,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     {
         var result = new ListResult<ApiResourceListItem>
         {
-            Items = new[] { MakeItem("on") },
+            Items = [MakeItem("on")],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -134,7 +134,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     {
         var result = new ListResult<ApiResourceListItem>
         {
-            Items = new[] { MakeItem("off", false) },
+            Items = [MakeItem("off", false)],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
