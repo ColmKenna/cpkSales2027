@@ -92,7 +92,7 @@ internal static class ProductEndpoints
             limit is < 1 or > CatalogLimits.MaxRangeSelection)
             return Results.BadRequest();
 
-        CategoryTree tree = await categories.LoadTreeAsync(cancellationToken);
+        CategoryHierarchy tree = await categories.LoadHierarchyAsync(cancellationToken);
         return Results.Ok(new FoundProducts(
             await products.SearchAsync(
                 search, after, tree, limit ?? ProductSearchStore.PageLimit, cancellationToken),

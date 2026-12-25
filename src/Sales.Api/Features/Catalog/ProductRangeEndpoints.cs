@@ -59,7 +59,7 @@ internal static class ProductRangeEndpoints
             await products.SearchAsync(
                 new ProductSearch(InRangeId: rangeId, IncludeUnavailable: true),
                 after,
-                await categories.LoadTreeAsync(cancellationToken),
+                await categories.LoadHierarchyAsync(cancellationToken),
                 cancellationToken: cancellationToken)));
     }
 
