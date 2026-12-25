@@ -1,19 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
-using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Catalog;
 
-/// <summary>What happens to a range's products when it is archived.</summary>
+/// <summary>What happens to a range's products when it is archived. Retired ones are not counted.</summary>
 /// <param name="Unavailable">How many are in no other active range, so that they can no longer be ordered.</param>
 /// <param name="StayOnSale">How many are also in another active range.</param>
 internal sealed record RangeArchiveImpact(int Unavailable, int StayOnSale);
-
-/// <param name="Locations">How many locations had some of the product when it was last counted there.</param>
-/// <param name="RecentOrders">How many orders with the product were accepted lately.</param>
-/// <param name="OpenOrders">How many draft and pending orders have the product.</param>
-internal sealed record UnavailableProduct(
-    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders);
 
 /// <summary>What archiving a range would do.</summary>
 /// <param name="OpenOrders">How many draft and pending orders have a product that becomes unavailable.</param>
@@ -58,9 +51,6 @@ internal readonly record struct UnarchiveRangeResult(UnarchiveRangeStatus Status
 /// <summary>Archives ranges, says first what that would take off sale, and makes them active again.</summary>
 internal sealed class RangeArchiveStore(OrderingDbContext db, TimeProvider timeProvider)
 {
-    public const int RecentDays = 30;
-    public const int MaxProducts = 500;
-
     /// <summary>Says what archiving an active range would do. The status is Archived when it can be.</summary>
     public async Task<PreviewRangeArchiveResult> PreviewAsync(int rangeId, CancellationToken cancellationToken = default)
     {
@@ -74,16 +64,14 @@ internal sealed class RangeArchiveStore(OrderingDbContext db, TimeProvider timeP
             return new PreviewRangeArchiveResult(ArchiveRangeStatus.AlreadyArchived);
 
         IQueryable<CatalogItem> leaving = OnlyIn(rangeId);
-        IQueryable<LocationOrder> open = db.LocationOrders.Where(order =>
-            order.State == LocationOrderState.Draft || order.State == LocationOrderState.Pending);
         return new PreviewRangeArchiveResult(
             ArchiveRangeStatus.Archived,
             new RangeArchivePreview(
                 range,
                 await ReadImpactAsync(rangeId, cancellationToken),
-                await open.CountAsync(
+                await db.OpenOrders().CountAsync(
                     order => order.Lines.Any(line => leaving.Any(item => item.Id == line.ProductId)), cancellationToken),
-                await ReadProductsAsync(leaving, open, cancellationToken)));
+                await db.ReadProductImpactAsync(leaving, timeProvider.GetUtcNow(), cancellationToken)));
     }
 
     /// <summary>
@@ -138,56 +126,21 @@ internal sealed class RangeArchiveStore(OrderingDbContext db, TimeProvider timeP
             },
             cancellationToken);
 
-    /// <summary>The products of a range that are in no other active range.</summary>
+    /// <summary>The products of a range that are in no other active range, without those that are retired.</summary>
     private IQueryable<CatalogItem> OnlyIn(int rangeId) =>
-        db.CatalogItems.Where(item =>
+        db.CatalogItems.Where(item => item.MarkedAs != ProductAvailability.Unavailable &&
             db.RangeProducts.Any(link => link.RangeId == rangeId && link.ProductId == item.Id) &&
             !db.ProductRanges.Any(other => other.Id != rangeId && !other.IsArchived &&
                 other.Products.Any(link => link.ProductId == item.Id)));
 
     private async Task<RangeArchiveImpact> ReadImpactAsync(int rangeId, CancellationToken cancellationToken)
     {
-        int all = await db.RangeProducts.CountAsync(link => link.RangeId == rangeId, cancellationToken);
+        // A retired product is unavailable already, whichever ranges it is in.
+        int all = await db.CatalogItems.CountAsync(
+            item => item.MarkedAs != ProductAvailability.Unavailable &&
+                db.RangeProducts.Any(link => link.RangeId == rangeId && link.ProductId == item.Id),
+            cancellationToken);
         int unavailable = await OnlyIn(rangeId).CountAsync(cancellationToken);
         return new RangeArchiveImpact(unavailable, all - unavailable);
-    }
-
-    private async Task<IReadOnlyList<UnavailableProduct>> ReadProductsAsync(
-        IQueryable<CatalogItem> products, IQueryable<LocationOrder> open, CancellationToken cancellationToken)
-    {
-        // Stock that was mentioned on the phone is not a stock check, unless it adds to one or a visit adds to it.
-        var counts =
-            from call in db.Calls
-            from line in call.StockLines
-            where line.Count != null &&
-                (call.Channel == CallChannel.InPerson || call.FollowUpOf!.Channel == CallChannel.InPerson)
-            select new { call.Id, call.LocationId, call.CapturedAtUtc, line.ProductId, line.Count };
-
-        // A later visit that did not count the product says nothing about it, so the count before that stands.
-        var stocked = counts.Where(count => count.Count > 0 && !counts.Any(later =>
-            later.ProductId == count.ProductId && later.LocationId == count.LocationId &&
-            (later.CapturedAtUtc > count.CapturedAtUtc ||
-             (later.CapturedAtUtc == count.CapturedAtUtc && later.Id > count.Id))));
-
-        DateTimeOffset since = timeProvider.GetUtcNow().AddDays(-RecentDays);
-        return await products
-            .Select(item => new
-            {
-                item.Id,
-                item.Sku,
-                item.Name,
-                Locations = stocked.Count(count => count.ProductId == item.Id),
-                RecentOrders = db.LocationOrders.Count(order =>
-                    order.State == LocationOrderState.Accepted && order.AcceptedAtUtc >= since &&
-                    order.Lines.Any(line => line.ProductId == item.Id)),
-                OpenOrders = open.Count(order => order.Lines.Any(line => line.ProductId == item.Id))
-            })
-            .OrderByDescending(item => item.Locations)
-            .ThenByDescending(item => item.RecentOrders)
-            .ThenBy(item => item.Sku)
-            .Take(MaxProducts)
-            .Select(item => new UnavailableProduct(
-                item.Id, item.Sku, item.Name, item.Locations, item.RecentOrders, item.OpenOrders))
-            .ToListAsync(cancellationToken);
     }
 }

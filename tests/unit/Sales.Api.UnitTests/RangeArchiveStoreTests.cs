@@ -111,6 +111,47 @@ public sealed class RangeArchiveStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepRetiredProductsUnavailable_When_TheirRangeIsUnarchived()
+    {
+        int summer = await CreateAsync("Summer 2026", "Aspirin", "Bandage", "Cream", "Drops");
+        await CreateAsync("Core stock", "Cream", "Drops");
+        var retirement = new ProductRetirementStore(_db, new FakeTimeProvider(Now));
+        await retirement.RetireAsync(_products["Bandage"]);
+        await retirement.RetireAsync(_products["Cream"]);
+
+        RangeArchivePreview preview = await PreviewAsync(summer);
+        Assert.Equal(new RangeArchiveImpact(1, 1), preview.Impact);
+        Assert.Equal("Aspirin", Assert.Single(preview.Products).Name);
+        await ArchiveAsync(summer, preview.Impact);
+
+        Assert.Equal(1, (await _store.UnarchiveAsync(summer)).Range!.BackOnSale);
+        Assert.Equal(["Aspirin", "Drops"], (await _db.OrderableItems().ToListAsync())
+            .Select(item => item.Name).Where(_products.ContainsKey).Order());
+    }
+
+    [Fact]
+    public async Task Should_CountWhoIsAffected_When_PreviewingARetirement()
+    {
+        await AddCallAsync(-9, _shop, ("Aspirin", 5));
+        await AddCallAsync(-9, _otherShop, ("Aspirin", 5));
+        await AddCallAsync(-8, _otherShop, ("Aspirin", 0));
+        await AddOrderAsync(LocationOrderState.Accepted, -29, "Aspirin");
+        await AddOrderAsync(LocationOrderState.Accepted, -31, "Aspirin");
+        await AddOrderAsync(LocationOrderState.Draft, 0, "Aspirin");
+        await AddOrderAsync(LocationOrderState.Pending, 0, "Aspirin", "Drops");
+        await AddOrderAsync(LocationOrderState.Pending, 0, "Drops");
+
+        ProductRetirementPreview preview = (await new ProductRetirementStore(_db, new FakeTimeProvider(Now))
+            .PreviewAsync(_products["Aspirin"])).Preview!;
+
+        Assert.Equal(
+            new UnavailableProduct(
+                _products["Aspirin"], "ASPIRIN", "Aspirin", Locations: 1, RecentOrders: 1, OpenOrders: 2),
+            preview.Product);
+        Assert.Empty(preview.Ranges);
+    }
+
+    [Fact]
     public async Task Should_StayArchived_When_AnotherActiveRangeHasItsName()
     {
         int first = await CreateAsync("Summer 2026", "Aspirin");

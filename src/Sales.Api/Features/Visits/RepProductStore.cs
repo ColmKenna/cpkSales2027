@@ -8,7 +8,7 @@ namespace Sales.Api.Features.Visits;
 ///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable, for
 ///     good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
-///     has passed.
+///     has passed. IsRetired tells an unavailable one that Head Office retired from one that left its ranges or ran out.
 /// </summary>
 internal sealed record RepProduct(
     Guid Id,
@@ -18,7 +18,8 @@ internal sealed record RepProduct(
     ProductMeasure Measure,
     ProductAvailability Availability = ProductAvailability.Active,
     decimal? RunOutRemaining = null,
-    DateOnly? ExpectedBack = null)
+    DateOnly? ExpectedBack = null,
+    bool IsRetired = false)
 {
     internal bool IsOrderable =>
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
@@ -159,7 +160,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             item.MarkedAs == ProductAvailability.RunOut
                 ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                 : null,
-            item.ExpectedBack >= today ? item.ExpectedBack : null));
+            item.ExpectedBack >= today ? item.ExpectedBack : null,
+            item.MarkedAs == ProductAvailability.Unavailable));
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

@@ -78,15 +78,29 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
     ///     left and its unit, and answers 412 when the product is sold in another one now. TemporarilyUnavailable can have
     ///     the day it is expected back.
     /// </summary>
+    /// <param name="bringBack">Whether to end the product's retirement. Without it, a retired product answers 409.</param>
     internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
         Guid productId,
         string markedAs,
         decimal? runOutQuantity,
         string unit,
         DateOnly? expectedBack,
+        bool bringBack,
         CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<MarkedProductDto>(
-            $"{ProductsPath}/{productId}/availability", new { markedAs, runOutQuantity, unit, expectedBack }, cancellationToken);
+            $"{ProductsPath}/{productId}/availability",
+            new { markedAs, runOutQuantity, unit, expectedBack, bringBack },
+            cancellationToken);
+
+    /// <summary>Reads what retiring a product would do. The answer is a conflict when it is retired already.</summary>
+    internal Task<ApiCallResult<ProductRetirementDto>> PreviewRetirementAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProductRetirementDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
+
+    /// <summary>Retires a product. The answer is a conflict when it is retired already.</summary>
+    internal Task<ApiCallResult<RetiredProductDto>> RetireProductAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.PostAsync<RetiredProductDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
 
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
     internal Task<ApiCallResult<ProductRestrictionDto>> SetRestrictionGroupAsync(

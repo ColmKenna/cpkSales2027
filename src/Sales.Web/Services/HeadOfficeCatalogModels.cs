@@ -74,7 +74,7 @@ public sealed record RunOutDto(decimal Quantity, decimal Remaining, DateTimeOffs
 /// <param name="HasPassed">Whether the day is over, so that reps and customers no longer see it.</param>
 public sealed record ExpectedBackDto(DateOnly Day, bool HasPassed);
 /// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
-/// <param name="MarkedAs">What Head Office chose, which is never Unavailable. It shows only while the product is not Unavailable.</param>
+/// <param name="MarkedAs">What Head Office chose, or Unavailable once the product is retired. It shows only while the product is not Unavailable.</param>
 /// <param name="RunOut">Null unless the product is marked as RunOut.</param>
 /// <param name="ExpectedBack">Null unless the product is marked as TemporarilyUnavailable with a day.</param>
 public sealed record ProductDetailsDto(
@@ -94,6 +94,9 @@ public sealed record ProductDetailsDto(
 {
     public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
 
+    /// <summary>Whether the product was retired, which makes it unavailable whatever its Ranges are.</summary>
+    public bool IsRetired => MarkedAs == AvailabilityNames.Unavailable;
+
     /// <summary>Whether nothing is left of a product in run-out, which makes it unavailable whatever its Ranges are.</summary>
     public bool IsSoldOut => RunOut is { Remaining: <= 0m };
 
@@ -102,6 +105,11 @@ public sealed record ProductDetailsDto(
         AvailabilityNames.BackInStock(ExpectedBack is { HasPassed: false } expected ? expected.Day : null);
 }
 public sealed record MarkedProductDto(string MarkedAs);
+
+/// <summary>What retiring a product would do.</summary>
+/// <param name="Ranges">The names of the active Ranges that it is in, and stays in.</param>
+public sealed record ProductRetirementDto(UnavailableProductDto Product, string[] Ranges);
+public sealed record RetiredProductDto(Guid Id);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 

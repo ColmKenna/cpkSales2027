@@ -790,8 +790,17 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int last = Assert.Single(await db.RangeProducts.ToListAsync()).RangeId;
         var store = new ProductStore(db, TimeProvider.System);
         Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
-        Assert.True(await store.MarkAsync(product, ProductAvailability.Discontinuing));
+        Assert.Equal(MarkProductStatus.Marked, await store.MarkAsync(product, ProductAvailability.Discontinuing));
         Assert.Equal(ProductAvailability.Discontinuing, (await store.FindAsync(product))!.Availability);
+
+        var retirement = new ProductRetirementStore(db, TimeProvider.System);
+        ProductRetirementPreview preview = (await retirement.PreviewAsync(product)).Preview!;
+        Assert.Equal(new UnavailableProduct(product, "SUN-200", "SPF30", 0, 0, 0), preview.Product);
+        Assert.Single(preview.Ranges);
+        Assert.Equal(RetireProductStatus.Retired, await retirement.RetireAsync(product));
+        Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
+        await store.MarkAsync(product, ProductAvailability.Active, bringBack: true);
+        Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
 
         Assert.True((await ranges.RemoveProductAsync(last, product, allowUnavailable: true)).Range!.IsUnavailable);
         Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
