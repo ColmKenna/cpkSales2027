@@ -138,6 +138,7 @@ manager.MapCoverageEndpoints();
 manager.MapTransferEndpoints();
 manager.MapBatchEndpoints();
 manager.MapSpecialistEndpoints();
+manager.MapUnassignedLocationEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapRepLocationEndpoints();

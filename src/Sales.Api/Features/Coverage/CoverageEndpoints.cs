@@ -30,6 +30,8 @@ internal static class CoverageEndpoints
         services.AddScoped<BatchStore>();
         services.AddScoped<BatchReversalStore>();
         services.AddScoped<SpecialistStore>();
+        services.AddScoped<ManagedAreaStore>();
+        services.AddScoped<UnassignedLocationStore>();
         return services;
     }
 

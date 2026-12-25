@@ -9,6 +9,8 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
+    private const string UnassignedPath = $"{TerritoriesPath}/unassigned";
+    private const string AreaPath = "/api/v1/staff/manager/area";
     private const string SpecialistsPath = $"{TerritoriesPath}/specialists";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
@@ -135,6 +137,24 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     internal Task<ApiCallResult<OwnedLocationsDto[]>> ReverseBatchAsync(
         int id, IReadOnlyList<string> keys, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys }, cancellationToken);
+
+    /// <summary>Reads the locations that nobody owns, by town.</summary>
+    /// <param name="everywhere">Whether to include those outside the manager's own area.</param>
+    internal Task<ApiCallResult<UnassignedLocationPageDto>> GetUnassignedLocationsAsync(
+        bool everywhere, int? afterLocationId, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<UnassignedLocationPageDto>(
+            everywhere ? $"{UnassignedPath}?everywhere=true" : UnassignedPath,
+            afterLocationId?.ToString(CultureInfo.InvariantCulture),
+            cancellationToken);
+
+    /// <summary>Reads the regions and counties, and which of them the manager looks after.</summary>
+    internal Task<ApiCallResult<ManagedAreaChoicesDto>> GetManagedAreaAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<ManagedAreaChoicesDto>(AreaPath, cancellationToken);
+
+    /// <summary>Replaces what the manager looks after. No places at all goes back to having no area.</summary>
+    internal Task<ApiCallResult<ManagedAreaChoicesDto>> SetManagedAreaAsync(
+        IReadOnlyList<PlaceKeyDto> places, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ManagedAreaChoicesDto>(AreaPath, new { places }, cancellationToken);
 
     /// <summary>Lists the current specialist assignments.</summary>
     internal Task<ApiCallResult<SpecialistSummaryDto[]>> GetSpecialistsAsync(CancellationToken cancellationToken) =>
