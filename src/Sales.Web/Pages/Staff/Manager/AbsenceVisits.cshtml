@@ -1,0 +1,167 @@
+@page "/manager/absences/{id:int}/visits"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.AbsenceVisitsModel
+@{
+    AbsenceDecisionsDto absence = Model.Data.Absence;
+    ViewData["Title"] = $"Visits while {absence.RepName} is off";
+    int undecided = absence.UndecidedCount, decided = absence.Visits.Length - undecided;
+    string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    bool allFailed = Model.Problem is not null && Model.ProblemVisitId is null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Absences">Planned absences</a>
+    <span aria-current="page">Visits</span>
+</nav>
+<h1>Visits while @absence.RepName is off</h1>
+<p>@absence.RepName is off: @absence.Days.Text. These visits were scheduled then, or are due before they can visit again.
+    A visit that they schedule on another day needs no decision.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ChangedMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ChangedMessage</div>
+}
+@if (absence.Visits.Length == 0)
+{
+    <section class="card">
+        <h2>No visits to decide</h2>
+        <p>This absence affects no visits now.</p>
+    </section>
+}
+else
+{
+    <section class="card">
+        <h2>Decide for all</h2>
+        <ul class="counts">
+            <li><strong>Extend:</strong> the visit gets a later due date.</li>
+            <li><strong>Keep:</strong> the due date stays, and @absence.RepName visits before or after the absence.</li>
+            <li><strong>Cover:</strong> another rep makes the visit. For now this only records who. They don't see the visit
+                yet, so arrange it with them.</li>
+        </ul>
+        @if (allFailed)
+        {
+            <div class="alert alert-error" id="all-problem" role="alert">@Model.Problem</div>
+        }
+        <form method="post" class="decision-form" asp-page="./AbsenceVisits" asp-page-handler="All" asp-route-id="@absence.Id">
+            <input type="hidden" name="seenStart" value="@Iso(absence.Days.StartsOn)" />
+            <input type="hidden" name="seenEnd" value="@Iso(absence.Days.EndsOn)" />
+            @if (undecided == 0)
+            {
+                <input type="hidden" name="includeDecided" value="true" />
+            }
+            @foreach (AffectedVisitDto visit in absence.Visits)
+            {
+                <input type="hidden" name="VisitIds" value="@visit.Id" />
+            }
+            <div class="form-row">
+                <div class="field">
+                    <label for="all-decision">What happens</label>
+                    <select id="all-decision" name="Decision" required aria-describedby="@(allFailed ? "all-problem" : null)">
+                        <option value="">Choose</option>
+                        @foreach (string choice in new[] { "Extend", "Keep", "Cover" })
+                        {
+                            <option value="@choice" selected="@(allFailed && Model.Decision == choice)">@choice</option>
+                        }
+                    </select>
+                    <small class="extend-only">Each visit gets the later due date that is suggested for it below.</small>
+                </div>
+                <div class="field cover-only">
+                    <label for="all-rep">Covering rep</label>
+                    <select id="all-rep" name="CoveringRepId" aria-describedby="@(allFailed ? "all-problem" : null)">
+                        <option value="">Choose a rep</option>
+                        @foreach (RepDto rep in Model.Data.Reps)
+                        {
+                            <option value="@rep.Id" selected="@(allFailed && rep.Id == Model.CoveringRepId)">@rep.Label</option>
+                        }
+                    </select>
+                </div>
+            </div>
+            @if (undecided > 0 && decided > 0)
+            {
+                <div class="choices">
+                    <label><input type="checkbox" name="includeDecided" value="true" /> Also replace the decisions for @AbsenceVisitsModel.CountVisits(decided)</label>
+                </div>
+            }
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">@(undecided == 0 ? "Change all" : decided == 0 ? "Apply to all" : "Apply to all undecided")</button>
+            </div>
+        </form>
+    </section>
+    <section class="card">
+        <h2>Decide for each visit</h2>
+        @if (undecided > 0)
+        {
+            <div class="notice"><span><strong>Needs a decision:</strong> @undecided of @AbsenceVisitsModel.CountVisits(absence.Visits.Length)</span></div>
+        }
+        else
+        {
+            <p>Every visit has a decision.</p>
+        }
+        <ul class="products" role="list">
+            @foreach (AffectedVisitDto visit in absence.Visits)
+            {
+                bool failed = Model.Problem is not null && Model.ProblemVisitId == visit.Id;
+                string? decision = failed ? Model.Decision : visit.Decision;
+                string? coveringRep = failed ? Model.CoveringRepId : visit.CoveringRepId;
+                DateOnly? extendTo = failed ? Model.ExtendTo
+                    : visit.NeedsDecision ? visit.SuggestedExtension
+                    : visit.ExtendedTo ?? visit.SuggestedExtension;
+                string? describedBy = failed ? $"problem-{visit.Id}" : null;
+                <li id="visit-@visit.Id">
+                    <div class="tier-product">
+                        <strong>@visit.Location.FullName</strong>
+                        <div>@visit.PlanText</div>
+                        @if (visit.NeedsDecision)
+                        {
+                            <div class="notice"><span>@visit.DecisionText</span></div>
+                        }
+                        else
+                        {
+                            <div><strong>@visit.Decision:</strong> @visit.DecisionText</div>
+                        }
+                    </div>
+                    <form method="post" class="decision-form" asp-page="./AbsenceVisits" asp-route-id="@absence.Id">
+                        <input type="hidden" name="seenStart" value="@Iso(absence.Days.StartsOn)" />
+                        <input type="hidden" name="seenEnd" value="@Iso(absence.Days.EndsOn)" />
+                        <input type="hidden" name="VisitIds" value="@visit.Id" />
+                        @if (failed)
+                        {
+                            <div class="alert alert-error" id="problem-@visit.Id" role="alert">@Model.Problem</div>
+                        }
+                        <div class="form-row">
+                            <div class="field">
+                                <label for="decision-@visit.Id">What happens<span class="sr-only"> at @visit.Location.FullName</span></label>
+                                <select id="decision-@visit.Id" name="Decision" required aria-describedby="@describedBy">
+                                    <option value="">Choose</option>
+                                    @foreach (string choice in new[] { "Extend", "Keep", "Cover" })
+                                    {
+                                        <option value="@choice" selected="@(decision == choice)">@choice</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="field extend-only">
+                                <label for="extend-@visit.Id">New due date</label>
+                                <input id="extend-@visit.Id" name="ExtendTo" type="date" value="@Iso(extendTo)" aria-describedby="@describedBy" />
+                            </div>
+                            <div class="field cover-only">
+                                <label for="cover-@visit.Id">Covering rep</label>
+                                <select id="cover-@visit.Id" name="CoveringRepId" aria-describedby="@describedBy">
+                                    <option value="">Choose a rep</option>
+                                    @foreach (RepDto rep in Model.Data.Reps)
+                                    {
+                                        <option value="@rep.Id" selected="@(rep.Id == coveringRep)">@rep.Label</option>
+                                    }
+                                </select>
+                            </div>
+                            <button class="btn btn-secondary" type="submit">Save<span class="sr-only"> for @visit.Location.FullName</span></button>
+                        </div>
+                    </form>
+                </li>
+            }
+        </ul>
+    </section>
+}

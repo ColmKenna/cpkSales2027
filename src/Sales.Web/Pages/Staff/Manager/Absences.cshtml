@@ -1,0 +1,138 @@
+@page "/manager/absences"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.AbsencesModel
+@{
+    ViewData["Title"] = "Planned absences";
+    AbsencePageDto data = Model.Data;
+    string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    string? describedBy = Model.Problem is null ? null : "absence-problem";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <span aria-current="page">Planned absences</span>
+</nav>
+<h1>Planned absences</h1>
+<p>A rep can't schedule visits on a day off. Visits that are already on those days go back to Unscheduled visits on the
+    rep's planner. You decide what happens to the visits that an absence affects.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.Overlap is { } overlap)
+{
+    <div class="alert alert-warning" id="overlap" role="alert">
+        <strong>@overlap.RepName is already off: @string.Join("; ", overlap.Existing.Select(days => days.Text)).</strong><br />
+        @if (overlap.Extended is { } extended)
+        {
+            <text>Nothing is saved yet. @(extended.MinutesOff is null ? "Extended" : "Changed"), the absence is @extended.Text.</text>
+        }
+        else
+        {
+            <text>That has everything that you entered, so there is nothing to save.</text>
+        }
+    </div>
+    @if (overlap.Extended is { } agreed)
+    {
+        <form method="post" class="actions" asp-page="./Absences">
+            <input type="hidden" name="RepId" value="@Model.RepId" />
+            <input type="hidden" name="StartsOn" value="@Iso(Model.StartsOn)" />
+            <input type="hidden" name="EndsOn" value="@Iso(Model.EndsOn)" />
+            <input type="hidden" name="Hours" value="@Model.Hours" />
+            <input type="hidden" name="extendedStart" value="@Iso(agreed.StartsOn)" />
+            <input type="hidden" name="extendedEnd" value="@Iso(agreed.EndsOn)" />
+            <input type="hidden" name="extendedMinutes" value="@agreed.MinutesOff" />
+            <button class="btn btn-primary" type="submit">@(agreed.MinutesOff is null ? "Extend existing" : "Change existing")</button>
+            <a class="btn btn-secondary" asp-page="./Absences">Leave it as it is</a>
+        </form>
+    }
+}
+<section class="card">
+    <h2>Record an absence</h2>
+    @if (Model.Problem is not null)
+    {
+        <div class="alert alert-error" id="absence-problem" role="alert">@Model.Problem</div>
+    }
+    @if (data.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator adds one by giving a user the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <form method="post" asp-page="./Absences">
+            <div class="form-row">
+                <div class="field">
+                    <label for="rep">Rep</label>
+                    <select id="rep" name="RepId" required aria-describedby="@describedBy">
+                        <option value="">Choose a rep</option>
+                        @foreach (AbsenceRepDto rep in data.Reps)
+                        {
+                            <option value="@rep.Id" selected="@(rep.Id == Model.RepId)">@rep.Name@(rep.Email is null ? null : $" ({rep.Email})")</option>
+                        }
+                    </select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label for="first-day">First day off</label>
+                    <input id="first-day" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" aria-describedby="@describedBy" />
+                </div>
+                <div class="field">
+                    <label for="last-day">Last day off</label>
+                    <input id="last-day" name="EndsOn" type="date" required value="@Iso(Model.EndsOn)" min="@Iso(data.Today)" aria-describedby="@describedBy" />
+                </div>
+                <div class="field">
+                    <label for="hours">Hours off, for part of one day</label>
+                    <input id="hours" name="Hours" type="text" inputmode="decimal" autocomplete="off" value="@Model.Hours"
+                           aria-describedby="hours-hint @describedBy" />
+                    <small id="hours-hint">Leave this empty for whole days.</small>
+                </div>
+            </div>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Record absence</button>
+            </div>
+        </form>
+    }
+</section>
+<section class="card">
+    <h2>Now and later</h2>
+    @if (Model.EndProblem is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.EndProblem</div>
+    }
+    @if (data.Absences.Length == 0)
+    {
+        <p>No absences are recorded.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @foreach (RepAbsenceDto absence in data.Absences)
+            {
+                <li>
+                    <div class="tier-product">
+                        <strong>@absence.RepName</strong>
+                        <div>@absence.Days.Text@(absence.HasEnded(data.Today) ? " (ended)" : null)</div>
+                        @if (absence.UndecidedVisits > 0)
+                        {
+                            <div class="notice"><span><strong>Needs a decision:</strong> @absence.UndecidedVisits of @AbsenceVisitsModel.CountVisits(absence.AffectedVisits)</span></div>
+                        }
+                    </div>
+                    @if (absence.AffectedVisits > 0)
+                    {
+                        <a class="btn @(absence.UndecidedVisits > 0 ? "btn-primary" : "btn-secondary")" asp-page="./AbsenceVisits" asp-route-id="@absence.Id">@(absence.UndecidedVisits > 0 ? "Decide visits" : "See decisions")<span class="sr-only">: @absence.RepName, @absence.Days.Text</span></a>
+                    }
+                    @if (!absence.HasEnded(data.Today))
+                    {
+                        <form method="post" asp-page="./Absences" asp-page-handler="End" asp-route-id="@absence.Id">
+                            <input type="hidden" name="seenStart" value="@Iso(absence.Days.StartsOn)" />
+                            <input type="hidden" name="seenEnd" value="@Iso(absence.Days.EndsOn)" />
+                            <input type="hidden" name="seenMinutes" value="@absence.Days.MinutesOff" />
+                            <button class="btn btn-secondary" type="submit">@(absence.HasBegun(data.Today) ? "Back at work today" : "Remove")<span class="sr-only">: @absence.RepName, @absence.Days.Text</span></button>
+                        </form>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>

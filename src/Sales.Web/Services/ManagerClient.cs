@@ -8,6 +8,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string AllowancesPath = "/api/v1/staff/manager/allowances";
     private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
+    private const string AbsencesPath = "/api/v1/staff/manager/absences";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -52,6 +53,65 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         string repId, int minutes, int travelMinutes, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<RepWorkingDayDto>(
             $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
+
+    /// <summary>Reads every current rep, and the absences that have not ended.</summary>
+    internal Task<ApiCallResult<AbsencePageDto>> GetAbsencesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<AbsencePageDto>(AbsencesPath, cancellationToken);
+
+    /// <param name="extended">What to extend the absences that overlap to, as the manager saw it. Null at first.</param>
+    internal Task<ApiCallResult<RecordedAbsenceDto>> RecordAbsenceAsync(
+        string repId, AbsentDaysDto days, AbsentDaysDto? extended, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<RecordedAbsenceDto>(
+            AbsencesPath,
+            new { repId, days.StartsOn, days.EndsOn, days.MinutesOff, extended },
+            cancellationToken);
+
+    /// <param name="seen">The days that the manager saw.</param>
+    internal Task<ApiCallResult<EndedAbsenceDto>> EndAbsenceAsync(
+        int id, AbsentDaysDto seen, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<EndedAbsenceDto>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{AbsencesPath}/{id}"),
+                new Dictionary<string, string?>
+                {
+                    ["startsOn"] = seen.StartsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    ["endsOn"] = seen.EndsOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    ["minutesOff"] = seen.MinutesOff?.ToString(CultureInfo.InvariantCulture)
+                }),
+            cancellationToken);
+
+    /// <summary>Reads the visits that an absence affects, and the reps who can cover them.</summary>
+    internal Task<ApiCallResult<AbsenceVisitPageDto>> GetAbsenceVisitsAsync(
+        int absenceId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<AbsenceVisitPageDto>(AbsenceVisitsPath(absenceId), cancellationToken);
+
+    /// <param name="seen">The days off that the manager saw.</param>
+    /// <param name="extendTo">Null to give each visit the due date that is suggested for it.</param>
+    /// <param name="onlyUndecided">Whether to leave visits alone that have a decision.</param>
+    internal Task<ApiCallResult<DecidedVisitsDto>> DecideAbsenceVisitsAsync(
+        int absenceId,
+        AbsentDaysDto seen,
+        int[] visitIds,
+        string decision,
+        DateOnly? extendTo,
+        string? coveringRepId,
+        bool onlyUndecided,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<DecidedVisitsDto>(
+            AbsenceVisitsPath(absenceId),
+            new
+            {
+                seen = new { seen.StartsOn, seen.EndsOn, seen.MinutesOff },
+                visitIds,
+                decision,
+                extendTo,
+                coveringRepId,
+                onlyUndecided
+            },
+            cancellationToken);
+
+    private static string AbsenceVisitsPath(int absenceId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{AbsencesPath}/{absenceId}/visits");
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(

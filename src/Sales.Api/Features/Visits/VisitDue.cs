@@ -29,8 +29,17 @@ internal sealed class VisitDue
     /// <summary>The first day in Ireland of the Cycle Period. A location has one visit due for each.</summary>
     public required DateOnly StartsOn { get; init; }
 
-    /// <summary>The last day on which the visit is on time.</summary>
+    /// <summary>The last day on which the visit is on time. It can be extended past the end of the Cycle Period.</summary>
     public required DateOnly EndsOn { get; set; }
+
+    /// <summary>
+    ///     The last day of the Cycle Period, when a manager gave the visit a later deadline because the rep was off.
+    ///     Null when <see cref="EndsOn" /> is that day.
+    /// </summary>
+    public DateOnly? ExtendedFrom { get; private set; }
+
+    /// <summary>The last day of the Cycle Period, however late the visit may be.</summary>
+    public DateOnly PeriodEndsOn => ExtendedFrom ?? EndsOn;
 
     public required VisitDueState State { get; set; }
 
@@ -48,6 +57,14 @@ internal sealed class VisitDue
 
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
+
+    /// <param name="extendedTo">A later deadline than the end of the period. An earlier one, or null, changes nothing.</param>
+    public void SetDeadline(DateOnly periodEndsOn, DateOnly? extendedTo)
+    {
+        bool isExtended = extendedTo > periodEndsOn;
+        EndsOn = isExtended ? extendedTo!.Value : periodEndsOn;
+        ExtendedFrom = isExtended ? periodEndsOn : null;
+    }
 
     /// <summary>
     ///     Whether the rep still has to choose a day. They have to choose another when the day passed without a visit.

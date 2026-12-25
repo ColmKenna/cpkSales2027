@@ -332,6 +332,20 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+/* A visit gets a new due date or another rep only with the decision that needs it. */
+.decision-form:not(:has(option[value="Extend"]:checked)) .extend-only,
+.decision-form:not(:has(option[value="Cover"]:checked)) .cover-only {
+    display: none;
+}
+
+.decision-form {
+    flex: 2 1 24rem;
+}
+
+.counts + .decision-form, .counts + .alert {
+    margin-top: 1.25rem;
+}
+
 /* A price-list tier has no % off. */
 .tier-form:has([value="PriceList"]:checked) .percentage-only {
     display: none;
@@ -470,7 +484,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-bottom: 1px solid var(--border-control);
 }
 
-.actions + .tabs {
+.actions + .tabs, main > .actions + .card {
     margin-top: 1.25rem;
 }
 

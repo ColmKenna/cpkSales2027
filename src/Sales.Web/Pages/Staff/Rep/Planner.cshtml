@@ -48,11 +48,19 @@
         <ol class="week" role="list">
             @foreach (DateOnly day in planner.Days)
             {
-                <li class="@(day == planner.Today ? "today" : null)" data-day="@(day >= planner.Today ? PlannerModel.Iso(day) : null)">
+                <li class="@(day == planner.Today ? "today" : null)" data-day="@(day >= planner.Today && !planner.IsOff(day) ? PlannerModel.Iso(day) : null)">
                     <h3>
                         <span class="day-mark @PlannerDto.Style(day)" aria-hidden="true">@PlannerDto.Mark(day)</span>
                         <time datetime="@PlannerModel.Iso(day)">@PlannerDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
                     </h3>
+                    @if (planner.IsOff(day))
+                    {
+                        <p class="notice">Day off</p>
+                    }
+                    else if (planner.MinutesOff(day) is { } minutesOff)
+                    {
+                        <p class="notice">Off for @DayLoad.Format(minutesOff)</p>
+                    }
                     @if (planner.LoadOn(day) is { } load)
                     {
                         <p class="@(load.IsOver ? "notice" : null)">@load.Text</p>
@@ -81,7 +89,7 @@
                             }
                         </ul>
                     }
-                    else
+                    else if (!planner.IsOff(day))
                     {
                         <p>No visits</p>
                     }

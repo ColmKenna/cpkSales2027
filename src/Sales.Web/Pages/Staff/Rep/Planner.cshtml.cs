@@ -123,7 +123,7 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
 
     private string DescribeProblem(int locationId, DateOnly? from, DateOnly? day) =>
         day is { } wanted && Planner.Locations.FirstOrDefault(l => l.Location.Id == locationId) is { } location &&
-        location.FindProblem(wanted, Planner.Today, from) is { } problem
+        location.FindProblem(wanted, Planner.Today, from, Planner.IsOff(wanted)) is { } problem
             ? problem
             : "Choose another day.";
 
