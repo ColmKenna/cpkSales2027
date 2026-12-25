@@ -37,7 +37,7 @@ public sealed class CallStoreTests : IAsyncLifetime
         _otherShop = await AddLocationAsync("Murphy's Annex");
 
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), TimeProvider.System);
-        _store = new CallStore(_db, _coverage, new RepProductStore(_db), TimeProvider.System);
+        _store = new CallStore(_db, _coverage, new RepProductStore(_db, TimeProvider.System), TimeProvider.System);
         await AssignAsync(_shop, Colm);
         await AssignAsync(_otherShop, Colm);
 
@@ -186,7 +186,7 @@ public sealed class CallStoreTests : IAsyncLifetime
         var store = new CallStore(
             late,
             new CoverageStore(late, new GeographyStore(late), new RepStore(late), TimeProvider.System),
-            new RepProductStore(late),
+            new RepProductStore(late, TimeProvider.System),
             TimeProvider.System);
 
         SaveCallResult result = await store.SaveAsync(_shop.Id, Colm, call);
@@ -228,7 +228,7 @@ public sealed class CallStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_FindARestrictedProduct_When_ThePermissionIsActiveAndTheGroupIsNotArchived()
     {
-        var products = new RepProductStore(_db);
+        var products = new RepProductStore(_db, TimeProvider.System);
         Assert.Empty((await products.SearchAsync(Colm, "codeine")).Items);
         await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
 
@@ -252,7 +252,7 @@ public sealed class CallStoreTests : IAsyncLifetime
     [InlineData("plasters blue", 0)]
     [InlineData("%", 0)]
     public async Task Should_FindTheProduct_When_EveryWordIsInItsNameOrCode(string search, int expected) =>
-        Assert.Equal(expected, (await new RepProductStore(_db).SearchAsync(Colm, search)).Items.Count);
+        Assert.Equal(expected, (await new RepProductStore(_db, TimeProvider.System).SearchAsync(Colm, search)).Items.Count);
 
     [Fact]
     public async Task Should_SayThatThereAreMore_When_TheSearchIsTooBroad()
@@ -260,7 +260,7 @@ public sealed class CallStoreTests : IAsyncLifetime
         for (int i = 0; i <= RepProductStore.PageLimit; i++)
             _db.CatalogItems.Add(CatalogItem.Create(Guid.NewGuid(), $"BAN-{i:D2}", $"Bandage {i:D2}", 1m));
         await _db.SaveChangesAsync();
-        var products = new RepProductStore(_db);
+        var products = new RepProductStore(_db, TimeProvider.System);
 
         RepProductMatches broad = await products.SearchAsync(Colm, "bandage");
 
@@ -283,7 +283,7 @@ public sealed class CallStoreTests : IAsyncLifetime
         await categories.AddAsync("Empty", null);
         await SetCategoryAsync(_plasters, firstAid);
         await SetCategoryAsync(_codeine, controlled);
-        var products = new RepProductStore(_db);
+        var products = new RepProductStore(_db, TimeProvider.System);
 
         // The category that holds only a restricted product is not offered, and does not give it away.
         Assert.Equal(["Health", "Health > First aid"], await ReadPathsAsync());
@@ -318,7 +318,7 @@ public sealed class CallStoreTests : IAsyncLifetime
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, health));
         await _db.CatalogItems.Where(item => item.Id == _codeine)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, controlled));
-        var products = new RepProductStore(_db);
+        var products = new RepProductStore(_db, TimeProvider.System);
 
         // An empty category beneath a restricted one would give its name away in the path.
         IReadOnlyDictionary<int, IReadOnlyList<string>> paths =

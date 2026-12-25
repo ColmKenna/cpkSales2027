@@ -1,6 +1,6 @@
 import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, CatalogItem, OrderSummary, createOrder } from '../api/bffClient';
-import { describeItem } from '../utils/catalogHelpers';
+import { describeItem, isOrderable } from '../utils/catalogHelpers';
 import { getErrorMessage } from '../utils/errorHelpers';
 import { describeRule, formatQuantity, formatUnitPrice } from '../utils/measures';
 import { AsyncActionButton } from './AsyncActionButton';
@@ -55,7 +55,7 @@ function OrderFormComponent({
   const focusSeqRef = useRef<number>(0);
   const submittingRef = useRef<boolean>(false);
 
-  const activeItemId = selectedItemId === null ? (catalog[0]?.id ?? '') : selectedItemId;
+  const activeItemId = selectedItemId === null ? (catalog.find(isOrderable)?.id ?? '') : selectedItemId;
 
   const activeMeasure = catalog.find((item) => item.id === activeItemId)?.measure;
   const byMeasure = activeMeasure?.unit === 'Each' ? undefined : activeMeasure;
@@ -84,7 +84,7 @@ function OrderFormComponent({
   const catalogOptions = useMemo(
     () =>
       catalog.map((item) => (
-        <option key={item.id} value={item.id}>
+        <option key={item.id} value={item.id} disabled={!isOrderable(item)}>
           {item.sku} - {describeItem(item)} ({formatUnitPrice(item.unitPrice, item.measure.unit)}
           {item.measure.unit === 'Each' ? '' : `, ${describeRule(item.measure)}`})
         </option>

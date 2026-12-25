@@ -15,10 +15,24 @@ public static class AvailabilityNames
     public const string Active = "Active";
     public const string Discontinuing = "Discontinuing";
     public const string RunOut = "RunOut";
+    public const string TemporarilyUnavailable = "TemporarilyUnavailable";
     public const string Unavailable = "Unavailable";
 
     /// <summary>What pages call a state.</summary>
-    public static string Text(string availability) => availability == RunOut ? "Run-out" : availability;
+    public static string Text(string availability) => availability switch
+    {
+        RunOut => "Run-out",
+        TemporarilyUnavailable => "Temporarily Unavailable",
+        _ => availability
+    };
+
+    /// <summary>What to say about a product that is temporarily unavailable.</summary>
+    /// <param name="expectedBack">
+    ///     Around when it should be back, if that is known. It is less than a year away, so it needs no year.
+    /// </param>
+    internal static string BackInStock(DateOnly? expectedBack) => expectedBack is { } day
+        ? $"Back in stock around {day.ToString("d MMMM", CultureInfo.InvariantCulture)}"
+        : "Temporarily out of stock";
 
     /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
     /// <param name="runOutRemaining">How much is left of a product in run-out, in the unit, when that is known.</param>
@@ -32,8 +46,9 @@ public static class AvailabilityNames
 }
 
 /// <summary>A product as the public catalogue shows it.</summary>
-/// <param name="Availability">Active, Discontinuing or RunOut.</param>
+/// <param name="Availability">Active, Discontinuing, RunOut or TemporarilyUnavailable.</param>
 /// <param name="RunOutRemaining">How much is left of a product in run-out. Null for any other.</param>
+/// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
 public sealed record PublicCatalogItemDto(
     Guid Id,
     string Sku,
@@ -41,14 +56,19 @@ public sealed record PublicCatalogItemDto(
     decimal UnitPrice,
     MeasureDto Measure,
     string Availability,
-    decimal? RunOutRemaining = null)
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null)
 {
+    public bool IsOrderable => Availability != AvailabilityNames.TemporarilyUnavailable;
+
     public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
 
     /// <summary>The name, and what customers should know before they order the product.</summary>
-    public string Label => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit) is { } notice
-        ? $"{Name} ({notice})"
-        : Name;
+    public string Label => Notice is { } notice ? $"{Name} ({notice})" : Name;
+
+    private string? Notice => IsOrderable
+        ? AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit)
+        : AvailabilityNames.BackInStock(ExpectedBack);
 }
 
 public sealed record OrderDto(
@@ -177,14 +197,18 @@ public sealed record ClassificationChoicesDto(
 /// <param name="Quantity">What there was to sell when run-out began.</param>
 /// <param name="Remaining">What has not been ordered since. Below zero when more was ordered than there was.</param>
 public sealed record RunOutDto(decimal Quantity, decimal Remaining, DateTimeOffset Since);
-/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
-/// <param name="MarkedAs">Active, Discontinuing or RunOut, as Head Office chose. It shows only while the product can be ordered.</param>
+/// <param name="HasPassed">Whether the day is over, so that reps and customers no longer see it.</param>
+public sealed record ExpectedBackDto(DateOnly Day, bool HasPassed);
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
+/// <param name="MarkedAs">What Head Office chose, which is never Unavailable. It shows only while the product is not Unavailable.</param>
 /// <param name="RunOut">Null unless the product is marked as RunOut.</param>
+/// <param name="ExpectedBack">Null unless the product is marked as TemporarilyUnavailable with a day.</param>
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
     string Availability,
     string MarkedAs,
     RunOutDto? RunOut,
+    ExpectedBackDto? ExpectedBack,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
@@ -198,6 +222,10 @@ public sealed record ProductDetailsDto(
 
     /// <summary>Whether nothing is left of a product in run-out, which makes it unavailable whatever its Ranges are.</summary>
     public bool IsSoldOut => RunOut is { Remaining: <= 0m };
+
+    /// <summary>What reps and customers read about the product while it is temporarily unavailable.</summary>
+    public string BackInStockText =>
+        AvailabilityNames.BackInStock(ExpectedBack is { HasPassed: false } expected ? expected.Day : null);
 }
 public sealed record MarkedProductDto(string MarkedAs);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
@@ -211,7 +239,7 @@ internal sealed record ProductSearchDto(
     string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
-/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
 public sealed record ProductMatchDto(
     CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability)
 {
@@ -351,9 +379,11 @@ public sealed record RepLocationDto(
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
 /// <param name="Availability">
-///     Active, Discontinuing, RunOut, or Unavailable for a product that can be counted but not ordered.
+///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
+///     not ordered.
 /// </param>
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
+/// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -361,13 +391,25 @@ public sealed record RepProductDto(
     decimal UnitPrice,
     MeasureDto Measure,
     string Availability,
-    decimal? RunOutRemaining = null)
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null)
 {
-    /// <summary>Why a product that is Unavailable cannot be ordered.</summary>
+    /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
-        RunOutRemaining <= 0m ? "none left to order, and no restock" : "no longer in an active Range";
+        IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
+        : RunOutRemaining <= 0m ? "none left to order, and no restock"
+        : "no longer in an active Range";
 
-    public bool IsOrderable => Availability != AvailabilityNames.Unavailable;
+    /// <summary>What to say on its own about a product that cannot be ordered.</summary>
+    public string UnavailableNotice => IsComingBack ? BackInStock : $"{AvailabilityText}: {UnavailableReason}";
+
+    public string AvailabilityText => AvailabilityNames.Text(Availability);
+
+    public bool IsOrderable => !IsComingBack && Availability != AvailabilityNames.Unavailable;
+
+    private bool IsComingBack => Availability == AvailabilityNames.TemporarilyUnavailable;
+
+    private string BackInStock => AvailabilityNames.BackInStock(ExpectedBack);
 
     /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
     public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
@@ -1004,19 +1046,21 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     /// <summary>
-    ///     Marks a product as Active, Discontinuing or RunOut. RunOut needs the quantity that is left and its unit, and
-    ///     answers 412 when the product is sold in another one now.
+    ///     Marks a product as Active, Discontinuing, RunOut or TemporarilyUnavailable. RunOut needs the quantity that is
+    ///     left and its unit, and answers 412 when the product is sold in another one now. TemporarilyUnavailable can have
+    ///     the day it is expected back.
     /// </summary>
     internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
         Guid productId,
         string markedAs,
         decimal? runOutQuantity,
         string unit,
+        DateOnly? expectedBack,
         CancellationToken cancellationToken) =>
         _sender.SendForValueAsync<MarkedProductDto>(
             new HttpRequestMessage(HttpMethod.Put, $"{ProductsPath}/{productId}/availability")
             {
-                Content = JsonContent.Create(new { markedAs, runOutQuantity, unit })
+                Content = JsonContent.Create(new { markedAs, runOutQuantity, unit, expectedBack })
             },
             cancellationToken);
 
@@ -1408,14 +1452,14 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
     ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
-    /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
+    /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         string? search,
         int? categoryId,
         int? rangeId,
         int pages,
         CancellationToken cancellationToken,
-        bool orderableOnly = false) =>
+        bool excludeUnavailable = false) =>
         _sender.SendForValueAsync<RepProductMatchesDto>(
             new HttpRequestMessage(HttpMethod.Get, QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -1424,7 +1468,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
-                    ["orderableOnly"] = orderableOnly ? "true" : "false",
+                    ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 })),
             cancellationToken);

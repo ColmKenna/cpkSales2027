@@ -148,7 +148,7 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         await _db.SaveChangesAsync();
         RangeSummary summer = await CreateAsync("Summer 2027", _lotion, codeine);
         RangeSummary hidden = await CreateAsync("Pharmacy only", codeine);
-        var products = new RepProductStore(_db);
+        var products = new RepProductStore(_db, TimeProvider.System);
 
         // The name of a range with only restricted products would give them away.
         Assert.Equal([new RepRange(summer.Id, "Summer 2027")], await products.ReadRangesAsync(Colm));
@@ -239,7 +239,7 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         Assert.False(await products.MarkAsync(Guid.NewGuid(), ProductAvailability.Discontinuing));
 
         Assert.Equal(ProductAvailability.Discontinuing, await ReadAvailabilityAsync());
-        Assert.True(Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_lotion])).IsOrderable);
+        Assert.True(Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Colm, [_lotion])).IsOrderable);
         CategoryTree tree = await new CategoryStore(_db).LoadTreeAsync(CancellationToken.None);
         Assert.Equal([ProductAvailability.Discontinuing, ProductAvailability.Active],
             (await new ProductSearchStore(_db).SearchAsync(new ProductSearch("SUN-"), null, tree))
@@ -260,6 +260,53 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
     }
 
+    [Fact]
+    public async Task Should_StayListedButNotOrderable_When_TheProductIsTemporarilyUnavailable()
+    {
+        var products = new ProductStore(_db, TimeProvider.System);
+        RangeSummary summer = await CreateAsync("Summer 2027", _lotion);
+        await products.SetRunOutAsync(_lotion, 5m, UnitOfMeasure.Each);
+        var day = new DateOnly(2027, 10, 25);
+
+        Assert.True(await products.MarkAsync(_lotion, ProductAvailability.TemporarilyUnavailable, day));
+
+        Assert.Equal(ProductAvailability.TemporarilyUnavailable, await ReadAvailabilityAsync());
+        Assert.Null((await products.FindAsync(_lotion))!.RunOut);
+        var repProducts = new RepProductStore(_db, TimeProvider.System);
+        Assert.False(Assert.Single(await repProducts.ReadAsync(Colm, [_lotion])).IsOrderable);
+        Assert.Contains((await repProducts.SearchAsync(Colm, null, excludeUnavailable: true)).Items, p => p.Id == _lotion);
+        CategoryTree tree = await new CategoryStore(_db).LoadTreeAsync(CancellationToken.None);
+        Assert.Contains((await new ProductSearchStore(_db).SearchAsync(new ProductSearch("SUN-"), null, tree)).Items,
+            match => match.Item.Id == _lotion && match.Availability == ProductAvailability.TemporarilyUnavailable);
+
+        // The day shows until it is over in Ireland, where it is already the 26th at 23:30 UTC on the 25th.
+        await AssertSeenDayAsync(new DateTimeOffset(2027, 10, 25, 22, 30, 0, TimeSpan.Zero), day);
+        await AssertSeenDayAsync(new DateTimeOffset(2027, 10, 25, 23, 30, 0, TimeSpan.Zero), null);
+
+        await _ranges.RemoveProductAsync(summer.Id, _lotion, allowUnavailable: true);
+        Assert.Equal(ProductAvailability.Unavailable, await ReadAvailabilityAsync());
+        await _ranges.AddProductsAsync(summer.Id, Set(_lotion));
+        Assert.Equal(ProductAvailability.TemporarilyUnavailable, await ReadAvailabilityAsync());
+
+        await products.SetRunOutAsync(_lotion, 5m, UnitOfMeasure.Each);
+        Assert.Null((await products.FindAsync(_lotion))!.ExpectedBack);
+        await products.MarkAsync(_lotion, ProductAvailability.TemporarilyUnavailable, day);
+        await products.MarkAsync(_lotion, ProductAvailability.Active);
+        Assert.Equal(ProductAvailability.Active, await ReadAvailabilityAsync());
+        Assert.Null((await products.FindAsync(_lotion))!.ExpectedBack);
+
+        async Task AssertSeenDayAsync(DateTimeOffset now, DateOnly? seen)
+        {
+            var clock = new FixedTimeProvider(now);
+            Assert.Equal(seen, Assert.Single(await new RepProductStore(_db, clock).ReadAsync(Colm, [_lotion])).ExpectedBack);
+            var catalog = new CatalogStore(_db, clock);
+            Assert.Equal(seen, (await catalog.FindByIdAsync(_lotion))!.ExpectedBack);
+            Assert.Equal(seen, (await catalog.ListAsync(null)).Items.Single(item => item.Id == _lotion).ExpectedBack);
+            Assert.Equal(new ExpectedBackDetails(day, HasPassed: seen is null),
+                (await new ProductStore(_db, clock).FindAsync(_lotion))!.ExpectedBack);
+        }
+    }
+
     private async Task<RemovedFromRange?> RemoveAsync(int rangeId) =>
         (await _ranges.RemoveProductAsync(rangeId, _lotion, allowUnavailable: false)).Range;
 
@@ -268,7 +315,7 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         ProductAvailability availability =
             (await new ProductStore(_db, TimeProvider.System).FindAsync(_lotion))!.Availability;
         Assert.Equal(availability,
-            Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_lotion])).Availability);
+            Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Colm, [_lotion])).Availability);
         return availability;
     }
 
@@ -290,5 +337,10 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         var archive = new RangeArchiveStore(_db, TimeProvider.System);
         RangeArchivePreview preview = (await archive.PreviewAsync(rangeId)).Preview!;
         Assert.Equal(ArchiveRangeStatus.Archived, (await archive.ArchiveAsync(rangeId, preview.Impact)).Status);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 }

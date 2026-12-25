@@ -37,6 +37,10 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
 {
     <p><strong>Run-out</strong>: reps and customers can still order it, and see that stock is limited.</p>
 }
+else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
+{
+    <p><strong>Temporarily Unavailable</strong>: it can't be ordered now. Reps and customers see "@Model.Product.BackInStockText".</p>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -104,7 +108,7 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
 </section>
 <section class="card">
     <h2>Availability</h2>
-    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
+    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. Mark it as Temporarily Unavailable when it is out of stock and coming back: nobody can order it until you mark it as something else, but reps can still count it. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
     @if (Model.Product.RunOut is { } runOut)
     {
         <p>
@@ -115,6 +119,10 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
         {
             <p class="alert alert-error">Oversold by @Units.Describe(-runOut.Remaining, unit). The Orders still go through, so decide who goes short.</p>
         }
+    }
+    @if (Model.Product.ExpectedBack is { HasPassed: true } passed)
+    {
+        <p class="alert alert-error">It was expected back around @ProductDetailsModel.FormatDay(passed.Day), and it still can't be ordered. Reps and customers now see "@Model.Product.BackInStockText". Choose a new day, or mark it as Active if it is back.</p>
     }
     @if (Model.Product is { IsUnavailable: true, IsSoldOut: false })
     {
@@ -128,6 +136,7 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
                 <option value="@AvailabilityNames.Active">Active</option>
                 <option value="@AvailabilityNames.Discontinuing">Discontinuing</option>
                 <option value="@AvailabilityNames.RunOut">Run-out</option>
+                <option value="@AvailabilityNames.TemporarilyUnavailable">Temporarily Unavailable</option>
             </select>
         </div>
         <div class="field for-run-out">
@@ -139,6 +148,13 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
                 ? "What is left to sell to new Orders"
                 : "What there was when Run-out began")</span>
             <span id="run-out-error" asp-validation-for="RunOutQuantity"></span>
+        </div>
+        <div class="field for-temporarily-unavailable">
+            <label asp-for="ExpectedBack">Expected Back (leave empty if you don't know)</label>
+            <input name="@nameof(Model.ExpectedBack)" id="ExpectedBack" type="date"
+                   value="@(Model.ExpectedBack is { } day ? RecordDespatchModel.FormatDate(day) : null)"
+                   aria-describedby="expected-back-error" aria-invalid="@InvalidField(nameof(Model.ExpectedBack))" />
+            <span id="expected-back-error" asp-validation-for="ExpectedBack"></span>
         </div>
         <button class="btn btn-primary" type="submit">Save availability</button>
     </form>
