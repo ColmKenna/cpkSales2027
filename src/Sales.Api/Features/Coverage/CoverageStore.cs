@@ -67,11 +67,45 @@ internal sealed class CoverageStore(
     public IQueryable<Location> OwnedBy(string repId)
     {
         IQueryable<TerritoryAssignment> current = Current;
-        return db.Locations.AsNoTracking().Where(l =>
-            (current.Where(a => a.LocationId == l.Id).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.TownId == l.TownId).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.CountyId == l.Town.CountyId).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
+        IQueryable<TerritoryAssignment> mine = current.Where(a => a.RepId == repId);
+        IQueryable<Location> locations = db.Locations.AsNoTracking();
+        IQueryable<Town> towns = db.Towns.AsNoTracking();
+        IQueryable<County> counties = db.Counties.AsNoTracking();
+
+        IQueryable<Location> byLocation =
+            from assignment in mine
+            where assignment.LocationId != null
+            join location in locations on assignment.LocationId equals (int?)location.Id
+            select location;
+
+        IQueryable<Location> byTown =
+            from assignment in mine
+            where assignment.TownId != null
+            join location in locations on assignment.TownId equals (int?)location.TownId
+            where !current.Any(other => other.LocationId != null && other.LocationId == location.Id)
+            select location;
+
+        IQueryable<Location> byCounty =
+            from assignment in mine
+            where assignment.CountyId != null
+            join town in towns on assignment.CountyId equals (int?)town.CountyId
+            where !current.Any(other => other.TownId != null && other.TownId == town.Id)
+            join location in locations on town.Id equals location.TownId
+            where !current.Any(other => other.LocationId != null && other.LocationId == location.Id)
+            select location;
+
+        IQueryable<Location> byRegion =
+            from assignment in mine
+            where assignment.RegionId != null
+            join county in counties on assignment.RegionId equals (int?)county.RegionId
+            where !current.Any(other => other.CountyId != null && other.CountyId == county.Id)
+            join town in towns on county.Id equals town.CountyId
+            where !current.Any(other => other.TownId != null && other.TownId == town.Id)
+            join location in locations on town.Id equals location.TownId
+            where !current.Any(other => other.LocationId != null && other.LocationId == location.Id)
+            select location;
+
+        return byLocation.Concat(byTown).Concat(byCounty).Concat(byRegion);
     }
 
     /// <summary>Works out from the assignment history whether a rep owns a location or has ever owned it.</summary>
