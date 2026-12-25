@@ -502,7 +502,7 @@ public sealed record ReviewedOfferDto(int PromotionId, decimal Quantity, decimal
 
 /// <summary>A promotion on an order that the rep is building.</summary>
 /// <param name="Earned">
-///     How much of the reward the order could have. One that is not free must be put on the order. A bundle has all of it.
+///     How much of the reward the order could have. One that is not free must be put on the order. Every other offer has all of it.
 /// </param>
 public sealed record DraftOrderOfferDto(
     int PromotionId, PromotionTermsDto? Terms, decimal Earned, decimal Quantity, decimal Discount)

@@ -13,6 +13,21 @@ internal static class PromotionRules
 
     public const int MaxBundleProducts = 10;
 
+    /// <summary>The fewest products to choose from in a mix and match that lists them.</summary>
+    public const int MinMixProducts = 2;
+
+    /// <summary>A longer list is easier to keep as a range.</summary>
+    public const int MaxMixProducts = 20;
+
+    /// <summary>Any one item for a price would be a price, not a mix.</summary>
+    public const int MinMixQuantity = 2;
+
+    /// <summary>It catches typing mistakes.</summary>
+    public const int MaxMixQuantity = 999;
+
+    public static bool IsMixQuantity(decimal quantity) =>
+        quantity is >= MinMixQuantity and <= MaxMixQuantity && decimal.IsInteger(quantity);
+
     public static bool IsRepeatLimit(decimal repeats) =>
         repeats is >= 1m and <= MaxRepeats && decimal.IsInteger(repeats);
 }

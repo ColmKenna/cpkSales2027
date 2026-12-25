@@ -5,6 +5,7 @@ namespace Sales.Web.Services;
 /// <summary>What a promotion offers.</summary>
 [JsonDerivedType(typeof(BuyXGetYTermsDto), "BuyXGetY")]
 [JsonDerivedType(typeof(BundleTermsDto), "Bundle")]
+[JsonDerivedType(typeof(MixAndMatchTermsDto), "MixAndMatch")]
 public abstract record PromotionTermsDto(string Name)
 {
     /// <summary>The whole offer in one line.</summary>
@@ -14,7 +15,7 @@ public abstract record PromotionTermsDto(string Name)
     [JsonIgnore] public abstract string RepeatText { get; }
 
     /// <summary>What an Order gets of it.</summary>
-    /// <param name="quantity">How much of a reward, or how many sets of a bundle.</param>
+    /// <param name="quantity">How much of a reward, or how many sets.</param>
     internal abstract string DescribeGets(decimal quantity);
 }
 
@@ -71,13 +72,36 @@ public sealed record BundleTermsDto(string Name, decimal Price, BundleItemTermsD
 
 public sealed record BundleItemTermsDto(string ProductName, decimal Quantity, string Unit);
 
+/// <summary>What a Mix and Match promotion offers.</summary>
+/// <param name="Quantity">How many products it takes. They can be the same one.</param>
+/// <param name="Price">What that many cost together, without tax.</param>
+/// <param name="SourceName">The Range or category to choose from, or null when it is <paramref name="ProductNames" />.</param>
+/// <param name="ProductNames">The products to choose from that the reader may see.</param>
+public sealed record MixAndMatchTermsDto(
+    string Name, int Quantity, decimal Price, string? SourceName, string[] ProductNames) : PromotionTermsDto(Name)
+{
+    /// <summary>Such as "Any 3 from Suncare for €25.00" or "Any 3 from Aftersun, Lip Balm or SPF30 for €25.00".</summary>
+    public override string Text => $"Any {Quantity} from {SourceName ?? ListedNames} for {Price:C}";
+
+    public override string RepeatText => $"For every {Quantity} on an Order, starting with the highest prices";
+
+    /// <summary>Such as "3 for €25.00" or "2 sets of 3 at €25.00 each".</summary>
+    internal override string DescribeGets(decimal quantity) => quantity == 1m
+        ? $"{Quantity} for {Price:C}"
+        : $"{Units.Format(quantity)} sets of {Quantity} at {Price:C} each";
+
+    private string ListedNames => ProductNames.Length > 1
+        ? $"{string.Join(", ", ProductNames[..^1])} or {ProductNames[^1]}"
+        : string.Concat(ProductNames);
+}
+
 /// <summary>A promotion that applies to an Order, or that the Order has earned.</summary>
 /// <param name="Terms">Null when the signed-in rep may not see one of its products.</param>
-/// <param name="Quantity">How much of the reward the Order gets, or how many sets of a bundle.</param>
+/// <param name="Quantity">How much of the reward the Order gets, or how many sets.</param>
 /// <param name="Discount">What that takes off the total. Zero for a free reward, which has a line of its own.</param>
 public record OrderOfferDto(PromotionTermsDto? Terms, decimal Quantity, decimal Discount)
 {
-    /// <summary>Whether some of a bundle was taken off the Order at its cut-off. Discount is then for what is left of it.</summary>
+    /// <summary>Whether some of a bundle or a mix and match was taken off the Order at its cut-off. Discount is then for what is left of it.</summary>
     public bool IsPartial { get; init; }
 
     /// <summary>What to call the offer.</summary>

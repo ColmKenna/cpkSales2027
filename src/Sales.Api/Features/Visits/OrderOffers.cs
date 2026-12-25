@@ -19,11 +19,21 @@ internal sealed record BuyXGetYCandidate(
 
 internal sealed record BundleCandidate(BundlePromotion Terms) : OfferCandidate(Terms);
 
+/// <param name="Terms">The promotion.</param>
+/// <param name="ProductIds">The products that count towards it.</param>
+internal sealed record MixAndMatchCandidate(MixAndMatchPromotion Terms, IReadOnlySet<Guid> ProductIds)
+    : OfferCandidate(Terms);
+
+/// <summary>How much of a line a mix and match uses.</summary>
+internal sealed record MatchedLine(Guid ProductId, decimal Quantity);
+
 /// <summary>What a promotion does for an order.</summary>
-/// <param name="Earned">How much of the reward the order has earned, or how many sets of a bundle it has.</param>
+/// <param name="Earned">
+///     How much of the reward the order has earned, or how many sets of a bundle or a mix and match it has.
+/// </param>
 /// <param name="Quantity">
 ///     How much of that it gets: all of a free reward, and as much of any other as is on the order. The offer does not
-///     apply while it is zero. A bundle applies to every set.
+///     apply while it is zero. A bundle and a mix and match apply to every set.
 /// </param>
 /// <param name="Discount">What it takes off the order. Zero for a free reward, which has its own line.</param>
 /// <param name="Worth">What the customer saves, for choosing between offers.</param>
@@ -38,6 +48,9 @@ internal sealed record OrderOffer(
 {
     public Promotion Promotion => Candidate.Promotion;
     public bool Applies => Quantity > 0m;
+
+    /// <summary>What a mix and match uses, dearest first. Empty for other promotions, whose terms say what they use.</summary>
+    public IReadOnlyList<MatchedLine> Matched { get; init; } = [];
 }
 
 /// <summary>
@@ -74,6 +87,7 @@ internal static class OrderOffers
         {
             BuyXGetYCandidate reward => WorkOutReward(reward, lines, left),
             BundleCandidate bundle => WorkOutBundle(bundle, lines, left),
+            MixAndMatchCandidate mix => WorkOutMixAndMatch(mix, lines, left),
             _ => throw NotSupported(candidate)
         };
 
@@ -95,6 +109,62 @@ internal static class OrderOffers
             ? 0m
             : items.Sum(item => Quantities.Cost(sets * item.Quantity, item.Price)) - sets * terms.BundlePrice;
         return saved > 0m ? new OrderOffer(candidate, sets, sets, saved, saved, []) : null;
+    }
+
+    private static OrderOffer? WorkOutMixAndMatch(
+        MixAndMatchCandidate candidate, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
+    {
+        MixAndMatchPromotion terms = candidate.Terms;
+        OfferLine[] dearestFirst =
+        [
+            .. lines
+                .Where(line => line.Unit == UnitOfMeasure.Each && candidate.ProductIds.Contains(line.ProductId))
+                .OrderByDescending(line => line.Price)
+        ];
+
+        // Each set costs no more than the one before it, so none after the first that saves nothing can save anything.
+        // A line can hold thousands, so the sets that lie within one line are counted together.
+        decimal sets = 0m, saved = 0m, room = terms.SetQuantity, setCost = 0m;
+        Dictionary<Guid, decimal> matched = [], filling = [];
+        foreach (OfferLine line in dearestFirst)
+        {
+            decimal available = left[line.ProductId];
+            while (available > 0m)
+            {
+                decimal times = room == terms.SetQuantity ? Math.Max(1m, Math.Floor(available / room)) : 1m;
+                decimal taken = Math.Min(available, times * room);
+                filling[line.ProductId] = filling.GetValueOrDefault(line.ProductId) + taken;
+                setCost += taken * line.Price;
+                available -= taken;
+                if (taken < times * room)
+                {
+                    room -= taken;
+                    break;
+                }
+
+                decimal saving = setCost - times * terms.SetPrice;
+                if (saving <= 0m)
+                    return Offer();
+                (sets, saved) = (sets + times, saved + saving);
+                foreach ((Guid productId, decimal quantity) in filling)
+                    matched[productId] = matched.GetValueOrDefault(productId) + quantity;
+                filling.Clear();
+                (room, setCost) = (terms.SetQuantity, 0m);
+            }
+        }
+
+        return Offer();
+
+        OrderOffer? Offer() => sets == 0m
+            ? null
+            : new OrderOffer(candidate, sets, sets, saved, saved, [])
+            {
+                Matched =
+                [
+                    .. dearestFirst.Where(line => matched.ContainsKey(line.ProductId))
+                        .Select(line => new MatchedLine(line.ProductId, matched[line.ProductId]))
+                ]
+            };
     }
 
     private static OrderOffer? WorkOutReward(
@@ -155,6 +225,10 @@ internal static class OrderOffers
                 foreach (BundleItem item in items)
                     left[item.ProductId] -= offer.Quantity * item.Quantity;
                 return [.. items.Select(item => item.ProductId)];
+            case MixAndMatchCandidate:
+                foreach (MatchedLine line in offer.Matched)
+                    left[line.ProductId] -= line.Quantity;
+                return [.. offer.Matched.Select(line => line.ProductId)];
             default:
                 throw NotSupported(offer.Candidate);
         }

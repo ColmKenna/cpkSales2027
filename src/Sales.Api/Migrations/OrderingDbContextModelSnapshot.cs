@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225153504_AddBundlePromotions";
+    public override string LastMigrationId => "20261225155938_AddMixAndMatchPromotions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1296,6 +1296,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("CustomerPriceTiers");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchProduct", b =>
+            {
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("PromotionId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("MixAndMatchProducts");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTier", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1401,6 +1416,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Promotions", t =>
                     {
                         t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
 
                         t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
                     });
@@ -1828,6 +1845,28 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("NotSuppliedLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OfferMatch", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.HasKey("OrderId", "PromotionId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("OfferMatches");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.Property<int>("OrderId")
@@ -1915,6 +1954,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
 
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
                         t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
                     });
 
@@ -1965,10 +2006,45 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
 
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
                         t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
                     });
 
                 b.HasDiscriminator().HasValue("BuyXGetY");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchPromotion", b =>
+            {
+                b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
+
+                b.Property<int?>("CategoryId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("SetPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("SetQuantity")
+                    .HasColumnType("int");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable(t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+                    });
+
+                b.HasDiscriminator().HasValue("MixAndMatch");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.AlternativeBrand", b =>
@@ -2475,6 +2551,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Tier");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchProduct", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.MixAndMatchPromotion", null)
+                    .WithMany("Products")
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTierProduct", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -2702,6 +2795,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OfferMatch", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.LocationOrderOffer", null)
+                    .WithMany("Matches")
+                    .HasForeignKey("OrderId", "PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -2781,6 +2889,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("TriggerRange");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchPromotion", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.Category", "Category")
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("Category");
+
+                b.Navigation("Range");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>
             {
                 b.Navigation("BasePrices");
@@ -2847,9 +2972,19 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Replacements");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
+            {
+                b.Navigation("Matches");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>
             {
                 b.Navigation("Items");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchPromotion", b =>
+            {
+                b.Navigation("Products");
             });
 #pragma warning restore 612, 618
     }

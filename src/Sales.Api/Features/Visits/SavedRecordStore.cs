@@ -64,13 +64,14 @@ internal sealed record SavedOverride(decimal InsteadOf, string? Reason);
 
 /// <summary>
 ///     An offer that applies to a submitted order. Terms is null when the reader may not see one of its products, because
-///     its name can give them away. Quantity is how much of the reward the order gets, or how many sets of a bundle, and
+///     its name can give them away. Quantity is how much of the reward the order gets, or how many sets, and
 ///     Discount what that takes off the total, which is zero for a free reward.
 /// </summary>
 internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decimal Discount)
 {
     /// <summary>
-    ///     Whether some of a bundle was taken off the order at its cut-off. Discount is then only what is left of it.
+    ///     Whether some of a bundle or a mix and match was taken off the order at its cut-off. Discount is then only what is
+    ///     left of it.
     /// </summary>
     public bool IsPartial { get; init; }
 
@@ -80,16 +81,25 @@ internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decim
     public static SavedOffer From(
         LocationOrderOffer offer, Func<Guid, bool> maySee, IEnumerable<OrderedLine> lines) => From(offer, maySee) with
         {
-            IsPartial = offer.Promotion is BundlePromotion &&
-                offer.Promotion.NamedProductIds.Except(
+            IsPartial = offer.Promotion is BundlePromotion or MixAndMatchPromotion &&
+                UsedBy(offer).Except(
                     lines.Where(line => line is { IsFree: false, IsReward: false }).Select(line => line.ProductId)).Any()
         };
 
     /// <summary>Describes an offer on an order that has lost nothing at its cut-off.</summary>
     public static SavedOffer From(LocationOrderOffer offer, Func<Guid, bool> maySee) => new(
-        offer.Promotion.NamedProductIds.All(maySee) ? PromotionTerms.Of(offer.Promotion) : null,
+        UsedBy(offer).All(maySee) ? PromotionTerms.Of(offer.Promotion, maySee) : null,
         offer.Quantity,
         offer.Discount);
+
+    /// <summary>The products to look up before describing the offers.</summary>
+    public static IEnumerable<Guid> ProductsOf(IEnumerable<LocationOrderOffer> offers) =>
+        offers.SelectMany(offer => offer.Promotion.NamedProductIds.Union(UsedBy(offer))).Distinct();
+
+    // A mix and match works without most of its products, so only those that it uses matter.
+    private static IEnumerable<Guid> UsedBy(LocationOrderOffer offer) => offer.Promotion is MixAndMatchPromotion
+        ? offer.Matches.Select(match => match.ProductId)
+        : offer.Promotion.NamedProductIds;
 
     /// <summary>Reads an order's offers with their promotions, in the order in which those were created.</summary>
     public static Task<List<LocationOrderOffer>> ReadAsync(
@@ -99,6 +109,11 @@ internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decim
             .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerRange)
             .Include(offer => ((BuyXGetYPromotion)offer.Promotion).RewardProduct)
             .Include(offer => ((BundlePromotion)offer.Promotion).Items).ThenInclude(item => item.Product)
+            .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Range)
+            .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Category)
+            .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Products).ThenInclude(product => product.Product)
+            .Include(offer => offer.Matches)
+            .AsSplitQuery()
             .Where(offer => offer.OrderId == orderId)
             .OrderBy(offer => offer.PromotionId)
             .ToListAsync(cancellationToken);
@@ -325,7 +340,7 @@ internal sealed class SavedRecordStore(
             [
                 .. order.Lines.Select(line => line.ProductId)
                     .Union(order.NotSupplied.Select(line => line.ProductId))
-                    .Union(offers.SelectMany(offer => offer.Promotion.NamedProductIds))
+                    .Union(SavedOffer.ProductsOf(offers))
             ],
             cancellationToken);
         SavedNotSupplied? notSupplied = null;
