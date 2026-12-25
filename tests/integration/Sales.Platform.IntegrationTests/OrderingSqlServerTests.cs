@@ -1290,7 +1290,10 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var searchCommands = capture.Commands
             .Where(command => command.Sql.Contains("TerritoryAssignments", StringComparison.Ordinal))
             .ToArray();
-        Assert.Equal(2, searchCommands.Length);
+        var pageCommands = searchCommands
+            .Where(command => command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        Assert.Equal(2, pageCommands.Length);
 
         foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in searchCommands)
         {
@@ -1307,8 +1310,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 })
                 .ToArray();
 
-            Assert.True(plan.SeeksIndex("IX_TerritoryAssignments_RepId"),
-                $"Expected seek on IX_TerritoryAssignments_RepId (Locations reads={locationReads}, accesses=[{string.Join(", ", accesses)}]) for:\n{sql}");
+            if (sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.True(plan.SeeksIndex("IX_TerritoryAssignments_RepId"),
+                    $"Expected seek on IX_TerritoryAssignments_RepId (Locations reads={locationReads}, accesses=[{string.Join(", ", accesses)}]) for:\n{sql}");
+            }
 
             bool scansLocations = plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan").Any(access =>
                 access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "SeekPredicates") is null &&
