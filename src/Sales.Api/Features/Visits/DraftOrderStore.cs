@@ -8,8 +8,8 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     A line on an order. Product is null when the rep may no longer see it, and the line must then go before a
-///     draft can be submitted. UnitPrice is the fixed price on a submitted order and today's on a draft, where it is
-///     null without a product. UsualQuantity is what the location usually orders, given only when this is a lot more.
+///     draft can be submitted. UnitPrice is the fixed price on a submitted order. On a draft it is today's for
+///     the line's quantity, or null without a product. UsualQuantity is what the location usually orders, given only when this is a lot more.
 ///     Unit is what the quantity is in. NeedsNewQuantity says that how the product is sold has changed since, so that
 ///     the rep must enter the quantity again before a draft can be submitted. On a submitted order, the product's
 ///     measure is the one that the line's quantity follows, which keeps its unit.
@@ -234,7 +234,7 @@ internal sealed class DraftOrderStore(
                 },
             line.Quantity,
             line.Unit,
-            line.UnitPrice ?? product?.UnitPrice,
+            line.UnitPrice ?? product?.PriceAt(line.Quantity),
             usual.TryGetValue((line.ProductId, line.Unit), out decimal quantity) && line.Quantity > 2 * quantity
                 ? quantity
                 : null,
@@ -299,11 +299,11 @@ internal sealed class DraftOrderStore(
 
     /// <summary>
     ///     Puts a product on an order, or changes how much of it is ordered. On a submitted order, a product that is
-    ///     there already keeps its price and its unit, and a new one gets today's. A product that can no longer be ordered
+    ///     there already keeps its price and its unit whatever the new quantity is, and a new one gets today's. A product that can no longer be ordered
     ///     keeps the line that it has, which can only go down.
     /// </summary>
     /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
-    /// <param name="seenPrice">The price that the rep saw. A submitted order takes a new product only at that price.</param>
+    /// <param name="seenPrice">The price that the rep saw for the quantity. A submitted order takes a new product only at that price.</param>
     /// <param name="replaces">
     ///     The product that the rep orders this one instead of, if any. It need not be linked to this one still, because
     ///     the rep has chosen already.
@@ -337,7 +337,7 @@ internal sealed class DraftOrderStore(
                 (line.Quantity, line.Unit) = (entry.Quantity, entry.Unit);
             else if (order.Lines.Count >= CallLimits.MaxOrderLines)
                 return DraftOrderStatus.Full;
-            else if (isSubmitted && seenPrice != product.UnitPrice)
+            else if (isSubmitted && seenPrice != product.PriceAt(entry.Quantity))
                 return DraftOrderStatus.Changed;
             else
                 order.Lines.Add(new LocationOrderLine
@@ -345,7 +345,7 @@ internal sealed class DraftOrderStore(
                     ProductId = entry.ProductId,
                     Quantity = entry.Quantity,
                     Unit = entry.Unit,
-                    UnitPrice = isSubmitted ? product.UnitPrice : null
+                    UnitPrice = isSubmitted ? product.PriceAt(entry.Quantity) : null
                 });
 
             if (order.RemovedLines.SingleOrDefault(removed => removed.ProductId == entry.ProductId) is { } earlier)
@@ -404,11 +404,11 @@ internal sealed class DraftOrderStore(
             if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
                 return DraftOrderStatus.Changed;
             if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line =>
-                    new ReviewedLine(line.ProductId, line.Quantity, sold[line.ProductId].UnitPrice))))
+                    new ReviewedLine(line.ProductId, line.Quantity, sold[line.ProductId].PriceAt(line.Quantity)))))
                 return DraftOrderStatus.Changed;
 
             foreach (LocationOrderLine line in order.Lines)
-                line.UnitPrice = sold[line.ProductId].UnitPrice;
+                line.UnitPrice = sold[line.ProductId].PriceAt(line.Quantity);
             order.State = LocationOrderState.Pending;
             order.SubmittedAtUtc = timeProvider.GetUtcNow();
             return DraftOrderStatus.Done;

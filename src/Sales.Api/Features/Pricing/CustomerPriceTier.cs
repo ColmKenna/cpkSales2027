@@ -17,7 +17,10 @@ internal sealed class CustomerPriceTier
 /// <summary>What one of a customer's tiers asks for a product. It can be the base price, or even more.</summary>
 internal sealed record TierCandidate(string TierName, decimal Price);
 
-/// <summary>What a product costs a customer: the lowest of its base price and the price in each tier.</summary>
+/// <summary>
+///     What one of a product costs a customer: the lowest of its base price and the price in each tier. A larger quantity
+///     can cost less for each, with a <see cref="QuantityBreak" />.
+/// </summary>
 /// <param name="TierName">The tier that gives the price, or null when no tier is below the base price.</param>
 /// <param name="Candidates">What each of the customer's tiers asks, lowest first.</param>
 internal sealed record CustomerPrice(decimal Price, string? TierName, IReadOnlyList<TierCandidate> Candidates)

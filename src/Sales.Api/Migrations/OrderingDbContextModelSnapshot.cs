@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225120518_AddCustomerPriceTiers";
+    public override string LastMigrationId => "20261225122821_AddQuantityBreaks";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1329,6 +1329,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("FromQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<decimal>("Price")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("ProductId", "Unit", "FromQuantity");
+
+                b.ToTable("QuantityBreaks");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 var id = b.Property<int>("Id")
@@ -2252,6 +2273,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
 
                 b.Navigation("Tier");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>

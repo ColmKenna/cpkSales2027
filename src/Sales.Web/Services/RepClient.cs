@@ -118,7 +118,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
-    /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
+    /// <param name="seenPrice">The price that the rep was shown for the quantity, which a product new to a pending order needs.</param>
     /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
         SeenOrder order,

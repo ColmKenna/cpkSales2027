@@ -7,7 +7,7 @@ using Sales.Api.Features.Pricing;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     A product as a rep sees it. UnitPrice is what it costs now, without tax: the best price for the customer when it
+///     A product as a rep sees it. UnitPrice is what one costs now, without tax: the best price for the customer when it
 ///     was read for a location, and otherwise its base price. IsTierPrice says that one of the customer's Price Tiers
 ///     gives that price. One that is unavailable, for good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
@@ -34,6 +34,16 @@ internal sealed record RepProduct(
     ///     beneath itself.
     /// </summary>
     public IReadOnlyList<RepProduct> Replacements { get; init; } = [];
+
+    /// <summary>
+    ///     The quantity breaks that make it cheaper than UnitPrice here, smallest quantity first. Each has a lower price
+    ///     than the ones before it.
+    /// </summary>
+    public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
+
+    /// <summary>What one costs on a line with this quantity: the lowest price that the quantity reaches.</summary>
+    internal decimal PriceAt(decimal quantity) =>
+        Breaks.LastOrDefault(step => step.FromQuantity <= quantity)?.Price ?? UnitPrice;
 
     internal bool IsOrderable =>
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
@@ -292,16 +302,29 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             item.MarkedAs == ProductAvailability.Unavailable,
             !kept.Any(other => other.Id == item.Id),
             false)).ToListAsync(cancellationToken);
-        if (locationId is null || rows.Count == 0)
+        if (rows.Count == 0)
             return rows;
 
-        IReadOnlyDictionary<Guid, CustomerPrice> prices = await db.PriceForCustomerAsync(
-            db.Locations.Where(location => location.Id == locationId).Select(location => location.CustomerId),
-            [.. rows.Select(row => new PricedProduct(row.Id, row.UnitPrice, row.Measure.Unit))],
-            cancellationToken);
+        if (locationId is not null)
+        {
+            IReadOnlyDictionary<Guid, CustomerPrice> prices = await db.PriceForCustomerAsync(
+                db.Locations.Where(location => location.Id == locationId).Select(location => location.CustomerId),
+                [.. rows.Select(row => new PricedProduct(row.Id, row.UnitPrice, row.Measure.Unit))],
+                cancellationToken);
+            rows = rows.ConvertAll(row => row with
+            {
+                UnitPrice = prices[row.Id].Price, IsTierPrice = prices[row.Id].TierName is not null
+            });
+        }
+
+        Guid[] ids = [.. rows.Select(row => row.Id)];
+        ILookup<(Guid, UnitOfMeasure), PriceStep> breaks = (await db.QuantityBreaks.AsNoTracking()
+                .Where(b => ids.Contains(b.ProductId))
+                .ToListAsync(cancellationToken))
+            .ToLookup(b => (b.ProductId, b.Unit), b => new PriceStep(b.FromQuantity, b.Price));
         return rows.ConvertAll(row => row with
         {
-            UnitPrice = prices[row.Id].Price, IsTierPrice = prices[row.Id].TierName is not null
+            Breaks = PriceStep.Below(row.UnitPrice, breaks[(row.Id, row.Measure.Unit)])
         });
     }
 
