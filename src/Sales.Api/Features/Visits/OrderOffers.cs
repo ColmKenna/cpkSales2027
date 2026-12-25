@@ -73,7 +73,7 @@ internal static class OrderOffers
     public static IReadOnlyList<OrderOffer> Find(
         IReadOnlyList<OfferLine> lines, IEnumerable<OfferCandidate> candidates)
     {
-        List<OfferCandidate> waiting = [.. candidates.OrderBy(candidate => candidate.Promotion.Id)];
+        List<OfferCandidate> waiting = [.. candidates.OrderBy(candidate => candidate.Promotion.Age)];
         Dictionary<Guid, decimal> left = lines.ToDictionary(line => line.ProductId, line => line.Quantity);
         List<OrderOffer> offers = [];
         while (true)
@@ -96,7 +96,7 @@ internal static class OrderOffers
         decimal spend, decimal payable, IEnumerable<SpendThresholdPromotion> promotions)
     {
         if (promotions.Where(promotion => promotion.MinimumSpend <= spend)
-                .OrderBy(promotion => promotion.Id)
+                .OrderBy(promotion => promotion.Age)
                 .MaxBy(promotion => promotion.OrderDiscount) is not { } best)
             return null;
 

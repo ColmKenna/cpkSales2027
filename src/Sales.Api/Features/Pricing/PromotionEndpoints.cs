@@ -10,6 +10,9 @@ internal static class PromotionEndpoints
     // Who a promotion is for and on which days. Without it, or with nothing in it, that is every customer from now on.
     private sealed record Reach(DateOnly? StartsOn, DateOnly? EndsOn, int[]? PriceTierIds, int[]? CustomerIds);
 
+    // Every request to add a promotion can send SeenOverlaps: the ids of the promotions that the caller knows beat it.
+    // Unless it is null, another promotion that beats the new one is answered instead of adding it.
+
     // Buys one product, or any products of a range. The units are the ones that the caller saw, and a range has none.
     // RewardPrice is null for a free reward.
     private sealed record AddPromotion(
@@ -23,20 +26,32 @@ internal static class PromotionEndpoints
         int? MaxRepeats,
         UnitOfMeasure TriggerUnit = UnitOfMeasure.Each,
         UnitOfMeasure RewardUnit = UnitOfMeasure.Each,
-        Reach? Reach = null);
+        Reach? Reach = null,
+        int[]? SeenOverlaps = null);
 
     // The units are the ones that the caller saw.
-    private sealed record AddBundle(string? Name, decimal Price, AddBundleItem[]? Items, Reach? Reach);
+    private sealed record AddBundle(string? Name, decimal Price, AddBundleItem[]? Items, Reach? Reach, int[]? SeenOverlaps);
 
     private sealed record AddBundleItem(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
     // Chooses from one range, one category or the products.
     private sealed record AddMixAndMatch(
-        string? Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[]? ProductIds, Reach? Reach);
+        string? Name,
+        int Quantity,
+        decimal Price,
+        int? RangeId,
+        int? CategoryId,
+        Guid[]? ProductIds,
+        Reach? Reach,
+        int[]? SeenOverlaps);
 
-    private sealed record AddSpendThreshold(string? Name, decimal MinimumSpend, decimal Discount, Reach? Reach);
+    private sealed record AddSpendThreshold(
+        string? Name, decimal MinimumSpend, decimal Discount, Reach? Reach, int[]? SeenOverlaps);
 
     private sealed record ChangedPromotion(int Id);
+
+    // Has the id of the promotion that was added, or else the promotions that beat it.
+    private sealed record AddedPromotion(int? Id, IReadOnlyList<PromotionOverlap> Overlaps);
 
     public static IServiceCollection AddPromotionFeature(this IServiceCollection services) =>
         services.AddScoped<PromotionStore>();
@@ -95,6 +110,7 @@ internal static class PromotionEndpoints
                 request.RewardPrice ?? 0m,
                 request.MaxRepeats),
             reach,
+            request.SeenOverlaps,
             cancellationToken);
         return result.Status switch
         {
@@ -130,6 +146,7 @@ internal static class PromotionEndpoints
             request.Price,
             [.. items.Select(item => new NewBundleItem(item.ProductId, item.Quantity, item.Unit))],
             reach,
+            request.SeenOverlaps,
             cancellationToken);
         return result.Status switch
         {
@@ -169,6 +186,7 @@ internal static class PromotionEndpoints
         AddPromotionResult result = await store.AddMixAndMatchAsync(
             new NewMixAndMatch(name, request.Quantity, request.Price, request.RangeId, request.CategoryId, productIds),
             reach,
+            request.SeenOverlaps,
             cancellationToken);
         return result.Status switch
         {
@@ -194,14 +212,18 @@ internal static class PromotionEndpoints
                 "Enter an amount above zero and below what the order must come to, with at most two decimal places.");
 
         AddPromotionResult result = await store.AddSpendThresholdAsync(
-            name, request.MinimumSpend, request.Discount, reach, cancellationToken);
+            name, request.MinimumSpend, request.Discount, reach, request.SeenOverlaps, cancellationToken);
         return Answer(result);
     }
 
-    /// <summary>Answers for the results that mean the same for every kind of promotion.</summary>
+    /// <summary>
+    ///     Answers for the results that mean the same for every kind of promotion. It is 201 for one that was added, and
+    ///     200 with the promotions that beat it when the caller has to see those first.
+    /// </summary>
     private static IResult Answer(AddPromotionResult result) => result.Status switch
     {
-        AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
+        AddPromotionStatus.Added => Results.Created((string?)null, new AddedPromotion(result.Id, [])),
+        AddPromotionStatus.Beaten => Results.Ok(new AddedPromotion(null, result.Overlaps!)),
         AddPromotionStatus.NotFound => Results.NotFound(),
         AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
         AddPromotionStatus.DuplicateName => Results.Conflict(),

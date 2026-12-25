@@ -1,0 +1,13 @@
+@model PromotionSubmit
+<p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
+<div class="actions">
+    <button class="btn btn-primary" type="submit">@Model.Label</button>
+    @if (Model.Overlaps.Length > 0)
+    {
+        @foreach (PromotionOverlapDto overlap in Model.Overlaps)
+        {
+            <input type="hidden" name="SeenOverlaps" value="@overlap.Promotion.Id" />
+        }
+        <button class="btn btn-secondary" type="submit" name="Step" value="@PromotionFormModel.CreateAnyway">Create it anyway</button>
+    }
+</div>

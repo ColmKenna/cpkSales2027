@@ -215,6 +215,10 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     color: var(--text);
 }
 
+.overlaps li + li {
+    margin-top: .75rem;
+}
+
 .found {
     padding: 0;
     list-style: none;
