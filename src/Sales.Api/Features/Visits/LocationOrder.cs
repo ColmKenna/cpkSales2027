@@ -147,6 +147,12 @@ internal sealed class NotSuppliedLine
 
     public required NotSuppliedReason Reason { get; init; }
     public required DateTimeOffset RemovedAtUtc { get; init; }
+
+    /// <summary>
+    ///     When the rep said that they told the customer, or null. A later call at the location settles the line too,
+    ///     without setting this.
+    /// </summary>
+    public DateTimeOffset? ToldAtUtc { get; set; }
 }
 
 /// <summary>

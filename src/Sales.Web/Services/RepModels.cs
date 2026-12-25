@@ -48,6 +48,31 @@ public sealed record RecordedActivityDto(
 
 public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
 
+/// <summary>An order that lost products at its cut-off.</summary>
+/// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
+public sealed record NotSuppliedOrderDto(
+    RecordedOrderDto Order,
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    DateTimeOffset? ToldAt,
+    NotSuppliedLineDto[] Lines);
+
+/// <param name="NotSupplied">
+///     The orders that the rep has not told the customer about, and those that they told them about today.
+/// </param>
+public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSupplied)
+{
+    /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
+    public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
+    {
+        0 => "No Orders left to tell customers about",
+        1 => "1 Order to tell the customer about",
+        var count => $"{count} Orders to tell customers about"
+    };
+}
+
 public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 

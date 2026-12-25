@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -40,6 +41,49 @@ public sealed class NotSuppliedTests(StaffSite site) : IClassFixture<StaffSite>
         string saved = await ReadAsync(browser, $"{orders}/{empty}/details");
         Assert.Contains("Cancelled at the order cut-off, because every product on it was Unavailable by then.", saved);
         Assert.DoesNotContain("<h2>Products</h2>", saved);
+
+        // Rep home counts both Orders until the rep says that the customer knows.
+        const string home = "/rep/home";
+        string alert = await ReadAsync(browser, home);
+        Assert.Contains("<summary>2 Orders to tell customers about</summary>", alert);
+        Assert.Matches($@"(?s)<li id=""not-supplied-{mixed}"">.*?Murphy's Pharmacy.*?Accepted.*?{key} gel.*?3 not supplied: retired.*?Told them</button>", alert);
+        Assert.Matches($@"(?s)<li id=""not-supplied-{empty}"">.*?Cancelled.*?{key} gel", alert);
+        string told = await PostAlertAsync("Told", alert, mixed);
+        Assert.Contains("<summary>1 Order to tell the customer about</summary>", told);
+        Assert.Matches($@"(?s)<li id=""not-supplied-{mixed}"" class=""told"">.*?Told them at <time.*?Undo</button>", told);
+        Assert.Contains("2 Orders to tell customers about", await PostAlertAsync("Undo", told, mixed));
+
+        // Another rep has no alert, and cannot answer this one.
+        using HttpClient otherRep = site.Browser(site.CreateAccount(["Field Salesperson"]));
+        string otherHome = await ReadAsync(otherRep, home);
+        Assert.DoesNotContain("Not supplied", otherHome);
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            PostAsync(otherRep, $"{home}?handler=Told", otherHome, Fields(mixed)));
+
+        await site.RestrictAsync(products[1]);
+        string restricted = await ReadAsync(browser, home);
+        Assert.Contains("Unavailable product", restricted);
+        Assert.DoesNotContain($"{key} gel", restricted);
+
+        // A Call at the Location clears them all.
+        using HttpClient repApi = site.Api(rep);
+        await AssertStatusAsync(HttpStatusCode.OK, repApi.PostAsJsonAsync(
+            $"/api/v1/staff/rep/locations/{location}/calls",
+            new { submissionId = Guid.NewGuid(), channel = "Phone", pitchNotes = "Told them about the gel" }));
+        Assert.DoesNotContain("Not supplied", await ReadAsync(browser, home));
+
+        (string, string)[] Fields(int order) => [("locationId", $"{location}"), ("orderId", $"{order}")];
+
+        async Task<string> PostAlertAsync(string handler, string html, int order)
+        {
+            using HttpResponseMessage response =
+                await PostAsync(browser, $"{home}?handler={handler}", html, Fields(order));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.EndsWith($"#not-supplied-{order}", response.Headers.Location!.OriginalString);
+            string shown = await ReadAsync(browser, response.Headers.Location.OriginalString.Split('#')[0]);
+            Assert.Contains("<details class=\"not-supplied\" open", shown);
+            return shown;
+        }
 
         async Task<int> AddPendingAsync(params Guid[] ordered)
         {

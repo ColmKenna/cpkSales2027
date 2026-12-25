@@ -246,6 +246,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.RemovedAtUtc).HasConversion(UtcDateTime);
+            line.Property(l => l.ToldAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<OrderReplacement>(replacement =>
