@@ -94,6 +94,7 @@ else if (Model.Closure!.Text is { } closed)
         <h2 id="close-heading">Close @location.Name for good?</h2>
         <ul>
             <li>Reps can't record new Calls or take new Orders here.</li>
+            <li>@Model.PermanentClosure.VisitText</li>
             @if (Model.PermanentClosure.DraftText is { } drafts)
             {
                 <li>@drafts</li>

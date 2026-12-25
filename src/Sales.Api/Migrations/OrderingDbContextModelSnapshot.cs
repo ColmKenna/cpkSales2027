@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225200612_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261225204816_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2015,6 +2015,42 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("TemporaryClosures");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ScheduledOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CallId");
+
+                b.HasIndex("LocationId", "StartsOn")
+                    .IsUnique();
+
+                b.ToTable("VisitDues");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>
             {
                 b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
@@ -3018,6 +3054,20 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Location");
 
                 b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany()
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>

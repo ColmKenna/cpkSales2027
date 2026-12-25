@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225200612_CoverRepOwnedLocations")]
-partial class _20261225200612_CoverRepOwnedLocations
+[Migration("20261225203053_AddScheduledDays")]
+partial class _20261225203053_AddScheduledDays
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -748,10 +748,7 @@ partial class _20261225200612_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -932,16 +929,14 @@ partial class _20261225200612_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -2013,6 +2008,42 @@ partial class _20261225200612_CoverRepOwnedLocations
                 b.ToTable("TemporaryClosures");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ScheduledOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CallId");
+
+                b.HasIndex("LocationId", "StartsOn")
+                    .IsUnique();
+
+                b.ToTable("VisitDues");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>
             {
                 b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
@@ -3016,6 +3047,20 @@ partial class _20261225200612_CoverRepOwnedLocations
                 b.Navigation("Location");
 
                 b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany()
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>

@@ -38,6 +38,33 @@
         <dt>Cycle Start</dt>
         <dd>@Model.Coverage.Visits.CycleStartText</dd>
     </dl>
+    <h3 id="visits-due-heading">Visits due</h3>
+    @if (Model.Coverage.VisitsDue.Length == 0)
+    {
+        <p>No visits are due here.</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="visits-due-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Cycle Period</th>
+                        <th scope="col">State</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (VisitDueDto due in Model.Coverage.VisitsDue)
+                    {
+                        <tr>
+                            <td>@due.PeriodText</td>
+                            <td>@due.StateText</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
     <p><a class="btn btn-secondary" asp-page="./VisitPlan" asp-route-id="@location.Id">Change visits</a></p>
 </section>
 <section class="card">

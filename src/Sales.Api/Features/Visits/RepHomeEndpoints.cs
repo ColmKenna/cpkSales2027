@@ -2,7 +2,7 @@ using System.Security.Claims;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>Visits service registration and the endpoints behind a rep's Home page.</summary>
+/// <summary>Visits service registration and the endpoints behind a rep's Home page and planner.</summary>
 internal static class RepHomeEndpoints
 {
     public static IServiceCollection AddVisitsFeature(this IServiceCollection services)
@@ -16,12 +16,15 @@ internal static class RepHomeEndpoints
         services.AddScoped<DespatchStore>();
         services.AddScoped<RepHomeStore>();
         services.AddScoped<NotSuppliedStore>();
+        services.AddScoped<PlannerStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
         services.AddScoped<PermanentClosureStore>();
         services.AddScoped<LocationGapStore>();
         services.AddScoped<VisitPlanStore>();
+        services.AddScoped<VisitDueStore>();
+        services.AddHostedService<VisitDueService>();
         services.AddScoped<RepProductStore>();
         services.AddScoped<StockSuggestionStore>();
         services.AddScoped<LowStockLevelStore>();
@@ -39,6 +42,7 @@ internal static class RepHomeEndpoints
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapGet("/home", ReadAsync);
+        rep.MapGet("/planner", ReadPlannerAsync);
         RouteGroupBuilder told = rep.MapGroup("/locations/{locationId:int}/orders/{orderId:int}/told");
         told.MapPut("/", TellAsync);
         told.MapDelete("/", UndoAsync);
@@ -53,6 +57,11 @@ internal static class RepHomeEndpoints
             await home.ReadTodayAsync(repId, cancellationToken),
             await notSupplied.ReadAsync(repId, cancellationToken)));
     }
+
+    /// <param name="week">Any day of the week to read, or null for this week.</param>
+    private static async Task<IResult> ReadPlannerAsync(
+        DateOnly? week, ClaimsPrincipal user, PlannerStore planner, CancellationToken cancellationToken) =>
+        Results.Ok(await planner.ReadAsync(user.FindFirstValue("sub")!, week, cancellationToken));
 
     private static async Task<IResult> TellAsync(
         int locationId,

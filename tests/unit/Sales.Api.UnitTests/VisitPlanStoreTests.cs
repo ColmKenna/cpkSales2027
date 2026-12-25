@@ -27,7 +27,7 @@ public sealed class VisitPlanStoreTests : IAsyncLifetime
         _db = _database.CreateContext();
         _profiles = new LocationProfileStore(_db);
         var setups = new LocationSetupStore(_db);
-        _store = new VisitPlanStore(_db, setups, _clock);
+        _store = new VisitPlanStore(_db, setups, new VisitDueStore(_db, _clock), _clock);
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;

@@ -38,7 +38,8 @@ internal sealed record SpecialistRole(IReadOnlyList<RepBrand> Brands, string? Pr
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
 ///     was theirs before but is not now. Specialist is null unless they are one there. Positions has the location's position and then the one before it, as far as
 ///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
-///     location is closed for good, in the reps' local time, or null while it is open.
+///     location is closed for good, in the reps' local time, or null while it is open. VisitsDue has the visits that it is
+///     waiting for now, first deadline first, and nothing for a former owner.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
@@ -49,6 +50,7 @@ internal sealed record RepLocation(
     IReadOnlyList<RepPosition> Positions,
     ClosureState? Closure,
     DateTimeOffset? ClosedAt,
+    IReadOnlyList<VisitDueSummary> VisitsDue,
     IReadOnlyList<LocationActivity> Recent);
 
 /// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
@@ -148,6 +150,12 @@ internal sealed class RepLocationStore(
             isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
         ClosureState? closure =
             isAssigned ? await closures.ReadAsync(locationId, repId, cancellationToken) : null;
+        IReadOnlyList<VisitDueSummary> visitsDue = closure is null
+            ? []
+            : await db.OpenVisitDues(locationId, closure.Today).AsNoTracking()
+                .OrderBy(due => due.StartsOn)
+                .Select(due => new VisitDueSummary(due.StartsOn, due.EndsOn, due.State, due.EndsOn < closure.Today))
+                .ToListAsync(cancellationToken);
         DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
             .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
             .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
@@ -168,6 +176,7 @@ internal sealed class RepLocationStore(
                 taken,
                 closure,
                 closedAt,
+                visitsDue,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }

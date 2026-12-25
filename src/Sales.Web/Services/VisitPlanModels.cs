@@ -28,13 +28,33 @@ public sealed record LocationVisitsDto(
 
     public string ProfileDurationText => Describe(null, ProfileMinutes, LocationProfileDto.DescribeDuration);
 
+    /// <summary>Such as "Mon 5 Oct 2026". A location without its own shares one, which matters once it has a frequency.</summary>
     public string CycleStartText =>
-        Own.CycleStart?.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture) ?? "Not set";
+        Own.CycleStart is { } own ? VisitDueDto.Format(own)
+        : Own.EveryWeeks is null && ProfileEveryWeeks is null ? "Not set"
+        : $"{UsualCycleStartText} (the usual one)";
+
+    public static string UsualCycleStartText => VisitDueDto.Format(VisitPlanRules.UsualCycleStart);
 
     private static string Describe(int? own, ResolvedDefaultDto<int>? fromProfiles, Func<int?, string> describe) =>
         own is not null ? $"{describe(own)} (set for this Location)"
         : fromProfiles is null ? describe(null)
         : $"{describe(fromProfiles.Value)} ({fromProfiles.FromText})";
+}
+
+/// <summary>A visit that a location should get in one Cycle Period.</summary>
+/// <param name="State">Open, Done or Cancelled.</param>
+/// <param name="IsOverdue">Whether it is still open after its last day.</param>
+public sealed record VisitDueDto(DateOnly StartsOn, DateOnly EndsOn, string State, bool IsOverdue)
+{
+    public string PeriodText => $"{Format(StartsOn)} to {Format(EndsOn)}";
+
+    public string StateText => IsOverdue ? "Overdue" : State;
+
+    /// <summary>Such as "By Sun 1 Nov 2026" or "Overdue since Sun 1 Nov 2026".</summary>
+    public string DeadlineText => $"{(IsOverdue ? "Overdue since" : "By")} {Format(EndsOn)}";
+
+    internal static string Format(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 }
 
 /// <param name="Today">The day in Ireland that this was read on.</param>

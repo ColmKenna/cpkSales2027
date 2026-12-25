@@ -1,0 +1,94 @@
+@page "/rep/planner"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Rep.PlannerModel
+@{
+    ViewData["Title"] = "Planner";
+    PlannerDto planner = Model.Planner;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <span aria-current="page">Planner</span>
+</nav>
+<h1>Planner</h1>
+<nav class="actions" aria-label="Week">
+    <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.WeekStartsOn.AddDays(-7))">Previous week</a>
+    @if (!planner.IsThisWeek)
+    {
+        <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.Today)">This week</a>
+    }
+    <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.WeekStartsOn.AddDays(7))">Next week</a>
+</nav>
+<div class="planner" id="planner">
+    <section class="card" aria-labelledby="week-heading">
+        <h2 id="week-heading">@planner.WeekText</h2>
+        <p>Scheduling visits onto days is not available yet.</p>
+        <ol class="week" role="list">
+            @foreach (DateOnly day in planner.Days)
+            {
+                <li class="@(day == planner.Today ? "today" : null)">
+                    <h3>
+                        <span class="day-mark @PlannerDto.Style(day)" aria-hidden="true">@PlannerDto.Mark(day)</span>
+                        <time datetime="@day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@PlannerDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
+                    </h3>
+                    @if (planner.On(day).Any())
+                    {
+                        <ul class="visits" role="list">
+                            @foreach (PlannedLocationDto location in planner.On(day))
+                            {
+                                <li>
+                                    <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
+                                       aria-current="@Model.Current(location)">@location.Location.Name</a>
+                                    <div>@location.Location.Town.Name@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
+                                    <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
+                                       aria-label="Open @location.Location.Name">Open Location</a>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    else
+                    {
+                        <p>No visits</p>
+                    }
+                </li>
+            }
+        </ol>
+    </section>
+    <section class="card" aria-labelledby="unscheduled-heading">
+        <h2 id="unscheduled-heading">Unscheduled visits</h2>
+        <nav class="tabs" aria-label="Show as">
+            @foreach (PlannerView view in Enum.GetValues<PlannerView>())
+            {
+                <a data-keeps-selection href="@Model.Link(view: view)" aria-current="@(view == Model.View ? "true" : null)">@view</a>
+            }
+        </nav>
+        @if (Model.View == PlannerView.Map)
+        {
+            <partial name="_PlannerMap" model="Model" />
+        }
+        else if (planner.UnscheduledTowns.Count == 0)
+        {
+            <p>No visits are waiting for a day.</p>
+        }
+        else
+        {
+            <div class="towns">
+                @foreach (PlannerTown town in planner.UnscheduledTowns)
+                {
+                    <h3>@town.Town.Name, @town.Town.County</h3>
+                    <ul class="visits" role="list">
+                        @foreach (PlannedLocationDto location in town.Locations)
+                        {
+                            <li>
+                                <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
+                                   aria-current="@Model.Current(location)">@location.Location.Name</a>
+                                <partial name="_PlannedLocation" model="new PlannedLocationDetails(location, planner.Today)" />
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
+    </section>
+</div>
+<script src="~/js/planner.js" asp-append-version="true" defer></script>
