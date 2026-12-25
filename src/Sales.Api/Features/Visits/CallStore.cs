@@ -77,11 +77,13 @@ internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallI
 internal sealed class CallStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
 {
+    private readonly BusinessCalendar _calendar = new(timeProvider);
+
     /// <summary>
     ///     Records a call at an open location that is assigned to the rep now, with a draft of what it ordered. Submitting the same call again returns the first
     ///     one, even if the location was closed, or it or a product was taken from the rep, since. A product's unit, minimum or
     ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
-    ///     no longer fits cannot be submitted.
+    ///     no longer fits cannot be submitted. A visit completes every visit that the location is waiting for.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
@@ -123,74 +125,91 @@ internal sealed class CallStore(
                 .ToListAsync(cancellationToken);
 
         DateTimeOffset now = timeProvider.GetUtcNow();
-        LocationOrder[] orders = submission.Order.Count == 0
-            ? []
-            :
-            [
-                new LocationOrder
-                {
-                    LocationId = locationId,
-                    RepId = repId,
-                    State = LocationOrderState.Draft,
-                    CapturedAtUtc = now,
-                    Lines =
-                    [
-                        .. submission.Order.Select(line => new LocationOrderLine
-                        {
-                            ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit
-                        })
-                    ],
-                    Replacements =
-                    [
-                        .. submission.Replaced.Distinct()
-                            .Where(replaced => visibleReplaced.Contains(replaced.ProductId))
-                            .Select(replaced => new OrderReplacement
-                            {
-                                ProductId = replaced.ProductId, ReplacementId = replaced.ReplacementId
-                            })
-                    ]
-                }
-            ];
-
-        // Owning the location means that the rep is saved already, because the assignment refers to them.
-        var call = new Call
-        {
-            SubmissionId = submission.SubmissionId,
-            LocationId = locationId,
-            RepId = repId,
-            FollowUpOfId = originalId,
-            Channel = submission.Channel,
-            CapturedAtUtc = now,
-            PitchNotes = submission.PitchNotes,
-            StockLines =
-            [
-                .. submission.Stock.Select(line => new CallStockLine
-                {
-                    ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow, Unit = line.Unit
-                })
-            ],
-            CompetitorNotes =
-            [
-                .. submission.CompetitorNotes.Select((note, index) => new CompetitorNote
-                {
-                    Number = index + 1,
-                    Text = note.Text,
-                    Link = note.Link,
-                    Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
-                    CategoryId = note.CategoryId
-                })
-            ],
-            Orders = orders
-        };
 
         // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
-        SaveCallResult? other = null;
-        bool added = await db.TryInsertAsync(
-            call,
-            async () => (other = await FindSavedAsync(
-                locationId, repId, submission, originalId, cancellationToken)) is not null,
-            cancellationToken);
-        return added ? new SaveCallResult(SaveCallStatus.Saved, call.Id) : other!.Value;
+        return await db.InSerializableTransactionAsync(async cancellation =>
+        {
+            Call call = NewCall();
+            SaveCallResult? other = null;
+            if (!await db.TryInsertAsync(
+                    call,
+                    async () => (other = await FindSavedAsync(
+                        locationId, repId, submission, originalId, cancellation)) is not null,
+                    cancellation))
+                return other!.Value;
+
+            // A phone call is not a visit, so the location still waits for one.
+            if (call.Channel == CallChannel.InPerson)
+                await db.OpenVisitDues(locationId, _calendar.Today)
+                    .ExecuteUpdateAsync(
+                        due => due.SetProperty(d => d.State, VisitDueState.Done).SetProperty(d => d.CallId, call.Id),
+                        cancellation);
+            return new SaveCallResult(SaveCallStatus.Saved, call.Id);
+        }, cancellationToken);
+
+        // A transaction that starts again needs a new one, because the first has the ids of rows that are gone.
+        Call NewCall()
+        {
+            LocationOrder[] orders = submission.Order.Count == 0
+                ? []
+                :
+                [
+                    new LocationOrder
+                    {
+                        LocationId = locationId,
+                        RepId = repId,
+                        State = LocationOrderState.Draft,
+                        CapturedAtUtc = now,
+                        Lines =
+                        [
+                            .. submission.Order.Select(line => new LocationOrderLine
+                            {
+                                ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit
+                            })
+                        ],
+                        Replacements =
+                        [
+                            .. submission.Replaced.Distinct()
+                                .Where(replaced => visibleReplaced.Contains(replaced.ProductId))
+                                .Select(replaced => new OrderReplacement
+                                {
+                                    ProductId = replaced.ProductId, ReplacementId = replaced.ReplacementId
+                                })
+                        ]
+                    }
+                ];
+
+            // Owning the location means that the rep is saved already, because the assignment refers to them.
+            return new Call
+            {
+                SubmissionId = submission.SubmissionId,
+                LocationId = locationId,
+                RepId = repId,
+                FollowUpOfId = originalId,
+                Channel = submission.Channel,
+                CapturedAtUtc = now,
+                PitchNotes = submission.PitchNotes,
+                StockLines =
+                [
+                    .. submission.Stock.Select(line => new CallStockLine
+                    {
+                        ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow, Unit = line.Unit
+                    })
+                ],
+                CompetitorNotes =
+                [
+                    .. submission.CompetitorNotes.Select((note, index) => new CompetitorNote
+                    {
+                        Number = index + 1,
+                        Text = note.Text,
+                        Link = note.Link,
+                        Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
+                        CategoryId = note.CategoryId
+                    })
+                ],
+                Orders = orders
+            };
+        }
     }
 
     private async Task<bool> CanSeeCategoriesAsync(

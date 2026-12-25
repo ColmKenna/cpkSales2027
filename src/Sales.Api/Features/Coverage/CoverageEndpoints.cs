@@ -69,6 +69,7 @@ internal static class CoverageEndpoints
         CoverageStore store,
         SpecialistStore specialists,
         LocationSetupStore setups,
+        VisitDueStore visitDues,
         CancellationToken cancellationToken)
     {
         if (await store.FindLocationCoverageAsync(locationId, cancellationToken) is not { } coverage)
@@ -79,6 +80,7 @@ internal static class CoverageEndpoints
         {
             coverage.Path,
             Visits = await setups.ReadVisitsAsync(locationId, cancellationToken),
+            VisitsDue = await visitDues.ListAsync(locationId, cancellationToken),
             Specialists = await specialists.ListAtAsync(locationId, cancellationToken),
             Assignments = coverage.History.Assignments.Select(period => period with
             {

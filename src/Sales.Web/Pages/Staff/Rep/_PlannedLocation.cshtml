@@ -1,0 +1,19 @@
+@model Sales.Web.Services.PlannedLocationDetails
+@{
+    PlannedLocationDto location = Model.Location;
+}
+<div>@location.Customer</div>
+@foreach (string deadline in location.DescribeDeadlines(Model.Today))
+{
+    <div>@deadline</div>
+}
+@foreach (DateOnly day in location.Days)
+{
+    <div>Scheduled for @PlannerDto.Name(day)</div>
+}
+@if (location.Closure is { } closure)
+{
+    <div class="notice">@closure.Describe(Model.Today)</div>
+}
+<a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
+   aria-label="Open @location.Location.Name">Open Location</a>
