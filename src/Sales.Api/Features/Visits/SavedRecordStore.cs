@@ -99,7 +99,7 @@ internal sealed record SavedOrderRecord(
 
 /// <summary>
 ///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
-///     other reps while they own the location, which is what the location's page lists.
+///     other reps while the location is assigned to them, which is what the location's page lists.
 /// </summary>
 internal sealed class SavedRecordStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, OrderCutOff cutOff)
@@ -108,7 +108,7 @@ internal sealed class SavedRecordStore(
     public async Task<SavedCallRecord?> ReadCallAsync(
         int locationId, string repId, int callId, CancellationToken cancellationToken = default)
     {
-        bool isAssigned = await IsAssignedAsync(locationId, repId, cancellationToken);
+        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         var call = await db.Calls.AsNoTracking()
             .Where(c => c.Id == callId && c.LocationId == locationId && (isAssigned || c.RepId == repId))
             .Select(c => new
@@ -195,7 +195,7 @@ internal sealed class SavedRecordStore(
     public async Task<SavedOrderRecord?> ReadOrderAsync(
         int locationId, string repId, int orderId, CancellationToken cancellationToken = default)
     {
-        bool isAssigned = await IsAssignedAsync(locationId, repId, cancellationToken);
+        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         var order = await db.LocationOrders.AsNoTracking()
             .Where(o => o.Id == orderId && o.LocationId == locationId && o.State != LocationOrderState.Draft &&
                 (isAssigned || o.RepId == repId))
@@ -275,9 +275,6 @@ internal sealed class SavedRecordStore(
                     line => line.Product)
             ]);
     }
-
-    private async Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current;
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
         db.Locations.AsNoTracking()

@@ -180,7 +180,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>
-    ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
+    ///     Finds the products that the signed-in rep may see, by name or code, by category, by Range and by brand together.
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
@@ -190,7 +190,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         int? rangeId,
         int pages,
         CancellationToken cancellationToken,
-        bool excludeUnavailable = false) =>
+        bool excludeUnavailable = false,
+        int? brandId = null) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -199,6 +200,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
+                    ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),

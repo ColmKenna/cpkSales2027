@@ -124,7 +124,8 @@ internal sealed class GeographyStore(OrderingDbContext db)
                 t.County,
                 t.County.Region,
                 LocationCount = db.Locations.Count(l => l.TownId == t.Id),
-                IsInHistory = db.TerritoryAssignments.Any(a => a.TownId == t.Id)
+                IsInHistory = db.TerritoryAssignments.Any(a => a.TownId == t.Id) ||
+                    db.SpecialistScopeGroups.Any(group => group.TownId == t.Id)
             })
             .SingleOrDefaultAsync(cancellationToken);
         return found is null

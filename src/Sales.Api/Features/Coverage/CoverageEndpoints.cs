@@ -29,6 +29,7 @@ internal static class CoverageEndpoints
         services.AddScoped<TransferStore>();
         services.AddScoped<BatchStore>();
         services.AddScoped<BatchReversalStore>();
+        services.AddScoped<SpecialistStore>();
         return services;
     }
 
@@ -60,7 +61,7 @@ internal static class CoverageEndpoints
             : Results.NotFound();
 
     private static async Task<IResult> FindLocationCoverageAsync(
-        int locationId, CoverageStore store, CancellationToken cancellationToken)
+        int locationId, CoverageStore store, SpecialistStore specialists, CancellationToken cancellationToken)
     {
         if (await store.FindLocationCoverageAsync(locationId, cancellationToken) is not { } coverage)
             return Results.NotFound();
@@ -69,6 +70,7 @@ internal static class CoverageEndpoints
         return Results.Ok(new
         {
             coverage.Path,
+            Specialists = await specialists.ListAtAsync(locationId, cancellationToken),
             Assignments = coverage.History.Assignments.Select(period => period with
             {
                 From = BusinessCalendar.ToLocal(period.From),
