@@ -25,6 +25,24 @@ internal static class PromotionRules
     /// <summary>It catches typing mistakes.</summary>
     public const int MaxMixQuantity = 999;
 
+    /// <summary>The most customers that one promotion can name. A price tier reaches more of them.</summary>
+    public const int MaxCustomers = 100;
+
+    /// <summary>Says what is wrong with the first day of a new promotion, or null. Without one it starts now.</summary>
+    public static string? FindStartProblem(DateOnly? startsOn, DateOnly today) =>
+        startsOn < today ? "The first day can't be in the past."
+        : startsOn > today.AddYears(1) ? "The first day must be within a year from today."
+        : null;
+
+    /// <summary>
+    ///     Says what is wrong with the last day of a new promotion, or null. Without one it runs until Head Office ends it.
+    ///     Days that are far away are most likely mistyped.
+    /// </summary>
+    public static string? FindEndProblem(DateOnly? startsOn, DateOnly? endsOn, DateOnly today) =>
+        endsOn < (startsOn ?? today) ? "The last day can't be before the first."
+        : endsOn > today.AddYears(2) ? "The last day must be within two years from today."
+        : null;
+
     public static bool IsMixQuantity(decimal quantity) =>
         quantity is >= MinMixQuantity and <= MaxMixQuantity && decimal.IsInteger(quantity);
 

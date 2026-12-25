@@ -10,7 +10,7 @@ namespace Sales.Api.Features.Visits;
 ///     lines whose product Head Office has taken off sale since. Products that are temporarily unavailable, and those in
 ///     run-out with nothing left, stay on: the first come back, and these orders took the last of the others. An offer
 ///     stays when what earned it cannot be supplied, unless its reward is all that is left. What is left of a bundle or a
-///     mix and match keeps its share of what that saved.
+///     mix and match keeps its share of what that saved, and so does an order that no longer reaches its spend threshold.
 /// </summary>
 internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cutOff, TimeProvider timeProvider)
 {
@@ -73,6 +73,7 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
             Dictionary<Guid, decimal> prices = order.Lines
                 .Where(line => line is { IsFree: false, IsReward: false })
                 .ToDictionary(line => line.ProductId, line => line.UnitPrice!.Value);
+            decimal spent = Spend();
             foreach (LocationOrderLine line in order.Lines.Where(line => !kept.Contains(line.ProductId)).ToArray())
                 Remove(line, line.Product.MarkedAs == ProductAvailability.Unavailable
                     ? NotSuppliedReason.Retired
@@ -82,11 +83,21 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                     Remove(line, NotSuppliedReason.OnlyRewardLeft);
 
             // What an offer takes off the total must not outlast the lines that it takes it off.
-            foreach (LocationOrderOffer offer in order.Offers.ToArray())
+            // A spend threshold comes last, because it counts what the others take off.
+            foreach (LocationOrderOffer offer in
+                     order.Offers.OrderBy(offer => offer.Promotion is SpendThresholdPromotion).ToArray())
             {
                 bool isLeft;
                 if (offer.Promotion is BuyXGetYPromotion { RewardProductId: var rewardId })
                     isLeft = order.Lines.Any(line => line.ProductId == rewardId);
+                else if (offer.Promotion is SpendThresholdPromotion threshold)
+                {
+                    decimal left = Spend();
+                    if (left < threshold.MinimumSpend)
+                        offer.Discount = decimal.Round(offer.Discount * left / spent, 2, MidpointRounding.AwayFromZero);
+                    offer.Discount = Math.Min(offer.Discount, Payable());
+                    isLeft = offer.Discount > 0m;
+                }
                 else
                 {
                     offer.Discount = ShareOf(offer.Discount, UsedBy(offer));
@@ -113,6 +124,16 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                         .SingleAsync(cancellationToken) == revision)
                     throw;
             }
+
+            // What the order comes to before the rep lowered any price, and then what the customer pays, both without
+            // what a spend threshold takes off.
+            decimal Spend() =>
+                order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.PriceBeforeOverride ?? line.UnitPrice!.Value)) - SavedByOthers();
+
+            decimal Payable() => order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice!.Value)) - SavedByOthers();
+
+            decimal SavedByOthers() =>
+                order.Offers.Where(offer => offer.Promotion is not SpendThresholdPromotion).Sum(offer => offer.Discount);
 
             static MatchedLine[] UsedBy(LocationOrderOffer offer) => offer.Promotion is BundlePromotion bundle
                 ? [.. bundle.Items.Select(item => new MatchedLine(item.ProductId, offer.Quantity * item.Quantity))]

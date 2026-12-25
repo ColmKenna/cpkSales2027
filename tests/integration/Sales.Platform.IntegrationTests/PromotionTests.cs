@@ -7,6 +7,8 @@ using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -17,6 +19,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     private const string CreatePage = $"{PromotionsPage}/new";
     private const string BundlePage = $"{PromotionsPage}/new-bundle";
     private const string MixPage = $"{PromotionsPage}/new-mix-and-match";
+    private const string ThresholdPage = $"{PromotionsPage}/new-spend-threshold";
     private const string PromotionsApi = "/api/v1/staff/head-office/promotions";
 
     [Fact]
@@ -49,7 +52,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Summer Aftersun is live.", list);
         Assert.Contains("Buy 10 Free offer SPF30, get 2 Free offer Aftersun free", list);
         Assert.Contains("At most 3 times on one Order", list);
-        Assert.Contains("A live promotion already has this name.",
+        Assert.Contains("A live or scheduled promotion already has this name.",
             await PostPageAsync(office, form, page, Terms("summer aftersun", "10", "2", ("Reward", "Free"))));
 
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
@@ -181,7 +184,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         string list = await ReadAsync(office, PromotionsPage);
         Assert.Contains("Summer Starter is live.", list);
         Assert.Contains($"1 Bundle Aftersun + 1 Bundle Lip Balm + 1 Bundle SPF30 for {18m:C}", list);
-        Assert.Contains("A live promotion already has this name.", await PostPageAsync(office, form, page, terms));
+        Assert.Contains("A live or scheduled promotion already has this name.", await PostPageAsync(office, form, page, terms));
 
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         using HttpClient browser = site.Browser(rep);
@@ -252,7 +255,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Suncare 3 is live.", list);
         Assert.Contains($"Any 3 from Suncare Range for {25m:C}", list);
         Assert.Contains("For every 3 on an Order, starting with the highest prices", list);
-        Assert.Contains("A live promotion already has this name.",
+        Assert.Contains("A live or scheduled promotion already has this name.",
             await PostPageAsync(office, form, page, Mix("suncare 3", "3", "25.00")));
 
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
@@ -410,16 +413,222 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     {
         StaffSite.Account account = site.CreateAccount([role]);
         using HttpClient browser = site.Browser(account), api = site.Api(account);
-        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage, MixPage })
+        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage, MixPage, ThresholdPage })
             await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(page));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(PromotionsApi));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync($"{PromotionsApi}/audience-choices"));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(PromotionsApi, new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
             api.PostAsJsonAsync($"{PromotionsApi}/bundles", new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
             api.PostAsJsonAsync($"{PromotionsApi}/mix-and-match", new { name = "Refused" }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PostAsJsonAsync($"{PromotionsApi}/spend-thresholds", new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsync($"{PromotionsApi}/1/end", null));
     }
+
+    // The other orders in this class stay below the threshold.
+    [Fact]
+    public async Task Should_TakeTheAmountOffTheWholeOrder_When_ItReachesTheThresholdBeforeTheRepsDiscount()
+    {
+        Guid product = await AddProductAsync("Threshold SPF30", 10m);
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        Assert.Contains($@"href=""{ThresholdPage}""", await ReadAsync(office, PromotionsPage));
+        string page = await ReadAsync(office, ThresholdPage);
+
+        string refused = await PostPageAsync(office, ThresholdPage, page, Threshold("Spring", "0", "1.234"));
+        Assert.Contains("Enter an amount above zero, such as 500.00", refused);
+        Assert.Contains("Enter an amount above zero, such as 25.00", refused);
+        Assert.Contains(@"value=""Spring""", refused);
+        Assert.Contains("Enter less than the Customer must spend.",
+            await PostPageAsync(office, ThresholdPage, page, Threshold("Spring", "500", "500")));
+        Assert.Contains("Enter a name.", await PostPageAsync(office, ThresholdPage, page, Threshold("", "500", "25")));
+        using HttpResponseMessage created =
+            await PostAsync(office, ThresholdPage, page, Threshold(" Spring spend ", "500", "25.00"));
+        Assert.Equal(PromotionsPage, created.Headers.Location!.OriginalString);
+        string list = await ReadAsync(office, PromotionsPage);
+        Assert.Contains("Spring spend is live.", list);
+        Assert.Contains($"Spend {500m:C}, get {25m:C} off", list);
+        Assert.Contains("A live or scheduled promotion already has this name.",
+            await PostPageAsync(office, ThresholdPage, page, Threshold("spring SPEND", "500", "25")));
+
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<RepAllowanceStore>()
+                .SetAsync(new StaffMember(rep.Subject, "Rep", null), new Allowances(20m, 0));
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, product, "49"), review = $"{order}?tab=review";
+        string draft = await ReadAsync(browser, review);
+        Assert.DoesNotContain("Offers on this Order", draft);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "50")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Override&tab=review&priceFor={product}", draft,
+            ("OverridePrice", "9.50"), ("OverrideReason", "Loyal customer")));
+
+        // 50 at 9.50 come to 475, and the order still reaches 500 at its own prices.
+        draft = await ReadAsync(browser, review);
+        Assert.Contains($"On the whole Order: <strong>{25m:C} off</strong>", draft);
+        Assert.Contains($"Total without tax: <strong>{450m:C}</strong>", draft);
+        string offers = draft[draft.IndexOf("ReviewedOffers[0].PromotionId", StringComparison.Ordinal)..];
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", draft, [
+            ("Reviewed[0].ProductId", $"{product}"), ("Reviewed[0].Quantity", "50"), ("Reviewed[0].UnitPrice", "9.50"),
+            ("ReviewedOffers[0].PromotionId", offers.Split(@"value=""")[1].Split('"')[0]),
+            ("ReviewedOffers[0].Quantity", "1"), ("ReviewedOffers[0].Discount", "25.00")]));
+        foreach (string saved in new[]
+                 {
+                     await ReadAsync(browser, $"{order}/details"),
+                     await ReadAsync(office, $"/head-office/orders/{order.Split('/')[^1]}")
+                 })
+        {
+            Assert.Contains($"On the whole Order: <strong>{25m:C} off</strong>", saved);
+            Assert.Contains($"{475m:C}", saved);
+            Assert.Contains($"Total without tax: <strong>{450m:C}</strong>", saved);
+        }
+    }
+
+    // Each page keeps what was typed while the reader looks for customers.
+    [Theory]
+    [InlineData("offer")]
+    [InlineData("bundle")]
+    [InlineData("mix")]
+    [InlineData("threshold")]
+    public async Task Should_AskWhoItIsForAndWhen_When_HeadOfficeCreatesAnyPromotion(string kind)
+    {
+        string name = $"Reach {kind}";
+        Guid one = await AddProductAsync($"{name} one", 10m), two = await AddProductAsync($"{name} two", 8m);
+        (string form, (string, string)[] terms) = kind switch
+        {
+            "offer" => ($"{CreatePage}?BuyProductId={one}&GetProductId={two}", Terms(name, "10", "2", ("Reward", "Free"))),
+            "bundle" => ($"{BundlePage}?Products={one},{two}", Bundle(name, "15", (one, "1"), (two, "1"))),
+            "mix" => ($"{MixPage}?Products={one},{two}", Mix(name, "3", "20")),
+            _ => (ThresholdPage, Threshold(name, "90000", "25"))
+        };
+        int customer, second;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            var customers = scope.ServiceProvider.GetRequiredService<CustomerStore>();
+            customer = (await customers.AddAsync($"{name} Murphy"))!.Id;
+            second = (await customers.AddAsync($"{name} Byrne"))!.Id;
+        }
+
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = await ReadAsync(office, form);
+        Assert.Contains("Who is it for?", page);
+        Assert.DoesNotContain($"{name} Murphy", page);
+
+        page = await PostPageAsync(office, form, page, [
+            .. terms, ("Name", ""), ("Step", "FindCustomers"), ("Reach.Audience", "Customers"),
+            ("Reach.CustomerIds", $"{second}"), ("Reach.FindCustomer", $"{name} m")]);
+        Assert.Contains($@"value=""{customer}"" /> {name} Murphy", page);
+        Assert.Matches($@"value=""{second}"" checked[^>]*/> {name} Byrne", page);
+        Assert.Contains($@"value=""{name}""", page);
+        Assert.DoesNotContain("field-validation-error", page);
+
+        string refused = await PostPageAsync(office, form, page, [
+            .. terms, ("Reach.Audience", "Customers"), ("Reach.StartsOn", "2020-01-01"), ("Reach.EndsOn", "2019-01-01")]);
+        Assert.Contains("Find and choose at least one Customer.", refused);
+        Assert.Contains("The first day can't be in the past.", refused);
+        Assert.Contains("The last day can't be before the first.", refused);
+        Assert.Contains("Choose at least one Price Tier.",
+            await PostPageAsync(office, form, page, [.. terms, ("Reach.Audience", "PriceTiers")]));
+
+        DateOnly start = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10));
+        string first = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, [
+            .. terms, ("Reach.Audience", "Customers"), ("Reach.CustomerIds", $"{customer}"),
+            ("Reach.CustomerIds", $"{second}"), ("Reach.StartsOn", first), ("Reach.EndsOn", first)]));
+        string list = await ReadAsync(office, PromotionsPage), day = start.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+        Assert.Contains($"{name} starts on {day}.", list);
+        string scheduled = list[list.IndexOf("Scheduled promotions", StringComparison.Ordinal)..];
+        Assert.Contains($"<strong>{name}</strong>", scheduled);
+        Assert.Contains($"From {day} to {day}", scheduled);
+        Assert.Contains("<summary>For 2 Customers</summary>", scheduled);
+        Assert.Contains($"{name} Byrne, {name} Murphy", scheduled);
+
+        int promotion;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            promotion = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Promotions
+                .Where(p => p.Name == name).Select(p => p.Id).SingleAsync();
+        Assert.Contains("It will never start. You can't undo this.", await ReadAsync(office, $"{PromotionsPage}?end={promotion}"));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, $"{PromotionsPage}?handler=End", list, ("End", $"{promotion}")));
+        Assert.DoesNotContain($"<strong>{name}</strong>", await ReadAsync(office, PromotionsPage));
+    }
+
+    [Fact]
+    public async Task Should_ShowTheOfferToTheRep_When_TheCustomerHasItsPriceTier()
+    {
+        Guid product = await AddProductAsync("Tier offer SPF30", 10m);
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        int tier, customer;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            tier = (await scope.ServiceProvider.GetRequiredService<PriceTierStore>().AddAsync("Offer tier", null))!.Id;
+            customer = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Locations
+                .Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
+        }
+
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string form = $"{CreatePage}?BuyProductId={product}&GetProductId={product}", page = await ReadAsync(office, form);
+        Assert.Contains($@"value=""{tier}"" /> Offer tier", page);
+
+        // Enter sends the first button, which searches. Without a search it creates the promotion.
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, [
+            .. Terms("Tier offer", "10", "2", ("Reward", "Free")), ("Step", "FindCustomers"),
+            ("Reach.Audience", "PriceTiers"), ("Reach.TierIds", $"{tier}")]));
+        string list = await ReadAsync(office, PromotionsPage);
+        Assert.Contains("Tier offer is live.", list);
+        Assert.Contains("For Customers with a Price Tier: Offer tier", list);
+        Assert.Contains("until you end it", list);
+
+        using HttpClient browser = site.Browser(rep);
+        string review = $"{await StartAsync(browser, location, product, "10")}?tab=review";
+        Assert.DoesNotContain("Offers on this Order", await ReadAsync(browser, review));
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            Assert.Equal(SetCustomerPriceTiersStatus.Saved, await scope.ServiceProvider
+                .GetRequiredService<CustomerPriceTierStore>().SetAsync(customer, [tier], []));
+        Assert.Contains("2 Tier offer SPF30 free", await ReadAsync(browser, review));
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheAudienceAndDays_When_TheyCannotBe()
+    {
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        foreach (object reach in new object[]
+                 {
+                     new { priceTierIds = new[] { 1 }, customerIds = new[] { 1 } },
+                     new { priceTierIds = new[] { 1, 1 } },
+                     new { customerIds = new[] { 1, 1 } },
+                     new { customerIds = Enumerable.Range(1, 101) },
+                     new { startsOn = "2020-01-01" },
+                     new { endsOn = "2020-01-01" }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+                $"{PromotionsApi}/spend-thresholds", new { name = "A", minimumSpend = 90_000, discount = 25, reach }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PostAsJsonAsync($"{PromotionsApi}/spend-thresholds",
+            new { name = "A", minimumSpend = 90_000, discount = 25, reach = new { customerIds = new[] { 999_999 } } }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            api.GetAsync($"{PromotionsApi}/audience-choices?find={new string('a', CustomerDirectory.MaxNameLength + 1)}"));
+    }
+
+    [Fact]
+    public async Task Should_RefuseAThreshold_When_TheAmountsAreNotAnOffer()
+    {
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        foreach (object body in new object[]
+                 {
+                     new { name = "", minimumSpend = 500, discount = 25 },
+                     new { name = "A", discount = 25 },
+                     new { name = "A", minimumSpend = 500 },
+                     new { name = "A", minimumSpend = 500.001, discount = 25 },
+                     new { name = "A", minimumSpend = 500, discount = -1 },
+                     new { name = "A", minimumSpend = 500, discount = 500 }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{PromotionsApi}/spend-thresholds", body));
+    }
+
+    private static (string, string)[] Threshold(string name, string spend, string discount) =>
+        [("Name", name), ("MinimumSpend", spend), ("Discount", discount)];
 
     private static (string, string)[] Terms(string name, string buy, string get, params (string, string)[] more) =>
         [("Name", name), ("BuyQuantity", buy), ("BuyUnit", "Each"), ("GetQuantity", get), ("GetUnit", "Each"), .. more];

@@ -13,46 +13,66 @@
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
-<p>A promotion counts for every Customer from the moment you create it until you end it. Reps see it on the
-    Orders that earn it.</p>
-<section class="card">
-    <h2>Live promotions</h2>
-    <div class="actions">
-        <a class="btn btn-primary" asp-page="./CreatePromotion">Create a Buy X Get Y promotion</a>
-        <a class="btn btn-secondary" asp-page="./CreateBundle">Create a Bundle</a>
-        <a class="btn btn-secondary" asp-page="./CreateMixAndMatch">Create a Mix and Match</a>
-    </div>
-    @if (Model.Promotions.Length == 0)
-    {
-        <p>No promotions are live.</p>
-    }
-    else
-    {
-        <ul class="products" role="list">
-            @foreach (PromotionDto promotion in Model.Promotions)
-            {
-                <li>
-                    <div>
-                        <strong>@promotion.Terms.Name</strong>
-                        <div class="source">@promotion.Terms.Text</div>
-                        <div class="source">@promotion.Terms.RepeatText</div>
-                    </div>
-                    @if (Model.End == promotion.Id)
-                    {
-                        <form method="post" asp-page-handler="End" class="actions">
-                            <input type="hidden" name="End" value="@promotion.Id" />
-                            <span>Draft Orders lose it at once. Submitted Orders keep it. You can't undo this.</span>
-                            <button class="btn btn-primary" type="submit" aria-label="End @promotion.Terms.Name now">End it now</button>
-                            <a class="btn btn-secondary" asp-page="./Promotions">Keep it</a>
-                        </form>
-                    }
-                    else
-                    {
-                        <a class="btn btn-secondary" asp-page="./Promotions" asp-route-end="@promotion.Id"
-                           aria-label="End @promotion.Terms.Name">End</a>
-                    }
-                </li>
-            }
-        </ul>
-    }
-</section>
+<p>A promotion counts for its Customers from the start of its first day to the end of its last one. Reps see it on
+    the Orders that earn it.</p>
+@foreach (bool isLive in new[] { true, false })
+{
+    PromotionDto[] promotions = Array.FindAll(Model.Promotions, promotion => promotion.IsLive == isLive);
+    <section class="card">
+        <h2>@(isLive ? "Live promotions" : "Scheduled promotions")</h2>
+        @if (isLive)
+        {
+            <div class="actions">
+                <a class="btn btn-primary" asp-page="./CreatePromotion">Create a Buy X Get Y promotion</a>
+                <a class="btn btn-secondary" asp-page="./CreateBundle">Create a Bundle</a>
+                <a class="btn btn-secondary" asp-page="./CreateMixAndMatch">Create a Mix and Match</a>
+                <a class="btn btn-secondary" asp-page="./CreateSpendThreshold">Create a Spend Threshold</a>
+            </div>
+        }
+        @if (promotions.Length == 0)
+        {
+            <p>@(isLive ? "No promotions are live." : "No promotions are waiting for their first day.")</p>
+        }
+        else
+        {
+            <ul class="products" role="list">
+                @foreach (PromotionDto promotion in promotions)
+                {
+                    <li>
+                        <div>
+                            <strong>@promotion.Terms.Name</strong>
+                            <div class="source">@promotion.Terms.Text</div>
+                            <div class="source">@promotion.Terms.RepeatText</div>
+                            <div class="source">@promotion.PeriodText</div>
+                            @if (promotion.Customers.Length > 1)
+                            {
+                                <details class="source">
+                                    <summary>@promotion.AudienceText</summary>
+                                    @string.Join(", ", promotion.Customers)
+                                </details>
+                            }
+                            else
+                            {
+                                <div class="source">@promotion.AudienceText</div>
+                            }
+                        </div>
+                        @if (Model.End == promotion.Id)
+                        {
+                            <form method="post" asp-page-handler="End" class="actions">
+                                <input type="hidden" name="End" value="@promotion.Id" />
+                                <span>@(isLive ? "Draft Orders lose it at once. Submitted Orders keep it." : "It will never start.") You can't undo this.</span>
+                                <button class="btn btn-primary" type="submit" aria-label="@(isLive ? $"End {promotion.Terms.Name} now" : $"Cancel {promotion.Terms.Name} now")">@(isLive ? "End it now" : "Cancel it now")</button>
+                                <a class="btn btn-secondary" asp-page="./Promotions">Keep it</a>
+                            </form>
+                        }
+                        else
+                        {
+                            <a class="btn btn-secondary" asp-page="./Promotions" asp-route-end="@promotion.Id"
+                               aria-label="@(isLive ? $"End {promotion.Terms.Name} early" : $"Cancel {promotion.Terms.Name}")">@(isLive ? "End early" : "Cancel")</a>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}

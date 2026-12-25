@@ -1,0 +1,83 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model PromotionReachFields
+@{
+    PromotionReachForm form = Model.Form;
+    AudienceChoicesDto choices = Model.Choices;
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+    string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    bool hasSearched = !string.IsNullOrWhiteSpace(form.FindCustomer);
+}
+<fieldset class="choices">
+    <legend>Who is it for?</legend>
+    <label><input type="radio" name="Reach.Audience" value="@PromotionReachForm.Everyone" checked="@(form.Audience == PromotionReachForm.Everyone)" /> Every Customer</label>
+    <label><input type="radio" name="Reach.Audience" value="@PromotionReachForm.PriceTiers" checked="@(form.Audience == PromotionReachForm.PriceTiers)" /> Customers with a Price Tier</label>
+    <label><input type="radio" name="Reach.Audience" value="@PromotionReachForm.Customers" checked="@(form.Audience == PromotionReachForm.Customers)" /> Only some Customers</label>
+</fieldset>
+<fieldset class="choices tiers-only" aria-describedby="reach-tiers-help reach-tiers-error">
+    <legend>Which Price Tiers?</legend>
+    @if (choices.PriceTiers.Length == 0)
+    {
+        <p>There are no Price Tiers yet.</p>
+    }
+    <div class="options">
+        @foreach (TierChoiceDto tier in choices.PriceTiers)
+        {
+            <label><input type="checkbox" name="Reach.TierIds" value="@tier.Id" checked="@form.TierIds.Contains(tier.Id)" /> @tier.Name</label>
+        }
+    </div>
+    <span id="reach-tiers-help" class="source">A Customer needs only one of them. Customers that get the Price Tier later are included too.</span>
+    <span id="reach-tiers-error">@Html.ValidationMessage("Reach.TierIds")</span>
+</fieldset>
+<div class="customers-only">
+    <div class="form-row">
+        <div class="field">
+            <label for="find-customer">Find Customers by name</label>
+            <input id="find-customer" name="Reach.FindCustomer" value="@form.FindCustomer" type="search"
+                   maxlength="@CustomerDirectory.MaxNameLength" autocomplete="off" />
+        </div>
+        <button class="btn btn-secondary" type="submit" name="Step" value="@PromotionFormModel.FindCustomers" formnovalidate>Find Customers</button>
+    </div>
+    <fieldset class="choices" aria-describedby="reach-customers-error">
+        <legend>Which Customers?</legend>
+        <div class="options">
+            @foreach (CustomerDto customer in choices.Chosen)
+            {
+                <label><input type="checkbox" name="Reach.CustomerIds" value="@customer.Id" checked /> @customer.Name</label>
+            }
+            @foreach (CustomerDto customer in choices.Found)
+            {
+                <label><input type="checkbox" name="Reach.CustomerIds" value="@customer.Id" /> @customer.Name</label>
+            }
+        </div>
+        @if (choices.HasMore)
+        {
+            <p>Only the first @choices.Found.Length are shown. Enter more of the name to find others.</p>
+        }
+        else if (hasSearched && choices.Found.Length == 0)
+        {
+            <p>No other Customer has "@form.FindCustomer" in its name.</p>
+        }
+        else if (!hasSearched && choices.Chosen.Length == 0)
+        {
+            <p>Find the Customers first. You can search again to add more.</p>
+        }
+        <span id="reach-customers-error">@Html.ValidationMessage("Reach.CustomerIds")</span>
+    </fieldset>
+</div>
+<div class="form-row">
+    <div class="field">
+        <label for="starts-on">First day (leave empty to start now)</label>
+        <input id="starts-on" name="Reach.StartsOn" type="date" value="@Iso(form.StartsOn)" min="@Iso(choices.Today)"
+               aria-describedby="starts-on-error" aria-invalid="@InvalidField("Reach.StartsOn")" />
+        <span id="starts-on-error">@Html.ValidationMessage("Reach.StartsOn")</span>
+    </div>
+    <div class="field">
+        <label for="ends-on">Last day (leave empty to run until you end it)</label>
+        <input id="ends-on" name="Reach.EndsOn" type="date" value="@Iso(form.EndsOn)" min="@Iso(choices.Today)"
+               aria-describedby="ends-on-error" aria-invalid="@InvalidField("Reach.EndsOn")" />
+        <span id="ends-on-error">@Html.ValidationMessage("Reach.EndsOn")</span>
+    </div>
+</div>
+<p class="source">It counts for the whole of both days, and starts and stops by itself.</p>
