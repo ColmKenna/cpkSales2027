@@ -401,7 +401,7 @@ else
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
-                                    <div class="source">@line.QuantityText at @Units.RateText(product.UnitPrice, line.Unit) (base price)</div>
+                                    <div class="source">@line.QuantityText at @Units.RateText(product.PriceAt(line.Amount), line.Unit) (@product.PriceKindAt(line.Amount))</div>
                                 }
                                 else
                                 {

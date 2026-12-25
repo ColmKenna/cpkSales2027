@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225120151_CoverRepProductSearch")]
-partial class _20261225120151_CoverRepProductSearch
+[Migration("20261225120518_AddCustomerPriceTiers")]
+partial class _20261225120518_AddCustomerPriceTiers
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261225120151_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -1250,6 +1246,21 @@ partial class _20261225120151_CoverRepProductSearch
                 b.ToTable("Orders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TierId")
+                    .HasColumnType("int");
+
+                b.HasKey("CustomerId", "TierId");
+
+                b.HasIndex("TierId");
+
+                b.ToTable("CustomerPriceTiers");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTier", b =>
             {
                 var id = b.Property<int>("Id")
@@ -2201,6 +2212,25 @@ partial class _20261225120151_CoverRepProductSearch
                 b.Navigation("FromCounty");
 
                 b.Navigation("Town");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.PriceTier", "Tier")
+                    .WithMany()
+                    .HasForeignKey("TierId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+
+                b.Navigation("Tier");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTierProduct", b =>

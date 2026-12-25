@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225120151_CoverRepProductSearch";
+    public override string LastMigrationId => "20261225124801_CoverRepProductSearch";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1252,6 +1252,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Orders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TierId")
+                    .HasColumnType("int");
+
+                b.HasKey("CustomerId", "TierId");
+
+                b.HasIndex("TierId");
+
+                b.ToTable("CustomerPriceTiers");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTier", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1316,6 +1331,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                         t.HasCheckConstraint("CK_PriceTierProducts_OnePrice", "(FixedPrice IS NULL AND PercentOff IS NOT NULL) OR (FixedPrice IS NOT NULL AND PercentOff IS NULL)");
                     });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("FromQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<decimal>("Price")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("ProductId", "Unit", "FromQuantity");
+
+                b.ToTable("QuantityBreaks");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
@@ -2205,6 +2241,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Town");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.PriceTier", "Tier")
+                    .WithMany()
+                    .HasForeignKey("TierId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+
+                b.Navigation("Tier");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTierProduct", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -2222,6 +2277,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
 
                 b.Navigation("Tier");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
