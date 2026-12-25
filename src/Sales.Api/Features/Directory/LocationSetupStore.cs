@@ -15,18 +15,25 @@ internal sealed record LocationSetup(int? TypeId, IReadOnlyList<int> ProfileIds,
 internal sealed record NamedChoice(int Id, string Name);
 
 /// <summary>A location's setup with everything it can be changed to.</summary>
-/// <param name="Masters">The customer's locations that can be the Master Location: all but itself and branches.</param>
+/// <param name="Types">The active types, and the one that the location has even if it is archived.</param>
+/// <param name="Masters">
+///     The customer's locations that can be the Master Location: all but itself, branches and closed ones. The one that
+///     it has is there even if it is closed.
+/// </param>
 /// <param name="BranchCount">How many locations it is the Master Location of. With any, it cannot have one itself.</param>
 internal sealed record LocationSetupChoices(
     CustomerSummary Customer,
     LocationSummary Location,
     LocationSetup Saved,
-    IReadOnlyList<NamedChoice> Types,
+    IReadOnlyList<TypeChoice> Types,
     IReadOnlyList<NamedChoice> Profiles,
     IReadOnlyList<LocationSummary> Masters,
     int BranchCount);
 
 internal sealed record ResolvedThreshold(CatalogItemSummary Product, ResolvedDefault<decimal> Threshold);
+
+/// <summary>The Low Stock Threshold that applies to a product at a location, in the product's unit.</summary>
+internal sealed record AppliedThreshold(Guid ProductId, UnitOfMeasure Unit, ResolvedDefault<decimal> Threshold);
 
 /// <summary>A location's setup in words, with the defaults that its profiles settle on together.</summary>
 /// <param name="Thresholds">One page of the products that have a threshold here.</param>
@@ -45,7 +52,10 @@ internal enum SetLocationSetupStatus
 {
     Saved,
     LocationNotFound,
-    UnknownType,
+
+    /// <summary>The Location Type does not exist, or is archived and not the one that the location has.</summary>
+    TypeNotAvailable,
+
     UnknownProfile,
 
     /// <summary>The Master Location is the location itself, or not one of the same customer's.</summary>
@@ -53,6 +63,9 @@ internal enum SetLocationSetupStatus
 
     /// <summary>The Master Location is a branch, or the location has branches, so there would be two levels.</summary>
     MasterIsBranch,
+
+    /// <summary>The Master Location is closed for good, and not the one that the location has.</summary>
+    MasterIsClosed,
 
     /// <summary>The location no longer has the setup that this one was to replace.</summary>
     SetupChanged
@@ -77,9 +90,10 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         CustomerSummary customer = await own
             .Select(l => new CustomerSummary(l.CustomerId, l.Customer.Name))
             .SingleAsync(cancellationToken);
-        List<NamedChoice> types = await db.LocationTypes.AsNoTracking()
+        List<TypeChoice> types = await db.LocationTypes.AsNoTracking()
+            .Where(type => !type.IsArchived || type.Id == saved.TypeId)
             .OrderBy(type => type.NormalizedName)
-            .Select(type => new NamedChoice(type.Id, type.Name))
+            .Select(type => new TypeChoice(type.Id, type.Name, type.IsArchived))
             .ToListAsync(cancellationToken);
         List<NamedChoice> profiles = await db.LocationProfiles.AsNoTracking()
             .OrderBy(profile => profile.NormalizedName)
@@ -91,7 +105,9 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         List<LocationSummary> masters = branchCount > 0
             ? []
             : await Summaries(db.Locations.AsNoTracking()
-                    .Where(l => l.CustomerId == customerId && l.Id != locationId && l.MasterLocationId == null))
+                    .Where(l => l.CustomerId == customerId && l.Id != locationId && l.MasterLocationId == null)
+                    .Where(l => l.Id == saved.MasterLocationId ||
+                        !l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
                 .ToListAsync(cancellationToken);
         return new LocationSetupChoices(customer, location, saved, types, profiles, masters, branchCount);
     }
@@ -156,7 +172,7 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
                 return SetLocationSetupStatus.Saved;
             if (!saved.IsSameAs(replaces))
                 return SetLocationSetupStatus.SetupChanged;
-            if (await FindProblemAsync(customerId, locationId, setup, cancellation) is { } problem)
+            if (await FindProblemAsync(customerId, locationId, setup, saved, cancellation) is { } problem)
                 return problem;
 
             Location location = await db.Locations.SingleAsync(l => l.Id == locationId, cancellation);
@@ -171,10 +187,15 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         }, cancellationToken);
 
     private async Task<SetLocationSetupStatus?> FindProblemAsync(
-        int customerId, int locationId, LocationSetup setup, CancellationToken cancellationToken)
+        int customerId,
+        int locationId,
+        LocationSetup setup,
+        LocationSetup saved,
+        CancellationToken cancellationToken)
     {
-        if (setup.TypeId is { } typeId && !await db.LocationTypes.AnyAsync(t => t.Id == typeId, cancellationToken))
-            return SetLocationSetupStatus.UnknownType;
+        if (setup.TypeId is { } typeId && typeId != saved.TypeId &&
+            !await db.LocationTypes.AnyAsync(t => t.Id == typeId && !t.IsArchived, cancellationToken))
+            return SetLocationSetupStatus.TypeNotAvailable;
 
         // Compared here and not in the query, so that the size of a request does not matter to the database.
         List<int> profiles = await db.LocationProfiles.Select(p => p.Id).ToListAsync(cancellationToken);
@@ -186,10 +207,12 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
 
         var master = await db.Locations
             .Where(l => l.Id == masterId && l.Id != locationId && l.CustomerId == customerId)
-            .Select(l => new { l.MasterLocationId })
+            .Select(l => new { l.MasterLocationId, IsClosed = l.PermanentClosures.Any(c => c.ReopenedAtUtc == null) })
             .SingleOrDefaultAsync(cancellationToken);
         if (master is null)
             return SetLocationSetupStatus.MasterNotAllowed;
+        if (master.IsClosed && masterId != saved.MasterLocationId)
+            return SetLocationSetupStatus.MasterIsClosed;
 
         return master.MasterLocationId is not null ||
                await db.Locations.AnyAsync(l => l.MasterLocationId == locationId, cancellationToken)
@@ -218,12 +241,7 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
     private async Task<(IReadOnlyList<ResolvedThreshold> Thresholds, string? Next)> ResolveThresholdsAsync(
         int locationId, string? afterSku, CancellationToken cancellationToken)
     {
-        // A threshold in a unit that the product no longer has does not apply.
-        IQueryable<LocationProfileThreshold> applying = db.LocationProfileThresholds.AsNoTracking()
-            .Where(threshold => threshold.Unit == threshold.Product.Unit)
-            .Where(threshold => db.LocationProfileLinks.Any(
-                link => link.LocationId == locationId && link.ProfileId == threshold.ProfileId));
-
+        IQueryable<LocationProfileThreshold> applying = ApplyingThresholds(locationId);
         IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking()
             .Where(item => applying.Any(threshold => threshold.ProductId == item.Id));
         if (!string.IsNullOrEmpty(afterSku))
@@ -239,23 +257,47 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
             .ToListAsync(cancellationToken);
         string? next = CursorPagination.TrimLookahead(page, limit) ? page[^1].Sku : null;
 
-        List<Guid> shown = page.ConvertAll(product => product.Id);
-        var asked = await applying
-            .Where(threshold => shown.Contains(threshold.ProductId))
-            .OrderBy(threshold => threshold.Profile.NormalizedName)
-            .Select(threshold => new { threshold.ProductId, Profile = threshold.Profile.Name, threshold.Threshold })
-            .ToListAsync(cancellationToken);
-        ILookup<Guid, (string, decimal?)> byProduct =
-            asked.ToLookup(row => row.ProductId, row => (row.Profile, (decimal?)row.Threshold));
+        Dictionary<Guid, AppliedThreshold> byProduct =
+            (await ReadThresholdsAsync(locationId, page.ConvertAll(product => product.Id), cancellationToken))
+            .ToDictionary(applied => applied.ProductId);
 
         // Only a threshold that was taken away between the two reads leaves a product without one.
         return ([.. page
-            .Select(product => (
-                Product: product,
-                Threshold: MostDemanding.Resolve([.. byProduct[product.Id]], MostDemanding.Threshold)))
-            .Where(row => row.Threshold is not null)
-            .Select(row => new ResolvedThreshold(row.Product, row.Threshold!))], next);
+            .Where(product => byProduct.ContainsKey(product.Id))
+            .Select(product => new ResolvedThreshold(product, byProduct[product.Id].Threshold))], next);
     }
+
+    /// <summary>
+    ///     Settles the Low Stock Threshold of each of these products at a location. A product that has none there is
+    ///     left out.
+    /// </summary>
+    public async Task<IReadOnlyList<AppliedThreshold>> ReadThresholdsAsync(
+        int locationId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
+    {
+        var asked = await ApplyingThresholds(locationId)
+            .Where(threshold => productIds.Contains(threshold.ProductId))
+            .OrderBy(threshold => threshold.Profile.NormalizedName)
+            .Select(threshold => new
+            {
+                threshold.ProductId, threshold.Unit, Profile = threshold.Profile.Name, threshold.Threshold
+            })
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. asked.GroupBy(row => (row.ProductId, row.Unit)).Select(rows => new AppliedThreshold(
+                rows.Key.ProductId,
+                rows.Key.Unit,
+                MostDemanding.Resolve(
+                    [.. rows.Select(row => (row.Profile, (decimal?)row.Threshold))], MostDemanding.Threshold)!))
+        ];
+    }
+
+    // A threshold in a unit that the product no longer has does not apply.
+    private IQueryable<LocationProfileThreshold> ApplyingThresholds(int locationId) =>
+        db.LocationProfileThresholds.AsNoTracking()
+            .Where(threshold => threshold.Unit == threshold.Product.Unit)
+            .Where(threshold => db.LocationProfileLinks.Any(
+                link => link.LocationId == locationId && link.ProfileId == threshold.ProfileId));
 
     // Branches often share one name, so the town and then the id decide their order.
     private static IQueryable<LocationSummary> Summaries(IQueryable<Location> locations) =>
@@ -266,5 +308,6 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
             .Select(l => new LocationSummary(
                 l.Id,
                 l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)));
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)));
 }

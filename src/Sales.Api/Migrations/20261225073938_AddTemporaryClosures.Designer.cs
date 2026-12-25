@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225071756_CoverRepOwnedLocations")]
-partial class _20261225071756_CoverRepOwnedLocations
+[Migration("20261225073938_AddTemporaryClosures")]
+partial class _20261225073938_AddTemporaryClosures
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -520,10 +520,7 @@ partial class _20261225071756_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -560,7 +557,12 @@ partial class _20261225071756_CoverRepOwnedLocations
                     .HasColumnType("nvarchar(100)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int?>("TypeId")
+                    .HasColumnType("int");
+
                 b.HasKey("Id");
+
+                b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName")
                     .IsUnique();
@@ -568,6 +570,36 @@ partial class _20261225071756_CoverRepOwnedLocations
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
                 b.ToTable("Contacts");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.ContactType", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("ContactTypes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
@@ -669,16 +701,14 @@ partial class _20261225071756_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -778,6 +808,9 @@ partial class _20261225071756_CoverRepOwnedLocations
                     .HasColumnType("int");
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1338,6 +1371,46 @@ partial class _20261225071756_CoverRepOwnedLocations
                 b.ToTable("RemovedOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.TemporaryClosure", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId");
+
+                b.HasIndex("LocationId", "EndsOn");
+
+                b.ToTable("TemporaryClosures");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.AlternativeBrand", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.Brand", null)
@@ -1521,7 +1594,14 @@ partial class _20261225071756_CoverRepOwnedLocations
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.ContactType", "Type")
+                    .WithMany()
+                    .HasForeignKey("TypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Customer");
+
+                b.Navigation("Type");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
@@ -1876,6 +1956,24 @@ partial class _20261225071756_CoverRepOwnedLocations
                     .HasForeignKey("ProductId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.TemporaryClosure", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("Location");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>

@@ -23,6 +23,7 @@ internal static class CallEndpoints
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
+        rep.MapGet("/locations/{locationId:int}/low-stock-levels", ReadLowStockLevelsAsync);
         rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
         rep.MapGet("/products", SearchProductsAsync);
         rep.MapGet("/products/categories", ReadCategoriesAsync);
@@ -59,6 +60,7 @@ internal static class CallEndpoints
         return result.Status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
+            SaveCallStatus.LocationClosed => Results.StatusCode(StatusCodes.Status410Gone),
             SaveCallStatus.OriginalNotFound => Refuse(
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
@@ -214,6 +216,20 @@ internal static class CallEndpoints
         await store.ReadAsync(locationId, user.FindFirstValue("sub")!, cancellationToken) is { } suggested
             ? Results.Ok(suggested)
             : Results.NotFound();
+
+    private static async Task<IResult> ReadLowStockLevelsAsync(
+        int locationId,
+        Guid[] id,
+        ClaimsPrincipal user,
+        LowStockLevelStore store,
+        CancellationToken cancellationToken)
+    {
+        if (id.Length > CallLimits.MaxProducts)
+            return Results.BadRequest();
+        return await store.ReadAsync(locationId, user.FindFirstValue("sub")!, id, cancellationToken) is { } levels
+            ? Results.Ok(levels)
+            : Results.NotFound();
+    }
 
     private static async Task<IResult> StartFollowUpAsync(
         int locationId,

@@ -7,6 +7,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
+    private const string TransfersPath = $"{TerritoriesPath}/transfers";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
@@ -63,6 +64,22 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     internal Task<ApiCallResult<AssignedPlaceDto>> AssignTerritoryAsync(
         string level, int id, string repId, IReadOnlyList<ExpectedMoveDto> moving, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<AssignedPlaceDto>(AssignmentPath(level, id), new { repId, moving }, cancellationToken);
+
+    /// <summary>Reads who areas can go between, what the first rep holds, and the impact of the chosen places.</summary>
+    internal Task<ApiCallResult<TransferFormDto>> PreviewTransferAsync(
+        string? fromRepId, string? toRepId, IReadOnlyList<PlaceKeyDto> places, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<TransferFormDto>(
+            $"{TransfersPath}/preview", new { fromRepId, toRepId, places }, cancellationToken);
+
+    /// <param name="agreed">What the manager was shown. Anything else is refused as a conflict.</param>
+    /// <returns>The rep who has the areas now.</returns>
+    internal Task<ApiCallResult<RepDto>> TransferAsync(
+        string fromRepId,
+        string toRepId,
+        IReadOnlyList<PlaceKeyDto> places,
+        AgreedTransferDto agreed,
+        CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<RepDto>(TransfersPath, new { fromRepId, toRepId, places, agreed }, cancellationToken);
 
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 

@@ -25,6 +25,7 @@ internal static class CoverageEndpoints
         services.TryAddScoped<RepStore>();
         services.AddScoped<CoverageStore>();
         services.AddScoped<TownMoveStore>();
+        services.AddScoped<TransferStore>();
         return services;
     }
 

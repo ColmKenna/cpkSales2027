@@ -32,16 +32,16 @@
             <label for="type">Location Type</label>
             <select id="type" name="Chosen.TypeId">
                 <option value="">None</option>
-                @foreach (NamedChoiceDto type in choices.Types)
+                @foreach (TypeChoiceDto type in choices.Types)
                 {
-                    <option value="@type.Id" selected="@(type.Id == saved.TypeId)">@type.Name</option>
+                    <option value="@type.Id" selected="@(type.Id == saved.TypeId)">@type.Label</option>
                 }
             </select>
         </div>
     </div>
     @if (choices.Types.Length == 0)
     {
-        <p>There are no Location Types yet. <a asp-page="./LocationTypes">Add one</a> first.</p>
+        <p>There are no Location Types to choose. <a asp-page="./LocationTypes">Add one</a> first.</p>
     }
     @if (choices.Profiles.Length == 0)
     {
@@ -82,7 +82,7 @@
                         <option value="@master.Id" selected="@(master.Id == saved.MasterLocationId)">@master.FullName</option>
                     }
                 </select>
-                <span id="master-help">Only locations of @choices.Customer.Name that aren't branches themselves are listed.</span>
+                <span id="master-help">Only locations of @choices.Customer.Name that are open and aren't branches themselves are listed.</span>
             </div>
         </div>
     }
