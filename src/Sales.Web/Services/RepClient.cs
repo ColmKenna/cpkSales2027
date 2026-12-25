@@ -7,6 +7,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 {
     private const string RepHomePath = "/api/v1/staff/rep/home";
     private const string RepPlannerPath = "/api/v1/staff/rep/planner";
+    private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
@@ -49,6 +50,19 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{locationId}/duration"),
             new { day, minutes },
             cancellationToken);
+
+    /// <summary>Reads the visits that the signed-in rep did not make in time, with what they decided about each.</summary>
+    internal Task<ApiCallResult<CycleEndDigestDto>> GetCycleEndDigestAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<CycleEndDigestDto>(RepCycleEndPath, cancellationToken);
+
+    /// <summary>
+    ///     Keeps visits of the signed-in rep overdue or marks them as missed. Sending it again is safe. Visits that are
+    ///     not in their digest any more are skipped.
+    /// </summary>
+    /// <param name="onlyWaiting">Whether to skip the visits that have a decision by now.</param>
+    internal Task<ApiCallResult<SettledVisitsDto>> SettleVisitsAsync(
+        IReadOnlyCollection<VisitSettlementDto> visits, bool onlyWaiting, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SettledVisitsDto>(RepCycleEndPath, new { visits, onlyWaiting }, cancellationToken);
 
     /// <summary>
     ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it

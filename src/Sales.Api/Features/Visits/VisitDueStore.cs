@@ -5,7 +5,7 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     Keeps the visits that are due in step with how often each location should be visited. Visits that are done,
-///     cancelled or overdue stay as they are, and no visit is made for a period that has already ended.
+///     cancelled, missed or overdue stay as they are, and no visit is made for a period that has already ended.
 /// </summary>
 internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvider)
 {

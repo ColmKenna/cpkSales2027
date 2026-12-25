@@ -27,6 +27,9 @@ internal sealed class VisitCover
 
     /// <summary>Whether the visit was made.</summary>
     public required bool IsDone { get; init; }
+
+    /// <summary>Whether the visit is still to be made.</summary>
+    public required bool IsOpen { get; init; }
 }
 
 internal static class VisitCovers
@@ -72,6 +75,7 @@ internal static class VisitCovers
             AbsentRepId = visit.Absence.RepId,
             AbsentRepName = visit.Absence.Rep.Name,
             EndsOn = due.EndsOn > visit.Absence.EndsOn ? due.EndsOn : visit.Absence.EndsOn,
-            IsDone = due.State == VisitDueState.Done
+            IsDone = due.State == VisitDueState.Done,
+            IsOpen = due.State == VisitDueState.Open
         };
 }

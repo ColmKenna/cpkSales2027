@@ -122,7 +122,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
         DateOnly today = calendar.Today;
         return await (
                 from cover in db.CoversNow(today)
-                where cover.RepId == repId && !cover.IsDone
+                where cover.RepId == repId && cover.IsOpen
                 join due in db.VisitDues on cover.VisitDueId equals due.Id
                 join location in db.Locations on cover.LocationId equals location.Id
                 orderby due.EndsOn, location.Name, due.Id

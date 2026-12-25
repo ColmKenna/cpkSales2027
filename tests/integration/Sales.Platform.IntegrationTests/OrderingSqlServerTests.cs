@@ -938,6 +938,36 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(await db.VisitDues.AsNoTracking().ToListAsync(), due => Assert.Null(due.ScheduledOn));
         Assert.Empty(await CoverageOn(db).AssignedTo("rep-b").ToListAsync());
 
+        // Once the visits have ended, the rep decides about them in two windows while they visit one of the shops.
+        await db.VisitDues.ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.StartsOn, today.AddDays(-20)).SetProperty(d => d.EndsOn, today.AddDays(-8)));
+        CycleEndDigest digest = await new CycleEndStore(db, TimeProvider.System).ReadAsync("rep-a");
+        Assert.Equal(shops, digest.Waiting.Select(visit => visit.Location.Id).Order());
+        await Task.WhenAll(
+            SettleAsync(CycleEndDecision.KeepOverdue), SettleAsync(CycleEndDecision.Missed), VisitAsync(shops[0]));
+        VisitDue[] settled = await db.VisitDues.AsNoTracking().ToArrayAsync();
+        Assert.Single(settled.Where(due => due.LocationId != shops[0]).Select(due => due.State).Distinct());
+        Assert.True(settled.Single(due => due.LocationId == shops[0]).State is VisitDueState.Done or VisitDueState.Missed);
+        digest = await new CycleEndStore(db, TimeProvider.System).ReadAsync("rep-a");
+        Assert.Empty(digest.Waiting);
+        Assert.InRange(digest.Decided.Count, shops.Count - 1, shops.Count);
+
+        async Task SettleAsync(CycleEndDecision decision)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            await new CycleEndStore(own, TimeProvider.System).SettleAsync(
+                "rep-a", [.. digest.Waiting.Select(visit => new VisitSettlement(visit.Id, decision))], onlyWaiting: true);
+        }
+
+        async Task VisitAsync(int shop)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            SaveCallResult call = await new CallStore(
+                own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System).SaveAsync(
+                shop, "rep-a", new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "New range", [], []));
+            Assert.Equal(SaveCallStatus.Saved, call.Status);
+        }
+
         async Task AssertDecidedAsync()
         {
             AbsenceVisit[] decided = await db.AbsenceVisits.AsNoTracking().ToArrayAsync();
