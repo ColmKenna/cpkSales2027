@@ -502,7 +502,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             "offer" => ($"{CreatePage}?BuyProductId={one}&GetProductId={two}", Terms(name, "10", "2", ("Reward", "Free"))),
             "bundle" => ($"{BundlePage}?Products={one},{two}", Bundle(name, "15", (one, "1"), (two, "1"))),
             "mix" => ($"{MixPage}?Products={one},{two}", Mix(name, "3", "20")),
-            _ => (ThresholdPage, Threshold(name, "90000", "25"))
+            _ => (ThresholdPage, Threshold(name, "90000", "95")) // No other test takes as much off for less.
         };
         int customer, second;
         await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
