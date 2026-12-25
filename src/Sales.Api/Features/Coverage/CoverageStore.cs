@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -108,13 +109,23 @@ internal sealed class CoverageStore(
         return byLocation.Concat(byTown).Concat(byCounty).Concat(byRegion);
     }
 
-    /// <summary>The locations that are assigned to a rep now: those they own, and those they are a specialist at.</summary>
-    public IQueryable<Location> AssignedTo(string repId) =>
-        OwnedBy(repId).Union(db.SpecialistLocations(repId));
+    /// <summary>
+    ///     The locations that a rep may work at now: those they own, those they are a specialist at, and those where they
+    ///     cover a visit for a rep who is off.
+    /// </summary>
+    public IQueryable<Location> AssignedTo(string repId)
+    {
+        IQueryable<Location> covered =
+            from cover in db.CoversNow(new BusinessCalendar(timeProvider).Today)
+            where cover.RepId == repId
+            join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
+            select location;
+        return OwnedBy(repId).Union(db.SpecialistLocations(repId)).Union(covered);
+    }
 
     /// <summary>
     ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
-    ///     orders. A specialist may do what the owner may.
+    ///     orders. A specialist and a covering rep may do what the owner may.
     /// </summary>
     public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
         AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);

@@ -46,6 +46,10 @@ else if (Model.Hub.Closure is { Text: { } closed })
         @(specialist.IsPrimaryRep ? "You are also its Primary Rep." : $"Primary Rep: {specialist.PrimaryRep ?? "nobody yet"}.")
     </p>
 }
+@if (Model.Hub.Cover is { } cover)
+{
+    <div class="notice"><span><strong>@cover.FullText.</strong> Finish Draft Orders by then. The Location stays theirs.</span></div>
+}
 @if (Model.Hub.CanRecord)
 {
     <p class="actions">

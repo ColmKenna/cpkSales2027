@@ -35,7 +35,7 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         _shop = await AddShopAsync("Murphy's");
         await AssignAsync(_shop, Colm);
         _store = new PlannerStore(
-            _db, _coverage, new LocationSetupStore(_db), new RepWorkingDayStore(_db, new RepStore(_db)),
+            _db, new LocationSetupStore(_db), new RepWorkingDayStore(_db, new RepStore(_db)),
             new BusinessCalendar(_clock));
     }
 

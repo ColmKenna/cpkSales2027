@@ -275,6 +275,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
             due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique();
+            UseCaseSensitiveCollation(due.Property(d => d.SettledById).HasMaxLength(Order.MaxSubjectIdLength));
+            due.Property(d => d.SettledAtUtc).HasConversion(UtcDateTime);
+            due.Property(d => d.MissedReason).HasMaxLength(CycleEndRules.MaxReasonLength);
         });
 
         modelBuilder.Entity<TerritoryAssignment>(assignment =>

@@ -140,9 +140,11 @@ internal sealed class CallStore(
 
             // A phone call is not a visit, so the location still waits for one.
             if (call.Channel == CallChannel.InPerson)
-                await db.OpenVisitDues(locationId, _calendar.Today)
+                await db.VisitDuesMadeOn(locationId, _calendar.Today)
                     .ExecuteUpdateAsync(
-                        due => due.SetProperty(d => d.State, VisitDueState.Done).SetProperty(d => d.CallId, call.Id),
+                        due => due.SetProperty(d => d.State, VisitDueState.Done)
+                            .SetProperty(d => d.CallId, call.Id)
+                            .SetProperty(d => d.MissedReason, (string?)null),
                         cancellation);
             return new SaveCallResult(SaveCallStatus.Saved, call.Id);
         }, cancellationToken);
@@ -179,7 +181,7 @@ internal sealed class CallStore(
                     }
                 ];
 
-            // Owning the location means that the rep is saved already, because the assignment refers to them.
+            // The rep is saved already, because what gives them the location refers to them.
             return new Call
             {
                 SubmissionId = submission.SubmissionId,

@@ -7,8 +7,9 @@ namespace Sales.Api.Features.Visits;
 
 /// <param name="IsClosed">Whether it is closed for good.</param>
 /// <param name="IsSpecialist">Whether the rep is only a specialist there, and not its owner.</param>
+/// <param name="CoveringFor">The owner that the rep covers a visit for, or null.</param>
 internal sealed record RepLocationMatch(
-    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist);
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor);
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -36,7 +37,7 @@ internal sealed record SpecialistRole(IReadOnlyList<RepBrand> Brands, string? Pr
 
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
-///     was theirs before but is not now. Specialist is null unless they are one there. Positions has the location's position and then the one before it, as far as
+///     was theirs before but is not now. Specialist is null unless they are one there, and Cover unless they cover a visit there. Positions has the location's position and then the one before it, as far as
 ///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
 ///     location is closed for good, in the reps' local time, or null while it is open. VisitsDue has the visits that it is
 ///     waiting for now, first deadline first, and nothing for a former owner.
@@ -47,6 +48,7 @@ internal sealed record RepLocation(
     RepMainContact? MainContact,
     bool IsAssigned,
     SpecialistRole? Specialist,
+    RepCover? Cover,
     IReadOnlyList<RepPosition> Positions,
     ClosureState? Closure,
     DateTimeOffset? ClosedAt,
@@ -59,7 +61,8 @@ internal sealed class RepLocationStore(
     CoverageStore coverage,
     LocationPositionStore positions,
     TemporaryClosureStore closures,
-    RepProductStore products)
+    RepProductStore products,
+    BusinessCalendar calendar)
 {
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
@@ -75,7 +78,20 @@ internal sealed class RepLocationStore(
         IQueryable<Location> owned = coverage.OwnedBy(repId);
         bool hasSpecialist = await db.SpecialistAssignments.AsNoTracking()
             .AnyAsync(a => a.RepId == repId && a.EndedAtUtc == null, cancellationToken);
-        IQueryable<Location> assigned = hasSpecialist ? coverage.AssignedTo(repId) : owned;
+        bool hasCover = await db.AbsenceVisits.AsNoTracking()
+            .AnyAsync(v => v.Decision == AbsenceDecision.Cover && v.CoveringRepId == repId, cancellationToken);
+        IQueryable<Location> assigned = owned;
+        if (hasSpecialist)
+            assigned = assigned.Union(db.SpecialistLocations(repId));
+        if (hasCover)
+        {
+            IQueryable<Location> covered =
+                from cover in db.CoversNow(calendar.Today)
+                where cover.RepId == repId
+                join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
+                select location;
+            assigned = assigned.Union(covered);
+        }
         IQueryable<Location> locations = assigned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
@@ -95,24 +111,56 @@ internal sealed class RepLocationStore(
                 l.Customer.Name,
                 l.Town.Name,
                 l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
-                false))
+                false,
+                null))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
-        if (hasSpecialist && rows.Count > 0)
+        if ((hasSpecialist || hasCover) && rows.Count > 0)
         {
             int[] pageIds = [.. rows.Select(row => row.Id)];
-            HashSet<int> ownedIds =
-            [
-                .. await owned
-                    .Where(l => pageIds.Contains(l.Id))
-                    .Select(l => l.Id)
-                    .ToListAsync(cancellationToken)
-            ];
+            HashSet<int> specialistOnlyIds = [];
+            if (hasSpecialist)
+            {
+                HashSet<int> ownedIds =
+                [
+                    .. await owned
+                        .Where(l => pageIds.Contains(l.Id))
+                        .Select(l => l.Id)
+                        .ToListAsync(cancellationToken)
+                ];
+                if (hasCover)
+                {
+                    List<int> matchedIds = await db.SpecialistMatchesNow()
+                        .Where(match => match.RepId == repId && pageIds.Contains(match.LocationId))
+                        .Select(match => match.LocationId)
+                        .Distinct()
+                        .ToListAsync(cancellationToken);
+                    specialistOnlyIds = [.. matchedIds.Where(id => !ownedIds.Contains(id))];
+                }
+                else
+                {
+                    specialistOnlyIds = [.. pageIds.Where(id => !ownedIds.Contains(id))];
+                }
+            }
+
+            Dictionary<int, string> coversByLocation = [];
+            if (hasCover)
+            {
+                var coverRows = await db.CoversNow(calendar.Today)
+                    .Where(cover => cover.RepId == repId && pageIds.Contains(cover.LocationId))
+                    .Select(cover => new { cover.LocationId, cover.AbsentRepName })
+                    .ToListAsync(cancellationToken);
+                foreach (var cover in coverRows)
+                    coversByLocation.TryAdd(cover.LocationId, cover.AbsentRepName);
+            }
+
             for (int i = 0; i < rows.Count; i++)
             {
-                if (!ownedIds.Contains(rows[i].Id))
-                    rows[i] = rows[i] with { IsSpecialist = true };
+                bool isSpecialist = specialistOnlyIds.Contains(rows[i].Id);
+                coversByLocation.TryGetValue(rows[i].Id, out string? coveringFor);
+                if (isSpecialist || coveringFor is not null)
+                    rows[i] = rows[i] with { IsSpecialist = isSpecialist, CoveringFor = coveringFor };
             }
         }
 
@@ -129,10 +177,13 @@ internal sealed class RepLocationStore(
         RepOwnership ownership = await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken);
         bool isSpecialist = await db.SpecialistMatchesNow()
             .AnyAsync(match => match.RepId == repId && match.LocationId == locationId, cancellationToken);
-        bool isAssigned = isSpecialist || ownership == RepOwnership.Current;
+        RepCover? cover = PlannerStore.Describe(await db.CoversNow(calendar.Today)
+            .Where(c => c.RepId == repId && c.LocationId == locationId)
+            .ToListAsync(cancellationToken));
+        bool isAssigned = isSpecialist || cover is not null || ownership == RepOwnership.Current;
         IReadOnlyList<LocationActivity> recent =
             await ReadRecentAsync(locationId, repId, isAssigned, cancellationToken);
-        if (ownership == RepOwnership.Never && !isSpecialist && recent.Count == 0)
+        if (ownership == RepOwnership.Never && !isAssigned && recent.Count == 0)
             return null;
 
         SpecialistRole? specialist = null;
@@ -173,6 +224,7 @@ internal sealed class RepLocationStore(
                 l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
                 specialist,
+                cover,
                 taken,
                 closure,
                 closedAt,

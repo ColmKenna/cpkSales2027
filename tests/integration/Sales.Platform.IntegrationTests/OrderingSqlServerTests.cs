@@ -804,7 +804,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.SaveChangesAsync();
         var setups = new LocationSetupStore(db);
         var planner = new PlannerStore(
-            db, CoverageOn(db), setups, new RepWorkingDayStore(db, new RepStore(db)), new BusinessCalendar(TimeProvider.System));
+            db, setups, new RepWorkingDayStore(db, new RepStore(db)), new BusinessCalendar(TimeProvider.System));
         IReadOnlyList<PlannedLocation> planned = (await planner.ReadAsync("rep-a", today)).Locations;
         Assert.Equal(today, planned.Single(p => p.Location.Id == shops[0]).Visits.Single(v => v.ScheduledOn != null).ScheduledOn);
         Assert.Equal(new GeoPosition(52.9, -6.2), planned.Single(p => p.Location.Id == shops[5]).Position);
@@ -886,7 +886,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.SaveChangesAsync();
 
         Task<RecordAbsenceResult>[] recording = [RecordAsync(3, 5), RecordAsync(2, 4)];
-        Task<ScheduleVisitResult>[] scheduling = [.. shops.Skip(2).Select(ScheduleAsync)];
+        Task<ScheduleVisitResult>[] scheduling = [.. shops.Skip(2).Select(shop => ScheduleAsync(shop, "rep-a"))];
         RecordAbsenceResult[] recorded = await Task.WhenAll(recording);
         ScheduleVisitResult[] scheduled = await Task.WhenAll(scheduling);
 
@@ -917,6 +917,57 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Single(await db.PlannedAbsences.AsNoTracking().ToListAsync());
         await AssertDecidedAsync();
 
+        // A covering rep can do their work while another manager takes the cover back.
+        var cover = new VisitDecision(AbsenceDecision.Cover, CoveringRep: new StaffMember("rep-b", "Aoife", null));
+        affected = (await visits.FindAsync((await db.PlannedAbsences.AsNoTracking().SingleAsync()).Id))!;
+        Assert.Equal(ids.Length, (await DecideAsync(cover)).Count);
+        var calendar = new BusinessCalendar(TimeProvider.System);
+        Assert.Equal(ids.Length, (await new RepHomeStore(db, calendar).ReadCoveringAsync("rep-b")).Count);
+        Assert.Equal(ids.Length, await CoverageOn(db).AssignedTo("rep-b").CountAsync());
+        var planner = new PlannerStore(
+            db, new LocationSetupStore(db), new RepWorkingDayStore(db, new RepStore(db)), calendar);
+        RepPlanner covering = await planner.ReadAsync("rep-b", null);
+        Assert.Equal(ids.Length, covering.Locations.Count);
+        Assert.All(covering.Locations, location => Assert.Equal("Colm", location.Cover?.ForRepName));
+        Assert.Equal(ids.Length, (await planner.ReadAsync("rep-a", null)).HandedOver.Count);
+        Task<DecideVisitsResult> takingBack = DecideAsync(new VisitDecision(AbsenceDecision.Keep));
+        Task<ScheduleVisitResult>[] planning = [.. covering.Locations.Select(l => ScheduleAsync(l.Location.Id, "rep-b"))];
+        Assert.Equal(ids.Length, (await takingBack).Count);
+        Assert.All(await Task.WhenAll(planning), result => Assert.True(
+            result.Status is ScheduleVisitStatus.Saved or ScheduleVisitStatus.NotFound));
+        Assert.All(await db.VisitDues.AsNoTracking().ToListAsync(), due => Assert.Null(due.ScheduledOn));
+        Assert.Empty(await CoverageOn(db).AssignedTo("rep-b").ToListAsync());
+
+        // Once the visits have ended, the rep decides about them in two windows while they visit one of the shops.
+        await db.VisitDues.ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.StartsOn, today.AddDays(-20)).SetProperty(d => d.EndsOn, today.AddDays(-8)));
+        CycleEndDigest digest = await new CycleEndStore(db, TimeProvider.System).ReadAsync("rep-a");
+        Assert.Equal(shops, digest.Waiting.Select(visit => visit.Location.Id).Order());
+        await Task.WhenAll(
+            SettleAsync(CycleEndDecision.KeepOverdue), SettleAsync(CycleEndDecision.Missed), VisitAsync(shops[0]));
+        VisitDue[] settled = await db.VisitDues.AsNoTracking().ToArrayAsync();
+        Assert.Single(settled.Where(due => due.LocationId != shops[0]).Select(due => due.State).Distinct());
+        Assert.True(settled.Single(due => due.LocationId == shops[0]).State is VisitDueState.Done or VisitDueState.Missed);
+        digest = await new CycleEndStore(db, TimeProvider.System).ReadAsync("rep-a");
+        Assert.Empty(digest.Waiting);
+        Assert.InRange(digest.Decided.Count, shops.Count - 1, shops.Count);
+
+        async Task SettleAsync(CycleEndDecision decision)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            await new CycleEndStore(own, TimeProvider.System).SettleAsync(
+                "rep-a", [.. digest.Waiting.Select(visit => new VisitSettlement(visit.Id, decision))], onlyWaiting: true);
+        }
+
+        async Task VisitAsync(int shop)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            SaveCallResult call = await new CallStore(
+                own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System).SaveAsync(
+                shop, "rep-a", new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "New range", [], []));
+            Assert.Equal(SaveCallStatus.Saved, call.Status);
+        }
+
         async Task AssertDecidedAsync()
         {
             AbsenceVisit[] decided = await db.AbsenceVisits.AsNoTracking().ToArrayAsync();
@@ -931,7 +982,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         {
             await using OrderingDbContext own = CreateRetryingContext();
             return await new AbsenceVisitStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System)
-                .DecideAsync(saved.Id, affected.Days, ids, decision, onlyUndecided: false, "manager");
+                .DecideAsync(affected.Id, affected.Days, ids, decision, onlyUndecided: false, "manager");
         }
 
         async Task<RecordAbsenceResult> RecordAsync(int first, int last, AbsentDays? extended = null)
@@ -948,11 +999,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .RecordAsync(rep, new AbsentDays(today.AddDays(first), today.AddDays(last), null), extended, "manager");
         }
 
-        async Task<ScheduleVisitResult> ScheduleAsync(int shop)
+        async Task<ScheduleVisitResult> ScheduleAsync(int shop, string repId)
         {
             await using OrderingDbContext own = CreateRetryingContext();
             return await new VisitScheduleStore(own, CoverageOn(own), TimeProvider.System)
-                .SetDayAsync(shop, "rep-a", null, day, isLateConfirmed: false);
+                .SetDayAsync(shop, repId, null, day, isLateConfirmed: false);
         }
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
@@ -2212,7 +2263,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             coverage,
             new LocationPositionStore(db, coverage, TimeProvider.System),
             new TemporaryClosureStore(db, coverage, TimeProvider.System),
-            new RepProductStore(db, TimeProvider.System));
+            new RepProductStore(db, TimeProvider.System),
+            new BusinessCalendar(TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
         await store.SearchAsync("rep-a", "murphy 0000", null);
@@ -2394,7 +2446,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             queryCoverage,
             new LocationPositionStore(db, queryCoverage, TimeProvider.System),
             new TemporaryClosureStore(db, queryCoverage, TimeProvider.System),
-            new RepProductStore(db, TimeProvider.System));
+            new RepProductStore(db, TimeProvider.System),
+            new BusinessCalendar(TimeProvider.System));
 
         RepLocationMatches first = (await store.SearchAsync("rep-a", null, null))!;
         RepLocationMatches second = (await store.SearchAsync("rep-a", null, first.Next))!;

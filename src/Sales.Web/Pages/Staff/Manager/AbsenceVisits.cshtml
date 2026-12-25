@@ -39,8 +39,8 @@ else
         <ul class="counts">
             <li><strong>Extend:</strong> the visit gets a later due date.</li>
             <li><strong>Keep:</strong> the due date stays, and @absence.RepName visits before or after the absence.</li>
-            <li><strong>Cover:</strong> another rep makes the visit. For now this only records who. They don't see the visit
-                yet, so arrange it with them.</li>
+            <li><strong>Cover:</strong> another rep makes the visit. They see the Location and what was recorded there from now until
+                the visit is due, or until the absence ends if that is later. It stays @absence.RepName's Location.</li>
         </ul>
         @if (allFailed)
         {
@@ -73,7 +73,7 @@ else
                     <label for="all-rep">Covering rep</label>
                     <select id="all-rep" name="CoveringRepId" aria-describedby="@(allFailed ? "all-problem" : null)">
                         <option value="">Choose a rep</option>
-                        @foreach (RepDto rep in Model.Data.Reps)
+                        @foreach (CoveringRepDto rep in Model.Data.Reps)
                         {
                             <option value="@rep.Id" selected="@(allFailed && rep.Id == Model.CoveringRepId)">@rep.Label</option>
                         }
@@ -151,7 +151,7 @@ else
                                 <label for="cover-@visit.Id">Covering rep</label>
                                 <select id="cover-@visit.Id" name="CoveringRepId" aria-describedby="@describedBy">
                                     <option value="">Choose a rep</option>
-                                    @foreach (RepDto rep in Model.Data.Reps)
+                                    @foreach (CoveringRepDto rep in Model.Data.Reps)
                                     {
                                         <option value="@rep.Id" selected="@(rep.Id == coveringRep)">@rep.Label</option>
                                     }

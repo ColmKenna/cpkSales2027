@@ -5,7 +5,7 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     Keeps the visits that are due in step with how often each location should be visited. Visits that are done,
-///     cancelled or overdue stay as they are, and no visit is made for a period that has already ended.
+///     cancelled, missed or overdue stay as they are, and no visit is made for a period that has already ended.
 /// </summary>
 internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvider)
 {
@@ -59,10 +59,17 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         if (await FindChangesAsync(locationId, locationId, cancellationToken) is not [var changes])
             return false;
 
+        // A covering rep chose the days of these visits, so the rep who makes the next ones doesn't get them.
+        HashSet<int> covered =
+        [
+            .. await db.CoversNow(_calendar.Today).Where(cover => cover.LocationId == locationId)
+                .Select(cover => cover.VisitDueId)
+                .ToListAsync(cancellationToken)
+        ];
         db.VisitDues.RemoveRange(changes.Unwanted);
         List<(DateOnly Day, int? Minutes)> planned =
         [
-            .. changes.Unwanted.Where(due => due.ScheduledOn is not null)
+            .. changes.Unwanted.Where(due => due.ScheduledOn is not null && !covered.Contains(due.Id))
                 .Select(due => (due.ScheduledOn!.Value, due.Minutes))
         ];
         foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
@@ -74,7 +81,8 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             // The day that was on time is in a later period now.
             if (due.ScheduledOn is { } day && day <= oldDeadline && day > due.EndsOn)
             {
-                planned.Add((day, due.Minutes));
+                if (!covered.Contains(due.Id))
+                    planned.Add((day, due.Minutes));
                 (due.ScheduledOn, due.Minutes) = (null, null);
             }
         }
@@ -109,7 +117,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             foreach ((DateOnly day, int? minutes) in planned)
                 if (db.VisitDues.Local.SingleOrDefault(due =>
                         due.LocationId == locationId && due.StartsOn <= day && due.PeriodEndsOn >= day &&
-                        due.NeedsDay(_calendar.Today)) is { } due)
+                        due.NeedsDay(_calendar.Today) && !covered.Contains(due.Id)) is { } due)
                     (due.ScheduledOn, due.Minutes) = (day, minutes);
         }
 

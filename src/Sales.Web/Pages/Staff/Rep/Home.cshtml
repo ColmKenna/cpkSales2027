@@ -54,6 +54,32 @@
         </details>
     </section>
 }
+@if (Model.Home.CycleDecisions > 0)
+{
+    <section class="card">
+        <h2>Cycle End Digest</h2>
+        <p><strong>@(Model.Home.CycleDecisions == 1 ? "1 visit was" : $"{Model.Home.CycleDecisions} visits were") not made in time.</strong> Keep them overdue or mark them as missed.</p>
+        <a class="btn btn-primary" asp-page="./CycleEnd">Open digest</a>
+    </section>
+}
+@if (Model.Home.Covering.Length > 0)
+{
+    <section class="card">
+        <h2>Covering for other reps</h2>
+        <p>These Locations are open to you while you cover. Choose the days in your <a asp-page="./Planner">Planner</a>.</p>
+        <ul class="visits" role="list">
+            @foreach (CoveredVisitDto visit in Model.Home.Covering)
+            {
+                <li>
+                    <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                    <div>@visit.Customer, @visit.Town</div>
+                    <div><strong>@RepCoverDto.Describe(visit.ForRepName)</strong> until @VisitDueDto.Format(visit.CoverEndsOn)</div>
+                    <div>Visit due: @visit.Due.DeadlineText · @visit.DayText</div>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>Today</h2>
     <p>

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -9,7 +10,7 @@ internal enum ScheduleVisitStatus
     /// <summary>The visit is on the day now, or has no day any more.</summary>
     Saved,
 
-    /// <summary>The location is not the rep's.</summary>
+    /// <summary>The location is not the rep's, and they don't cover a visit there.</summary>
     NotFound,
 
     /// <summary>The visit can't be made on that day. See <see cref="VisitDayRules" />.</summary>
@@ -18,11 +19,13 @@ internal enum ScheduleVisitStatus
     /// <summary>The day is after the deadline, which the rep has not confirmed. Nothing is saved.</summary>
     Late,
 
-    /// <summary>The visit is not on the day that the rep saw, or was made or cancelled since.</summary>
+    /// <summary>
+    ///     The visit is not on the day that the rep saw, or was made, cancelled or given to another rep since.
+    /// </summary>
     VisitChanged
 }
 
-/// <param name="Location">The location's name, when it is the rep's.</param>
+/// <param name="Location">The location's name, when the rep has visits to make there.</param>
 /// <param name="DueBy">The deadline that the day is after, when the rep has to confirm that.</param>
 /// <param name="Problem">Why the visit can't be made on that day, when that is so.</param>
 internal sealed record ScheduleVisitResult(
@@ -54,10 +57,7 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                 return new ScheduleVisitResult(ScheduleVisitStatus.NotFound);
 
             DateOnly today = _calendar.Today;
-            VisitDue[] open = await db.VisitDues
-                .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open)
-                .OrderBy(due => due.EndsOn)
-                .ToArrayAsync(cancellation);
+            VisitDue[] open = await ReadOpenAsync(locationId, repId, cancellation);
             VisitDue[] chosen =
                 [.. open.Where(due => from is null ? due.NeedsDay(today) : due.ScheduledOn == from)];
             if (chosen.Length == 0 || from == day)
@@ -71,6 +71,9 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                     .Where(c => c.LocationId == locationId && c.StartsOn <= newDay && c.EndsOn >= newDay)
                     .Select(c => new { c.StartsOn, c.EndsOn })
                     .FirstOrDefaultAsync(cancellation);
+                Dictionary<int, DateOnly> coverEnds = await db.CoversNow(today)
+                    .Where(cover => cover.LocationId == locationId && cover.RepId == repId)
+                    .ToDictionaryAsync(cover => cover.VisitDueId, cover => cover.EndsOn, cancellation);
                 bool isOff = await db.PlannedAbsences.AnyAsync(
                     a => a.RepId == repId && a.MinutesOff == null && a.StartsOn <= newDay && a.EndsOn >= newDay,
                     cancellation);
@@ -80,24 +83,34 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                         chosen.Min(due => due.StartsOn),
                         isOff,
                         closure?.StartsOn,
-                        closure?.EndsOn) is { } problem)
+                        closure?.EndsOn,
+                        chosen.Max(due => EndOfCover(due))) is { } problem)
                     return new ScheduleVisitResult(ScheduleVisitStatus.NotAllowed, name, Problem: problem);
 
                 VisitDue[] covered =
                 [
                     .. open.Where(due =>
-                        due.StartsOn <= newDay && (due.NeedsDay(today) || due.ScheduledOn == from))
+                        due.StartsOn <= newDay && !(EndOfCover(due) < newDay) &&
+                        (due.NeedsDay(today) || due.ScheduledOn == from))
                 ];
                 if (!isLateConfirmed && covered[0].EndsOn < newDay)
                     return new ScheduleVisitResult(ScheduleVisitStatus.Late, name, covered[0].EndsOn);
 
+                // Those that have not begun by an earlier day need another visit.
+                foreach (VisitDue due in chosen.Except(covered))
+                    due.ScheduledOn = null;
                 foreach (VisitDue due in covered)
                     due.ScheduledOn = newDay;
+
+                DateOnly? EndOfCover(VisitDue due) =>
+                    coverEnds.TryGetValue(due.Id, out DateOnly endsOn) ? endsOn : null;
+            }
+            else
+            {
+                foreach (VisitDue due in chosen)
+                    due.ScheduledOn = null;
             }
 
-            // Those that have not begun by an earlier day need another visit.
-            foreach (VisitDue due in chosen.Where(due => day is null || due.StartsOn > day))
-                due.ScheduledOn = null;
             await db.SaveChangesAsync(cancellation);
             return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
         }, cancellationToken);
@@ -116,9 +129,8 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             if (name is null)
                 return new ScheduleVisitResult(ScheduleVisitStatus.NotFound);
 
-            VisitDue[] visits = await db.VisitDues
-                .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open && due.ScheduledOn == day)
-                .ToArrayAsync(cancellation);
+            VisitDue[] visits =
+                [.. (await ReadOpenAsync(locationId, repId, cancellation)).Where(due => due.ScheduledOn == day)];
             if (visits.Length == 0 || day < _calendar.Today)
                 return new ScheduleVisitResult(ScheduleVisitStatus.VisitChanged, name);
 
@@ -128,8 +140,27 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
         }, cancellationToken);
 
-    /// <summary>Returns the location's name, or null when it is not the rep's.</summary>
-    private Task<string?> FindNameAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        coverage.OwnedBy(repId).Where(l => l.Id == locationId).Select(l => l.Name)
+    /// <summary>Returns the location's name, or null when the rep neither owns it nor covers a visit there.</summary>
+    private Task<string?> FindNameAsync(int locationId, string repId, CancellationToken cancellationToken)
+    {
+        IQueryable<Location> owned = coverage.OwnedBy(repId);
+        IQueryable<VisitCover> covers = db.CoversNow(_calendar.Today).Where(cover => cover.RepId == repId);
+        return db.Locations
+            .Where(l => l.Id == locationId &&
+                (owned.Any(own => own.Id == l.Id) || covers.Any(cover => cover.LocationId == l.Id)))
+            .Select(l => l.Name)
             .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>Reads the open visits at a location that are the rep's to make, first deadline first.</summary>
+    private async Task<VisitDue[]> ReadOpenAsync(int locationId, string repId, CancellationToken cancellationToken)
+    {
+        // Two queries, because the first tracks nothing.
+        int[] ids = await db.VisitsOf(repId, _calendar.Today)
+            .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open)
+            .Select(due => due.Id)
+            .ToArrayAsync(cancellationToken);
+        return await db.VisitDues.Where(due => ids.Contains(due.Id)).OrderBy(due => due.EndsOn)
+            .ToArrayAsync(cancellationToken);
+    }
 }
