@@ -149,14 +149,14 @@ public sealed partial class ClientDetailsService
         CancellationToken cancellationToken)
     {
         if (names.Count == 0)
-            return new HashSet<string>(StringComparer.Ordinal);
+            return [with(StringComparer.Ordinal)];
 
         List<string> found = await _configurationDbContext.IdentityResources
             .AsNoTracking()
             .Where(resource => names.Contains(resource.Name))
             .Select(resource => resource.Name)
             .ToListAsync(cancellationToken);
-        return new HashSet<string>(found, StringComparer.Ordinal);
+        return [with(StringComparer.Ordinal), .. found];
     }
 
     private async Task<HashSet<string>> LoadExistingApiScopeNamesAsync(
@@ -164,14 +164,14 @@ public sealed partial class ClientDetailsService
         CancellationToken cancellationToken)
     {
         if (names.Count == 0)
-            return new HashSet<string>(StringComparer.Ordinal);
+            return [with(StringComparer.Ordinal)];
 
         List<string> found = await _configurationDbContext.ApiScopes
             .AsNoTracking()
             .Where(scope => names.Contains(scope.Name))
             .Select(scope => scope.Name)
             .ToListAsync(cancellationToken);
-        return new HashSet<string>(found, StringComparer.Ordinal);
+        return [with(StringComparer.Ordinal), .. found];
     }
 
     private static (List<string>? FinalScopes, string? Error) ResolveFinalScopes(

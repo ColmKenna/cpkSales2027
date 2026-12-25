@@ -48,10 +48,7 @@ public static class BuiltInIdentityResourcePolicy
     ///     exactly the names protected by identity, so adding an entry protects a resource outright.
     /// </summary>
     private static readonly FrozenDictionary<string, string[]> InvariantClaimsByResource =
-        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
-        {
-            [OpenIdResourceName] = [SubjectClaimType]
-        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        [with(StringComparer.OrdinalIgnoreCase), KeyValuePair.Create(OpenIdResourceName, (string[])[SubjectClaimType])];
 
     /// <summary>
     ///     True when a resource of this name is protocol-mandatory, regardless of whether a row for it

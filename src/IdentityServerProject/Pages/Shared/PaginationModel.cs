@@ -13,7 +13,7 @@ public sealed class PaginationModel
     public required bool HasNextPage { get; init; }
     public required string Noun { get; init; }
     public string Page { get; init; } = "./Index";
-    public IDictionary<string, string?> RouteValues { get; init; } = new Dictionary<string, string?>();
+    public IDictionary<string, string?> RouteValues { get; init; } = (Dictionary<string, string?>)[];
 
     /// <summary>
     ///     Route values for the previous page link, or null when there is no previous page.
@@ -58,7 +58,7 @@ public static class PaginationExtensions
 {
     public static PaginationModel ToPagination<T>(this ListResult<T> result, string noun, string? filter = null)
     {
-        var routeValues = new Dictionary<string, string?>();
+        Dictionary<string, string?> routeValues = [];
         if (!string.IsNullOrWhiteSpace(filter))
             routeValues["Filter"] = filter;
 

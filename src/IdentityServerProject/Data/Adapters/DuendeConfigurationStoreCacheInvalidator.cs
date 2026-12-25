@@ -38,7 +38,7 @@ public sealed class DuendeConfigurationStoreCacheInvalidator(
         if (origins is null)
             return;
 
-        var keys = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> keys = [with(StringComparer.Ordinal)];
         foreach (string origin in origins)
         {
             if (string.IsNullOrWhiteSpace(origin))

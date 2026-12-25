@@ -40,7 +40,7 @@ public sealed class UserGrantRevoker(
         // SQL Server ignores case when it matches IDs, so a grant can return an ID in another case.
         StringComparer idComparer = StringComparer.OrdinalIgnoreCase;
         var clientIdsByUser = userIds.Distinct(idComparer)
-            .ToDictionary(id => id, _ => new HashSet<string>(StringComparer.Ordinal), idComparer);
+            .ToDictionary(id => id, static HashSet<string> (_) => [with(StringComparer.Ordinal)], idComparer);
         int count = 0;
         if (clientIdsByUser.Count == 0)
             return new RevokedUserGrants(count, clientIdsByUser);
