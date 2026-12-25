@@ -1,0 +1,168 @@
+@page "/manager/territories/specialists/new"
+@model Sales.Web.Pages.Staff.Manager.AttachSpecialistModel
+@{
+    ViewData["Title"] = "Attach a Specialist";
+    ScopeChoicesDto choices = Model.Form.Choices;
+}
+@functions {
+    private void WriteProblem(string id, string? problem)
+    {
+        if (problem is not null)
+        {
+            <span id="@id" class="field-validation-error">@problem</span>
+        }
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./Specialists">Specialists</a>
+    <span aria-current="page">Attach a Specialist</span>
+</nav>
+<h1>Attach a Specialist</h1>
+<p>The rep can then find these Locations, record Calls and take Orders there. The Primary Rep does not change. Nothing
+    changes until you confirm.</p>
+@if (Model.IsReviewed && Model.Preview is null)
+{
+    <div class="alert alert-error" role="alert">Something needs your attention below.</div>
+}
+<form method="post" asp-page="./AttachSpecialist" asp-page-handler="Preview" asp-fragment="impact">
+    @* The Enter key presses the first button of a form, which must not be one that removes a group. *@
+    <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true">Preview</button>
+    <section class="card">
+        <h2>1. Choose the rep</h2>
+        <div class="field">
+            <label for="rep">Rep</label>
+            <select id="rep" name="RepId" aria-describedby="rep-error" aria-invalid="@(Model.RepProblem is null ? null : "true")">
+                <option value="">Choose a rep</option>
+                @foreach (RepDto rep in Model.Form.Reps)
+                {
+                    <option value="@rep.Id" selected="@(rep.Id == Model.RepId)">@rep.Label</option>
+                }
+            </select>
+            @{ WriteProblem("rep-error", Model.RepProblem); }
+        </div>
+    </section>
+    @for (int i = 0; i < Model.Groups.Count; i++)
+    {
+        AttachSpecialistModel.ScopeGroupInput group = Model.Groups[i];
+        string id = $"group-{i}";
+        string? customerProblem = Model.FindProblem(i, "Customer");
+        string? areaProblem = Model.FindProblem(i, "Area");
+        string? townProblem = Model.FindProblem(i, "Town");
+        string? brandProblem = Model.FindProblem(i, "BrandId");
+        <section class="card" aria-labelledby="@id">
+            <h2 id="@id">@(i == 0 ? "2. Choose the scope" : $"Or, scope {i + 1}")</h2>
+            <p>@(i == 0
+                    ? "A Location must match everything that you fill in here. Leave the rest empty."
+                    : "A Location that matches everything here is covered too.")</p>
+            <div class="form-row">
+                <div class="field">
+                    <label for="@id-brand">Brand</label>
+                    <select id="@id-brand" name="Groups[@i].BrandId" aria-describedby="@id-brand-hint @id-brand-error"
+                            aria-invalid="@(brandProblem is null ? null : "true")">
+                        <option value="">No brand</option>
+                        @foreach (FilterChoiceDto brand in choices.Brands)
+                        {
+                            <option value="@brand.Id" selected="@(brand.Id == group.BrandId)">@brand.Name</option>
+                        }
+                    </select>
+                    <small id="@id-brand-hint">Adds its products to the rep's Order Pad. It doesn't limit the Locations.</small>
+                    @{ WriteProblem($"{id}-brand-error", brandProblem); }
+                </div>
+                <div class="field">
+                    <label for="@id-customer">Customer</label>
+                    <input id="@id-customer" name="Groups[@i].Customer" value="@group.Customer" autocomplete="off"
+                           maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="@id-customer-error"
+                           aria-invalid="@(customerProblem is null ? null : "true")" />
+                    @{ WriteProblem($"{id}-customer-error", customerProblem); }
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label for="@id-area">Region or County</label>
+                    <select id="@id-area" name="Groups[@i].Area" aria-describedby="@id-area-error"
+                            aria-invalid="@(areaProblem is null ? null : "true")">
+                        <option value="">All areas</option>
+                        @foreach (ScopeAreaDto area in choices.Areas)
+                        {
+                            string value = $"{area.Level}-{area.Id}";
+                            <option value="@value" selected="@(value == group.Area)">@area.FullName@(area.Within is null ? " (Region)" : null)</option>
+                        }
+                    </select>
+                    @{ WriteProblem($"{id}-area-error", areaProblem); }
+                </div>
+                <div class="field">
+                    <label for="@id-town">Town, if only one</label>
+                    <input id="@id-town" name="Groups[@i].Town" value="@group.Town" autocomplete="off"
+                           maxlength="@GeographyLevel.MaxNameLength" aria-describedby="@id-town-error"
+                           aria-invalid="@(townProblem is null ? null : "true")" />
+                    @{ WriteProblem($"{id}-town-error", townProblem); }
+                </div>
+            </div>
+            @if (choices.Profiles.Length > 0)
+            {
+                <fieldset class="choices">
+                    <legend>Location Profiles. A Location must have every one that you tick.</legend>
+                    <div class="options">
+                        @foreach (FilterChoiceDto profile in choices.Profiles)
+                        {
+                            <label><input type="checkbox" name="Groups[@i].ProfileIds" value="@profile.Id" checked="@group.ProfileIds.Contains(profile.Id)" /> <span>@profile.Name</span></label>
+                        }
+                    </div>
+                    @{ WriteProblem($"{id}-profiles-error", Model.FindProblem(i, "ProfileIds")); }
+                </fieldset>
+            }
+            @if (Model.Groups.Count > 1)
+            {
+                <button class="btn btn-secondary" type="submit" asp-page="./AttachSpecialist" asp-page-handler="Remove"
+                        asp-route-index="@i">Remove this scope</button>
+            }
+        </section>
+    }
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Preview</button>
+        @if (Model.CanAdd)
+        {
+            <button class="btn btn-secondary" type="submit" asp-page="./AttachSpecialist" asp-page-handler="Add">Or, add another scope</button>
+        }
+    </div>
+</form>
+@if (Model is { Preview: { } preview, Form.Rep: { } chosen })
+{
+    string[] brands = [.. preview.Groups.Select(group => group.Brand?.Name).OfType<string>().Distinct()];
+    <section class="card" id="impact" aria-labelledby="impact-heading">
+        <h2 id="impact-heading">3. Attach @chosen.Name?</h2>
+        <p><strong>@ScopeGroupDto.Describe(preview.Groups)</strong></p>
+        <ul class="impact">
+            <li>@TransferAreasModel.CountLocations(preview.Locations) @(preview.Locations == 1 ? "matches" : "match") now, and others will as soon as they match</li>
+            @if (brands.Length == 0)
+            {
+                <li>No products are added to @chosen.Name's Order Pad, because the scope has no brand</li>
+            }
+            else
+            {
+                <li>@chosen.Name's Order Pad gets @(preview.Products == 1 ? "1 product" : $"{preview.Products} products") of @string.Join(", ", brands). Restricted products that @chosen.Name has no permission for are left out</li>
+            }
+            <li>The Primary Reps do not change</li>
+        </ul>
+        <form method="post" class="actions" asp-page="./AttachSpecialist">
+            <input type="hidden" name="RepId" value="@chosen.Id" />
+            @for (int i = 0; i < Model.Groups.Count; i++)
+            {
+                AttachSpecialistModel.ScopeGroupInput group = Model.Groups[i];
+                <input type="hidden" name="Groups[@i].Customer" value="@group.Customer" />
+                <input type="hidden" name="Groups[@i].Area" value="@group.Area" />
+                <input type="hidden" name="Groups[@i].Town" value="@group.Town" />
+                <input type="hidden" name="Groups[@i].BrandId" value="@group.BrandId" />
+                @foreach (int profile in group.ProfileIds)
+                {
+                    <input type="hidden" name="Groups[@i].ProfileIds" value="@profile" />
+                }
+            }
+            <button class="btn btn-primary" type="submit">Attach @chosen.Name</button>
+            <a class="btn btn-secondary" asp-page="./Specialists">Cancel</a>
+        </form>
+    </section>
+}

@@ -245,6 +245,7 @@ internal static class CallEndpoints
         string? search,
         int? categoryId,
         int? rangeId,
+        int? brandId,
         int? pages,
         ClaimsPrincipal user,
         RepProductStore store,
@@ -254,7 +255,8 @@ internal static class CallEndpoints
         pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, pages ?? 1, excludeUnavailable, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, pages ?? 1, excludeUnavailable,
+                cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
