@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -142,17 +143,73 @@ public sealed class ReplacementTests(StaffSite site) : IClassFixture<StaffSite>
 
         // The restricted one is hidden from both.
         await MarkAsync(new { markedAs = "Discontinuing" });
-        Assert.Contains($"<strong>Being discontinued — replaced by {name} v2</strong>", await ReadAsync(browser, pad));
+        Assert.Contains($"<span>Being discontinued — replaced by {name} v2</span>", await ReadAsync(browser, pad));
         Assert.Contains($"{name} (Being discontinued — replaced by {name} v2)", await ReadAsync(anyone, "/"));
 
         await MarkAsync(new { markedAs = "RunOut", runOutQuantity = 340, unit = "Each" });
         string notice = "Limited stock, no restock — not guaranteed until confirmed by head office. " +
             $"About 340 left. Replaced by {name} v2";
-        Assert.Contains($"<strong>{notice}</strong>", await ReadAsync(browser, pad));
+        Assert.Contains($"<span>{notice}</span>", await ReadAsync(browser, pad));
         Assert.Contains($"{name} ({notice})", await ReadAsync(anyone, "/"));
 
         Task MarkAsync(object request) => AssertStatusAsync(
             HttpStatusCode.OK, api.PutAsJsonAsync($"{Products}/{products[0]}/availability", request));
+    }
+
+    [Theory]
+    [InlineData("Unavailable", "Unavailable", "retired")]
+    [InlineData("TemporarilyUnavailable", "Temporarily Unavailable", "temporarily out of stock")]
+    public async Task Should_NameTheReplacementWithAnIconWhereverRepsSeeTheProduct_When_ItCannotBeOrdered(
+        string availability, string text, string reason)
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-1", $"{key}-2");
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string orders = $"/rep/locations/{location}/orders", call = $"/rep/locations/{location}/calls/new";
+        await AssertStatusAsync(HttpStatusCode.OK, api.PutAsync(Address(products[0], products[1]), null));
+
+        // It is Low on a call and on an order before it goes off sale.
+        string form = await ReadAsync(browser, call);
+        (string, string)[] recorded =
+        [
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("Channel", "InPerson"), ("Stock[0].ProductId", $"{products[0]}"),
+            ("Stock[0].IsLow", "true"), ("Stock[0].Count", "2")
+        ];
+        await RedirectAsync(PostAsync(browser, call, form, [.. recorded, ("confirmed", "true")]));
+        string order = (await RedirectAsync(PostAsync(
+            browser, $"{orders}?handler=Set&productId={products[0]}", await ReadAsync(browser, $"{orders}?search={key}"),
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("OrderQuantity", "4")))).Split('?')[0];
+        await AssertStatusAsync(HttpStatusCode.OK, availability == "Unavailable"
+            ? api.PostAsync($"{Products}/{products[0]}/retirement", null)
+            : api.PutAsJsonAsync($"{Products}/{products[0]}/availability", new { markedAs = availability }));
+
+        string explained = $"{reason}. Replaced by {key}-2";
+        string notice = availability == "Unavailable"
+            ? $"Unavailable: {explained}"
+            : $"{char.ToUpperInvariant(explained[0])}{explained[1..]}";
+        AssertNotice(notice, await ReadAsync(browser, $"{orders}?search={key}-1"));
+        AssertNotice($"Can't add: {explained}", await ReadAsync(browser, $"{orders}?tab=low"));
+
+        // The order that has it says so on every tab, and where its quantity is changed.
+        string low = await ReadAsync(browser, $"{order}?tab=low");
+        AssertNotice(notice, low);
+        Assert.Contains("<div>Added (4)</div>", low);
+        AssertNotice($"{text} since you added it: {explained}. It stays on the Order, but you can only lower its quantity or remove it.",
+            await ReadAsync(browser, $"{order}?tab=review"));
+        string popover = await ReadAsync(browser, $"{order}?tab=review&productId={products[0]}");
+        AssertNotice(notice, popover[popover.IndexOf("<dialog", StringComparison.Ordinal)..]);
+
+        // So does a call that is not saved yet, where the product is found, counted and on the draft order.
+        string found = await PostPageAsync(browser, $"{call}?handler=Edit", form,
+            [.. recorded, ("Order[0].ProductId", $"{products[0]}"), ("Order[0].Quantity", "2"), ("ProductSearch", $"{key}-1")]);
+        AssertNotice($"{notice}. You can still count it.", found, times: 2);
+        AssertNotice($"{text} since you added it: {explained}. Remove it before you save the Call.", found);
+
+        void AssertNotice(string expected, string html, int times = 1) => Assert.Equal(times, Regex.Count(
+            html, $@"<svg[^>]* data-availability=""{availability}"">(?:(?!</?svg).)*</svg>\s*<span>{Regex.Escape(expected)}</span>",
+            RegexOptions.Singleline));
     }
 
     private sealed record CreatedRange(int Id);

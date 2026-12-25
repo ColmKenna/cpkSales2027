@@ -95,8 +95,13 @@ public sealed record RepProductDto(
         : RunOutRemaining <= 0m ? "none left to order, and no restock"
         : "no longer in an active Range";
 
+    /// <summary><see cref="UnavailableReason" />, and what replaces the product.</summary>
+    public string UnavailableExplanation => UnavailableReason + AvailabilityNames.ReplacedBySentence(ReplacedBy);
+
     /// <summary>What to say on its own about a product that cannot be ordered.</summary>
-    public string UnavailableNotice => IsComingBack ? BackInStock : $"{AvailabilityText}: {UnavailableReason}";
+    public string UnavailableNotice => IsComingBack
+        ? BackInStock + AvailabilityNames.ReplacedBySentence(ReplacedBy)
+        : $"{AvailabilityText}: {UnavailableExplanation}";
 
     public string AvailabilityText => AvailabilityNames.Text(Availability);
 
