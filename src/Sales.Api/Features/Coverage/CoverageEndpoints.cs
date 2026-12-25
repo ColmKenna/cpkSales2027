@@ -91,10 +91,7 @@ internal static class CoverageEndpoints
         if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (FindRep(reps, request.RepId) is not { } rep)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.RepId)] = ["Choose a current rep."]
-            });
+            return ValidationProblems.SingleField(nameof(request.RepId), "Choose a current rep.");
 
         AssignStatus status = await store.AssignAsync(
             place, rep, context.User.FindFirstValue("sub")!, request.Moving, cancellationToken);

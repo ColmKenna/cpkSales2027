@@ -164,7 +164,7 @@ internal static class ProductEndpoints
             [.. (request.AlternativeBrandIds ?? []).Distinct()],
             request.SupplierId);
         if (BrandRules.FindProblem(classification.PrimaryBrandId, classification.AlternativeBrandIds) is { } problem)
-            return Problem(nameof(request.AlternativeBrandIds), problem);
+            return ValidationProblems.SingleField(nameof(request.AlternativeBrandIds), problem);
 
         return await classifications.SetAsync(productId, classification, cancellationToken) switch
         {
@@ -197,7 +197,8 @@ internal static class ProductEndpoints
         {
             if (request.RunOutQuantity is not { } quantity ||
                 !Quantities.IsRunOut(quantity, isWhole: request.Unit == UnitOfMeasure.Each))
-                return Problem(nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
+                return ValidationProblems.SingleField(
+                    nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
 
             return await products.SetRunOutAsync(productId, quantity, request.Unit, cancellationToken) switch
             {
@@ -210,7 +211,8 @@ internal static class ProductEndpoints
         // Unavailable is not a choice here: it follows from the product's ranges and what is left of it.
         if (request.MarkedAs is not { } markedAs ||
             markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing))
-            return Problem(nameof(request.MarkedAs), "A product can be marked as Active, Discontinuing or RunOut.");
+            return ValidationProblems.SingleField(
+                nameof(request.MarkedAs), "A product can be marked as Active, Discontinuing or RunOut.");
 
         return await products.MarkAsync(productId, markedAs, cancellationToken)
             ? Results.Ok(request)
@@ -252,7 +254,7 @@ internal static class ProductEndpoints
                 productId, request.Price, request.StartsOn, cancellationToken) switch
             {
                 SchedulePriceStatus.NotFound => Results.NotFound(),
-                SchedulePriceStatus.NotInFuture => Problem(
+                SchedulePriceStatus.NotInFuture => ValidationProblems.SingleField(
                     nameof(request.StartsOn), "A scheduled price must start on a day after today, in Ireland."),
                 SchedulePriceStatus.DuplicateDate => Results.Conflict(),
                 _ => Results.Ok(request)
@@ -268,10 +270,7 @@ internal static class ProductEndpoints
     private static IResult? CheckPrice(decimal price) =>
         CatalogLimits.IsPrice(price)
             ? null
-            : Problem(
+            : ValidationProblems.SingleField(
                 "Price",
                 $"Price must be above zero, at most {CatalogLimits.MaxUnitPrice:0} and have no more than two decimal places.");
-
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

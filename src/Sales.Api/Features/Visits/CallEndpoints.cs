@@ -34,7 +34,7 @@ internal static class CallEndpoints
         int locationId, SaveCall request, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken)
     {
         if (request.CompetitorNotes?.Any(note => note is null) == true)
-            return Refuse(nameof(SaveCall.CompetitorNotes), "Leave out empty notes.");
+            return ValidationProblems.SingleField(nameof(SaveCall.CompetitorNotes), "Leave out empty notes.");
 
         var submission = new CallSubmission(
             request.SubmissionId,
@@ -51,14 +51,14 @@ internal static class CallEndpoints
             ]
         };
         if (FindProblem(submission) is { } problem)
-            return Refuse(problem.Field, problem.Message);
+            return ValidationProblems.SingleField(problem.Field, problem.Message);
 
         SaveCallResult result = await store.SaveAsync(
             locationId, user.FindFirstValue("sub")!, submission, cancellationToken);
         return result.Status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
-            SaveCallStatus.OriginalNotFound => Refuse(
+            SaveCallStatus.OriginalNotFound => ValidationProblems.SingleField(
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
             SaveCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
@@ -82,14 +82,14 @@ internal static class CallEndpoints
                 ? (nameof(CorrectCall.CompetitorNotes), "Give the competitor notes that stay on the call.")
                 : FindProblem(request.Channel, notes, request.Stock) ?? FindPhoneProblem(request.Channel, request.Stock);
         if (problem is not null)
-            return Refuse(problem.Value.Field, problem.Value.Message);
+            return ValidationProblems.SingleField(problem.Value.Field, problem.Value.Message);
 
         CompetitorNoteText[] competitorNotes =
             [.. request.CompetitorNotes!.Select(note => note with { Text = CleanNotes(note.Text) ?? "" })];
         if (competitorNotes.DistinctBy(note => note.Number).Count() != competitorNotes.Length)
-            return Refuse(nameof(CorrectCall.CompetitorNotes), "Give each note once.");
+            return ValidationProblems.SingleField(nameof(CorrectCall.CompetitorNotes), "Give each note once.");
         if (competitorNotes.Select(note => FindTextProblem(note.Text)).FirstOrDefault(p => p is not null) is { } wrong)
-            return Refuse(nameof(CorrectCall.CompetitorNotes), wrong);
+            return ValidationProblems.SingleField(nameof(CorrectCall.CompetitorNotes), wrong);
 
         CorrectCallStatus status = await store.CorrectAsync(
             locationId,
@@ -105,16 +105,13 @@ internal static class CallEndpoints
             CorrectCallStatus.NotFound => Results.NotFound(),
             CorrectCallStatus.Changed => Results.Conflict(),
             CorrectCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
-            CorrectCallStatus.AddsSomething =>
-                Refuse(nameof(CorrectCall.Stock), "Record what you want to add on a follow-up call."),
-            CorrectCallStatus.NothingLeft =>
-                Refuse(nameof(CorrectCall.Stock), "Keep at least one thing from the call."),
+            CorrectCallStatus.AddsSomething => ValidationProblems.SingleField(
+                nameof(CorrectCall.Stock), "Record what you want to add on a follow-up call."),
+            CorrectCallStatus.NothingLeft => ValidationProblems.SingleField(
+                nameof(CorrectCall.Stock), "Keep at least one thing from the call."),
             _ => Results.Ok(new SavedCall(callId, request.Channel))
         };
     }
-
-    private static IResult Refuse(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
     // Forms send two characters for a line break, which would count twice towards the limit.
     private static string? CleanNotes(string? notes) =>

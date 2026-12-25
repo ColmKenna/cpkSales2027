@@ -56,7 +56,7 @@ internal static class DraftOrderEndpoints
         DraftOrderStore store,
         CancellationToken cancellationToken) =>
         request.SubmissionId == Guid.Empty
-            ? Problem(nameof(StartOrder.SubmissionId), "Give the order an id.")
+            ? ValidationProblems.SingleField(nameof(StartOrder.SubmissionId), "Give the order an id.")
             : Describe(await store.StartAsync(
                 locationId,
                 user.FindFirstValue("sub")!,
@@ -100,7 +100,7 @@ internal static class DraftOrderEndpoints
         DraftOrderStore store,
         CancellationToken cancellationToken) =>
         request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines || lines.Any(line => line is null)
-            ? Problem(nameof(SubmitOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.")
+            ? ValidationProblems.SingleField(nameof(SubmitOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.")
             : Describe(await store.SubmitAsync(
                 locationId, user.FindFirstValue("sub")!, orderId, lines, cancellationToken));
 
@@ -120,20 +120,19 @@ internal static class DraftOrderEndpoints
         CancellationToken cancellationToken) =>
         Describe(await store.DeleteAsync(locationId, user.FindFirstValue("sub")!, orderId, cancellationToken));
 
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
-
     private static IResult Describe(DraftOrderResult result) => result.Status switch
     {
         DraftOrderStatus.Done => Results.Ok(new ChangedOrder(result.OrderId!.Value)),
         DraftOrderStatus.NotFound => Results.NotFound(),
         DraftOrderStatus.Closed => Results.Conflict(),
         DraftOrderStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-        DraftOrderStatus.QuantityNotAllowed => Problem(
+        DraftOrderStatus.QuantityNotAllowed => ValidationProblems.SingleField(
             nameof(SetQuantity.Quantity),
             $"Enter a quantity up to {CallLimits.MaxOrderQuantity} that fits the product's minimum and step."),
-        DraftOrderStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
-        DraftOrderStatus.LastLine => Problem("Lines", "A submitted order needs at least one product. Cancel it instead."),
+        DraftOrderStatus.Full => ValidationProblems.SingleField(
+            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
+        DraftOrderStatus.LastLine => ValidationProblems.SingleField(
+            "Lines", "A submitted order needs at least one product. Cancel it instead."),
         _ => Results.UnprocessableEntity()
     };
 }

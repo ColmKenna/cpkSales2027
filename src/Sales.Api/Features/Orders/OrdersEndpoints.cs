@@ -101,20 +101,21 @@ public static class OrdersEndpoints
             return Results.Unauthorized();
 
         if (request.Quantity is <= 0 or > MaxQuantity)
-            return QuantityProblem($"Quantity must be above 0 and at most {MaxQuantity}.");
+            return ValidationProblems.SingleField(
+                nameof(CreateOrderRequest.Quantity), $"Quantity must be above 0 and at most {MaxQuantity}.");
 
         PublicCatalogItem? item = await catalogLookup.FindByIdAsync(request.CatalogItemId, cancellationToken);
         if (item is null)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.CatalogItemId)] = [$"Catalog item '{request.CatalogItemId}' was not found."]
-            });
+            return ValidationProblems.SingleField(
+                nameof(request.CatalogItemId), $"Catalog item '{request.CatalogItemId}' was not found.");
 
         if (!item.Measure.Allows(request.Quantity))
-            return QuantityProblem(item.Measure.Unit == UnitOfMeasure.Each
-                ? $"Quantity must be a whole number between 1 and {MaxQuantity}."
-                : string.Create(CultureInfo.InvariantCulture,
-                    $"Quantity must be at least {item.Measure.Minimum:0.###}, going up in steps of {item.Measure.Step:0.###}."));
+            return ValidationProblems.SingleField(
+                nameof(CreateOrderRequest.Quantity),
+                item.Measure.Unit == UnitOfMeasure.Each
+                    ? $"Quantity must be a whole number between 1 and {MaxQuantity}."
+                    : string.Create(CultureInfo.InvariantCulture,
+                        $"Quantity must be at least {item.Measure.Minimum:0.###}, going up in steps of {item.Measure.Step:0.###}."));
 
         OrderSummary created = await store.CreateAsync(
             subjectId,
@@ -126,12 +127,6 @@ public static class OrdersEndpoints
             cancellationToken);
         return Results.Created($"/api/v1/orders/{created.Id}", created);
     }
-
-    private static IResult QuantityProblem(string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]>
-        {
-            [nameof(CreateOrderRequest.Quantity)] = [message]
-        });
 
     private static string? GetSubjectId(ClaimsPrincipal user)
     {
