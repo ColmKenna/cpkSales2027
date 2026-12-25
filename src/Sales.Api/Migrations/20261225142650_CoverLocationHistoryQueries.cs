@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Sales.Api.Migrations;
 
 /// <inheritdoc />
-public partial class _20261225134412_CoverLocationHistoryQueries : Migration
+public partial class _20261225142650_CoverLocationHistoryQueries : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

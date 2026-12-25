@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225134412_CoverLocationHistoryQueries")]
-partial class _20261225134412_CoverLocationHistoryQueries
+[Migration("20261225142650_CoverLocationHistoryQueries")]
+partial class _20261225142650_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -553,6 +553,13 @@ partial class _20261225134412_CoverLocationHistoryQueries
                 b.Property<decimal>("DiscountPercent")
                     .HasPrecision(4, 2)
                     .HasColumnType("decimal(4,2)");
+
+                b.Property<int>("FreePerMonth")
+                    .HasColumnType("int");
+
+                b.Property<int>("FreeRevision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1596,6 +1603,12 @@ partial class _20261225134412_CoverLocationHistoryQueries
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<bool>("IsFree")
+                    .HasColumnType("bit");
+
+                b.Property<DateOnly?>("GivenOn")
+                    .HasColumnType("date");
+
                 b.Property<decimal?>("OverridePrice")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
@@ -1623,7 +1636,7 @@ partial class _20261225134412_CoverLocationHistoryQueries
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId");
+                b.HasKey("OrderId", "ProductId", "IsFree");
 
                 var index = b.HasIndex("ProductId");
 
@@ -1685,6 +1698,9 @@ partial class _20261225134412_CoverLocationHistoryQueries
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<bool>("IsFree")
+                    .HasColumnType("bit");
+
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
@@ -1705,7 +1721,7 @@ partial class _20261225134412_CoverLocationHistoryQueries
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId");
+                b.HasKey("OrderId", "ProductId", "IsFree");
 
                 b.HasIndex("ProductId");
 

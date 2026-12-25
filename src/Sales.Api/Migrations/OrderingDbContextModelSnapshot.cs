@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225134412_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261225142650_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -555,6 +555,13 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<decimal>("DiscountPercent")
                     .HasPrecision(4, 2)
                     .HasColumnType("decimal(4,2)");
+
+                b.Property<int>("FreePerMonth")
+                    .HasColumnType("int");
+
+                b.Property<int>("FreeRevision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1598,6 +1605,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<bool>("IsFree")
+                    .HasColumnType("bit");
+
+                b.Property<DateOnly?>("GivenOn")
+                    .HasColumnType("date");
+
                 b.Property<decimal?>("OverridePrice")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
@@ -1625,7 +1638,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId");
+                b.HasKey("OrderId", "ProductId", "IsFree");
 
                 var index = b.HasIndex("ProductId");
 
@@ -1687,6 +1700,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<bool>("IsFree")
+                    .HasColumnType("bit");
+
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
@@ -1707,7 +1723,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId");
+                b.HasKey("OrderId", "ProductId", "IsFree");
 
                 b.HasIndex("ProductId");
 
