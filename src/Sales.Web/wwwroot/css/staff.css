@@ -925,6 +925,12 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     margin: .25rem 0 0;
 }
 
+/* The day is too full. */
+.week .notice {
+    color: var(--text);
+    font-weight: 600;
+}
+
 .visits > li {
     border-left: .25rem solid var(--border);
     margin-top: .5rem;
@@ -969,12 +975,12 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     font-weight: 600;
 }
 
-.visit-day label, .visit-day select {
+.visit-day label, .visit-day select, .visit-day input {
     min-width: 0;
     max-width: 100%;
 }
 
-.visit-day select {
+.visit-day select, .visit-day input {
     padding: .5rem;
     border: 1px solid var(--border-control);
     border-radius: 6px;

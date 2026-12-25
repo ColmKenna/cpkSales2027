@@ -44,7 +44,7 @@
 <div class="planner" id="planner">
     <section class="card" aria-labelledby="week-heading">
         <h2 id="week-heading">@planner.WeekText</h2>
-        <p>Select a Location to choose its day<span id="drag-help" hidden>, or drag it onto a day</span>.</p>
+        <p>Select a Location to choose its day<span id="drag-help" hidden>, or drag it onto a day</span>.@(planner.WorkingDay.TravelMinutes > 0 ? $" Each day's total has {DayLoad.Format(planner.WorkingDay.TravelMinutes)} of travel for every visit." : null)</p>
         <ol class="week" role="list">
             @foreach (DateOnly day in planner.Days)
             {
@@ -53,6 +53,14 @@
                         <span class="day-mark @PlannerDto.Style(day)" aria-hidden="true">@PlannerDto.Mark(day)</span>
                         <time datetime="@PlannerModel.Iso(day)">@PlannerDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
                     </h3>
+                    @if (planner.LoadOn(day) is { } load)
+                    {
+                        <p class="@(load.IsOver ? "notice" : null)">@load.Text</p>
+                        @if (load.WithoutDuration > 0)
+                        {
+                            <p>@(load.WithoutDuration == 1 ? "1 visit has no duration, so only its travel counts." : $"{load.WithoutDuration} visits have no duration, so only their travel counts.")</p>
+                        }
+                    }
                     @if (planner.On(day).Any())
                     {
                         <ul class="visits" role="list">
@@ -62,7 +70,7 @@
                                 <li data-visit="@(canMove ? location.Location.Id : null)" data-from="@(canMove ? PlannerModel.Iso(day) : null)">
                                     <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                        aria-current="@Model.Current(location)">@location.Location.Name</a>
-                                    <div>@location.Location.Town.Name@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
+                                    <div>@location.Location.Town.Name · @(location.MinutesOn(day) is { } minutes ? DayLoad.Format(minutes) : "No duration")@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
                                        aria-label="Open @location.Location.Name">Open Location</a>
                                     @if (canMove)

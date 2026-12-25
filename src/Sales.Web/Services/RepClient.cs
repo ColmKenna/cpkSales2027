@@ -40,6 +40,17 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>
+    ///     Sets how long the visit to a location on a day takes. The answer is 409 when no visit is on that day any more.
+    /// </summary>
+    /// <param name="minutes">Null for the location's Visit Duration.</param>
+    internal Task<ApiCallResult<ScheduledVisitDto>> SetVisitDurationAsync(
+        int locationId, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ScheduledVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{locationId}/duration"),
+            new { day, minutes },
+            cancellationToken);
+
+    /// <summary>
     ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it
     ///     again is safe.
     /// </summary>

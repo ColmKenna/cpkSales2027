@@ -9,6 +9,14 @@ public sealed record PermissionChangeDto(string Rep, string Group);
 /// <param name="FreePerMonth">How much the rep may give free of charge in a month. It is 0 when they cannot give any.</param>
 public sealed record RepAllowanceDto(string Id, string Name, string? Email, decimal Percent, int FreePerMonth);
 
+/// <param name="Minutes">How long the rep works on a day.</param>
+/// <param name="TravelMinutes">The Travel Allowance for each visit.</param>
+public sealed record RepWorkingDayDto(string Id, string Name, string? Email, int Minutes, int TravelMinutes)
+{
+    /// <summary>The Working Day in hours, such as "7.5".</summary>
+    public string HoursText => Units.Format(Minutes / 60m);
+}
+
 /// <param name="IsActive">Null when the rep has no permission for the group.</param>
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);

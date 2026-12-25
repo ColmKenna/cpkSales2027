@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -45,6 +46,10 @@ internal static class RepHomeEndpoints
     /// <param name="IsLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
     private sealed record SetVisitDay(DateOnly? From, DateOnly? Day, bool IsLateConfirmed);
 
+    /// <param name="Day">The day that the visit is on.</param>
+    /// <param name="Minutes">Null for the location's Visit Duration.</param>
+    private sealed record SetVisitDuration(DateOnly? Day, int? Minutes);
+
     /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
     private sealed record ScheduledVisit(string Location, DateOnly? DueBy);
 
@@ -53,6 +58,7 @@ internal static class RepHomeEndpoints
         rep.MapGet("/home", ReadAsync);
         rep.MapGet("/planner", ReadPlannerAsync);
         rep.MapPut("/planner/locations/{locationId:int}/day", ScheduleAsync);
+        rep.MapPut("/planner/locations/{locationId:int}/duration", SetDurationAsync);
         RouteGroupBuilder told = rep.MapGroup("/locations/{locationId:int}/orders/{orderId:int}/told");
         told.MapPut("/", TellAsync);
         told.MapDelete("/", UndoAsync);
@@ -79,25 +85,43 @@ internal static class RepHomeEndpoints
         SetVisitDay request,
         ClaimsPrincipal user,
         VisitScheduleStore store,
-        CancellationToken cancellationToken)
-    {
-        ScheduleVisitResult result = await store.SetDayAsync(
+        CancellationToken cancellationToken) =>
+        Describe(await store.SetDayAsync(
             locationId,
             user.FindFirstValue("sub")!,
             request.From,
             request.Day,
             request.IsLateConfirmed,
-            cancellationToken);
-        return result.Status switch
+            cancellationToken));
+
+    /// <summary>Answers 409 when no visit is on that day any more.</summary>
+    private static async Task<IResult> SetDurationAsync(
+        int locationId,
+        SetVisitDuration request,
+        ClaimsPrincipal user,
+        VisitScheduleStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Day is not { } day)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.Day)] = ["Give the day that the visit is on."]
+            });
+        return LocationProfileEndpoints.CheckVisits(everyWeeks: null, request.Minutes) ??
+            Describe(await store.SetDurationAsync(
+                locationId, user.FindFirstValue("sub")!, day, request.Minutes, cancellationToken));
+    }
+
+    private static IResult Describe(ScheduleVisitResult result) =>
+        result.Status switch
         {
             ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
                 Results.Ok(new ScheduledVisit(result.Location!, result.DueBy)),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
             ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
-                new Dictionary<string, string[]> { [nameof(request.Day)] = [result.Problem!] }),
+                new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
             _ => Results.Conflict()
         };
-    }
 
     private static async Task<IResult> TellAsync(
         int locationId,

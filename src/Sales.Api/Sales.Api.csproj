@@ -36,6 +36,7 @@
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />
         <Compile Include="..\Shared\VisitDayRules.cs" Link="Shared\VisitDayRules.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
+        <Compile Include="..\Shared\WorkingDayRules.cs" Link="Shared\WorkingDayRules.cs" />
         <ProjectReference Include="..\ServiceDefaults\ServiceDefaults.csproj" />
     </ItemGroup>
 

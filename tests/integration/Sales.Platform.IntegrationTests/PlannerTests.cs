@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -12,6 +13,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string Page = "/rep/planner";
     private const string Endpoint = "/api/v1/staff/rep/planner";
+    private const string WorkingDays = "/manager/working-days";
 
     private static readonly DateOnly Today = new BusinessCalendar(TimeProvider.System).Today;
 
@@ -120,6 +122,74 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Equal($"{Page}?{week}&selected={shop}", address);
             return Flat(await ReadAsync(browser, address));
         }
+    }
+
+    [Fact]
+    public async Task Should_ShowHowFullTheDayIs_When_ItsVisitsDoNotFit()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        rep.Name = "Aoife Byrne";
+        await AddVisitAsync(shop, Today.AddDays(-9), Today.AddDays(9), Today);
+        using HttpClient browser = site.Browser(rep), manager = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+
+        string page = Flat(await ReadAsync(browser, Page));
+        Assert.Contains("<p>15m of 8h</p> <p>1 visit has no duration, so only its travel counts.</p>", page);
+        Assert.Contains("Each day's total has 15m of travel for every visit.", page);
+
+        Assert.Contains($@"href=""{WorkingDays}""", await ReadAsync(manager, "/manager/visits"));
+        string form = await ReadAsync(manager, WorkingDays);
+        foreach (string wrong in new[] { "", "0.5", "7.3", "24.25", "eight" })
+            Assert.Contains("Enter 1 to 24 hours", await PostPageAsync(manager, WorkingDays, form, WorkingDay(wrong, "20")));
+        foreach (string wrong in new[] { "", "-1", "2.5", "241" })
+            Assert.Contains(
+                "Enter a whole number of minutes from 0 to 240.",
+                await PostPageAsync(manager, WorkingDays, form, WorkingDay("7.5", wrong)));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, WorkingDays, form, WorkingDay("7.5", "20")));
+        Assert.Contains(
+            "Aoife Byrne has a Working Day of 7h 30m now, with 20m of travel for each visit.",
+            await ReadAsync(manager, WorkingDays));
+
+        // The rep's own duration makes the day too full, and the visit can still be moved and scheduled.
+        string set = $"{Page}?handler=Duration";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, set, page, Duration("480")));
+        page = Flat(await ReadAsync(browser, Page));
+        Assert.Contains($"Murphy's Pharmacy takes 8h on {Name(Today)}.", page);
+        Assert.Contains(@"<p class=""notice"">8h 20m of 7h 30m · Over by 50m</p>", page);
+        Assert.Contains("Rathdrum · 8h</div>", page);
+        Assert.Contains("Nothing was saved. Enter a whole number of minutes from 5 to 480",
+            await PostPageAsync(browser, set, page, Duration("4")));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, set, page, Duration("long")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, set, page, Duration("")));
+        Assert.Contains($"takes its usual time on {Name(Today)}.", await ReadAsync(browser, Page));
+
+        (string, string)[] WorkingDay(string hours, string travel) =>
+            [("RepId", rep.Subject), ("Hours", hours), ("TravelMinutes", travel)];
+
+        (string, string)[] Duration(string minutes) =>
+            [("locationId", $"{shop}"), ("day", $"{Today:yyyy-MM-dd}"), ("minutes", minutes)];
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheWorkingDay_When_TheCallerOrTheRepIsWrong()
+    {
+        StaffSite.Account rep = site.CreateAccount([StaffRoles.Rep]), manager = site.CreateAccount([StaffRoles.Manager]);
+        using HttpClient own = site.Api(rep), office = site.Api(site.CreateAccount([StaffRoles.HeadOffice])), api = site.Api(manager);
+        const string path = "/api/v1/staff/manager/working-days";
+        foreach (HttpClient other in new[] { own, office })
+        {
+            await AssertStatusAsync(HttpStatusCode.Forbidden, other.GetAsync(path));
+            await AssertStatusAsync(HttpStatusCode.Forbidden,
+                other.PutAsJsonAsync($"{path}/{rep.Subject}", new { minutes = 480, travelMinutes = 0 }));
+        }
+
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PutAsJsonAsync($"{path}/{manager.Subject}", new { minutes = 480, travelMinutes = 0 }));
+        foreach (object wrong in new object[]
+                 {
+                     new { minutes = 470, travelMinutes = 0 }, new { minutes = 480, travelMinutes = 241 },
+                     new { minutes = 480 }, new { travelMinutes = 5 }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"{path}/{rep.Subject}", wrong));
     }
 
     [Fact]

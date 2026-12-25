@@ -50,6 +50,31 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             ? Task.FromResult<IActionResult>(BadRequest())
             : SaveAsync(locationId, from, day: null, isLateConfirmed: false, cancellationToken);
 
+    /// <summary>Sets how long a scheduled visit takes, or the usual time when it is empty. Sending it twice is safe.</summary>
+    public async Task<IActionResult> OnPostDurationAsync(
+        int locationId, DateOnly? day, int? minutes, CancellationToken cancellationToken)
+    {
+        if (day is not { } scheduled || !ModelState.IsValid || !Enum.IsDefined(View))
+            return BadRequest();
+
+        Selected = locationId;
+        ApiCallResult<ScheduledVisitDto> result = await ReadAccessAsync(
+            api.SetVisitDurationAsync(locationId, scheduled, minutes, cancellationToken));
+        if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
+            return await ExplainAsync(
+                result.StatusCode,
+                () => $"Nothing was saved. Enter a whole number of minutes from {LocationProfileRules.MinVisitMinutes} to " +
+                    $"{LocationProfileRules.MaxVisitMinutes}, or leave this empty.",
+                cancellationToken);
+        if (result.Value is not { } saved)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        Message = minutes is { } own
+            ? $"{saved.Location} takes {DayLoad.Format(own)} on {PlannerDto.Name(scheduled)}."
+            : $"{saved.Location} takes its usual time on {PlannerDto.Name(scheduled)}.";
+        return ShowSaved(locationId);
+    }
+
     private async Task<IActionResult> SaveAsync(
         int locationId, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken)
     {
@@ -60,15 +85,10 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
         ApiCallResult<ScheduledVisitDto> result = await ReadAccessAsync(
             api.ScheduleVisitAsync(locationId, from, day, isLateConfirmed, cancellationToken));
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
-        {
-            IActionResult page = await LoadAsync(cancellationToken);
-            if (page is PageResult)
-                Problem = result.StatusCode == HttpStatusCode.Conflict
-                    ? "This visit was moved, made or cancelled while you had this page open, so nothing was saved. " +
-                    "This is your planner now."
-                    : $"The visit was not scheduled. {DescribeProblem(locationId, from, day)}";
-            return page;
-        }
+            return await ExplainAsync(
+                result.StatusCode,
+                () => $"The visit was not scheduled. {DescribeProblem(locationId, from, day)}",
+                cancellationToken);
 
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
@@ -81,7 +101,24 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
         Message = day is { } scheduled
             ? $"{saved.Location} is scheduled for {PlannerDto.Name(scheduled)}."
             : $"{saved.Location} is off its day and needs another.";
-        return RedirectToPage(null, null, new { week = Iso(Week), view = View, selected = locationId });
+        return ShowSaved(locationId);
+    }
+
+    private RedirectToPageResult ShowSaved(int locationId) =>
+        RedirectToPage(null, null, new { week = Iso(Week), view = View, selected = locationId });
+
+    /// <summary>Shows the planner as it is now, with why nothing was saved.</summary>
+    /// <param name="describeRefusal">Says what was wrong with what the rep sent, once the planner is loaded.</param>
+    private async Task<IActionResult> ExplainAsync(
+        HttpStatusCode? status, Func<string> describeRefusal, CancellationToken cancellationToken)
+    {
+        IActionResult page = await LoadAsync(cancellationToken);
+        if (page is PageResult)
+            Problem = status == HttpStatusCode.Conflict
+                ? "This visit was moved, made or cancelled while you had this page open, so nothing was saved. " +
+                "This is your planner now."
+                : describeRefusal();
+        return page;
     }
 
     private string DescribeProblem(int locationId, DateOnly? from, DateOnly? day) =>

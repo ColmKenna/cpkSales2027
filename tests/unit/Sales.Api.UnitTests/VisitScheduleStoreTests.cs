@@ -131,12 +131,48 @@ public sealed class VisitScheduleStoreTests : IAsyncLifetime
         Assert.Equal([15], await DaysAsync());
     }
 
+    [Fact]
+    public async Task Should_KeepTheRepsDuration_When_TheVisitMovesOrIsTakenOff()
+    {
+        await AddVisitsAsync((5, 18, 20), (19, 25, 20), (26, 31, null));
+
+        Assert.Equal(ScheduleVisitStatus.Saved, (await SetDurationAsync(20, 60)).Status);
+        Assert.Equal([60, 60, null], await MinutesAsync());
+        await SetDayAsync(20, 21, isLateConfirmed: true);
+        await SetDayAsync(21, null);
+        Assert.Equal([60, 60, null], await MinutesAsync());
+
+        await SetDayAsync(null, 20, isLateConfirmed: true);
+        Assert.Equal(ScheduleVisitStatus.Saved, (await SetDurationAsync(20, null)).Status);
+        Assert.Equal([null, null, null], await MinutesAsync());
+    }
+
+    [Fact]
+    public async Task Should_NotSetTheDuration_When_NoVisitOfTheRepIsStillToBeMadeOnThatDay()
+    {
+        await AddVisitsAsync((5, 18, 15), (1, 4, 13));
+
+        Assert.Equal(ScheduleVisitStatus.VisitChanged, (await SetDurationAsync(16, 60)).Status);
+        Assert.Equal(ScheduleVisitStatus.VisitChanged, (await SetDurationAsync(13, 60)).Status);
+        Assert.Equal(ScheduleVisitStatus.NotFound, (await _store.SetDurationAsync(_shop, "rep-aoife", Oct(15), 60)).Status);
+        await _db.VisitDues.ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.State, VisitDueState.Done), TestContext.Current.CancellationToken);
+        Assert.Equal(ScheduleVisitStatus.VisitChanged, (await SetDurationAsync(15, 60)).Status);
+        Assert.Equal([null, null], await MinutesAsync());
+    }
+
     private static DateOnly Oct(int day) => new DateOnly(2026, 10, 1).AddDays(day - 1);
 
     private static DateOnly? Oct(int? day) => day is { } known ? Oct(known) : null;
 
     private Task<ScheduleVisitResult> SetDayAsync(int? from, int? day, bool isLateConfirmed = false) =>
         _store.SetDayAsync(_shop, Colm, Oct(from), Oct(day), isLateConfirmed);
+
+    private Task<ScheduleVisitResult> SetDurationAsync(int day, int? minutes) =>
+        _store.SetDurationAsync(_shop, Colm, Oct(day), minutes);
+
+    private Task<List<int?>> MinutesAsync() =>
+        _db.VisitDues.AsNoTracking().OrderBy(due => due.EndsOn).Select(due => due.Minutes).ToListAsync();
 
     private async Task CloseAsync(int first, int last) =>
         Assert.Equal(SetClosureStatus.Saved, (await _closures.SetByRepAsync(

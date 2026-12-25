@@ -40,6 +40,12 @@ internal sealed class VisitDue
     /// </summary>
     public DateOnly? ScheduledOn { get; set; }
 
+    /// <summary>
+    ///     How long the rep expects this visit to take, or null for the location's Visit Duration. It stays when the visit
+    ///     gets another day.
+    /// </summary>
+    public int? Minutes { get; set; }
+
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
 
