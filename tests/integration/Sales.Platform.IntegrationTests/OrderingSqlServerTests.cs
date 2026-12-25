@@ -18,6 +18,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -704,6 +705,63 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
                 .Options);
             return await change(new LocationProfileStore(own));
+        }
+    }
+
+    [Fact]
+    public async Task Should_StartFromTheBasePriceNow_When_AFixedPriceWasSavedBeforeDriftWasRecorded()
+    {
+        await using OrderingDbContext db = CreateContext();
+        await db.Database.MigrateAsync("AddPriceTiers");
+        Guid spf30 = Guid.NewGuid(), balm = Guid.NewGuid();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice, Unit, MinimumQuantity, QuantityStep)
+            VALUES ({spf30}, 'SUN-200', 'SPF30', 10, 0, 1, 1), ({balm}, 'SUN-300', 'Balm', 5, 0, 1, 1);
+            INSERT INTO PriceTiers (Name, NormalizedName, PercentOff) VALUES ('Tier A', 'TIER A', 10);
+            INSERT INTO PriceTierProducts (TierId, ProductId, FixedPrice, PercentOff, Unit)
+            SELECT Id, {spf30}, 9, NULL, 0 FROM PriceTiers UNION ALL SELECT Id, {balm}, NULL, 20, 0 FROM PriceTiers;
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var tiers = new PriceTierStore(db);
+        int tier = Assert.Single(await tiers.ListAsync()).Id;
+        PriceTierPrices saved = (await tiers.FindAsync(tier, null))!;
+        Assert.Equal([10m, null], saved.Prices.Select(price => price.BasePriceWhenSet));
+        Assert.Equal(0, saved.Tier.DriftedCount);
+        await new ProductStore(db, TimeProvider.System).ChangeBasePriceAsync(spf30, 12m, 10m);
+        Assert.Equal(1, (await tiers.FindAsync(tier, null))!.Tier.DriftedCount);
+    }
+
+    [Fact]
+    public async Task Should_ReplaceNoTierPriceUnseen_When_TwoChangesRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var tiers = new PriceTierStore(db);
+        int tier = (await tiers.AddAsync("Tier A", 10m))!.Id;
+        Assert.Null(await tiers.AddAsync("TIER A", null));
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid spf30 = (await catalog.TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        Guid balm = (await catalog.TryAddAsync("SUN-300", "Balm", 12.35m)).Item!.Id;
+
+        // Both saw no price, so the second one is refused whichever that is.
+        ChangePriceTierStatus[] results = await Task.WhenAll(SetAsync(8.50m), SetAsync(9m));
+
+        Assert.Equal([ChangePriceTierStatus.Saved, ChangePriceTierStatus.TermsChanged], results.Order());
+        PriceTierPrices prices = (await tiers.PriceAsync(tier, [spf30, balm]))!;
+        Assert.Equal(
+            [results[0] == ChangePriceTierStatus.Saved ? 8.50m : 9m, 11.12m], prices.Prices.Select(p => p.Price));
+        Assert.Equal(spf30, Assert.Single((await tiers.FindAsync(tier, "SUN-100"))!.Prices).Product.Id);
+        Assert.Empty((await tiers.FindAsync(tier, "SUN-200"))!.Prices);
+
+        async Task<ChangePriceTierStatus> SetAsync(decimal price)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new PriceTierStore(own).SetTermsAsync(
+                tier, [new TierTermsChange(spf30, new TierTerms(price, null), UnitOfMeasure.Each, TierTerms.None)]);
         }
     }
 
