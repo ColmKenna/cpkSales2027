@@ -6,7 +6,9 @@ using Sales.Api.Features.Directory;
 namespace Sales.Api.Features.Visits;
 
 /// <param name="IsClosed">Whether it is closed for good.</param>
-internal sealed record RepLocationMatch(int Id, string Name, string Customer, string Town, bool IsClosed);
+/// <param name="IsSpecialist">Whether the rep is only a specialist there, and not its owner.</param>
+internal sealed record RepLocationMatch(
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist);
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -26,9 +28,15 @@ internal sealed record LocationActivity(
 /// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
 internal sealed record RepMainContact(string Name, bool IsActive);
 
+/// <summary>A rep's part as a specialist at a location.</summary>
+/// <param name="Brands">The brands that they are there for. Those can be none.</param>
+/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
+/// <param name="IsPrimaryRep">Whether they own it themselves.</param>
+internal sealed record SpecialistRole(IReadOnlyList<RepBrand> Brands, string? PrimaryRep, bool IsPrimaryRep);
+
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
-///     was theirs before but is not now. Positions has the location's position and then the one before it, as far as
+///     was theirs before but is not now. Specialist is null unless they are one there. Positions has the location's position and then the one before it, as far as
 ///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
 ///     location is closed for good, in the reps' local time, or null while it is open.
 /// </summary>
@@ -37,61 +45,104 @@ internal sealed record RepLocation(
     string Customer,
     RepMainContact? MainContact,
     bool IsAssigned,
+    SpecialistRole? Specialist,
     IReadOnlyList<RepPosition> Positions,
     ClosureState? Closure,
     DateTimeOffset? ClosedAt,
     IReadOnlyList<LocationActivity> Recent);
 
-/// <summary>Finds and opens locations for the rep who owns them.</summary>
+/// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
 internal sealed class RepLocationStore(
-    OrderingDbContext db, CoverageStore coverage, LocationPositionStore positions, TemporaryClosureStore closures)
+    OrderingDbContext db,
+    CoverageStore coverage,
+    LocationPositionStore positions,
+    TemporaryClosureStore closures,
+    RepProductStore products)
 {
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
     /// <summary>
-    ///     Lists the locations that the rep owns and whose name, town and customer together contain every word
-    ///     of the search. Returns null when the location to continue after does not exist or is not owned by
-    ///     the rep.
+    ///     Lists the locations that are assigned to the rep and whose name, town and customer together contain every word
+    ///     of the search. Returns null when the location to continue after does not exist or is not assigned
+    ///     to the rep.
     /// </summary>
     public async Task<RepLocationMatches?> SearchAsync(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
         IQueryable<Location> owned = coverage.OwnedBy(repId);
-        IQueryable<Location> locations = owned;
+        bool hasSpecialist = await db.SpecialistAssignments.AsNoTracking()
+            .AnyAsync(a => a.RepId == repId && a.EndedAtUtc == null, cancellationToken);
+        IQueryable<Location> assigned = hasSpecialist ? coverage.AssignedTo(repId) : owned;
+        IQueryable<Location> locations = assigned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||
                 l.Customer.NormalizedName.Contains(word));
 
-        if (await locations.AfterAsync(owned, afterLocationId, cancellationToken) is not { } following)
+        if (await locations.AfterAsync(assigned, afterLocationId, cancellationToken) is not { } following)
             return null;
 
         List<RepLocationMatch> rows = await following
             .InListOrder()
             .Take(PageLimit + 1)
             .Select(l => new RepLocationMatch(
-                l.Id, l.Name, l.Customer.Name, l.Town.Name, l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
+                l.Id,
+                l.Name,
+                l.Customer.Name,
+                l.Town.Name,
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
+                false))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
+
+        if (hasSpecialist && rows.Count > 0)
+        {
+            int[] pageIds = [.. rows.Select(row => row.Id)];
+            HashSet<int> ownedIds =
+            [
+                .. await owned
+                    .Where(l => pageIds.Contains(l.Id))
+                    .Select(l => l.Id)
+                    .ToListAsync(cancellationToken)
+            ];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (!ownedIds.Contains(rows[i].Id))
+                    rows[i] = rows[i] with { IsSpecialist = true };
+            }
+        }
 
         return new RepLocationMatches(rows, next);
     }
 
     /// <summary>
-    ///     Opens a location that the rep owns, owned before, or recorded something at. Returns null for any
-    ///     other. Someone who does not own it now sees only what they recorded there themselves.
+    ///     Opens a location that is assigned to the rep, that they owned before, or that they recorded something at.
+    ///     Returns null for any other. Someone who no longer has it sees only what they recorded there themselves.
     /// </summary>
     public async Task<RepLocation?> FindAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
         RepOwnership ownership = await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken);
-        bool isAssigned = ownership == RepOwnership.Current;
+        bool isSpecialist = await db.SpecialistMatchesNow()
+            .AnyAsync(match => match.RepId == repId && match.LocationId == locationId, cancellationToken);
+        bool isAssigned = isSpecialist || ownership == RepOwnership.Current;
         IReadOnlyList<LocationActivity> recent =
             await ReadRecentAsync(locationId, repId, isAssigned, cancellationToken);
-        if (ownership == RepOwnership.Never && recent.Count == 0)
+        if (ownership == RepOwnership.Never && !isSpecialist && recent.Count == 0)
             return null;
+
+        SpecialistRole? specialist = null;
+        if (isSpecialist)
+        {
+            EffectiveOwner? owner = (await coverage.FindAsync(
+                new PlaceKey(CoverageLevel.Location, locationId), cancellationToken))?[^1].Owner;
+            specialist = new SpecialistRole(
+                await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken),
+                owner?.RepName,
+                owner?.RepId == repId);
+        }
 
         IReadOnlyList<RepPosition> taken =
             isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
@@ -113,6 +164,7 @@ internal sealed class RepLocationStore(
                 l.Customer.Name,
                 l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
+                specialist,
                 taken,
                 closure,
                 closedAt,

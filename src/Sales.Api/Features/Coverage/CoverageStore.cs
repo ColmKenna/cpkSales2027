@@ -108,6 +108,17 @@ internal sealed class CoverageStore(
         return byLocation.Concat(byTown).Concat(byCounty).Concat(byRegion);
     }
 
+    /// <summary>The locations that are assigned to a rep now: those they own, and those they are a specialist at.</summary>
+    public IQueryable<Location> AssignedTo(string repId) =>
+        OwnedBy(repId).Union(db.SpecialistLocations(repId));
+
+    /// <summary>
+    ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
+    ///     orders. A specialist may do what the owner may.
+    /// </summary>
+    public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
+        AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);
+
     /// <summary>The locations that nobody owns now.</summary>
     public IQueryable<Location> Unassigned()
     {

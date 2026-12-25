@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225095920_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261225104706_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -475,6 +475,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("AssignmentBatches");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Coverage.BatchReversal", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("BatchId")
+                    .HasColumnType("int");
+
+                b.Property<int>("LocationCount")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("ReversedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ReversedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BatchId");
+
+                b.ToTable("BatchReversals");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Coverage.Rep", b =>
             {
                 b.Property<string>("Id")
@@ -510,6 +540,105 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("RestrictionGroupId");
 
                 b.ToTable("RestrictionPermissions");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistAssignment", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("AssignedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("AssignedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("EndedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("EndedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId");
+
+                b.ToTable("SpecialistAssignments");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistScopeGroup", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("AssignmentId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("BrandId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CountyId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("RegionId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AssignmentId");
+
+                b.HasIndex("BrandId");
+
+                b.HasIndex("CountyId");
+
+                b.HasIndex("CustomerId");
+
+                b.HasIndex("RegionId");
+
+                b.HasIndex("TownId");
+
+                b.ToTable("SpecialistScopeGroups", t =>
+                    {
+                        t.HasCheckConstraint("CK_SpecialistScopeGroups_OneArea", "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) <= 1");
+                    });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistScopeProfile", b =>
+            {
+                b.Property<int>("GroupId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ProfileId")
+                    .HasColumnType("int");
+
+                b.HasKey("GroupId", "ProfileId");
+
+                b.HasIndex("ProfileId");
+
+                b.ToTable("SpecialistScopeProfiles");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>
@@ -1639,6 +1768,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("ToRep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Coverage.BatchReversal", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.AssignmentBatch", "Batch")
+                    .WithMany("Reversals")
+                    .HasForeignKey("BatchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Batch");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>
             {
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
@@ -1656,6 +1796,80 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Rep");
 
                 b.Navigation("RestrictionGroup");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistAssignment", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistScopeGroup", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.SpecialistAssignment", "Assignment")
+                    .WithMany("Groups")
+                    .HasForeignKey("AssignmentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.Brand", "Brand")
+                    .WithMany()
+                    .HasForeignKey("BrandId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.County", "County")
+                    .WithMany()
+                    .HasForeignKey("CountyId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Region", "Region")
+                    .WithMany()
+                    .HasForeignKey("RegionId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("Assignment");
+
+                b.Navigation("Brand");
+
+                b.Navigation("County");
+
+                b.Navigation("Customer");
+
+                b.Navigation("Region");
+
+                b.Navigation("Town");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistScopeProfile", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.SpecialistScopeGroup", null)
+                    .WithMany("Profiles")
+                    .HasForeignKey("GroupId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.LocationProfile", "Profile")
+                    .WithMany()
+                    .HasForeignKey("ProfileId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Profile");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>
@@ -2116,6 +2330,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>
             {
                 b.Navigation("Assignments");
+
+                b.Navigation("Reversals");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistAssignment", b =>
+            {
+                b.Navigation("Groups");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.SpecialistScopeGroup", b =>
+            {
+                b.Navigation("Profiles");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>

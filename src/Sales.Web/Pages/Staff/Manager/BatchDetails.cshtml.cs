@@ -8,7 +8,7 @@ public sealed class BatchDetailsModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int Id { get; set; }
 
-    /// <summary>Set by the page that makes a batch.</summary>
+    /// <summary>Set by the pages that make and reverse a batch.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
     public BatchDetailsDto Details { get; private set; } = null!;

@@ -39,7 +39,12 @@ internal sealed record BatchSummary(int Id, string Name, string FromRep, string 
 /// <summary>One page of batches, latest first. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record BatchPage(IReadOnlyList<BatchSummary> Items, int? Next);
 
-internal sealed record BatchDetails(BatchSummary Batch, IReadOnlyList<BatchLocation> Locations);
+/// <summary>One time that locations of a batch were returned.</summary>
+internal sealed record ReversalSummary(DateTimeOffset At, int Locations);
+
+/// <param name="Reversals">Latest first. Empty until the batch is reversed.</param>
+internal sealed record BatchDetails(
+    BatchSummary Batch, IReadOnlyList<BatchLocation> Locations, IReadOnlyList<ReversalSummary> Reversals);
 
 /// <summary>Reassigns some of a rep's locations to another rep, all at once and under a name.</summary>
 internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, RepStore reps, TimeProvider timeProvider)
@@ -152,10 +157,17 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
     public async Task<BatchDetails?> FindAsync(int id, CancellationToken cancellationToken = default) =>
         await Summarize(db.AssignmentBatches.AsNoTracking().Where(batch => batch.Id == id))
             .SingleOrDefaultAsync(cancellationToken) is { } summary
-            ? new BatchDetails(summary, await ReadAsync(
-                db.Locations.AsNoTracking()
-                    .Where(l => db.TerritoryAssignments.Any(a => a.BatchId == id && a.LocationId == l.Id)),
-                cancellationToken))
+            ? new BatchDetails(
+                summary,
+                await ReadAsync(
+                    db.Locations.AsNoTracking()
+                        .Where(l => db.TerritoryAssignments.Any(a => a.BatchId == id && a.LocationId == l.Id)),
+                    cancellationToken),
+                await db.BatchReversals.AsNoTracking()
+                    .Where(reversal => reversal.BatchId == id)
+                    .OrderByDescending(reversal => reversal.Id)
+                    .Select(reversal => new ReversalSummary(reversal.ReversedAtUtc, reversal.LocationCount))
+                    .ToListAsync(cancellationToken))
             : null;
 
     private IQueryable<Location> Apply(LocationFilter filter, IQueryable<Location> locations)
@@ -179,18 +191,25 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
 
     private static IQueryable<BatchSummary> Summarize(IQueryable<AssignmentBatch> batches) =>
         batches.Select(batch => new BatchSummary(
-            batch.Id, batch.Name, batch.FromRep.Name, batch.ToRep.Name, batch.CreatedAtUtc, batch.Assignments.Count));
+            batch.Id, batch.Name, batch.FromRep.Name, batch.ToRep.Name, batch.CreatedAtUtc,
+            batch.Assignments.Select(a => a.LocationId).Distinct().Count()));
 
     private static Task<List<BatchLocation>> ReadAsync(
         IQueryable<Location> locations, CancellationToken cancellationToken) =>
         locations
             .InListOrder()
-            .Select(l => new BatchLocation(
-                new CustomerSummary(l.CustomerId, l.Customer.Name),
-                new LocationSummary(
-                    l.Id,
-                    l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
-                    l.PermanentClosures.Any(c => c.ReopenedAtUtc == null))))
+            .ToBatchLocations()
             .ToListAsync(cancellationToken);
+}
+
+internal static class BatchLocations
+{
+    public static IQueryable<BatchLocation> ToBatchLocations(this IQueryable<Location> locations) =>
+        locations.Select(l => new BatchLocation(
+            new CustomerSummary(l.CustomerId, l.Customer.Name),
+            new LocationSummary(
+                l.Id,
+                l.Name,
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null))));
 }
