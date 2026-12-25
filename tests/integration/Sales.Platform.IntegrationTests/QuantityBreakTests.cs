@@ -145,6 +145,54 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
     }
 
     [Fact]
+    public async Task Should_PromptForTheNextBreak_When_ADraftIsCloseToIt()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = await AddProductAsync("Prompted SPF30", 2.40m);
+        await AddBreakAsync(product, 10, 2m);
+        using HttpClient browser = site.Browser(rep);
+        string orders = $"/rep/locations/{location}/orders", offer = $"more for {2m:C} each — save {4m:C} on 10";
+
+        // The popover brings the prompt along for the script, but shows none before a quantity is entered.
+        string popover = await ReadAsync(browser, $"{orders}?search=Prompted&productId={product}");
+        Assert.Matches($@"<p class=""break-prompt"" hidden=""hidden""[^>]+><span></span> {Regex.Escape(offer)}</p>", popover);
+        using HttpResponseMessage started = await PostAsync(browser, $"{orders}?handler=Set&productId={product}", popover,
+            ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "8"));
+        string order = started.Headers.Location!.OriginalString.Split('?')[0], reviewPage = $"{order}?tab=review";
+
+        string line = $@"<div class=""break-prompt"">2 {offer}</div>";
+        Assert.Contains(line, await ReadAsync(browser, $"{order}?search=Prompted"));
+        string review = await ReadAsync(browser, $"{reviewPage}&productId={product}");
+        Assert.Contains(line, review);
+        Assert.Matches($@"<p class=""break-prompt"" data-from[^>]+><span>2</span> {Regex.Escape(offer)}</p>", review);
+
+        // A new quantity doesn't change the price on a submitted order, so there is nothing to gain.
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", review,
+            ("Reviewed[0].ProductId", product.ToString()), ("Reviewed[0].Quantity", "8"), ("Reviewed[0].UnitPrice", "2.40")));
+        Assert.DoesNotContain("break-prompt", await ReadAsync(browser, $"{reviewPage}&productId={product}"));
+        Assert.DoesNotContain("break-prompt", await ReadAsync(browser, $"{order}?search=Prompted"));
+    }
+
+    [Fact]
+    public async Task Should_PromptForTheNextBreak_When_ACallsOrderIsCloseToIt()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = await AddProductAsync("Prompted call", 20m);
+        await AddBreakAsync(product, 10, 15m);
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{location}/calls/new", html = await ReadAsync(browser, page);
+
+        foreach ((string quantity, bool isClose) in new[] { ("4", false), ("9", true), ("10", false) })
+        {
+            string call = await PostPageAsync(browser, $"{page}?handler=SetOrder&productId={product}", html,
+                ("Stock[0].ProductId", product.ToString()), ("Stock[0].IsLow", "true"),
+                ("OrderQuantity", quantity), ("OrderUnit", "Each"));
+            Assert.Equal(isClose, call.Contains(
+                $@"<div class=""break-prompt"">1 more for {15m:C} each — save {50m:C} on 10</div>"));
+        }
+    }
+
+    [Fact]
     public async Task Should_RefuseWrongRequests_When_CallingTheApiDirectly()
     {
         Guid product = await AddProductAsync("Direct break", 5m);

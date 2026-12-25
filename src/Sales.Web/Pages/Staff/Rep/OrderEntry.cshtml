@@ -150,6 +150,7 @@
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
                         <partial name="_LinePrice" model="new LinePrice(product)" />
+                        <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
@@ -195,6 +196,7 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                             @if (!cannotAdd)
                             {
                                 <div>@(quantity is not null ? $"Added ({quantity})" : replacedBy is not null ? $"Replaced ({replacedBy})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                                <partial name="_BreakPrompt" model="Model.PriceDraftLine(item.Product)" />
                             }
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
@@ -226,6 +228,7 @@ else if (!isEmpty || !isConfirming)
                             @if (!isPending && line is { Product: { } priced, Total: { } lineTotal })
                             {
                                 <partial name="_LinePrice" model="new LinePrice(priced, line.Quantity, lineTotal)" />
+                                <partial name="_BreakPrompt" model="Model.PriceDraftLine(priced)" />
                             }
                             else if (line is { UnitPrice: { } price, Total: { } total })
                             {

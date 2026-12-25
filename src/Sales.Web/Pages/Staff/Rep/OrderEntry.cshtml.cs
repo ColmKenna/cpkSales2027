@@ -233,6 +233,15 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     internal DraftOrderLineDto? FindLine(Guid productId) =>
         Array.Find(Order.Lines, line => line.ProductId == productId);
 
+    /// <summary>
+    ///     The price of a product for how much of it is on the order. It is for the product alone when it is not on the
+    ///     order, was added in another unit, or has a price that a new quantity no longer changes.
+    /// </summary>
+    internal LinePrice PriceDraftLine(RepProductDto product) =>
+        new(product, !Order.IsPending && FindLine(product.Id) is { } line && line.Unit == product.Measure.Unit
+            ? line.Quantity
+            : null);
+
     /// <summary>What replaces a product on the page, ready to order.</summary>
     internal ReplacementList ListReplacements(RepProductDto product) => new(
         product,
