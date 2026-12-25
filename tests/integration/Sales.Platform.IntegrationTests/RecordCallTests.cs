@@ -15,6 +15,19 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [GeneratedRegex(@"name=""SubmissionId"" value=""([^""]+)""")]
     private static partial Regex SubmissionId();
 
+    [GeneratedRegex(@"\.call-form:has\(\[value=""Phone""\]:checked\)\s+\.suggested[^{]*:not\(:focus-within\)[^{]*\{[^}]*display\s*:\s*none", RegexOptions.Singleline)]
+    private static partial Regex PhoneSuggestedRowFocusGuard();
+
+    [Fact]
+    public async Task Should_KeepFocusedSuggestedRowsVisible_When_EditingAPhoneCall()
+    {
+        using HttpClient browser = site.Browser();
+
+        string css = await browser.GetStringAsync("/css/staff.css");
+
+        Assert.Matches(PhoneSuggestedRowFocusGuard(), css);
+    }
+
     [Fact]
     public async Task Should_SaveOnlyAfterTheSummary_When_TheCallWasInPerson()
     {
