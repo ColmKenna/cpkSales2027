@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
 
 namespace Sales.Api.Features.Visits;
 
@@ -58,6 +59,19 @@ internal sealed class VisitDue
     /// </summary>
     public int? Minutes { get; set; }
 
+    /// <summary>
+    ///     The rep who finishes the visit although the location is somebody else's now, because a manager left it with them.
+    ///     Null when it is the owner's. See <see cref="VisitHandovers" />.
+    /// </summary>
+    public string? LeftWithId { get; set; }
+
+    public Rep? LeftWith { get; init; }
+
+    /// <summary>The rep who had the visit when it last moved to a new owner while it was open, or null.</summary>
+    public string? InheritedFromId { get; set; }
+
+    public Rep? InheritedFrom { get; init; }
+
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
 
@@ -92,10 +106,29 @@ internal sealed class VisitDue
 
 /// <summary>A visit due as staff see it.</summary>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
-internal sealed record VisitDueSummary(DateOnly StartsOn, DateOnly EndsOn, VisitDueState State, bool IsOverdue);
+/// <param name="FinishedBy">The rep that the visit was left with, or null when it is the owner's or the reader's own.</param>
+/// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
+internal sealed record VisitDueSummary(
+    DateOnly StartsOn,
+    DateOnly EndsOn,
+    VisitDueState State,
+    bool IsOverdue,
+    string? FinishedBy,
+    string? InheritedFrom);
 
 internal static class VisitDueQueries
 {
+    /// <param name="readerId">The rep who reads them, or null for a manager.</param>
+    public static IQueryable<VisitDueSummary> Summarize(
+        this IQueryable<VisitDue> visits, DateOnly today, string? readerId) =>
+        visits.Select(due => new VisitDueSummary(
+            due.StartsOn,
+            due.EndsOn,
+            due.State,
+            due.State == VisitDueState.Open && due.EndsOn < today,
+            due.State == VisitDueState.Open && due.LeftWithId != readerId ? due.LeftWith!.Name : null,
+            due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null));
+
     /// <summary>
     ///     The visits that a location was still waiting for on a day, overdue ones included.
     /// </summary>

@@ -64,7 +64,7 @@ internal sealed record DecideVisitsResult(
 ///     of another absence.
 /// </summary>
 internal sealed class AbsenceVisitStore(
-    OrderingDbContext db, CoverageStore coverage, RepStore reps, TimeProvider timeProvider)
+    OrderingDbContext db, RepStore reps, TimeProvider timeProvider)
 {
     private readonly BusinessCalendar _calendar = new(timeProvider);
 
@@ -91,11 +91,11 @@ internal sealed class AbsenceVisitStore(
         int absenceId, string repId, DateOnly startsOn, DateOnly endsOn, CancellationToken cancellationToken = default)
     {
         DateOnly today = _calendar.Today, lastDeadline = AbsenceRules.LastDeadline(endsOn);
-        IQueryable<Location> owned = coverage.OwnedBy(repId);
+        IQueryable<VisitDue> held = db.VisitsHeldBy(repId);
         IQueryable<VisitCover> otherCovers = db.CoversNow(today).Where(cover => cover.AbsenceId != absenceId);
         var rows = await (
                 from due in db.VisitDues.AsNoTracking()
-                where due.State == VisitDueState.Open && owned.Any(own => own.Id == due.LocationId) &&
+                where due.State == VisitDueState.Open && held.Any(own => own.Id == due.Id) &&
                     !otherCovers.Any(cover => cover.VisitDueId == due.Id)
                 join own in db.AbsenceVisits.Where(visit => visit.AbsenceId == absenceId)
                     on due.Id equals own.VisitDueId into decided

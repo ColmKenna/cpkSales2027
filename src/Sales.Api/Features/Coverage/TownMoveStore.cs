@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -46,7 +47,7 @@ internal enum MoveTownStatus
 
 /// <summary>
 ///     Moves a town to another county. Its locations go with it, and those without a more specific assignment get the
-///     rep of the new county.
+///     rep of the new county, who also gets their open visits.
 /// </summary>
 internal sealed class TownMoveStore(
     OrderingDbContext db, GeographyStore geography, CoverageStore coverage, TimeProvider timeProvider)
@@ -113,7 +114,11 @@ internal sealed class TownMoveStore(
                 MovedById = movedById
             });
             town.CountyId = countyId;
-            await db.SaveChangesAsync(cancellation);
+            await db.SaveNewOwnersAsync(
+                db.Locations.Where(l => l.TownId == townId),
+                new BusinessCalendar(timeProvider).Today,
+                leaveAt: null,
+                cancellation);
             return MoveTownStatus.Moved;
         }, cancellationToken);
 
