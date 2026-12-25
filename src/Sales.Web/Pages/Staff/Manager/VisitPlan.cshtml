@@ -61,7 +61,8 @@
             </div>
         </div>
         <p id="cycle-start-help">The weeks between visits are counted from the Cycle Start, however early or late a visit
-            happens. You need one to set a Visit Frequency here.</p>
+            happens. You need one to set a Visit Frequency here. Without one, they are counted from
+            @LocationVisitsDto.UsualCycleStartText, as at every other Location without its own.</p>
         <div class="actions">
             <button class="btn btn-primary" type="submit">Save</button>
             <a class="btn btn-secondary" asp-page="./LocationCoverage" asp-route-id="@Model.Id">Cancel</a>

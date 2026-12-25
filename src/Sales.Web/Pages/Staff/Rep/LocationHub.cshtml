@@ -75,6 +75,10 @@ else if (!Model.Hub.IsAssigned)
     {
         <p>Main contact: <strong>None yet</strong></p>
     }
+    @foreach (VisitDueDto due in Model.Hub.VisitsDue)
+    {
+        <p>Visit due: <strong>@due.DeadlineText</strong></p>
+    }
 </section>
 @if (Model.Hub.IsAssigned)
 {

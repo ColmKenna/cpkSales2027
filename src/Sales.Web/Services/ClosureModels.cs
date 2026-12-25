@@ -41,6 +41,17 @@ public sealed record ClosureStateDto(DateOnly Today, ClosureDetailsDto? Closure)
 /// <param name="PendingOrders">How many submitted orders wait for the cut-off, which carry on either way.</param>
 public sealed record PermanentClosureDto(DateTimeOffset? ClosedAt, int DraftOrders, int PendingOrders)
 {
+    /// <summary>How many visits it is waiting for now. Closing it cancels them.</summary>
+    public int OpenVisits { get; init; }
+
+    /// <summary>What closing it does to the visits that it is waiting for.</summary>
+    public string VisitText => OpenVisits switch
+    {
+        0 => "No more visits will be due here.",
+        1 => "1 visit that is due is cancelled, and no more will be due here.",
+        _ => $"{OpenVisits} visits that are due are cancelled, and no more will be due here."
+    };
+
     /// <summary>Such as "Closed for good since 14 Oct 2026".</summary>
     public static string Describe(DateTimeOffset closedAt) =>
         $"Closed for good since {closedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}";

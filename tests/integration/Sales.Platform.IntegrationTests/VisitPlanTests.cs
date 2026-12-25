@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -26,6 +27,7 @@ public sealed class VisitPlanTests(StaffSite site) : IClassFixture<StaffSite>
         string before = await ReadAsync(manager, coverage);
         Assert.Contains("<dd>Every 4 weeks (from Beaten profile)</dd>", before);
         Assert.Contains("<dd>30 minutes (from Beaten profile)</dd>", before);
+        Assert.Contains("<dd>Mon 5 Jan 2026 (the usual one)</dd>", before);
         Assert.Contains($@"href=""{form}""", before);
 
         string html = await ReadAsync(manager, form);
@@ -121,6 +123,44 @@ public sealed class VisitPlanTests(StaffSite site) : IClassFixture<StaffSite>
             api.PutAsJsonAsync(path, new { minutes = 60, replaces = new { } }));
         await AssertStatusAsync(HttpStatusCode.NotFound,
             api.PutAsJsonAsync(ApiOf(999999), new { minutes = 45, replaces = new { } }));
+    }
+
+    [Fact]
+    public async Task Should_ShowTheVisitsThatAreDue_When_TheyAreGeneratedVisitedAndCancelled()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        int customer;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            customer = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Locations
+                .Where(l => l.Id == shop).Select(l => l.CustomerId).SingleAsync();
+        using HttpClient manager = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        using HttpClient colm = site.Browser(rep);
+        string coverage = CoverageOf(shop), form = FormOf(shop), hub = $"/rep/locations/{shop}";
+        string location = $"/head-office/customers/{customer}/locations/{shop}";
+        Assert.Contains("No visits are due here.", await ReadAsync(manager, coverage));
+
+        // The second period of two weeks began yesterday.
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today, start = today.AddDays(-15);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, form, await ReadAsync(manager, form),
+            ("EveryWeeks", "2"), ("CycleStart", start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))));
+        string current = $"<td>{Show(today.AddDays(-1))} to {Show(today.AddDays(12))}</td>";
+        string due = await ReadAsync(manager, coverage);
+        Assert.Contains(current, due);
+        Assert.Contains($"<td>{Show(today.AddDays(13))} to {Show(today.AddDays(26))}</td>", due);
+        Assert.DoesNotContain($"<td>{Show(start)} to", due);
+        Assert.Contains($"<p>Visit due: <strong>By {Show(today.AddDays(12))}</strong></p>", await ReadAsync(colm, hub));
+        Assert.Contains("1 visit that is due is cancelled, and no more will be due here.",
+            await ReadAsync(office, $"{location}?closing=true"));
+
+        using (HttpClient api = site.Api(rep))
+            await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync($"/api/v1/staff/rep/locations/{shop}/calls",
+                new { submissionId = Guid.NewGuid(), channel = "InPerson", pitchNotes = "New range" }));
+        Assert.Matches($@"{System.Text.RegularExpressions.Regex.Escape(current)}\s*<td>Done</td>", await ReadAsync(manager, coverage));
+        Assert.DoesNotContain("Visit due:", await ReadAsync(colm, hub));
+        Assert.Contains("No more visits will be due here.", await ReadAsync(office, $"{location}?closing=true"));
+
+        static string Show(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
     }
 
     [Theory]
