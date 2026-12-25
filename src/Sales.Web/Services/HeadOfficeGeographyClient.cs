@@ -33,4 +33,15 @@ public sealed class HeadOfficeGeographyClient(HttpClient httpClient, ILogger<Hea
     public Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
         _sender.GetAsync<TownMatchesDto>(
             QueryHelpers.AddQueryString($"{GeographyPath}/towns", "startsWith", startsWith), cancellationToken);
+
+    public Task<ApiCallResult<TownDetailsDto>> GetTownAsync(int townId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TownDetailsDto>(TownPath(townId), cancellationToken);
+
+    /// <summary>Sets where a town is, or takes its position away when there is none.</summary>
+    public Task<ApiCallResult<TownDetailsDto>> SetTownPositionAsync(
+        int townId, PositionDto? position, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<TownDetailsDto>($"{TownPath(townId)}/position", new { position }, cancellationToken);
+
+    private static string TownPath(int townId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{GeographyPath}/towns/{townId}");
 }

@@ -7,6 +7,9 @@ internal sealed record Place(int Id, string Name);
 
 internal sealed record TownSummary(int Id, string Name, string County, string Region);
 
+/// <summary>A town with the ids of what it is in, and its position if Head Office has set one.</summary>
+internal sealed record TownDetails(TownSummary Town, int RegionId, int CountyId, GeoPosition? Position);
+
 /// <summary>The first towns whose names start with the text searched for, and whether there are others.</summary>
 internal sealed record TownMatches(IReadOnlyList<TownSummary> Items, bool HasMore);
 
@@ -87,6 +90,33 @@ internal sealed class GeographyStore(OrderingDbContext db)
 
         bool hasMore = CursorPagination.TrimLookahead(towns, limit);
         return new TownMatches(towns, hasMore);
+    }
+
+    /// <summary>Returns null when there is no such town.</summary>
+    public async Task<TownDetails?> FindTownAsync(int townId, CancellationToken cancellationToken = default)
+    {
+        Town? town = await db.Towns.AsNoTracking()
+            .Include(t => t.County.Region)
+            .SingleOrDefaultAsync(t => t.Id == townId, cancellationToken);
+        return town is null
+            ? null
+            : new TownDetails(
+                new TownSummary(town.Id, town.Name, town.County.Name, town.County.Region.Name),
+                town.County.RegionId,
+                town.CountyId,
+                town.Position);
+    }
+
+    /// <summary>Sets where a town is, or that nobody knows. Returns null when there is no such town.</summary>
+    public async Task<TownDetails?> SetTownPositionAsync(
+        int townId, GeoPosition? position, CancellationToken cancellationToken = default)
+    {
+        if (await db.Towns.SingleOrDefaultAsync(t => t.Id == townId, cancellationToken) is not { } town)
+            return null;
+
+        town.Position = position;
+        await db.SaveChangesAsync(cancellationToken);
+        return await FindTownAsync(townId, cancellationToken);
     }
 
     private async Task<Parents?> FindParentsAsync(int? regionId, int? countyId, CancellationToken cancellationToken)

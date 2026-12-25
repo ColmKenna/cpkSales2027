@@ -87,12 +87,59 @@ public sealed record LocationActivityDto(
 /// <param name="IsActive">False when they need a replacement.</param>
 public sealed record RepMainContactDto(string Name, bool IsActive);
 
+/// <summary>A position that a rep took with their device at a location.</summary>
+/// <param name="AccuracyMetres">How far out the device said that it could be.</param>
+/// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
+public sealed record RepPositionDto(
+    int Id, double Latitude, double Longitude, double AccuracyMetres, string? RepName, DateTimeOffset CapturedAt)
+{
+    /// <summary>Such as "3 Dec 2026, 09:15 by you".</summary>
+    public string TakenText =>
+        $"{CapturedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} by {RepName ?? "you"}";
+
+    /// <summary>Such as "52.93290, -6.22440, to within about 12 m".</summary>
+    public string PlaceText => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{new PositionDto(Latitude, Longitude)}, to within about {Math.Max(1, Math.Ceiling(AccuracyMetres)):0} m");
+}
+
+/// <summary>What a rep's device read, for a location of theirs.</summary>
+/// <param name="IsConfirmed">Whether the rep has seen that it is far from where the location should be.</param>
+public sealed record PositionReadingDto(
+    double Latitude, double Longitude, double AccuracyMetres, bool IsConfirmed);
+
+/// <param name="Town">The town that it was measured from, or null for the position that the location has now.</param>
+public sealed record FarReadingDto(double DistanceKm, string? Town)
+{
+    /// <summary>Such as "about 3.4 km from Rathdrum".</summary>
+    public string DistanceText
+    {
+        get
+        {
+            // Rounded up, because what is just over the limit must not read as being on it.
+            string distance = DistanceKm < 10
+                ? (Math.Ceiling(DistanceKm * 10) / 10).ToString("0.#", CultureInfo.InvariantCulture)
+                : DistanceKm.ToString("N0", CultureInfo.InvariantCulture);
+            return $"about {distance} km from {Town ?? "the position saved for this Location"}";
+        }
+    }
+}
+
+/// <param name="Far">Why the rep must confirm the reading before it is saved, or null when it was saved.</param>
+public sealed record CapturedPositionDto(FarReadingDto? Far);
+
+public sealed record RevertedPositionDto(int Id);
+
 /// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+/// <param name="Positions">
+///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
+/// </param>
 public sealed record RepLocationDto(
     LocationDto Location,
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
+    RepPositionDto[] Positions,
     LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
