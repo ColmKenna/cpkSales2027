@@ -23,6 +23,7 @@
         <Compile Include="..\Shared\BrandRules.cs" Link="Shared\BrandRules.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\BatchLimits.cs" Link="Shared\BatchLimits.cs" />
+        <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />

@@ -25,6 +25,9 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
     [GeneratedRegex(@"name=""LocationIds"" value=""(\d+)""( checked=""checked"")?")]
     private static partial Regex LocationBox();
 
+    [GeneratedRegex(@"name=""Keys"" value=""([\d-]+)""( checked=""checked"")?")]
+    private static partial Regex KeyBox();
+
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex Tags();
 
@@ -138,9 +141,11 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
             using HttpClient other = site.Api(caller);
             using HttpClient browser = site.Browser(caller);
             await AssertStatusAsync(HttpStatusCode.Forbidden, other.PostAsJsonAsync(Batches, valid));
-            foreach (string path in new[] { Batches, $"{Batches}/new", $"{Batches}/1" })
+            await AssertStatusAsync(HttpStatusCode.Forbidden, other.PostAsJsonAsync(
+                $"{Batches}/1/reversal", new { keys = new[] { "1-1-1" } }));
+            foreach (string path in new[] { Batches, $"{Batches}/new", $"{Batches}/1", $"{Batches}/1/reversal" })
                 await AssertStatusAsync(HttpStatusCode.Forbidden, other.GetAsync(path));
-            foreach (string path in new[] { ListPage, Page, $"{ListPage}/1" })
+            foreach (string path in new[] { ListPage, Page, $"{ListPage}/1", $"{ListPage}/1/reverse" })
                 await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(path));
         }
 
@@ -160,6 +165,98 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         await AssertStatusAsync(
             HttpStatusCode.Conflict, api.PostAsJsonAsync(Batches, valid with { fromRepId = "nobody" }));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Batches}/999999"));
+
+        const string reversal = $"{Batches}/999999/reversal";
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync(reversal));
+        await AssertStatusAsync(
+            HttpStatusCode.Conflict, api.PostAsJsonAsync(reversal, new { keys = new[] { "1-1-1" } }));
+        foreach (object unusable in new object[]
+        {
+            new { },
+            new { keys = Array.Empty<string>() },
+            new { keys = new string?[] { null } },
+            new { keys = Enumerable.Range(1, 1001).Select(i => $"{i}") }
+        })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(reversal, unusable));
+        using HttpClient manager = Manager();
+        await AssertStatusAsync(HttpStatusCode.NotFound, manager.GetAsync($"{ListPage}/999999/reverse"));
+    }
+
+    [Fact]
+    public async Task Should_ReturnTheUnchangedLocationsAndFlagTheOthers_When_Reversed()
+    {
+        Area area = await AddAreaAsync(inRathdrum: 23, inArklow: 0);
+        StaffSite.Account colm = AddRep("Colm");
+        StaffSite.Account aoife = AddRep("Aoife");
+        StaffSite.Account brian = AddRep("Brian");
+        await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
+        int batch = await ReassignAsync(colm, aoife, area.Rathdrum);
+        foreach (int id in area.Rathdrum[..2])
+            await AssignAsync(new PlaceKey(CoverageLevel.Location, id), brian);
+        using HttpClient browser = Manager();
+        string address = $"{ListPage}/{batch}/reverse";
+        Assert.Contains($@"href=""{address}""", await browser.GetStringAsync($"{ListPage}/{batch}"));
+
+        string form = await browser.GetStringAsync(address);
+
+        Assert.Contains("Unchanged since the batch (21)", Text(form));
+        Assert.Contains("Changed since the batch (2)", Text(form));
+        Assert.Contains("Returns to Colm (via Wicklow)", Text(form));
+        Assert.Contains(
+            "Reassigned since. Now with Brian (assigned directly). Would go to Colm (via Wicklow).", Text(form));
+        string[] ticked = TickedKeys(form);
+        Assert.Equal(
+            area.Rathdrum[2..].Order(),
+            ticked.Select(key => int.Parse(key[..key.IndexOf('-', StringComparison.Ordinal)])).Order());
+
+        using HttpResponseMessage reversed = await PostKeysAsync(browser, address, form, ticked);
+        Assert.Equal(HttpStatusCode.Redirect, reversed.StatusCode);
+        string details = Text(await browser.GetStringAsync(reversed.Headers.Location));
+        Assert.Contains("Returned 21 Locations to Colm.", details);
+        Assert.Contains("21 Locations were returned on", details);
+        Assert.Contains("Effective owner: Colm (via Wicklow)", Text(await browser.GetStringAsync(
+            $"/manager/territories/location/{area.Rathdrum[2]}/coverage")));
+        Assert.Contains("Effective owner: Brian (assigned directly)", Text(await browser.GetStringAsync(
+            $"/manager/territories/location/{area.Rathdrum[0]}/coverage")));
+
+        // The same form again, from another tab.
+        using HttpResponseMessage late = await PostKeysAsync(browser, address, form, ticked);
+        string after = await ReadTextAsync(late);
+        Assert.Contains("Nothing was returned, because 21 Locations that were ticked changed in the meantime.", after);
+        Assert.Contains("already with Colm (via Wicklow)", after);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheTicksAndChangeNothing_When_TheReversalCannotBeSaved()
+    {
+        Area area = await AddAreaAsync(inRathdrum: 3, inArklow: 0);
+        StaffSite.Account colm = AddRep("Colm");
+        StaffSite.Account aoife = AddRep("Aoife");
+        StaffSite.Account brian = AddRep("Brian");
+        await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
+        int batch = await ReassignAsync(colm, aoife, area.Rathdrum);
+        using HttpClient browser = Manager();
+        string address = $"{ListPage}/{batch}/reverse";
+        string form = await browser.GetStringAsync(address);
+        string[] keys = TickedKeys(form);
+
+        using HttpResponseMessage none = await PostKeysAsync(browser, address, form, []);
+        string empty = await none.Content.ReadAsStringAsync();
+        Assert.Contains("Tick at least one Location.", Text(empty));
+        Assert.Empty(TickedKeys(empty));
+
+        await AssignAsync(new PlaceKey(CoverageLevel.Location, area.Rathdrum[0]), brian);
+        using HttpResponseMessage changed = await PostKeysAsync(browser, address, form, keys[..2]);
+        string html = await changed.Content.ReadAsStringAsync();
+        Assert.Contains("because 1 Location that was ticked changed in the meantime.", Text(html));
+        Assert.Equal(keys[1..2], TickedKeys(html));
+
+        // Nobody can be given locations once they stop being a rep.
+        colm.Roles = [];
+        string left = Text(await browser.GetStringAsync(address));
+        Assert.Contains("There is nothing to return.", left);
+        Assert.Contains("would go to Colm (via Wicklow), who is no longer a rep. Assign it to someone else", left);
+        Assert.False(await WithDbAsync(db => db.BatchReversals.AnyAsync(r => r.BatchId == batch)));
     }
 
     private HttpClient Manager() => site.Browser(site.CreateAccount(["Sales Manager"]));
@@ -183,6 +280,20 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
     [
         .. LocationBox().Matches(html).Where(box => box.Groups[2].Success).Select(box => int.Parse(box.Groups[1].Value))
     ];
+
+    private static string[] TickedKeys(string html) =>
+        [.. KeyBox().Matches(html).Where(box => box.Groups[2].Success).Select(box => box.Groups[1].Value)];
+
+    private static Task<HttpResponseMessage> PostKeysAsync(
+        HttpClient browser, string address, string html, string[] keys) =>
+        PostAsync(browser, address, html, [.. keys.Select(key => ("Keys", key))]);
+
+    private async Task<int> ReassignAsync(StaffSite.Account from, StaffSite.Account to, int[] locations)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<BatchStore>().ReassignAsync(
+            "Paternity cover", from.Subject, new StaffMember(to.Subject, to.Name!, to.Email), locations, "manager"))!.Value;
+    }
 
     /// <summary>The hidden fields of the form that confirms the batch, which comes last.</summary>
     private static (string, string)[] Hidden(string html) =>

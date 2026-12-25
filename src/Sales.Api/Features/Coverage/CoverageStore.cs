@@ -74,6 +74,22 @@ internal sealed class CoverageStore(
              current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
     }
 
+    /// <summary>The locations that are assigned to a rep now: those they own, and those they are a specialist at.</summary>
+    public IQueryable<Location> AssignedTo(string repId)
+    {
+        IQueryable<Location> owned = OwnedBy(repId);
+        IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
+        return db.Locations.AsNoTracking().Where(l =>
+            owned.Any(own => own.Id == l.Id) || matches.Any(match => match.LocationId == l.Id));
+    }
+
+    /// <summary>
+    ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
+    ///     orders. A specialist may do what the owner may.
+    /// </summary>
+    public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
+        AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);
+
     /// <summary>The locations that nobody owns now.</summary>
     public IQueryable<Location> Unassigned()
     {
