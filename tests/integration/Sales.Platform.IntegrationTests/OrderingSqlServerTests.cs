@@ -1503,6 +1503,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.NotNull(Assert.Single(await notSupplied.ReadAsync("rep-a")).ToldAt);
         Assert.True(await notSupplied.UndoAsync(location, "rep-a", shortened));
         Assert.Null(Assert.Single(await notSupplied.ReadAsync("rep-a")).ToldAt);
+        var records = new SavedRecordStore(
+            db,
+            new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System),
+            new RepProductStore(db, TimeProvider.System),
+            TestCutOff.FarAway());
+        SavedOrderRecord saved = (await records.ReadOrderAsync(location, "rep-a", shortened))!;
+        Assert.Equal("Old plasters", Assert.Single(saved.NotSupplied!.Lines).Product!.Name);
+        Assert.Null(saved.NotSupplied.SettledAt);
 
         // An application that was stopped at the cut-off catches up when it starts.
         int waiting = await AddPendingAsync(submitted.AddDays(-2));
