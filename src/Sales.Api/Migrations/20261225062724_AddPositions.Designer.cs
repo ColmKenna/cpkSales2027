@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225055535_CoverRepProductSearch")]
-partial class _20261225055535_CoverRepProductSearch
+[Migration("20261225062724_AddPositions")]
+partial class _20261225062724_AddPositions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261225055535_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -835,6 +831,12 @@ partial class _20261225055535_CoverRepProductSearch
                 b.Property<int>("CountyId")
                     .HasColumnType("int");
 
+                b.Property<double?>("Latitude")
+                    .HasColumnType("float");
+
+                b.Property<double?>("Longitude")
+                    .HasColumnType("float");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -1179,6 +1181,47 @@ partial class _20261225055535_CoverRepProductSearch
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Quantity", "Unit", "QuantityBeforeRunOut" });
 
                 b.ToTable("LocationOrderLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationPosition", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<double>("AccuracyMetres")
+                    .HasColumnType("float");
+
+                b.Property<DateTime>("CapturedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<double>("Latitude")
+                    .HasColumnType("float");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<double>("Longitude")
+                    .HasColumnType("float");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("RevertedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("RepId");
+
+                b.ToTable("LocationPositions");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
@@ -1699,6 +1742,25 @@ partial class _20261225055535_CoverRepProductSearch
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationPosition", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>

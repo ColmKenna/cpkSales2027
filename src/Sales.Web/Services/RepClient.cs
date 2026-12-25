@@ -48,6 +48,24 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}"), cancellationToken);
 
     /// <summary>
+    ///     Saves what the signed-in rep's device read as the position of a location of theirs, or says why they must
+    ///     confirm it first. Sending the same reading again is safe.
+    /// </summary>
+    internal Task<ApiCallResult<CapturedPositionDto>> CapturePositionAsync(
+        int locationId, PositionReadingDto reading, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<CapturedPositionDto>(PositionsPath(locationId), reading, cancellationToken);
+
+    /// <summary>
+    ///     Goes back to the position before the one that the rep saw. Sending it again is safe. It is a conflict when
+    ///     someone has taken another position since.
+    /// </summary>
+    internal Task<ApiCallResult<RevertedPositionDto>> RevertPositionAsync(
+        int locationId, int positionId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<RevertedPositionDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{PositionsPath(locationId)}/{positionId}"),
+            cancellationToken);
+
+    /// <summary>
     ///     Records a call at a location that the signed-in rep owns. Sending the same call again is safe: it is
     ///     recorded once.
     /// </summary>
@@ -189,6 +207,9 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 $"{RepProductsPath}/named",
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
+
+    private static string PositionsPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");
 
     private static string RepOrdersPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/orders");

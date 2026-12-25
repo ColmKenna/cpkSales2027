@@ -6,8 +6,9 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     A location's type, Location Profiles and Master Location, the defaults that follow, and its contacts. Replacing the main contact takes two steps: choosing the new one opens this
-///     page with a question that names who would be replaced, and only the answer changes anything.
+///     A location's type, Location Profiles and Master Location, the defaults that follow, and its contacts. Replacing
+///     the main contact or marking them inactive takes two steps: choosing it opens this page with a question that
+///     names who is affected, and only the answer changes anything.
 /// </summary>
 public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDataPageModel
 {
@@ -21,6 +22,9 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
 
     /// <summary>The contact chosen to become the main contact.</summary>
     [BindProperty(SupportsGet = true)] public int? NewMainId { get; set; }
+
+    /// <summary>The main contact to ask about marking inactive.</summary>
+    [BindProperty(SupportsGet = true)] public int? RetireId { get; set; }
 
     /// <summary>The main contact that the question named.</summary>
     [BindProperty] public int? ReplacesId { get; set; }
@@ -39,7 +43,16 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
 
     public LocationOverviewDto Overview { get; private set; } = null!;
 
-    public ContactDto? MainContact => FindContact(Details.MainContactId);
+    public ContactDto? MainContact => FindContact(Details.MainContactId) ?? InactiveMain;
+
+    /// <summary>The main contact while they are inactive, so that the location needs a replacement.</summary>
+    public ContactDto? InactiveMain =>
+        Array.Find(Details.InactiveContacts, contact => contact.Id == Details.MainContactId);
+
+    /// <summary>
+    ///     Who to ask about marking inactive, or null when nobody was chosen or they are not the active main contact.
+    /// </summary>
+    public ContactDto? Retiring => RetireId == Details.MainContactId ? FindContact(RetireId) : null;
 
     /// <summary>Who to ask about, or null when nobody was chosen or they are the main contact already.</summary>
     public ContactDto? NewMain => NewMainId == Details.MainContactId ? null : FindContact(NewMainId);
@@ -114,29 +127,33 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
 
     private async Task<IActionResult> SetActiveAsync(bool isActive, CancellationToken cancellationToken)
     {
-        if (ContactId is not { } contactId)
+        // An unreadable new main contact must not count as none.
+        if (ContactId is not { } contactId || !ModelState.IsValid)
             return BadRequest();
 
-        ApiCallResult<ContactDto> result = await ReadAccessAsync(
-            api.SetContactActiveAsync(CustomerId, LocationId, contactId, isActive, cancellationToken));
+        ApiCallResult<ContactActiveChangeDto> result = await ReadAccessAsync(
+            api.SetContactActiveAsync(
+                CustomerId, LocationId, contactId, isActive, isActive ? null : NewMainId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = "That person is the main contact of a location, so they stay active. " +
-                "Choose another main contact there first.";
+            // Whoever they chose was for the old question, so the page does not ask about them again.
+            NewMainId = null;
+            ErrorMessage = "Someone else has just changed the main contact or marked the new one inactive, so nothing " +
+                "was saved. Check the contacts here and try again.";
             return await LoadAsync(cancellationToken);
         }
 
-        return Finish(result, contact => isActive
-            ? $"{contact.Name} is active again at every location they are linked to."
-            : $"{contact.Name} is now inactive at every location they are linked to.");
+        return Finish(result, change => isActive
+            ? $"{change.Contact.Name} is active again at every location they are linked to."
+            : change.InactiveText);
     }
 
-    private IActionResult Finish(ApiCallResult<ContactDto> result, Func<ContactDto, string> describe)
+    private IActionResult Finish<T>(ApiCallResult<T> result, Func<T, string> describe) where T : class
     {
-        if (result.Value is not { } contact)
+        if (result.Value is not { } value)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = describe(contact);
+        StatusMessage = describe(value);
         return RedirectToPage(new { CustomerId, LocationId });
     }
 

@@ -546,29 +546,45 @@ public class SalesWebTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Should_SendJsonPut_When_SetContactActiveAsync(bool isActive)
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    [InlineData(false, 35)]
+    public async Task Should_SendJsonPut_When_SetContactActiveAsync(bool isActive, int? newMainContactId)
     {
         (HttpMethod? Method, string? Path, string? Body) captured = default;
         using var http = new HttpClient(new AsyncDelegateHandler(async (request, cancellationToken) =>
         {
             captured = (request.Method, request.RequestUri?.PathAndQuery,
                 await request.Content!.ReadAsStringAsync(cancellationToken));
-            return JsonResponse("""{"id":34,"name":"Pat"}""");
+            return JsonResponse("""{"contact":{"id":34,"name":"Pat"},"newMainContact":null,"needReplacement":[]}""");
         }))
         {
             BaseAddress = new Uri("https://sales.test")
         };
 
-        ApiCallResult<ContactDto> result = await CustomerClient(http)
-            .SetContactActiveAsync(7, 12, 34, isActive, CancellationToken.None);
+        ApiCallResult<ContactActiveChangeDto> result = await CustomerClient(http)
+            .SetContactActiveAsync(7, 12, 34, isActive, newMainContactId, CancellationToken.None);
 
         Assert.True(result.Succeeded);
         Assert.Equal(HttpMethod.Put, captured.Method);
         Assert.Equal("/api/v1/staff/head-office/customers/7/locations/12/contacts/34/active", captured.Path);
         using JsonDocument body = JsonDocument.Parse(captured.Body!);
         Assert.Equal(isActive, body.RootElement.GetProperty("isActive").GetBoolean());
+        Assert.Equal(newMainContactId, body.RootElement.GetProperty("newMainContactId").Deserialize<int?>());
+    }
+
+    [Theory]
+    [InlineData(0, "Pat is now inactive at every location they are linked to.")]
+    [InlineData(1, " A new main contact is needed at Shop 1, Arklow, Wicklow.")]
+    [InlineData(5, "Shop 4, Arklow, Wicklow; Shop 5, Arklow, Wicklow.")]
+    [InlineData(7, "Shop 5, Arklow, Wicklow; and 2 more.")]
+    public void Should_NameUpToFiveLocations_When_DescribingWhereAReplacementIsNeeded(int count, string ending)
+    {
+        var town = new TownDto(1, "Arklow", "Wicklow", "Leinster");
+        LocationDto[] places =
+            [.. Enumerable.Range(1, count).Select(number => new LocationDto(number, $"Shop {number}", town))];
+
+        Assert.EndsWith(ending, new ContactActiveChangeDto(new ContactDto(34, "Pat"), null, places).InactiveText);
     }
 
     [Fact]
