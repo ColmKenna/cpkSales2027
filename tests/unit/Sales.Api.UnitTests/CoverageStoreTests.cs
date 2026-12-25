@@ -143,6 +143,38 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ShowEveryAssignmentAndItsEffect_When_ReadingALocationsCoverage()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
+        _store = StoreOn(_db, clock);
+        DateTimeOffset start = clock.GetUtcNow();
+        PlaceKey[] shops = await AddLocationsAsync(_rathdrum, 2);
+        Assert.Empty((await _store.FindLocationCoverageAsync(shops[0].Id))!.History.Assignments);
+
+        PlaceKey[] places = [_wicklow, _rathdrum, _leinster, _arklow, shops[1], _rathdrum];
+        StaffMember[] reps = [Colm, Aoife, Brian, Brian, Colm, Brian];
+        foreach ((PlaceKey place, StaffMember rep) in places.Zip(reps))
+        {
+            await AssignAsync(place, rep);
+            clock.Advance(TimeSpan.FromDays(1));
+        }
+
+        LocationCoverage coverage = (await _store.FindLocationCoverageAsync(shops[0].Id))!;
+
+        // Neither Arklow nor the other shop is part of it, and Leinster came after more specific assignments.
+        Assert.Equal("Brian via Rathdrum", Describe(coverage.Path[^1].Owner));
+        Assert.Equal(
+            [
+                new(Brian.Id, "Brian", CoverageLevel.Town, "Rathdrum", start.AddDays(5), null, AssignmentEffect.OwnerNow),
+                new(Brian.Id, "Brian", CoverageLevel.Region, "Leinster", start.AddDays(2), null, AssignmentEffect.NeverOwner),
+                new(Aoife.Id, "Aoife", CoverageLevel.Town, "Rathdrum", start.AddDays(1), start.AddDays(5), AssignmentEffect.OwnerBefore),
+                new AssignmentPeriod(Colm.Id, "Colm", CoverageLevel.County, "Wicklow", start, null, AssignmentEffect.OwnerBefore)
+            ],
+            coverage.History.Assignments);
+        Assert.Empty(coverage.History.TownMoves);
+    }
+
+    [Fact]
     public async Task Should_ChangeNothing_When_TheMovesAreNotTheOnesAgreedTo()
     {
         await AddLocationsAsync(_rathdrum, 2);
@@ -213,6 +245,7 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_FindNothing_When_ThePlaceDoesNotExist()
     {
+        Assert.Null(await _store.FindLocationCoverageAsync(9999));
         foreach (CoverageLevel level in Enum.GetValues<CoverageLevel>())
         {
             var missing = new PlaceKey(level, 9999);

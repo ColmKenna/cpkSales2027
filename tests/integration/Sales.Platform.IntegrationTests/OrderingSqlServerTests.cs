@@ -916,6 +916,10 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             (await geography.FindTownAsync(town))!.Town.County);
         Assert.Equal(wicklow, (await db.TownMoves.AsNoTracking().SingleAsync()).FromCountyId);
         Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
+        LocationHistory history = (await coverage.FindLocationCoverageAsync(shop))!.History;
+        AssignmentPeriod period = Assert.Single(history.Assignments);
+        Assert.Equal(("Wicklow", AssignmentEffect.OwnerBefore), (period.Place, period.Effect));
+        Assert.Equal(period.Until, Assert.Single(history.TownMoves).At);
         Assert.Equal(DeleteTownStatus.InUse, (await geography.DeleteTownAsync(town)).Status);
 
         async Task<MoveTownStatus> MoveAsync(int county)
@@ -1409,6 +1413,60 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.StartsWith("rep-", winner);
         Assert.Equal(1, await coverage.OwnedBy(winner).CountAsync());
         Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    [Fact]
+    public async Task Should_MakeOneFullBatch_When_ManagersRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int customer = (await new CustomerStore(db).AddAsync("Murphy Group"))!.Id;
+        db.Locations.AddRange(Enumerable.Range(0, BatchLimits.MaxLocations).Select(i => new Location
+        {
+            CustomerId = customer, TownId = town, Name = $"Murphy's {i:D4}", NormalizedName = $"MURPHY'S {i:D4}"
+        }));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        int[] shops = await db.Locations.OrderBy(l => l.Id).Select(l => l.Id).ToArrayAsync();
+        CoverageStore coverage = CoverageOn(db);
+        var colm = new StaffMember("colm", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.County, county), colm, "manager", [new ExpectedMove(null, shops.Length)]));
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Location, shops[0]), colm, "manager", []));
+
+        int?[] results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async rival =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new BatchStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System).ReassignAsync(
+                "Paternity cover", "colm", new StaffMember($"rep-{rival}", $"Rep {rival}", null), shops, "manager");
+        }));
+
+        int saved = Assert.Single(results, id => id is not null)!.Value;
+        var store = new BatchStore(db, coverage, new RepStore(db), TimeProvider.System);
+        BatchDetails details = (await store.FindAsync(saved))!;
+        Assert.Equal((shops.Length, shops.Length), (details.Batch.Locations, details.Locations.Count));
+        Assert.Equal(details.Batch, Assert.Single((await store.ListAsync(null)).Items));
+        Assert.Equal(0, await coverage.OwnedBy("colm").CountAsync());
+
+        // SQL Server keeps the times exactly, so what the batch replaced can be found by its moment.
+        TerritoryAssignment replaced = await db.TerritoryAssignments.AsNoTracking().SingleAsync(a =>
+            a.EndedAtUtc == details.Batch.At);
+        Assert.Equal((shops[0], "colm"), (replaced.LocationId, replaced.RepId));
+
+        AssignmentBatch batch = await db.AssignmentBatches.AsNoTracking().SingleAsync();
+        ReassignableLocations found = await store.FindLocationsAsync(
+            batch.ToRepId, new LocationFilter("murphy’s 0999", county, town, null, null));
+        Assert.Equal((shops.Length, 1), (found.Owned, found.Matching));
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);

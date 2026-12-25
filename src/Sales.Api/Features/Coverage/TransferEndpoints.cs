@@ -41,11 +41,7 @@ internal static class TransferEndpoints
         if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-        // A current rep has an email address, which tells two with one name apart.
-        IReadOnlyList<StaffMember> holders =
-        [
-            .. (await store.ListHoldersAsync(cancellationToken)).Select(holder => Find(reps, holder.Id) ?? holder)
-        ];
+        IReadOnlyList<StaffMember> holders = await ReadHoldersAsync(store, reps, cancellationToken);
         StaffMember? from = Find(holders, request.FromRepId) ?? Find(reps, request.FromRepId);
         StaffMember? to = Find(reps, request.ToRepId);
         IReadOnlyList<HeldArea> areas = from is null ? [] : await store.ListAreasAsync(from.Id, cancellationToken);
@@ -81,6 +77,14 @@ internal static class TransferEndpoints
     private static bool HasKnownLevels(PlaceKey[]? places) =>
         places is null || Array.TrueForAll(places, place => Enum.IsDefined(place.Level));
 
-    private static StaffMember? Find(IReadOnlyList<StaffMember> people, string? id) =>
+    /// <summary>Lists everyone who holds something, whether or not they are among the current reps.</summary>
+    internal static async Task<IReadOnlyList<StaffMember>> ReadHoldersAsync(
+        TransferStore store, IReadOnlyList<StaffMember> reps, CancellationToken cancellationToken) =>
+    [
+        // A current rep has an email address, which tells two with one name apart.
+        .. (await store.ListHoldersAsync(cancellationToken)).Select(holder => Find(reps, holder.Id) ?? holder)
+    ];
+
+    internal static StaffMember? Find(IReadOnlyList<StaffMember> people, string? id) =>
         people.FirstOrDefault(person => string.Equals(person.Id, id, StringComparison.Ordinal));
 }
