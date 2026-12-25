@@ -8,7 +8,7 @@ namespace Sales.Api.Features.Visits;
 ///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable, for
 ///     good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
-///     has passed.
+///     has passed. IsRetired tells an unavailable one that Head Office retired from one that left its ranges or ran out.
 /// </summary>
 internal sealed record RepProduct(
     Guid Id,
@@ -18,8 +18,15 @@ internal sealed record RepProduct(
     ProductMeasure Measure,
     ProductAvailability Availability = ProductAvailability.Active,
     decimal? RunOutRemaining = null,
-    DateOnly? ExpectedBack = null)
+    DateOnly? ExpectedBack = null,
+    bool IsRetired = false)
 {
+    /// <summary>
+    ///     The names of the products that replace this one, without those that are unavailable or that the rep may not
+    ///     see. Empty while this one is active.
+    /// </summary>
+    public IReadOnlyList<string> ReplacedBy { get; init; } = [];
+
     internal bool IsOrderable =>
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
 }
@@ -75,12 +82,14 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             products = products.Where(item => listed.Any(other => other.Id == item.Id));
         }
 
-        List<RepProduct> rows = await Describe(products
+        List<RepProduct> rows = await DescribeAsync(
+            repId,
+            products
                 .Matching(search)
                 .OrderBy(item => item.Name)
                 .ThenBy(item => item.Sku)
-                .Take(pages * PageLimit + 1))
-            .ToListAsync(cancellationToken);
+                .Take(pages * PageLimit + 1),
+            cancellationToken);
         bool hasMore = CursorPagination.TrimLookahead(rows, pages * PageLimit);
         return new RepProductMatches(rows, hasMore);
     }
@@ -88,7 +97,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     /// <summary>Reads the products with these ids. It leaves out any that the rep may not see now.</summary>
     public async Task<IReadOnlyList<RepProduct>> ReadAsync(
         string repId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
-        await Describe(VisibleTo(repId).Where(item => productIds.Contains(item.Id))).ToListAsync(cancellationToken);
+        await DescribeAsync(
+            repId, VisibleTo(repId).Where(item => productIds.Contains(item.Id)), cancellationToken);
 
     /// <summary>
     ///     Lists the categories with at least one product that the rep may see, in the category or beneath it. One
@@ -142,12 +152,13 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
     }
 
-    private IQueryable<RepProduct> Describe(IQueryable<CatalogItem> products)
+    private async Task<List<RepProduct>> DescribeAsync(
+        string repId, IQueryable<CatalogItem> products, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
-        return products.Select(item => new RepProduct(
+        List<RepProduct> rows = await products.Select(item => new RepProduct(
             item.Id,
             item.Sku,
             item.Name,
@@ -159,7 +170,18 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             item.MarkedAs == ProductAvailability.RunOut
                 ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                 : null,
-            item.ExpectedBack >= today ? item.ExpectedBack : null));
+            item.ExpectedBack >= today ? item.ExpectedBack : null,
+            item.MarkedAs == ProductAvailability.Unavailable)).ToListAsync(cancellationToken);
+
+        Guid[] leaving = [.. rows.Where(row => row.Availability != ProductAvailability.Active).Select(row => row.Id)];
+        ILookup<Guid, LinkedProduct> replacements = await db.ReadReplacementsAsync(
+            leaving, VisibleTo(repId).Where(item => listed.Any(other => other.Id == item.Id)), cancellationToken);
+        return
+        [
+            .. rows.Select(row => replacements.Contains(row.Id)
+                ? row with { ReplacedBy = [.. replacements[row.Id].Select(replacement => replacement.Name)] }
+                : row)
+        ];
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

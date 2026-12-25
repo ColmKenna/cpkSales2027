@@ -8,14 +8,18 @@ public sealed record ProductRangeChoiceDto(int Id, string Name, bool HasProduct)
 public sealed record RangeDetailsDto(RangeDto Range, ProductMatchesDto Products);
 
 /// <param name="Unavailable">How many products are in no other active Range, so that they can no longer be ordered.</param>
-/// <param name="StayOnSale">How many products are also in another active Range.</param>
+/// <param name="StayOnSale">How many products are also in another active Range. Retired ones are in neither number.</param>
 public sealed record RangeArchiveImpactDto(int Unavailable, int StayOnSale);
 
 /// <param name="Locations">How many Locations had some of the product when it was last counted there.</param>
 /// <param name="RecentOrders">How many Orders with the product were Accepted in the last 30 days.</param>
 /// <param name="OpenOrders">How many Draft and Pending Orders have the product.</param>
 public sealed record UnavailableProductDto(
-    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders);
+    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders)
+{
+    /// <summary>The products that replace it.</summary>
+    public LinkedProductDto[] ReplacedBy { get; init; } = [];
+}
 
 /// <summary>What archiving a Range would do.</summary>
 /// <param name="OpenOrders">How many Draft and Pending Orders have a product that becomes Unavailable.</param>
@@ -31,5 +35,5 @@ public sealed record UnarchivedRangeDto(int Id, string Name, bool WasArchived, i
 public sealed record AddedToRangeDto(int Id, string Name, int Added);
 
 /// <param name="WasRemoved">False when the product was not in the Range.</param>
-/// <param name="IsUnavailable">Whether removing it left the product in no active Range.</param>
+/// <param name="IsUnavailable">Whether the product cannot be ordered now, because it is in no active Range or is retired.</param>
 public sealed record RemovedFromRangeDto(int Id, string Name, bool WasRemoved, bool IsUnavailable);

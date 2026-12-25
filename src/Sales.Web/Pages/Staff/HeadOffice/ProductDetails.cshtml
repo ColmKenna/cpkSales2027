@@ -1,5 +1,6 @@
 @page "/head-office/products/{productId:guid}"
 @using System.Globalization
+@using Sales.Web.Pages.Staff.HeadOffice
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
 @{
     CatalogItemDto product = Model.Product.Item;
@@ -18,7 +19,11 @@
 </nav>
 <h1>@product.Name</h1>
 <p>@product.Sku · Base price @product.PriceText without tax</p>
-@if (Model.Product.IsSoldOut)
+@if (Model.Product.IsRetired)
+{
+    <p><strong>Unavailable</strong>: retired, so it can't be ordered whatever Ranges it is in.</p>
+}
+else if (Model.Product.IsSoldOut)
 {
     <p><strong>Unavailable</strong>: the Run-out Quantity is used up, so it can't be ordered.</p>
 }
@@ -105,7 +110,7 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
 </section>
 <section class="card">
     <h2>Availability</h2>
-    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. Mark it as Temporarily Unavailable when it is out of stock and coming back: nobody can order it until you mark it as something else, but reps can still count it. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
+    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. Mark it as Temporarily Unavailable when it is out of stock and coming back: nobody can order it until you mark it as something else, but reps can still count it. It stays in its Ranges. Changes apply at once, and you can change it back. To take it off sale for good, retire it.</p>
     @if (Model.Product.RunOut is { } runOut)
     {
         <p>
@@ -121,15 +126,24 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
     {
         <p class="alert alert-error">It was expected back around @ProductDetailsModel.FormatDay(passed.Day), and it still can't be ordered. Reps and customers now see "@Model.Product.BackInStockText". Choose a new day, or mark it as Active if it is back.</p>
     }
-    @if (Model.Product is { IsUnavailable: true, IsSoldOut: false })
+    @if (Model.Product.IsRetired)
+    {
+        <p>This product is retired. To bring it back, choose what to mark it as. It is on sale again at once, unless it has left all its active Ranges.</p>
+    }
+    else if (Model.Product is { IsUnavailable: true, IsSoldOut: false })
     {
         <p>This product is Unavailable now. What you choose here shows once it is back on sale.</p>
     }
     <form method="post" class="form-row" asp-page-handler="Availability" asp-route-productId="@Model.ProductId">
         <input type="hidden" name="@nameof(Model.RunOutUnit)" value="@unit" />
+        <input type="hidden" name="@nameof(Model.BringBack)" value="@(Model.Product.IsRetired ? "true" : "false")" />
         <div class="field">
             <label asp-for="MarkedAs">Mark as</label>
-            <select asp-for="MarkedAs">
+            <select asp-for="MarkedAs" required>
+                @if (Model.Product.IsRetired)
+                {
+                    <option value="">Retired</option>
+                }
                 <option value="@AvailabilityNames.Active">Active</option>
                 <option value="@AvailabilityNames.Discontinuing">Discontinuing</option>
                 <option value="@AvailabilityNames.RunOut">Run-out</option>
@@ -153,8 +167,30 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
                    aria-describedby="expected-back-error" aria-invalid="@Model.InvalidField(nameof(Model.ExpectedBack))" />
             <span id="expected-back-error" asp-validation-for="ExpectedBack"></span>
         </div>
-        <button class="btn btn-primary" type="submit">Save availability</button>
+        <button class="btn btn-primary" type="submit">@(Model.Product.IsRetired ? "Bring back" : "Save availability")</button>
     </form>
+    @if (!Model.Product.IsRetired)
+    {
+        <div class="actions">
+            <a class="btn btn-secondary" asp-page="./RetireProduct" asp-route-productId="@Model.ProductId">Retire this product</a>
+        </div>
+    }
+</section>
+<section class="card">
+    <h2>Replacements</h2>
+    <p>A link shows on both products. Reps and customers see what replaces a product once it is Discontinuing or in Run-out, and never while it is Active.</p>
+    <h3 id="replaced-by">Replaced by</h3>
+    @if (Model.Product.Replacements.ReplacedBy.Length == 0)
+    {
+        <p>Nothing replaces this product.</p>
+    }
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, false, Model.Product.Replacements.ReplacedBy)" />
+    <h3 id="replaces">Replaces</h3>
+    @if (Model.Product.Replacements.Replaces.Length == 0)
+    {
+        <p>This product replaces nothing.</p>
+    }
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, true, Model.Product.Replacements.Replaces)" />
 </section>
 <partial name="_ProductRanges" model="Model" />
 <section class="card">
@@ -196,3 +232,4 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
             .ToArray(),
         AriaLabelledBy: "prices-heading")' />
 </section>
+<partial name="_ReplacementPicker" model="Model" />

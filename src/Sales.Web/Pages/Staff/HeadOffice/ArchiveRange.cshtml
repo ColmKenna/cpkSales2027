@@ -1,10 +1,12 @@
 @page "/head-office/ranges/{rangeId:int}/archive"
+@using Sales.Web.Pages.Staff.HeadOffice
 @model Sales.Web.Pages.Staff.HeadOffice.ArchiveRangeModel
 @{
     RangeArchivePreviewDto preview = Model.Preview;
     string name = preview.Range.Name;
     int unavailable = preview.Impact.Unavailable;
     int stayOnSale = preview.Impact.StayOnSale;
+    int retired = preview.Range.ProductCount - unavailable - stayOnSale;
     ViewData["Title"] = $"Archive {name}";
 }
 
@@ -15,6 +17,10 @@
     <span aria-current="page">Archive</span>
 </nav>
 <h1>Archive @name?</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -24,6 +30,10 @@
     <ul class="impact">
         <li><strong>@ProductCount.Describe(unavailable) @(unavailable == 1 ? "becomes" : "become") Unavailable</strong></li>
         <li>@ProductCount.Describe(stayOnSale) @(stayOnSale == 1 ? "stays" : "stay") on sale via other Ranges</li>
+        @if (retired > 0)
+        {
+            <li>@ProductCount.Describe(retired) @(retired == 1 ? "is" : "are") retired, and Unavailable already</li>
+        }
         <li>@(preview.OpenOrders == 1 ? "1 open Order" : $"{preview.OpenOrders} open Orders") will still be processed</li>
     </ul>
     <p>This applies at once. Reps can no longer choose @name on the Order Pad@(unavailable > 0
@@ -42,7 +52,7 @@
         <h2 id="products-heading">Products that become Unavailable</h2>
         <p>The ones that the most Locations stock come first, then those with the most Orders Accepted in the last
             30 days. A Location stocks a product if there was some when it was last counted there. Open Orders are
-            Drafts and Pending ones.</p>
+            Drafts and Pending ones. A Replacement that you link here applies at once, even if you keep the Range active.</p>
         @if (preview.Products.Length < unavailable)
         {
             <p>Showing the first @preview.Products.Length of @unavailable.</p>
@@ -54,17 +64,25 @@
                     <tr>
                         <th scope="col">Code</th>
                         <th scope="col">Name</th>
-                        <th scope="col">Locations stocking it</th>
-                        <th scope="col">Accepted Orders, last 30 days</th>
+                        <th scope="col">Replaced by</th>
+                        <th scope="col" class="cell-wrap">Locations stocking it</th>
+                        <th scope="col" class="cell-wrap">Accepted Orders, last 30 days</th>
                         <th scope="col">Open Orders</th>
                     </tr>
                 </thead>
                 <tbody>
                     @foreach (UnavailableProductDto product in preview.Products)
                     {
-                        <tr>
+                        <tr id="@Model.AnchorFor(product.Id, false)">
                             <td class="cell-wrap"><a asp-page="./ProductDetails" asp-route-productId="@product.Id">@product.Sku</a></td>
                             <td class="cell-wrap">@product.Name</td>
+                            <td class="cell-wrap cell-action">
+                                @foreach (LinkedProductDto replacement in product.ReplacedBy)
+                                {
+                                    <div>@replacement.Name@(replacement.StateText is { } state ? $" ({state})" : null)</div>
+                                }
+                                <a asp-page="" asp-all-route-data="ReplacementPageModel.RouteFor(product.Id, false)">@(product.ReplacedBy.Length == 0 ? "Link a Replacement" : "Link another")<span class="sr-only"> for @product.Name</span></a>
+                            </td>
                             <td>@product.Locations</td>
                             <td>@product.RecentOrders</td>
                             <td>@product.OpenOrders</td>
@@ -75,3 +93,4 @@
         </div>
     </section>
 }
+<partial name="_ReplacementPicker" model="Model" />

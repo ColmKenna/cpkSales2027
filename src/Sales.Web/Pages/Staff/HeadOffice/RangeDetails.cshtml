@@ -52,7 +52,7 @@ else
     @if (products.Items.Length > 0)
     {
         <p>@(range.IsArchived
-                ? "An archived Range can't be changed. Un-archive it to put it back on the Order Pad and its products back on sale, or copy it to start a new one with the same products."
+                ? "An archived Range can't be changed. Un-archive it to put it back on the Order Pad and its products back on sale, except for retired ones. Or copy it to start a new one with the same products."
                 : "A product that is in no other active Range becomes Unavailable when you remove it. You are asked first.")</p>
         <div class="table-scroll" role="region" aria-labelledby="products-heading" tabindex="0">
             <table class="table">

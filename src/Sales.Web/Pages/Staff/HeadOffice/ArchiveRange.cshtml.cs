@@ -4,8 +4,12 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Shows which products would go off sale with a Range, and archives it once the reader confirms.</summary>
-public sealed class ArchiveRangeModel(HeadOfficeRangeClient api) : StaffDataPageModel
+/// <summary>
+///     Shows which products would go off sale with a Range, links what replaces them, and archives it once the reader
+///     confirms.
+/// </summary>
+public sealed class ArchiveRangeModel(
+    HeadOfficeRangeClient api, HeadOfficeCatalogClient catalog) : ReplacementPageModel(catalog)
 {
     [FromRoute] public int RangeId { get; set; }
 
@@ -18,7 +22,10 @@ public sealed class ArchiveRangeModel(HeadOfficeRangeClient api) : StaffDataPage
 
     public RangeArchivePreviewDto Preview { get; private set; } = null!;
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);
+    /// <summary>The product's row.</summary>
+    public override string AnchorFor(Guid productId, bool replaces) => $"product-{productId}";
+
+    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowPageAsync(cancellationToken);
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
@@ -30,7 +37,7 @@ public sealed class ArchiveRangeModel(HeadOfficeRangeClient api) : StaffDataPage
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ErrorMessage = "The products have changed, so nothing was archived. Check what happens below.";
-            return await ShowAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } range)
@@ -45,7 +52,7 @@ public sealed class ArchiveRangeModel(HeadOfficeRangeClient api) : StaffDataPage
         return RedirectToPage("./RangeDetails", new { RangeId });
     }
 
-    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
+    protected override async Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
             return BadRequest();
@@ -64,6 +71,6 @@ public sealed class ArchiveRangeModel(HeadOfficeRangeClient api) : StaffDataPage
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Preview = result.Value;
-        return Page();
+        return await ShowWithPickerAsync(cancellationToken);
     }
 }
