@@ -49,7 +49,8 @@ public sealed class SpecialistStoreTests : IAsyncLifetime
             _coverage,
             new LocationPositionStore(_db, _coverage, _clock),
             new TemporaryClosureStore(_db, _coverage, _clock),
-            _products);
+            _products,
+            new BusinessCalendar(_clock));
         _store = new SpecialistStore(_db, reps, _products, _clock);
         _leinster = new PlaceKey(CoverageLevel.Region, (await _geography.AddAsync("Leinster", null, null)).Place!.Id);
         _wicklow = await AddCountyAsync("Wicklow");

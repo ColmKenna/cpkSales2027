@@ -179,7 +179,7 @@ internal sealed class CallStore(
                     }
                 ];
 
-            // Owning the location means that the rep is saved already, because the assignment refers to them.
+            // The rep is saved already, because what gives them the location refers to them.
             return new Call
             {
                 SubmissionId = submission.SubmissionId,

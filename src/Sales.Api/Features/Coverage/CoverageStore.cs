@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -64,28 +65,27 @@ internal sealed class CoverageStore(
         db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
 
     /// <summary>The locations that a rep owns now.</summary>
-    public IQueryable<Location> OwnedBy(string repId)
-    {
-        IQueryable<TerritoryAssignment> current = Current;
-        return db.Locations.AsNoTracking().Where(l =>
-            (current.Where(a => a.LocationId == l.Id).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.TownId == l.TownId).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.CountyId == l.Town.CountyId).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
-    }
+    public IQueryable<Location> OwnedBy(string repId) =>
+        db.OwnersNow().Where(owner => owner.RepId == repId).Select(owner => owner.Location);
 
-    /// <summary>The locations that are assigned to a rep now: those they own, and those they are a specialist at.</summary>
+    /// <summary>
+    ///     The locations that a rep may work at now: those they own, those they are a specialist at, and those where they
+    ///     cover a visit for a rep who is off.
+    /// </summary>
     public IQueryable<Location> AssignedTo(string repId)
     {
         IQueryable<Location> owned = OwnedBy(repId);
         IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
+        IQueryable<VisitCover> covers =
+            db.CoversNow(new BusinessCalendar(timeProvider).Today).Where(cover => cover.RepId == repId);
         return db.Locations.AsNoTracking().Where(l =>
-            owned.Any(own => own.Id == l.Id) || matches.Any(match => match.LocationId == l.Id));
+            owned.Any(own => own.Id == l.Id) || matches.Any(match => match.LocationId == l.Id) ||
+            covers.Any(cover => cover.LocationId == l.Id));
     }
 
     /// <summary>
     ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
-    ///     orders. A specialist may do what the owner may.
+    ///     orders. A specialist and a covering rep may do what the owner may.
     /// </summary>
     public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
         AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);

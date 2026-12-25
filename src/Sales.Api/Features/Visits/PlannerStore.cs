@@ -18,11 +18,24 @@ internal sealed record PlannedVisit(
     bool NeedsDay,
     int? Minutes);
 
+/// <summary>A rep's part at a location where they cover visits.</summary>
+/// <param name="ForRepName">The owner, who is off.</param>
+/// <param name="EndsOn">The last day on which the rep can work there.</param>
+internal sealed record RepCover(string ForRepName, DateOnly EndsOn);
+
+/// <summary>A visit of the rep's own that another rep makes, because the rep is off.</summary>
+/// <param name="RepName">Who makes it.</param>
+/// <param name="ScheduledOn">The day that they chose, or null while they have not.</param>
+/// <param name="CoverEndsOn">The last day on which they can make it.</param>
+internal sealed record HandedOverVisit(
+    int LocationId, string Location, string Town, string RepName, DateOnly? ScheduledOn, DateOnly CoverEndsOn);
+
 /// <summary>A location that the planner shows, with its visits, first deadline first.</summary>
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
 /// <param name="Position">The location's own position, or null while it has none.</param>
 /// <param name="Closure">When it is closed for a while, now or later, or null.</param>
 /// <param name="Minutes">Its Visit Duration, or null when nobody has said.</param>
+/// <param name="Cover">Null when it is the rep's own, or when the cover has ended.</param>
 internal sealed record PlannedLocation(
     LocationSummary Location,
     string Customer,
@@ -30,31 +43,33 @@ internal sealed record PlannedLocation(
     GeoPosition? Position,
     ClosedDays? Closure,
     int? Minutes,
+    RepCover? Cover,
     IReadOnlyList<PlannedVisit> Visits);
 
 /// <param name="Today">The day in Ireland that this was read on.</param>
 /// <param name="WeekStartsOn">The Monday of the week.</param>
 /// <param name="WorkingDay">How much fits in each of the rep's days.</param>
 /// <param name="Absences">When the rep is off in the week. They can begin before it and end after it.</param>
+/// <param name="HandedOver">The rep's own visits that others still have to make, first end of the cover first.</param>
 internal sealed record RepPlanner(
     DateOnly Today,
     DateOnly WeekStartsOn,
     WorkingDay WorkingDay,
     IReadOnlyList<AbsentDays> Absences,
-    IReadOnlyList<PlannedLocation> Locations);
+    IReadOnlyList<PlannedLocation> Locations,
+    IReadOnlyList<HandedOverVisit> HandedOver);
 
 /// <summary>Reads a week of a rep's planner.</summary>
 internal sealed class PlannerStore(
     OrderingDbContext db,
-    CoverageStore coverage,
     LocationSetupStore setups,
     RepWorkingDayStore workingDays,
     BusinessCalendar calendar)
 {
     /// <summary>
     ///     Reads the visits that are scheduled in a week, and those that need a day and can be made by the end of it,
-    ///     overdue ones included. They are the visits at the locations that the rep owns: a specialist only helps
-    ///     there. Locations without such visits are left out.
+    ///     overdue ones included. They are the visits at the locations that the rep owns and those that they cover: a
+    ///     specialist only helps there. Locations without such visits are left out.
     /// </summary>
     /// <param name="day">Any day of the week, or null for this week. It is kept within a year from today.</param>
     public async Task<RepPlanner> ReadAsync(
@@ -65,9 +80,7 @@ internal sealed class PlannerStore(
         shown = shown < today.AddYears(-1) ? today.AddYears(-1) : shown > today.AddYears(1) ? today.AddYears(1) : shown;
         DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(6);
 
-        IQueryable<Location> owned = coverage.OwnedBy(repId);
-        ILookup<int, PlannedVisit> visits = (await db.VisitDues.AsNoTracking()
-                .Where(due => owned.Any(own => own.Id == due.LocationId))
+        ILookup<int, PlannedVisit> visits = (await db.VisitsOf(repId, today)
                 .Where(due =>
                     (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
                         due.StartsOn <= sunday) ||
@@ -114,6 +127,9 @@ internal sealed class PlannerStore(
             })
             .ToListAsync(cancellationToken);
 
+        ILookup<int, VisitCover> covers =
+            (await db.CoversNow(today).Where(cover => cover.RepId == repId).ToListAsync(cancellationToken))
+            .ToLookup(cover => cover.LocationId);
         IReadOnlyDictionary<int, int> minutes = await setups.ReadVisitMinutesAsync(locationIds, cancellationToken);
         return new RepPlanner(
             today,
@@ -133,6 +149,29 @@ internal sealed class PlannerStore(
                 l.Position is { } position ? new GeoPosition(position.Latitude, position.Longitude) : null,
                 l.Closure is { } closure ? new ClosedDays(closure.StartsOn, closure.EndsOn) : null,
                 minutes.TryGetValue(l.Summary.Id, out int duration) ? duration : null,
-                [.. visits[l.Summary.Id]])));
+                Describe(covers[l.Summary.Id]),
+                [.. visits[l.Summary.Id]])),
+            await ReadHandedOverAsync(repId, today, cancellationToken));
     }
+
+    /// <summary>Puts a rep's covers at one location together. Returns null when there are none.</summary>
+    public static RepCover? Describe(IEnumerable<VisitCover> covers) =>
+        covers.MaxBy(cover => cover.EndsOn) is { } last ? new RepCover(last.AbsentRepName, last.EndsOn) : null;
+
+    private async Task<IReadOnlyList<HandedOverVisit>> ReadHandedOverAsync(
+        string repId, DateOnly today, CancellationToken cancellationToken) =>
+        await (
+                from cover in db.CoversNow(today)
+                where cover.AbsentRepId == repId && !cover.IsDone
+                join due in db.VisitDues on cover.VisitDueId equals due.Id
+                join location in db.Locations on cover.LocationId equals location.Id
+                orderby cover.EndsOn, location.Name, due.Id
+                select new HandedOverVisit(
+                    location.Id,
+                    location.Name,
+                    location.Town.Name,
+                    cover.RepName,
+                    due.ScheduledOn >= today ? due.ScheduledOn : null,
+                    cover.EndsOn))
+            .ToListAsync(cancellationToken);
 }
