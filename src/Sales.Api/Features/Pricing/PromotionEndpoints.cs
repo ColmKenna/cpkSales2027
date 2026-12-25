@@ -19,6 +19,15 @@ internal static class PromotionEndpoints
         UnitOfMeasure TriggerUnit = UnitOfMeasure.Each,
         UnitOfMeasure RewardUnit = UnitOfMeasure.Each);
 
+    // The units are the ones that the caller saw.
+    private sealed record AddBundle(string? Name, decimal Price, AddBundleItem[]? Items);
+
+    private sealed record AddBundleItem(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+
+    // Chooses from one range, one category or the products.
+    private sealed record AddMixAndMatch(
+        string? Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[]? ProductIds);
+
     private sealed record ChangedPromotion(int Id);
 
     public static IServiceCollection AddPromotionFeature(this IServiceCollection services) =>
@@ -30,6 +39,8 @@ internal static class PromotionEndpoints
         promotions.MapGet("/", async (PromotionStore store, CancellationToken cancellationToken) =>
             Results.Ok(await store.ListAsync(cancellationToken)));
         promotions.MapPost("/", AddAsync);
+        promotions.MapPost("/bundles", AddBundleAsync);
+        promotions.MapPost("/mix-and-match", AddMixAndMatchAsync);
         promotions.MapPost("/{promotionId:int}/end", EndAsync);
     }
 
@@ -71,10 +82,82 @@ internal static class PromotionEndpoints
             AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
             AddPromotionStatus.NotFound => Results.NotFound(),
             AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-            AddPromotionStatus.RewardQuantityNotAllowed => Problem(
+            AddPromotionStatus.QuantityNotAllowed => Problem(
                 nameof(request.RewardQuantity), "Enter a quantity that fits the product's minimum and step."),
-            AddPromotionStatus.RewardPriceNotLower => Problem(
+            AddPromotionStatus.PriceNotLower => Problem(
                 nameof(request.RewardPrice), "Enter less than the product's base price."),
+            _ => Results.Conflict()
+        };
+    }
+
+    /// <summary>
+    ///     Answers 409 when a running promotion has the name, 404 when a product is gone, and 412 when a product is sold by
+    ///     another unit now.
+    /// </summary>
+    private static async Task<IResult> AddBundleAsync(
+        AddBundle request, PromotionStore store, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
+            return problem;
+        if (request.Items is not
+                { Length: >= PromotionRules.MinBundleProducts and <= PromotionRules.MaxBundleProducts } items ||
+            items.Any(item => item is null) || items.DistinctBy(item => item.ProductId).Count() != items.Length)
+            return Problem(nameof(request.Items),
+                $"Send {PromotionRules.MinBundleProducts} to {PromotionRules.MaxBundleProducts} different products.");
+        if (!CatalogLimits.IsPrice(request.Price))
+            return Problem(nameof(request.Price), "Enter a price above zero, with at most two decimal places.");
+
+        AddPromotionResult result = await store.AddBundleAsync(
+            name,
+            request.Price,
+            [.. items.Select(item => new NewBundleItem(item.ProductId, item.Quantity, item.Unit))],
+            cancellationToken);
+        return result.Status switch
+        {
+            AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
+            AddPromotionStatus.NotFound => Results.NotFound(),
+            AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            AddPromotionStatus.QuantityNotAllowed => Problem(
+                nameof(request.Items), "Enter quantities that fit each product's minimum and step."),
+            AddPromotionStatus.PriceNotLower => Problem(
+                nameof(request.Price), "Enter less than the products cost together at their base prices."),
+            _ => Results.Conflict()
+        };
+    }
+
+    /// <summary>
+    ///     Answers 409 when a running promotion has the name, 404 when the range, the category or a product is gone, and 412
+    ///     when a product is not sold as Each.
+    /// </summary>
+    private static async Task<IResult> AddMixAndMatchAsync(
+        AddMixAndMatch request, PromotionStore store, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
+            return problem;
+        Guid[] productIds = request.ProductIds ?? [];
+        if (new[] { request.RangeId is not null, request.CategoryId is not null, productIds.Length > 0 }.Count(given => given) != 1)
+            return Problem(nameof(request.ProductIds), "Choose either one range, one category or some products.");
+        if (productIds.Length > 0 &&
+            (productIds.Length is < PromotionRules.MinMixProducts or > PromotionRules.MaxMixProducts ||
+             productIds.Distinct().Count() != productIds.Length))
+            return Problem(nameof(request.ProductIds),
+                $"Send {PromotionRules.MinMixProducts} to {PromotionRules.MaxMixProducts} different products.");
+        if (!PromotionRules.IsMixQuantity(request.Quantity))
+            return Problem(nameof(request.Quantity),
+                $"Enter how many to buy, from {PromotionRules.MinMixQuantity} to {PromotionRules.MaxMixQuantity}.");
+        if (!CatalogLimits.IsPrice(request.Price))
+            return Problem(nameof(request.Price), "Enter a price above zero, with at most two decimal places.");
+
+        AddPromotionResult result = await store.AddMixAndMatchAsync(
+            new NewMixAndMatch(name, request.Quantity, request.Price, request.RangeId, request.CategoryId, productIds),
+            cancellationToken);
+        return result.Status switch
+        {
+            AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
+            AddPromotionStatus.NotFound => Results.NotFound(),
+            AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            AddPromotionStatus.PriceNotLower => Problem(
+                nameof(request.Price), "Enter less than that many of the dearest product cost at its base price."),
             _ => Results.Conflict()
         };
     }

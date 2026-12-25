@@ -501,14 +501,16 @@ public sealed record ReviewedLineDto(Guid ProductId, decimal Quantity, decimal U
 public sealed record ReviewedOfferDto(int PromotionId, decimal Quantity, decimal Discount);
 
 /// <summary>A promotion on an order that the rep is building.</summary>
-/// <param name="Earned">How much of the reward the order could have. One that is not free must be put on the order.</param>
+/// <param name="Earned">
+///     How much of the reward the order could have. One that is not free must be put on the order. Every other offer has all of it.
+/// </param>
 public sealed record DraftOrderOfferDto(
     int PromotionId, PromotionTermsDto? Terms, decimal Earned, decimal Quantity, decimal Discount)
     : OrderOfferDto(Terms, Quantity, Discount)
 {
     /// <summary>Such as "Add up to 2 more Aftersun at €5.00 each". Null when the order has everything that it earned.</summary>
-    public string? MoreText => Terms is not null && Earned > Quantity
-        ? $"Add up to {Units.Describe(Earned - Quantity, Terms.RewardUnit)}{(Quantity > 0m ? " more" : null)} {Terms.RewardName} at {Units.RateText(Terms.RewardPrice, Terms.RewardUnit)}"
+    public string? MoreText => Terms is BuyXGetYTermsDto terms && Earned > Quantity
+        ? $"Add up to {Units.Describe(Earned - Quantity, terms.RewardUnit)}{(Quantity > 0m ? " more" : null)} {terms.RewardName} at {Units.RateText(terms.RewardPrice, terms.RewardUnit)}"
         : null;
 }
 public sealed record ChangedOrderDto(int Id);
