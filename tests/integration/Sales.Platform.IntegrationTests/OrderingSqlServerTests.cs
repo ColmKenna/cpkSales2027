@@ -2297,13 +2297,16 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             $"""
              INSERT INTO Promotions (Name, NormalizedName, TriggerProductId, TriggerQuantity, TriggerUnit, RewardProductId,
                  RewardQuantity, RewardUnit, RewardPrice, CreatedAtUtc)
-             VALUES ('Summer', 'SUMMER', {product}, 10, 0, {product}, 2, 0, 0, SYSUTCDATETIME())
+             VALUES ('Summer', 'SUMMER', {product}, 10, 0, {product}, 2, 0, 0, '2026-07-01T23:30:00')
              """);
 
         await db.Database.MigrateAsync();
 
-        BuyXGetYTerms terms = Assert.IsType<BuyXGetYTerms>(
-            Assert.Single(await new PromotionStore(db, TimeProvider.System).ListAsync()).Terms);
+        // Its first day is the one on which it was created in Ireland, where it was past midnight.
+        CurrentPromotion promotion = Assert.Single(await new PromotionStore(db, TimeProvider.System).ListAsync());
+        Assert.Equal((true, new DateOnly(2026, 7, 2), null), (promotion.IsLive, promotion.StartsOn, promotion.EndsOn));
+        Assert.Empty(promotion.PriceTiers.Concat(promotion.Customers));
+        BuyXGetYTerms terms = Assert.IsType<BuyXGetYTerms>(promotion.Terms);
         Assert.Equal(("SPF30", 10m, 2m, 0m), (terms.TriggerName, terms.TriggerQuantity, terms.RewardQuantity, terms.RewardPrice));
     }
 
@@ -2392,7 +2395,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(7.14m, (await db.LocationOrderOffers.AsNoTracking().SingleAsync(offer => offer.OrderId == third)).Discount);
 
         // A spend threshold is in the same table too, and needs no products.
-        int threshold = (await promotions.AddSpendThresholdAsync("Spend 20", 20m, 2.5m)).Id!.Value;
+        // It is for a tier, and a better one for another customer does not count.
+        int tier = (await new PriceTierStore(db).AddAsync("Tier A", 0m))!.Id;
+        db.CustomerPriceTiers.Add(new CustomerPriceTier { CustomerId = customer, TierId = tier });
+        await db.SaveChangesAsync();
+        int stranger = (await customers.AddAsync("Byrne Group"))!.Id;
+        await promotions.AddSpendThresholdAsync("Not theirs", 20m, 5m, new NewReach(null, null, [], [stranger]));
+        int threshold = (await promotions.AddSpendThresholdAsync(
+            "Spend 20", 20m, 2.5m, new NewReach(null, null, [tier], []))).Id!.Value;
+        Assert.Equal("Byrne Group", Assert.Single((await promotions.ReadChoicesAsync("byrne", [customer])).Found).Name);
         int fourth = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(spf30, 2m))).OrderId!.Value;
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
             location, "rep-a", fourth, [new(spf30, 2m, 10m)], [new(threshold, 1m, 2.5m)])).Status);

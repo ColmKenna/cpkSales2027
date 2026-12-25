@@ -891,7 +891,7 @@ internal sealed class DraftOrderStore(
     }
 
     /// <summary>
-    ///     Works out the offers that an order earns now. A draft follows the promotions that run now. A submitted order also
+    ///     Works out the offers that an order earns now. A draft follows the promotions that count today for its customer. A submitted order also
     ///     keeps those that it has already, whatever happened to them since, and its lines count at their fixed prices.
     /// </summary>
     /// <param name="sold">The products on a draft that the rep may see. A submitted order does not need them.</param>
@@ -933,8 +933,9 @@ internal sealed class DraftOrderStore(
             return null;
 
         int[] keptIds = [.. order.Offers.Select(offer => offer.PromotionId)];
+        IQueryable<int> live = db.LiveFor(order.LocationId, Today).Select(p => p.Id);
         List<SpendThresholdPromotion> promotions = await db.Promotions.AsNoTracking().OfType<SpendThresholdPromotion>()
-            .Where(p => p.EndedAtUtc == null || keptIds.Contains(p.Id))
+            .Where(p => keptIds.Contains(p.Id) || live.Contains(p.Id))
             .ToListAsync(cancellationToken);
         if (promotions.Count == 0)
             return null;
@@ -970,8 +971,9 @@ internal sealed class DraftOrderStore(
 
         Guid[] productIds = [.. lines.Select(line => line.ProductId)];
         int[] keptIds = [.. order.Offers.Select(offer => offer.PromotionId)];
+        IQueryable<int> live = db.LiveFor(order.LocationId, Today).Select(p => p.Id);
         var promotions = await db.Promotions.AsNoTracking().WithNames()
-            .Where(p => (keptIds.Contains(p.Id) || (p.EndedAtUtc == null &&
+            .Where(p => (keptIds.Contains(p.Id) || (live.Contains(p.Id) &&
                  (((BuyXGetYPromotion)p).TriggerRange == null || !((BuyXGetYPromotion)p).TriggerRange!.IsArchived) &&
                  (((MixAndMatchPromotion)p).Range == null || !((MixAndMatchPromotion)p).Range!.IsArchived))) &&
                 (productIds.Contains(((BuyXGetYPromotion)p).TriggerProductId!.Value) ||

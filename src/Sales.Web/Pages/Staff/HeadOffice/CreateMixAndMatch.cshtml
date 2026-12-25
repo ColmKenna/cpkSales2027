@@ -121,7 +121,8 @@
             </div>
             <p class="source">Any mix counts, and so do several of one product. The highest prices on the Order go first, so that
                 the Customer saves the most. An Order with twice as many gets the price twice, as long as that saves something.</p>
-            <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
+            <partial name="_PromotionReach" model="Model.ReachFields" />
+            <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
             <button class="btn btn-primary" type="submit">Create Mix and Match</button>
         </form>
     </section>
