@@ -48,20 +48,28 @@ internal static class ProductAvailabilityQueries
         db.ListedItems().Where(item => item.MarkedAs != ProductAvailability.TemporarilyUnavailable);
 
     /// <summary>
-    ///     The products that are in the state they are marked as. Every other product is unavailable. They are those in an
-    ///     active range, and those that were never in any range. A product whose ranges are all archived, or that was
-    ///     taken out of its last one, is not among them. Nor is a retired one, or one in run-out with nothing left.
+    ///     The products that are in the state they are marked as. Every other product is unavailable: one that is not
+    ///     <see cref="KeptItems">kept</see>, or that is in run-out with nothing left.
     /// </summary>
     public static IQueryable<CatalogItem> ListedItems(this OrderingDbContext db)
     {
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
-        return db.CatalogItems.Where(item =>
+        return db.KeptItems().Where(item =>
+            item.MarkedAs != ProductAvailability.RunOut ||
+            runOut.Any(stock => stock.ProductId == item.Id && stock.Remaining > 0));
+    }
+
+    /// <summary>
+    ///     The products that Head Office has not taken off sale for good. They are those in an active range, and those that
+    ///     were never in any range. A product whose ranges are all archived, or that was taken out of its last one, is not
+    ///     among them. Nor is a retired one. One in run-out is, even with nothing left, because the orders that took the
+    ///     last of it must still get it.
+    /// </summary>
+    public static IQueryable<CatalogItem> KeptItems(this OrderingDbContext db) =>
+        db.CatalogItems.Where(item =>
             item.MarkedAs != ProductAvailability.Unavailable &&
             (db.ProductRanges.Any(range => !range.IsArchived && range.Products.Any(link => link.ProductId == item.Id)) ||
-             (!item.HasLeftRange && !db.RangeProducts.Any(link => link.ProductId == item.Id))) &&
-            (item.MarkedAs != ProductAvailability.RunOut ||
-             runOut.Any(stock => stock.ProductId == item.Id && stock.Remaining > 0)));
-    }
+             (!item.HasLeftRange && !db.RangeProducts.Any(link => link.ProductId == item.Id))));
 
     /// <summary>
     ///     What is left of each product in run-out: the quantity that Head Office entered, less what has been ordered

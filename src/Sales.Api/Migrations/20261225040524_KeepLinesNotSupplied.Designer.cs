@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225040528_CoverRepOwnedLocations")]
-partial class _20261225040528_CoverRepOwnedLocations
+[Migration("20261225040524_KeepLinesNotSupplied")]
+partial class _20261225040524_KeepLinesNotSupplied
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -520,10 +520,7 @@ partial class _20261225040528_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -658,14 +655,12 @@ partial class _20261225040528_CoverRepOwnedLocations
 
                 b.HasIndex("MainContactId");
 
+                b.HasIndex("TownId");
+
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations");
             });
@@ -1067,6 +1062,38 @@ partial class _20261225040528_CoverRepOwnedLocations
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Quantity", "Unit", "QuantityBeforeRunOut" });
 
                 b.ToTable("LocationOrderLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RemovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("UnitPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("OrderId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("NotSuppliedLines");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
@@ -1502,6 +1529,23 @@ partial class _20261225040528_CoverRepOwnedLocations
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("NotSuppliedLines")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -1572,6 +1616,8 @@ partial class _20261225040528_CoverRepOwnedLocations
                 b.Navigation("Despatches");
 
                 b.Navigation("Lines");
+
+                b.Navigation("NotSuppliedLines");
 
                 b.Navigation("RemovedLines");
 

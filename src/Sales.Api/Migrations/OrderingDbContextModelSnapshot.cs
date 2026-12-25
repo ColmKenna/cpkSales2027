@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225040528_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261225043120_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1071,6 +1071,41 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("LocationOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RemovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("ToldAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("UnitPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("OrderId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("NotSuppliedLines");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.Property<int>("OrderId")
@@ -1504,6 +1539,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("NotSuppliedLines")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -1574,6 +1626,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Despatches");
 
                 b.Navigation("Lines");
+
+                b.Navigation("NotSuppliedLines");
 
                 b.Navigation("RemovedLines");
 
