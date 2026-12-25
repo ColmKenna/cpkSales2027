@@ -78,7 +78,7 @@
             ["Location", "Town", "County", "Region"],
             Model.Details.Locations
                 .Select(location => (IReadOnlyList<string>)[
-                    location.Name,
+                    location.IsClosed ? $"{location.Name} (closed)" : location.Name,
                     location.Town.Name,
                     location.Town.County,
                     location.Town.Region

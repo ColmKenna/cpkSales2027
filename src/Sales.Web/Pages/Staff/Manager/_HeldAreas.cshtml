@@ -1,0 +1,31 @@
+@model Sales.Web.Services.HeldAreaDto[]
+@{
+    // A region's counties and a county's towns are shown by this same partial, inside the area they are part of.
+    var transfer = (TransferAreasModel)ViewData["Page"]!;
+}
+<ul>
+    @foreach (HeldAreaDto area in Model)
+    {
+        <li>
+            @if (area.HeldBy is not null)
+            {
+                <span class="held-by-other">@area.Name: held by @area.HeldBy</span>
+            }
+            else
+            {
+                <label>
+                    <input type="checkbox" name="Places" value="@area.Place" checked="@transfer.IsTicked(area)" />
+                    <span>@area.Place.Level @area.Name@(area.Customer is null ? null : $" ({area.Customer})")<span class="area-count">@TransferAreasModel.CountLocations(area.Locations)</span></span>
+                </label>
+                @if (area.Parts.Length > 0)
+                {
+                    bool isRegion = area.Place.Level == "Region";
+                    <details open="@(isRegion || transfer.HasTickedPart(area))">
+                        <summary>@(isRegion ? "Counties" : "Towns") in @area.Name</summary>
+                        <partial name="_HeldAreas" model="area.Parts" />
+                    </details>
+                }
+            }
+        </li>
+    }
+</ul>

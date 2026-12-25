@@ -138,6 +138,32 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepThePositionAsItIs_When_TheLocationIsClosedForGood()
+    {
+        await CaptureAsync(Shop);
+        await CaptureAsync(NextDoor);
+        IReadOnlyList<RepPosition> positions = await _store.ReadAsync(_shop, Colm);
+        int customer = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
+        var closures = new PermanentClosureStore(_db, _clock);
+        await closures.SetAsync(customer, _shop, true, "office");
+
+        // A far reading is refused at once, instead of asking about it first.
+        Assert.Equal(new CapturePositionResult(null, IsClosed: true), await CaptureAsync(Arklow));
+        Assert.Equal(new CapturePositionResult(null, IsClosed: true), await CaptureAsync(Shop, isConfirmed: true));
+        Assert.Equal(
+            RevertPositionStatus.LocationClosed, await _store.RevertAsync(_shop, Colm, positions[0].Id));
+        Assert.Equal(positions, await _store.ReadAsync(_shop, Colm));
+
+        // One that was saved before the closing is not refused when it is sent again.
+        Assert.Equal(new CapturePositionResult(null), await CaptureAsync(NextDoor));
+
+        await closures.SetAsync(customer, _shop, false, "office");
+        Assert.Equal(
+            RevertPositionStatus.Reverted, await _store.RevertAsync(_shop, Colm, positions[0].Id));
+        Assert.Equal(new CapturePositionResult(null), await CaptureAsync(NextDoor));
+    }
+
+    [Fact]
     public async Task Should_ChangeNothing_When_TheLocationIsNotTheRepsNow()
     {
         await CaptureAsync(Shop);

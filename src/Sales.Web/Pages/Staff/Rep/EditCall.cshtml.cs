@@ -54,6 +54,9 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
     /// <summary>The call as it is saved now.</summary>
     public SavedCallRecordDto Call { get; private set; } = null!;
 
+    /// <summary>The low-stock levels that apply at the location now to the products on the call.</summary>
+    public Dictionary<Guid, LowStockLevelDto> LowStockLevels { get; private set; } = [];
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         if (await LoadCallAsync(cancellationToken) is { } elsewhere)
@@ -206,7 +209,18 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Call = result.Value;
-        return Call.CanEdit ? null : RedirectToPage("./SavedCall", new { LocationId, CallId });
+        if (!Call.CanEdit)
+            return RedirectToPage("./SavedCall", new { LocationId, CallId });
+
+        if (Call.Stock.Any(CanChange))
+        {
+            // The hint is only a help, so the rep can carry on without it.
+            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
+                LocationId, Call.Stock.Where(CanChange).Select(line => line.ProductId), cancellationToken);
+            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
+        }
+
+        return null;
     }
 
     /// <summary>Fills the form with the call as it is saved now.</summary>

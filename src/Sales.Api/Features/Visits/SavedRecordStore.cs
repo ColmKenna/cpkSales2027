@@ -283,7 +283,10 @@ internal sealed class SavedRecordStore(
         db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new LocationSummary(
-                l.Id, l.Name, new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                l.Id,
+                l.Name,
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .SingleAsync(cancellationToken);
 
     private async Task<Dictionary<Guid, SavedProduct>> ReadProductsAsync(

@@ -40,7 +40,7 @@ public sealed class RepLocationTests(StaffSite site) : IClassFixture<StaffSite>
         string hub = await ReadAsync(browser, hubPath);
         Assert.Contains("<h1>Murphy's Pharmacy</h1>", hub);
         Assert.Contains("Rathdrum, Wicklow, Leinster", hub);
-        Assert.Contains("Mary Walsh", hub);
+        Assert.Contains("Main contact: <strong>Mary Walsh</strong> (active)", hub);
         Assert.Contains($"Order {order}: <strong>Pending</strong>", hub);
         Assert.DoesNotContain("No longer assigned to you", hub);
         Assert.DoesNotContain("replacement needed", hub);
