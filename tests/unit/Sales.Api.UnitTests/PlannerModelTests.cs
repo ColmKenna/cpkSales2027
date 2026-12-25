@@ -83,6 +83,16 @@ public sealed class PlannerModelTests
     }
 
     [Fact]
+    public void Should_SayNotVisitedAndStayPut_When_AVisitWasMissed()
+    {
+        PlannedLocationDto location = At(1, "Arklow", Visit(-20, -10, -1, "Missed"));
+
+        Assert.Equal("Not visited", location.DescribeResult(Today.AddDays(-1), Today));
+        Assert.False(location.CanSchedule);
+        Assert.False(location.CanMove(Today.AddDays(-1)));
+    }
+
+    [Fact]
     public void Should_AddTheVisitsAndTheirTravel_When_ADayIsPlanned()
     {
         var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 20),

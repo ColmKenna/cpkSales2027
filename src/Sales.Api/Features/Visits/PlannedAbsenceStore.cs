@@ -84,7 +84,7 @@ internal sealed class PlannedAbsenceStore(
         IQueryable<VisitCover> covers = db.CoversNow(today);
         var absences = await db.PlannedAbsences.AsNoTracking()
             .Where(absence => absence.EndsOn >= earliest ||
-                covers.Any(cover => cover.AbsenceId == absence.Id && !cover.IsDone))
+                covers.Any(cover => cover.AbsenceId == absence.Id && cover.IsOpen))
             .OrderBy(absence => absence.StartsOn).ThenBy(absence => absence.Rep.Name).ThenBy(absence => absence.Id)
             .Select(absence => new
             {
@@ -198,7 +198,7 @@ internal sealed class PlannedAbsenceStore(
             if (absence.StartsOn >= today)
             {
                 await visits.ClearDaysAsync(
-                    await db.CoversNow(today).Where(cover => cover.AbsenceId == id && !cover.IsDone)
+                    await db.CoversNow(today).Where(cover => cover.AbsenceId == id && cover.IsOpen)
                         .Select(cover => cover.VisitDueId)
                         .ToListAsync(cancellation),
                     cancellation);

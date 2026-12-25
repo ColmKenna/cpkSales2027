@@ -79,7 +79,9 @@ public sealed record CoveredVisitDto(
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
 /// </param>
 /// <param name="Covering">The visits that the rep covers for others and has still to make, first due date first.</param>
-public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSupplied, CoveredVisitDto[] Covering)
+/// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
+public sealed record RepHomeDto(
+    RepDayDto Today, NotSuppliedOrderDto[] NotSupplied, CoveredVisitDto[] Covering, int CycleDecisions)
 {
     /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
     public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch

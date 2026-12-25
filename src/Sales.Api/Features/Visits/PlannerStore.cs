@@ -162,7 +162,7 @@ internal sealed class PlannerStore(
         string repId, DateOnly today, CancellationToken cancellationToken) =>
         await (
                 from cover in db.CoversNow(today)
-                where cover.AbsentRepId == repId && !cover.IsDone
+                where cover.AbsentRepId == repId && cover.IsOpen
                 join due in db.VisitDues on cover.VisitDueId equals due.Id
                 join location in db.Locations on cover.LocationId equals location.Id
                 orderby cover.EndsOn, location.Name, due.Id

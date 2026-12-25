@@ -17,6 +17,7 @@
         <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.Today)">This week</a>
     }
     <a class="btn btn-secondary" data-keeps-selection href="@Model.Link(planner.WeekStartsOn.AddDays(7))">Next week</a>
+    <a class="btn btn-secondary" asp-page="./CycleEnd">Cycle End Digest</a>
 </nav>
 @if (Model.Late is { } late)
 {

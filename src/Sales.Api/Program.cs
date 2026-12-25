@@ -154,6 +154,7 @@ manager.MapPlannedAbsenceEndpoints();
 manager.MapAbsenceVisitEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
+rep.MapCycleEndEndpoints();
 rep.MapRepLocationEndpoints();
 rep.MapRepClosureEndpoints();
 rep.MapCallEndpoints();

@@ -18,6 +18,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<RepHomeStore>();
         services.AddScoped<NotSuppliedStore>();
         services.AddScoped<PlannerStore>();
+        services.AddScoped<CycleEndStore>();
         services.AddScoped<VisitScheduleStore>();
         services.AddScoped<PlannedAbsenceStore>();
         services.AddScoped<AbsenceVisitStore>();
@@ -39,8 +40,12 @@ internal static class RepHomeEndpoints
         return services;
     }
 
+    /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
     private sealed record RepHome(
-        RepDay Today, IReadOnlyList<NotSuppliedOrder> NotSupplied, IReadOnlyList<CoveredVisit> Covering);
+        RepDay Today,
+        IReadOnlyList<NotSuppliedOrder> NotSupplied,
+        IReadOnlyList<CoveredVisit> Covering,
+        int CycleDecisions);
 
     private sealed record ChangedOrder(int Id);
 
@@ -69,13 +74,18 @@ internal static class RepHomeEndpoints
 
     // The caller is the only rep whose home can be asked for.
     private static async Task<IResult> ReadAsync(
-        ClaimsPrincipal user, RepHomeStore home, NotSuppliedStore notSupplied, CancellationToken cancellationToken)
+        ClaimsPrincipal user,
+        RepHomeStore home,
+        NotSuppliedStore notSupplied,
+        CycleEndStore cycleEnd,
+        CancellationToken cancellationToken)
     {
         string repId = user.FindFirstValue("sub")!;
         return Results.Ok(new RepHome(
             await home.ReadTodayAsync(repId, cancellationToken),
             await notSupplied.ReadAsync(repId, cancellationToken),
-            await home.ReadCoveringAsync(repId, cancellationToken)));
+            await home.ReadCoveringAsync(repId, cancellationToken),
+            await cycleEnd.CountWaitingAsync(repId, cancellationToken)));
     }
 
     /// <param name="week">Any day of the week to read, or null for this week.</param>

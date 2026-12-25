@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Sales.Web.Services;
 
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
-/// <param name="State">Open, Done or Cancelled.</param>
+/// <param name="State">Open, Done, Missed or Cancelled.</param>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
@@ -106,7 +106,7 @@ public sealed record PlannedLocationDto(
     public bool CanSchedule => Unscheduled.Any() || DayToMove is not null;
 
     /// <summary>Whether a visit is still to be made on a day, so that the rep can choose another.</summary>
-    public bool CanMove(DateOnly day) => Visits.Any(visit => visit.ScheduledOn == day && !visit.NeedsDay && !visit.IsDone);
+    public bool CanMove(DateOnly day) => Visits.Any(visit => visit.ScheduledOn == day && !visit.NeedsDay && visit.State == "Open");
 
     /// <summary>How long the rep expects the visit on a day to take, or null when it takes the usual time.</summary>
     public int? OwnMinutesOn(DateOnly day) => Longest(Visits.Where(visit => visit.ScheduledOn == day));
