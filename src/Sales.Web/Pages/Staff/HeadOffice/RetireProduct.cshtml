@@ -31,7 +31,7 @@
     <ul class="impact">
         <li><strong>@product.Locations @(product.Locations == 1 ? "Location stocks" : "Locations stock") it</strong>, going by the last count at each</li>
         <li>@product.RecentOrders @(product.RecentOrders == 1 ? "Order" : "Orders") with it Accepted in the last 30 days</li>
-        <li>@product.OpenOrders open @(product.OpenOrders == 1 ? "Order" : "Orders") with it, Draft or Pending, will still be processed</li>
+        <li>@product.OpenOrders open @(product.OpenOrders == 1 ? "Order" : "Orders") with it, Draft or Pending, will still be processed, but without it if the order cut-off comes before you bring it back</li>
     </ul>
     <p>Reps and customers can't order it any more, but reps can still count it in a Stock Check. @(ranges.Length > 0
         ? $"It stays listed in {string.Join(", ", ranges)}. "

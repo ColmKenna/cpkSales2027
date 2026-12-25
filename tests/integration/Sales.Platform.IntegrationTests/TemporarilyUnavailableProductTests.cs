@@ -36,7 +36,7 @@ public sealed class TemporarilyUnavailableProductTests(StaffSite site) : IClassF
         Assert.Contains("<td>Temporarily Unavailable</td>", await ReadAsync(headOffice, $"/head-office/products?Search={key}"));
 
         pad = await ReadAsync(browser, $"{orders}?search={key}");
-        Assert.Contains($@"class=""notice"">{Back(first)}<", pad);
+        Assert.Contains($"<span>{Back(first)}</span>", pad);
         Assert.DoesNotContain($"Add to order: {key}", pad);
         Assert.DoesNotContain("OrderQuantity", await ReadAsync(browser, $"{orders}?search={key}&productId={product}"));
 

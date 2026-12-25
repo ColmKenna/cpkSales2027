@@ -48,6 +48,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The product whose quantity popover is open.</summary>
     [BindProperty(SupportsGet = true)] public Guid? ProductId { get; set; }
 
+    /// <summary>The product that the popover's one is ordered instead of, when the rep chose it as a Replacement.</summary>
+    [BindProperty(SupportsGet = true)] public Guid? Replaces { get; set; }
+
     /// <summary>Whether the rep is asked to confirm that the order should be deleted or cancelled.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
@@ -104,10 +107,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
             ? api.SetOrderLineAsync(
-                new SeenOrder(LocationId, orderId, WasPending), line, ReadPrice(SeenPrice), cancellationToken)
-            : api.StartOrderAsync(LocationId, SubmissionId, line, cancellationToken));
+                new SeenOrder(LocationId, orderId, WasPending), line, ReadPrice(SeenPrice), Replaces, cancellationToken)
+            : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken));
         if (result.Value is { } changed)
-            return ShowAgain(changed.Id, productId);
+            return ShowAgain(changed.Id, Replaces ?? productId);
 
         // Trying again from the same popover sends the same submission id, so it cannot start a second order.
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
@@ -212,8 +215,27 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     internal DraftOrderLineDto? FindLine(Guid productId) =>
         Array.Find(Order.Lines, line => line.ProductId == productId);
 
+    /// <summary>What replaces a product on the page, ready to order.</summary>
+    internal ReplacementList ListReplacements(RepProductDto product) => new(
+        product,
+        id => FindLine(id)?.QuantityText,
+        id => Url.Page("./OrderEntry", Here(id, replaces: product.Id)));
+
+    /// <summary>
+    ///     What is on the order instead of a low product, such as "Suncream 200ml, 6", or null when nothing is. A
+    ///     product that the rep may no longer see is left out.
+    /// </summary>
+    internal string? DescribeReplacements(LowProductDto low) =>
+        low.ReplacementIds.Select(FindLine).OfType<DraftOrderLineDto>()
+            .Where(line => line.Product is not null)
+            .Select(line => $"{line.Product!.Name}, {line.QuantityText}")
+            .ToArray() is { Length: > 0 } replacements
+            ? string.Join("; ", replacements)
+            : null;
+
     /// <summary>The route values that keep the rep where they are, with the popover open for a product or closed.</summary>
-    internal Dictionary<string, string> Here(Guid? productId = null, int? pages = null)
+    /// <param name="replaces">The product that the popover's one is ordered instead of, if any.</param>
+    internal Dictionary<string, string> Here(Guid? productId = null, int? pages = null, Guid? replaces = null)
     {
         Dictionary<string, string> values = AtTab(Tab ?? PadTab);
         if (!string.IsNullOrWhiteSpace(Search))
@@ -226,6 +248,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             values["pages"] = shown.ToString(CultureInfo.InvariantCulture);
         if (productId is { } id)
             values["productId"] = id.ToString();
+        if (replaces is { } originalId)
+            values["replaces"] = originalId.ToString();
         return values;
     }
 
@@ -358,8 +382,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         {
             LowProductDto? low = Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == productId);
             DraftOrderLineDto? line = FindLine(productId);
-            RepProductDto? product = line?.Product ?? low?.Product ??
-                Array.Find(Found?.Items ?? [], item => item.Id == productId);
+            RepProductDto? original = Replaces is { } originalId ? FindShown(originalId) : null;
+            RepProductDto? product = FindShown(productId) ?? original?.FindReplacement(productId);
 
             // A product that is not on this tab has no popover, for example after its permission was removed. Neither
             // has one that can no longer be ordered, unless it is on the order already.
@@ -369,9 +393,16 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                     low?.StockText,
                     HttpMethods.IsPost(Request.Method)
                         ? OrderQuantity
-                        : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity));
+                        : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
+                    original);
         }
 
         return Page();
+
+        // The order comes first, because a line on a pending order keeps how it is sold.
+        RepProductDto? FindShown(Guid id) =>
+            FindLine(id)?.Product ??
+            Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == id)?.Product ??
+            Array.Find(Found?.Items ?? [], item => item.Id == id);
     }
 }

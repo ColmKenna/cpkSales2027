@@ -6,6 +6,9 @@ namespace Sales.Api.Features.Catalog;
 
 internal sealed record RangeSummary(int Id, string Name, int ProductCount, bool IsArchived = false);
 
+/// <param name="Available">How many of its products can be ordered now, through this range or in any other way.</param>
+internal sealed record RangeAvailability(RangeSummary Range, int Available);
+
 /// <param name="HasProduct">Whether the product asked about is in the range.</param>
 internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
 
@@ -43,13 +46,23 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
     public static readonly Expression<Func<ProductRange, RangeSummary>> Summary =
         range => new RangeSummary(range.Id, range.Name, range.Products.Count, range.IsArchived);
 
+    /// <summary>Lists either the active ranges or the archived ones by name, with how many of their products can be ordered.</summary>
     // Read in full, not in pages: a business has a few ranges for each season.
-    public async Task<IReadOnlyList<RangeSummary>> ListAsync(CancellationToken cancellationToken = default) =>
-        await db.ProductRanges
-            .Where(range => !range.IsArchived)
+    public async Task<IReadOnlyList<RangeAvailability>> ListAsync(
+        bool archived = false, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> orderable = db.OrderableItems();
+
+        // Archived ranges can share a name, so the newest of them comes first.
+        return await db.ProductRanges
+            .Where(range => range.IsArchived == archived)
             .OrderBy(range => range.NormalizedName)
-            .Select(Summary)
+            .ThenByDescending(range => range.Id)
+            .Select(range => new RangeAvailability(
+                new RangeSummary(range.Id, range.Name, range.Products.Count, range.IsArchived),
+                range.Products.Count(link => orderable.Any(item => item.Id == link.ProductId))))
             .ToListAsync(cancellationToken);
+    }
 
     /// <summary>Lists every active range, and says which of them the product is in.</summary>
     public async Task<IReadOnlyList<ProductRangeChoice>> ListForProductAsync(

@@ -8,7 +8,7 @@ internal static class CallEndpoints
 {
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
-        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf);
+        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced);
 
     private sealed record CompetitorNoteRequest(
         string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
@@ -48,7 +48,8 @@ internal static class CallEndpoints
             [
                 .. (request.CompetitorNotes ?? []).Select(note => new CompetitorNoteEntry(
                     CleanNotes(note.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
-            ]
+            ],
+            Replaced = request.Replaced ?? []
         };
         if (FindProblem(submission) is { } problem)
             return Refuse(problem.Field, problem.Message);
@@ -137,6 +138,12 @@ internal static class CallEndpoints
         if (call.Stock.Select(line => line.ProductId).Union(call.Order.Select(line => line.ProductId)).Count() >
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
+
+        if (call.Replaced.Any(replaced => replaced.ProductId == replaced.ReplacementId ||
+                call.Order.All(line => line.ProductId != replaced.ReplacementId)))
+            return (nameof(SaveCall.Replaced), "Order each replacement, and not instead of itself.");
+        if (call.Replaced.DistinctBy(replaced => replaced.ProductId).Count() > CallLimits.MaxProducts)
+            return (nameof(SaveCall.Replaced), $"Replace up to {CallLimits.MaxProducts} products.");
 
         if (call.CompetitorNotes.Count > CallLimits.MaxCompetitorNotes)
             return (nameof(SaveCall.CompetitorNotes), $"Enter up to {CallLimits.MaxCompetitorNotes} competitor notes.");

@@ -65,6 +65,8 @@ builder.Services.AddProductRangeFeature();
 builder.Services.AddGeographyFeature();
 builder.Services.AddCustomerFeature();
 builder.Services.AddContactFeature();
+builder.Services.AddLocationProfileFeature();
+builder.Services.AddLocationSetupFeature();
 builder.Services.AddRestrictionPermissionFeature();
 builder.Services.AddCoverageFeature();
 builder.Services.AddOrdersFeature();
@@ -116,6 +118,8 @@ RouteGroupBuilder headOffice = staff.MapGroup("/head-office").RequireStaffRole(S
 headOffice.MapGeographyEndpoints();
 headOffice.MapCustomerEndpoints();
 headOffice.MapContactEndpoints();
+headOffice.MapLocationProfileEndpoints();
+headOffice.MapLocationSetupEndpoints();
 headOffice.MapCategoryEndpoints();
 headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();
