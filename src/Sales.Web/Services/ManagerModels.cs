@@ -5,6 +5,9 @@ namespace Sales.Web.Services;
 public sealed record RepPermissionsDto(string Id, string Name, string? Email, string[] ActiveGroups);
 public sealed record PermissionChangeDto(string Rep, string Group);
 
+/// <param name="Percent">How many % the rep may take off a price. It is 0 when they cannot lower any.</param>
+public sealed record DiscountAllowanceDto(string Id, string Name, string? Email, decimal Percent);
+
 /// <param name="IsActive">Null when the rep has no permission for the group.</param>
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);

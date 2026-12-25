@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225125541_CoverLocationHistoryQueries")]
-partial class _20261225125541_CoverLocationHistoryQueries
+[Migration("20261225132446_AddPriceOverrides")]
+partial class _20261225132446_AddPriceOverrides
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -549,6 +549,10 @@ partial class _20261225125541_CoverLocationHistoryQueries
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal>("DiscountPercent")
+                    .HasPrecision(4, 2)
+                    .HasColumnType("decimal(4,2)");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1389,14 +1393,12 @@ partial class _20261225125541_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1569,6 +1571,8 @@ partial class _20261225125541_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1576,10 +1580,6 @@ partial class _20261225125541_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -1591,6 +1591,18 @@ partial class _20261225125541_CoverLocationHistoryQueries
 
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal?>("OverridePrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("OverrideReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<decimal?>("PriceBeforeOverride")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)

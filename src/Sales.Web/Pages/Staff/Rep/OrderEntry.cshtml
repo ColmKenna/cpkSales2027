@@ -149,7 +149,8 @@
                 <li id="product-@product.Id">
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (@product.PriceKind)</div>
+                        <partial name="_LinePrice" model="new LinePrice(product)" />
+                        <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
@@ -195,6 +196,7 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                             @if (!cannotAdd)
                             {
                                 <div>@(quantity is not null ? $"Added ({quantity})" : replacedBy is not null ? $"Replaced ({replacedBy})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                                <partial name="_BreakPrompt" model="Model.PriceDraftLine(item.Product)" />
                             }
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
@@ -215,7 +217,7 @@ else if (!isEmpty || !isConfirming)
         }
         else
         {
-            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity);
+            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity || line.NeedsNewPrice);
             <ul class="products" role="list">
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
                 {
@@ -223,13 +225,30 @@ else if (!isEmpty || !isConfirming)
                     <li id="product-@line.ProductId">
                         <div>
                             <strong>@name</strong> @line.Product?.Sku
-                            @if (line is { UnitPrice: { } price, Total: { } total })
+                            @if (!isPending && line is { Product: { } priced, Total: { } lineTotal })
                             {
-                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(isPending ? OrderEntryModel.FixedPriceKind : line.Product?.PriceKindAt(line.Quantity))): <strong>@total.ToString("C")</strong></div>
+                                <partial name="_LinePrice" model="new LinePrice(priced, line.Quantity, lineTotal, line.Override?.Price)" />
+                                <partial name="_BreakPrompt" model="Model.PriceDraftLine(priced)" />
+                            }
+                            else if (line is { UnitPrice: { } price, Total: { } total })
+                            {
+                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(line is { Override: not null, ResolvedPrice: { } before } ? $"your Price Override, instead of {before:C}" : OrderEntryModel.FixedPriceKind)): <strong>@total.ToString("C")</strong></div>
                             }
                             else
                             {
                                 <div class="source">Quantity: @line.QuantityText</div>
+                            }
+                            @if (line.Override is { } lower)
+                            {
+                                <div class="source override-reason">Reason for @lower.Price.ToString("C"): @lower.Reason@(lower.Price >= line.ResolvedPrice ? ". Not used, because the price is no higher without it." : null)</div>
+                            }
+                            @if (line is { NeedsNewPrice: true, CanLowerPrice: true })
+                            {
+                                <div class="field-validation-error">Your discount allowance goes down to @Units.RateText(line.FloorPrice!.Value, line.Unit) on this now. Choose Price Override to change or remove your price.</div>
+                            }
+                            else if (line.NeedsNewPrice)
+                            {
+                                <div class="field-validation-error">Your discount allowance doesn't cover this price any more. Choose Price Override to remove it.</div>
                             }
                             @if (line.Product is null)
                             {
@@ -245,7 +264,7 @@ else if (!isEmpty || !isConfirming)
                             }
                             else if (line is { NeedsNewQuantity: true, Product: { } changed })
                             {
-                                <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.</div>
+                                <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.@(line.Override is not null && changed.Measure.Unit != line.Unit ? " That removes your Price Override." : null)</div>
                             }
                             @if (line.Product is { IsOrderable: true } onSale)
                             {
@@ -261,6 +280,11 @@ else if (!isEmpty || !isConfirming)
                             {
                                 <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(line.ProductId)"
                                    aria-label="Change quantity: @name">Change</a>
+                            }
+                            @if (line.CanOverride)
+                            {
+                                <a class="btn btn-secondary" id="override-link-@line.ProductId" asp-page="./OrderEntry" asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)"
+                                   asp-route-priceFor="@line.ProductId" aria-label="Price Override: @name">Price Override</a>
                             }
                             <form method="post" asp-page="./OrderEntry" asp-page-handler="Remove"
                                   asp-all-route-data="Model.Here(line.ProductId)">
@@ -285,10 +309,18 @@ else if (!isEmpty || !isConfirming)
                 {
                     <p>Change the quantity of the products that are now sold differently, or remove them, before you submit the Order.</p>
                 }
+                @if (Model.Order.Lines.Any(line => line.NeedsNewPrice))
+                {
+                    <p>Change or remove the prices that your discount allowance doesn't cover before you submit the Order.</p>
+                }
             }
             else
             {
                 <p class="order-total">Total without tax: <strong>@Model.Total.ToString("C")</strong></p>
+            }
+            @if (Model.Order.DiscountPercent == 0m)
+            {
+                <p class="source">You have no discount allowance, so you can't lower a price. A Sales Manager can give you one.</p>
             }
             @if (!isBlocked && !isPending)
             {
@@ -335,4 +367,8 @@ else if (!isEmpty || !isConfirming)
         </form>
     </dialog>
     <script src="~/js/popover.js" asp-append-version="true" defer></script>
+}
+@if (Model.PriceLine is not null)
+{
+    <partial name="_PriceOverride" model="Model" />
 }

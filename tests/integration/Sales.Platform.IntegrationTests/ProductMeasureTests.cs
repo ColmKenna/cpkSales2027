@@ -47,7 +47,7 @@ public sealed class ProductMeasureTests(StaffSite site) : IClassFixture<StaffSit
         using HttpClient browser = site.Browser(rep);
         string orders = $"/rep/locations/{location}/orders";
         string popover = await ReadAsync(browser, $"{orders}?search=loose&productId={product}");
-        Assert.Contains($"{1m:C} per kg (base price)", popover);
+        Assert.Contains($"{1m:C} per kg — base price", popover);
         Assert.Contains("Quantity (kg)</label>", popover);
         Assert.Contains("Sold from 1 kg, in steps of 0.5 kg", popover);
         Assert.Contains(@"inputmode=""decimal""", popover);
@@ -69,7 +69,7 @@ public sealed class ProductMeasureTests(StaffSite site) : IClassFixture<StaffSit
             Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
         int order = Assert.Single(await ReadOrdersAsync(location)).Id;
         string review = await ReadAsync(browser, $"{orders}/{order}?tab=review");
-        Assert.Contains($"2.5 kg at {1m:C} per kg (base price): <strong>{2.5m:C}</strong>", review);
+        Assert.Contains($"2.5 kg at {1m:C} per kg — base price: <strong>{2.5m:C}</strong>", review);
         using (HttpResponseMessage submitted = await PostAsync(
                    browser, $"{orders}/{order}?handler=Submit&tab=review", review, Reviewed(product, "2.5")))
             Assert.Equal($"/rep/locations/{location}", submitted.Headers.Location?.OriginalString);
