@@ -18,9 +18,6 @@ internal sealed record ScopeGroupEntry(
 /// <param name="Group">The group's place among those entered, from 0.</param>
 internal sealed record ScopeProblem(int Group, string Field, string Message);
 
-/// <summary>A region, county or town by name. Within is what it is in, or null for a region.</summary>
-internal sealed record ScopeArea(CoverageLevel Level, int Id, string Name, string? Within);
-
 /// <summary>A group of conditions by name. Each one that is null, and an empty Profiles, lets every location through.</summary>
 internal sealed record ScopeGroup(
     CustomerSummary? Customer, ScopeArea? Area, FilterChoice? Brand, IReadOnlyList<FilterChoice> Profiles)
@@ -60,23 +57,9 @@ internal sealed class SpecialistStore(
 
     private const int Suggestions = 5;
 
-    public async Task<ScopeChoices> ReadChoicesAsync(CancellationToken cancellationToken = default)
-    {
-        List<ScopeArea> regions = await db.Regions.AsNoTracking()
-            .OrderBy(region => region.NormalizedName)
-            .Select(region => new ScopeArea(CoverageLevel.Region, region.Id, region.Name, null))
-            .ToListAsync(cancellationToken);
-        ILookup<int, ScopeArea> counties = (await db.Counties.AsNoTracking()
-                .OrderBy(county => county.NormalizedName)
-                .Select(county => new
-                {
-                    county.RegionId,
-                    Area = new ScopeArea(CoverageLevel.County, county.Id, county.Name, county.Region.Name)
-                })
-                .ToListAsync(cancellationToken))
-            .ToLookup(county => county.RegionId, county => county.Area);
-        return new ScopeChoices(
-            [.. regions.SelectMany(region => counties[region.Id].Prepend(region))],
+    public async Task<ScopeChoices> ReadChoicesAsync(CancellationToken cancellationToken = default) =>
+        new(
+            await db.ReadScopeAreasAsync(cancellationToken),
             await db.Brands.AsNoTracking()
                 .Where(brand => !brand.IsArchived)
                 .OrderBy(brand => brand.NormalizedName)
@@ -86,7 +69,6 @@ internal sealed class SpecialistStore(
                 .OrderBy(profile => profile.NormalizedName)
                 .Select(profile => new FilterChoice(profile.Id, profile.Name))
                 .ToListAsync(cancellationToken));
-    }
 
     /// <summary>Finds what the entered groups name. When there are any problems, the groups are not complete.</summary>
     public async Task<(IReadOnlyList<ScopeGroup> Groups, IReadOnlyList<ScopeProblem> Problems)> ResolveAsync(
