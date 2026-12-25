@@ -44,7 +44,8 @@ public sealed class GeographyModel(HeadOfficeGeographyClient api) : StaffDataPag
             api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ModelState.AddModelError(nameof(Name), $"A {Level} with this name already exists here.");
+            string archived = Listed == GeographyLevel.Town ? " It may be archived." : string.Empty;
+            ModelState.AddModelError(nameof(Name), $"A {Level} with this name already exists here.{archived}");
             return await LoadAsync(cancellationToken);
         }
 

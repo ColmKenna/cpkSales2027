@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225064123_CoverLocationHistoryQueries")]
-partial class _20261225064123_CoverLocationHistoryQueries
+[Migration("20261225064437_AddTownMoves")]
+partial class _20261225064437_AddTownMoves
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -831,6 +831,9 @@ partial class _20261225064123_CoverLocationHistoryQueries
                 b.Property<int>("CountyId")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
                 b.Property<double?>("Latitude")
                     .HasColumnType("float");
 
@@ -854,6 +857,38 @@ partial class _20261225064123_CoverLocationHistoryQueries
                     .IsUnique();
 
                 b.ToTable("Towns");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.TownMove", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("FromCountyId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("MovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("MovedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("FromCountyId");
+
+                b.HasIndex("TownId");
+
+                b.ToTable("TownMoves");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Orders.Order", b =>
@@ -960,14 +995,12 @@ partial class _20261225064123_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1140,6 +1173,8 @@ partial class _20261225064123_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1147,10 +1182,6 @@ partial class _20261225064123_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -1601,6 +1632,25 @@ partial class _20261225064123_CoverLocationHistoryQueries
                     .IsRequired();
 
                 b.Navigation("County");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.TownMove", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.County", "FromCounty")
+                    .WithMany()
+                    .HasForeignKey("FromCountyId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("FromCounty");
+
+                b.Navigation("Town");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>

@@ -101,3 +101,40 @@ public sealed record LocationOverviewDto(
     private static string Describe(ResolvedDefaultDto<int>? resolved, Func<int?, string> describe) =>
         resolved is null ? describe(null) : $"{describe(resolved.Value)} ({resolved.FromText})";
 }
+
+/// <summary>One of the Gap Lists.</summary>
+/// <param name="Id">What Sales.Api calls the gap.</param>
+/// <param name="Explanation">What the locations on the list miss, and what fixes it.</param>
+public sealed record LocationGapDto(string Id, string Title, string Explanation)
+{
+    public static LocationGapDto InactiveMainContact { get; } = new(
+        "InactiveMainContact",
+        "Inactive Main Contact",
+        "The main contact of these Locations is inactive. Choose who replaces them.");
+
+    public static LocationGapDto NoProfile { get; } = new(
+        "NoProfile",
+        "No Profile",
+        "These Locations have no Location Profile, so they have no visit or low stock defaults.");
+
+    public static LocationGapDto NoRep { get; } = new(
+        "NoRep",
+        "No Rep",
+        "Nobody covers these Locations: neither they nor their Town, County or Region are assigned to a rep.");
+
+    public static LocationGapDto UnconfirmedPosition { get; } = new(
+        "UnconfirmedPosition",
+        "Unconfirmed Position",
+        "No rep has set the position of these Locations on site. Enter it from a map, or leave it for the rep.");
+
+    public static IReadOnlyList<LocationGapDto> All { get; } =
+        [InactiveMainContact, NoProfile, NoRep, UnconfirmedPosition];
+}
+
+/// <param name="InactiveMainContact">The name of its main contact while they are inactive.</param>
+public sealed record LocationWithGapDto(CustomerDto Customer, LocationDto Location, string? InactiveMainContact);
+
+/// <param name="Counts">How many locations have each gap, by its <see cref="LocationGapDto.Id" />.</param>
+/// <param name="Next">The location to continue after. Null on the last page.</param>
+public sealed record LocationGapPageDto(
+    IReadOnlyDictionary<string, int> Counts, LocationWithGapDto[] Items, int? Next);
