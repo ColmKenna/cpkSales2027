@@ -14,9 +14,6 @@ public sealed class ArchiveRangeModel(SalesAuthorizedApiClient api) : StaffDataP
 
     [BindProperty] public int StayOnSale { get; set; }
 
-    /// <summary>Shown by the Range's own page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public RangeArchivePreviewDto Preview { get; private set; } = null!;

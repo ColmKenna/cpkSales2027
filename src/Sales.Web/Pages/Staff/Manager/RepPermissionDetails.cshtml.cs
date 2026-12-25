@@ -15,8 +15,6 @@ public sealed class RepPermissionDetailsModel(SalesAuthorizedApiClient api) : St
     /// <summary>The group to ask about removing.</summary>
     [BindProperty(SupportsGet = true)] public int? RemoveId { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public RepPermissionDetailsDto Rep { get; private set; } = null!;
@@ -60,7 +58,7 @@ public sealed class RepPermissionDetailsModel(SalesAuthorizedApiClient api) : St
         return RedirectToPage(new { RepId, RemoveId = (int?)null });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RepPermissionDetailsDto> result = await ReadAccessAsync(
             api.GetRepPermissionsAsync(RepId, cancellationToken));

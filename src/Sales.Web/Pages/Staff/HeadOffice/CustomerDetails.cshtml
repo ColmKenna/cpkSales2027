@@ -1,10 +1,7 @@
 @page "/head-office/customers/{customerId:int}"
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.HeadOffice.CustomerDetailsModel
 @{
     ViewData["Title"] = Model.Details.Customer.Name;
-    string? InvalidField(string field) =>
-        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -40,7 +37,7 @@
             <div class="field">
                 <label asp-for="TownId">Town</label>
                 <select asp-for="TownId" required aria-describedby="town-error"
-                        aria-invalid="@InvalidField(nameof(Model.TownId))">
+                        aria-invalid="@Model.InvalidField(nameof(Model.TownId))">
                     @if (towns.Items.Length > 1)
                     {
                         <option value="">Choose from @towns.Items.Length towns</option>
@@ -55,7 +52,7 @@
             <div class="field">
                 <label asp-for="Name">Location name</label>
                 <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength"
-                       aria-describedby="name-error" aria-invalid="@InvalidField(nameof(Model.Name))" />
+                       aria-describedby="name-error" aria-invalid="@Model.InvalidField(nameof(Model.Name))" />
                 <span id="name-error" asp-validation-for="Name"></span>
             </div>
             <button class="btn btn-primary" type="submit">Add location</button>

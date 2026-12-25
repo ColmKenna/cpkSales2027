@@ -1,3 +1,6 @@
+using System.Net;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Sales.Web.Services;
@@ -9,6 +12,17 @@ namespace Sales.Web.Services;
 /// </summary>
 public abstract class StaffDataPageModel : PageModel
 {
+    [TempData] public string? StatusMessage { get; set; }
+
+    public string? InvalidField(string field) =>
+        ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+
+    /// <summary>
+    ///     Reloads page state for GET requests or after a POST validation/conflict error.
+    /// </summary>
+    private protected virtual Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        throw new NotSupportedException($"{GetType().Name} must override {nameof(LoadAsync)}.");
+
     /// <summary>
     ///     Awaits a role-protected call and records the areas it reported. The page is refused unless one
     ///     of its calls confirms access.
@@ -21,4 +35,57 @@ public abstract class StaffDataPageModel : PageModel
 
         return result;
     }
+
+    private protected async Task<(T? Value, IActionResult? Failure)> ReadOrFailAsync<T>(Task<ApiCallResult<T>> call)
+    {
+        ApiCallResult<T> result = await ReadAccessAsync(call);
+        return result.Value is { } value
+            ? (value, null)
+            : (default, StaffAccessFilter.Failure(result.StatusCode));
+    }
+
+    private protected async Task<IActionResult> LoadPageAsync<T>(Task<ApiCallResult<T>> call, Action<T> assign)
+    {
+        (T? value, IActionResult? failure) = await ReadOrFailAsync(call);
+        if (failure is not null)
+            return failure;
+
+        assign(value!);
+        return Page();
+    }
+
+    private protected async Task<IActionResult> FinishPostAsync<T>(
+        Task<ApiCallResult<T>> call,
+        Func<T, string> statusMessage,
+        Func<T, IActionResult> redirect,
+        Action? onConflict = null,
+        CancellationToken cancellationToken = default)
+    {
+        ApiCallResult<T> result = await ReadAccessAsync(call);
+        if (result.StatusCode == HttpStatusCode.Conflict && onConflict is not null)
+        {
+            onConflict();
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } value)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = statusMessage(value);
+        return redirect(value);
+    }
+
+    private protected Task<IActionResult> FinishPostAsync<T>(
+        Task<ApiCallResult<T>> call,
+        string conflictField,
+        string conflictMessage,
+        Func<T, string> statusMessage,
+        Func<T, IActionResult> redirect,
+        CancellationToken cancellationToken = default) =>
+        FinishPostAsync(
+            call,
+            statusMessage,
+            redirect,
+            () => ModelState.AddModelError(conflictField, conflictMessage),
+            cancellationToken);
 }

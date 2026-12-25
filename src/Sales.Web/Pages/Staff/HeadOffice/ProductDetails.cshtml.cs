@@ -48,7 +48,6 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
     /// <summary>What to call a new Range that starts with the product.</summary>
     [BindProperty] public string? NewRangeName { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
     [TempData] public string? ErrorMessage { get; set; }
 
     public ProductDetailsDto Product { get; private set; } = null!;
@@ -64,21 +63,14 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         if (StartsOn is { } startsOn)
             return await ScheduleAsync(BasePrice!.Value, startsOn, cancellationToken);
 
-        ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            api.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ModelState.AddModelError(nameof(BasePrice),
-                "Someone else changed this price while you had the page open, so yours was not saved. " +
-                "The current price is now shown above. Change it again if yours is still right.");
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } changed)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"The base price is now {changed.PriceText}.";
-        return RedirectToPage(new { ProductId });
+        return await FinishPostAsync(
+            api.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken),
+            nameof(BasePrice),
+            "Someone else changed this price while you had the page open, so yours was not saved. " +
+            "The current price is now shown above. Change it again if yours is still right.",
+            changed => $"The base price is now {changed.PriceText}.",
+            _ => RedirectToPage(new { ProductId }),
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostCancelScheduledAsync(
@@ -105,23 +97,16 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         if (Measure.Read(ModelState, nameof(Measure)) is not { } measure)
             return await LoadAsync(cancellationToken);
 
-        ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            api.SetMeasureAsync(ProductId, measure, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ModelState.AddModelError($"{nameof(Measure)}.{nameof(MeasureForm.Unit)}",
-                "This product is in Run-out, and what remains is counted in the unit it has now. " +
-                "Mark it as Active or Discontinuing before you change the unit.");
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } saved)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = saved.Measure.IsEach
-            ? $"The product is sold as Each, {saved.Measure.RuleText}. Its base price is {saved.UnitPrice:C} each."
-            : $"The product is sold {saved.Measure.RuleText}. Its base price is {saved.PriceText}.";
-        return RedirectToPage(new { ProductId });
+        return await FinishPostAsync(
+            api.SetMeasureAsync(ProductId, measure, cancellationToken),
+            $"{nameof(Measure)}.{nameof(MeasureForm.Unit)}",
+            "This product is in Run-out, and what remains is counted in the unit it has now. " +
+            "Mark it as Active or Discontinuing before you change the unit.",
+            saved => saved.Measure.IsEach
+                ? $"The product is sold as Each, {saved.Measure.RuleText}. Its base price is {saved.UnitPrice:C} each."
+                : $"The product is sold {saved.Measure.RuleText}. Its base price is {saved.PriceText}.",
+            _ => RedirectToPage(new { ProductId }),
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostClassificationAsync(CancellationToken cancellationToken)
@@ -196,24 +181,20 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         if (ModelState.GetFieldValidationState(nameof(RestrictionGroupId)) == ModelValidationState.Invalid)
             return BadRequest();
 
-        ApiCallResult<ProductRestrictionDto> result = await ReadAccessAsync(
-            api.SetRestrictionGroupAsync(ProductId, RestrictionGroupId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            // This form sends no price, so the page must not ask for one.
-            ModelState.Clear();
-            ModelState.AddModelError(nameof(RestrictionGroupId),
-                "Someone else has just archived or deleted that group, so nothing was saved. Choose another one.");
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } saved)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = saved.RestrictionGroupId is null
-            ? "The product is not in a restriction group."
-            : "The restriction group is saved.";
-        return RedirectToPage(new { ProductId });
+        return await FinishPostAsync(
+            api.SetRestrictionGroupAsync(ProductId, RestrictionGroupId, cancellationToken),
+            saved => saved.RestrictionGroupId is null
+                ? "The product is not in a restriction group."
+                : "The restriction group is saved.",
+            _ => RedirectToPage(new { ProductId }),
+            () =>
+            {
+                // This form sends no price, so the page must not ask for one.
+                ModelState.Clear();
+                ModelState.AddModelError(nameof(RestrictionGroupId),
+                    "Someone else has just archived or deleted that group, so nothing was saved. Choose another one.");
+            },
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostAddToRangeAsync(CancellationToken cancellationToken)
@@ -258,20 +239,13 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
             return await LoadAsync(cancellationToken);
         }
 
-        ApiCallResult<RangeDto> result = await ReadAccessAsync(
-            api.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ModelState.AddModelError(nameof(NewRangeName),
-                "An active Range already has this name. Enter another one, or add the product to that Range instead.");
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } range)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"Created {range.Name} with this product in it.";
-        return RedirectToPage(new { ProductId });
+        return await FinishPostAsync(
+            api.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken),
+            nameof(NewRangeName),
+            "An active Range already has this name. Enter another one, or add the product to that Range instead.",
+            range => $"Created {range.Name} with this product in it.",
+            _ => RedirectToPage(new { ProductId }),
+            cancellationToken);
     }
 
     internal static string FormatDay(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
@@ -301,28 +275,24 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         return RedirectToPage(new { ProductId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
-    {
-        ApiCallResult<ProductDetailsDto> result = await ReadAccessAsync(api.GetProductAsync(ProductId, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Product = result.Value;
-        RestrictionGroupId = Product.RestrictionGroupId;
-
-        // What was typed stays only when it has to be corrected.
-        if (ModelState.GetFieldValidationState(nameof(RunOutQuantity)) != ModelValidationState.Invalid)
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        LoadPageAsync(api.GetProductAsync(ProductId, cancellationToken), product =>
         {
-            MarkedAs = Product.MarkedAs;
-            RunOutQuantity = Product.RunOut is { } runOut ? Units.Format(runOut.Quantity) : null;
-        }
+            Product = product;
+            RestrictionGroupId = Product.RestrictionGroupId;
 
-        if (!HasErrorsIn(nameof(Measure)))
-            Measure = MeasureForm.For(Product.Item.Measure);
-        if (!HasErrorsIn(nameof(Classification)))
-            Classification = ClassificationForm.For(Product.Classification);
-        return Page();
-    }
+            // What was typed stays only when it has to be corrected.
+            if (ModelState.GetFieldValidationState(nameof(RunOutQuantity)) != ModelValidationState.Invalid)
+            {
+                MarkedAs = Product.MarkedAs;
+                RunOutQuantity = Product.RunOut is { } runOut ? Units.Format(runOut.Quantity) : null;
+            }
+
+            if (!HasErrorsIn(nameof(Measure)))
+                Measure = MeasureForm.For(Product.Item.Measure);
+            if (!HasErrorsIn(nameof(Classification)))
+                Classification = ClassificationForm.For(Product.Classification);
+        });
 
     private bool HasErrorsIn(string form) =>
         ModelState.Any(entry => entry.Key.StartsWith($"{form}.", StringComparison.Ordinal) &&

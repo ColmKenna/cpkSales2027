@@ -28,9 +28,6 @@ public sealed class ArchiveCategoryModel(SalesAuthorizedApiClient api) : StaffDa
 
     [BindProperty] public int Products { get; set; }
 
-    /// <summary>Shown by the page of the category above, which archiving leads to.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public CategoryArchiveDto Archive { get; private set; } = null!;
@@ -102,7 +99,7 @@ public sealed class ArchiveCategoryModel(SalesAuthorizedApiClient api) : StaffDa
         return $"Archived {archived.Path[^1].Name}{with}.{moved}";
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<CategoryArchiveDto> archive = await ReadAccessAsync(
             api.PreviewCategoryArchiveAsync(CategoryId, DestinationId, cancellationToken));

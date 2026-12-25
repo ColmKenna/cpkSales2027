@@ -1,13 +1,10 @@
 @page "/head-office/products/{productId:guid}"
 @using System.Globalization
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
 @{
     CatalogItemDto product = Model.Product.Item;
     string unit = product.Measure.Unit;
     ViewData["Title"] = product.Name;
-    string? InvalidField(string field) =>
-        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -53,13 +50,13 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
         <div class="field">
             <label asp-for="BasePrice">New base price@(Units.Per(unit)) without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
             <input asp-for="BasePrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
-                   aria-describedby="price-error" aria-invalid="@InvalidField(nameof(Model.BasePrice))" />
+                   aria-describedby="price-error" aria-invalid="@Model.InvalidField(nameof(Model.BasePrice))" />
             <span id="price-error" asp-validation-for="BasePrice"></span>
         </div>
         <div class="field">
             <label asp-for="StartsOn">Starts on (leave empty to start now)</label>
             <input asp-for="StartsOn" type="date"
-                   aria-describedby="start-error" aria-invalid="@InvalidField(nameof(Model.StartsOn))" />
+                   aria-describedby="start-error" aria-invalid="@Model.InvalidField(nameof(Model.StartsOn))" />
             <span id="start-error" asp-validation-for="StartsOn"></span>
         </div>
         <button class="btn btn-primary" type="submit">Change price</button>
@@ -134,7 +131,7 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
             <label for="RunOutQuantity">Run-out Quantity@(Units.LabelSuffix(unit))</label>
             <input name="@nameof(Model.RunOutQuantity)" id="RunOutQuantity" value="@Model.RunOutQuantity" type="text"
                    inputmode="@Units.InputMode(unit)" autocomplete="off" aria-describedby="run-out-hint run-out-error"
-                   aria-invalid="@InvalidField(nameof(Model.RunOutQuantity))" />
+                   aria-invalid="@Model.InvalidField(nameof(Model.RunOutQuantity))" />
             <span id="run-out-hint" class="source">@(Model.Product.RunOut is null
                 ? "What is left to sell to new Orders"
                 : "What there was when Run-out began")</span>
@@ -157,7 +154,7 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
             <div class="field">
                 <label asp-for="RestrictionGroupId">Restriction group</label>
                 <select asp-for="RestrictionGroupId" aria-describedby="group-error"
-                        aria-invalid="@InvalidField(nameof(Model.RestrictionGroupId))">
+                        aria-invalid="@Model.InvalidField(nameof(Model.RestrictionGroupId))">
                     <option value="">None</option>
                     @foreach (RestrictionGroupDto group in Model.Product.RestrictionGroups)
                     {

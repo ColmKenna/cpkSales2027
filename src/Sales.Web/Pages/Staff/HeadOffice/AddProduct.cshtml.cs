@@ -22,9 +22,6 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>How the product is sold.</summary>
     [BindProperty] public MeasureForm Measure { get; set; } = new();
 
-    /// <summary>Shown on the category's page, which reads the same entry.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>The categories from the top of the tree down to the one that the product goes in.</summary>
     public CategoryLinkDto[] CategoryPath { get; private set; } = [];
 
@@ -54,17 +51,17 @@ public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPag
         return RedirectToPage("./Categories", new { CategoryId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryPageDto> category = await ReadAccessAsync(
+        (CategoryPageDto? category, IActionResult? failure) = await ReadOrFailAsync(
             api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken));
-        if (category.Value is null)
-            return StaffAccessFilter.Failure(category.StatusCode);
+        if (failure is not null)
+            return failure;
 
-        if (category.Value.IsArchived)
+        if (category!.IsArchived)
             return RedirectToPage("./Categories", new { CategoryId });
 
-        CategoryPath = category.Value.Path;
+        CategoryPath = category.Path;
         return Page();
     }
 }

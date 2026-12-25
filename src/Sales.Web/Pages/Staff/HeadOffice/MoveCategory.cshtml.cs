@@ -27,8 +27,6 @@ public sealed class MoveCategoryModel(SalesAuthorizedApiClient api) : StaffDataP
 
     [BindProperty] public int Products { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     /// <summary>The move to the chosen destination, or to the top of the tree before one is chosen.</summary>
@@ -66,7 +64,7 @@ public sealed class MoveCategoryModel(SalesAuthorizedApiClient api) : StaffDataP
         return RedirectToPage("./Categories", new { CategoryId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<CategoryMoveDto> move = await ReadAccessAsync(
             api.PreviewCategoryMoveAsync(CategoryId, ParentId, cancellationToken));

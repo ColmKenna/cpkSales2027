@@ -17,9 +17,6 @@ public sealed class RemoveFromRangeModel(SalesAuthorizedApiClient api) : StaffDa
     /// <summary>Whether the reader came from the product's page, and goes back there instead of to the Range's.</summary>
     [BindProperty(SupportsGet = true)] public bool FromProduct { get; set; }
 
-    /// <summary>Shown by the page that the reader goes back to.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public ProductDetailsDto Product { get; private set; } = null!;
 
     /// <summary>The Range that the product leaves.</summary>

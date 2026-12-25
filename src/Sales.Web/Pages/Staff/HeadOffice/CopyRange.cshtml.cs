@@ -16,9 +16,6 @@ public sealed class CopyRangeModel(SalesAuthorizedApiClient api) : StaffDataPage
      StringLength(CatalogLimits.MaxRangeNameLength, ErrorMessage = "Enter a name of up to {1} characters.")]
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>Shown by the new Range's own page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public RangeDto Source { get; private set; } = null!;
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
@@ -44,7 +41,7 @@ public sealed class CopyRangeModel(SalesAuthorizedApiClient api) : StaffDataPage
         return RedirectToPage("./RangeDetails", new { rangeId = copy.Id });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RangeDetailsDto> result = await ReadAccessAsync(
             api.GetRangeAsync(RangeId, null, cancellationToken));

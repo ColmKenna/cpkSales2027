@@ -67,9 +67,6 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
-    /// <summary>Shown on the location's page, which reads the same entry.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Shown on the location's page, or on the order's own when that can no longer be changed.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 

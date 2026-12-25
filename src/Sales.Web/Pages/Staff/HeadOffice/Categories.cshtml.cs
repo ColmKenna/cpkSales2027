@@ -32,8 +32,6 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The products ticked to move to the added subcategory.</summary>
     [BindProperty] public Guid[] ProductIds { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public CategoryPageDto Category { get; private set; } = null!;
@@ -89,19 +87,13 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
-        ApiCallResult<CategoryLinkDto> result = await ReadAccessAsync(
-            api.RenameCategoryAsync(categoryId, NewName!, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ModelState.AddModelError(nameof(NewName), "Another category here already has this name. It may be archived.");
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } renamed)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"The category is now called {renamed.Name}.";
-        return RedirectToPage(new { CategoryId });
+        return await FinishPostAsync(
+            api.RenameCategoryAsync(categoryId, NewName!, cancellationToken),
+            nameof(NewName),
+            "Another category here already has this name. It may be archived.",
+            renamed => $"The category is now called {renamed.Name}.",
+            _ => RedirectToPage(new { CategoryId }),
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostMoveProductsAsync(CancellationToken cancellationToken)
@@ -134,17 +126,12 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!ModelState.IsValid)
             return BadRequest();
 
-        ApiCallResult<CategoryLinkDto> result = await ReadAccessAsync(
-            api.UnarchiveCategoryAsync(archivedId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-            return await ShowRefusalAsync(
-                "Nothing was un-archived, because the category above it is archived.", cancellationToken);
-
-        if (result.Value is not { } category)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"{category.Name} is active again.";
-        return RedirectToPage(new { CategoryId });
+        return await FinishPostAsync(
+            api.UnarchiveCategoryAsync(archivedId, cancellationToken),
+            category => $"{category.Name} is active again.",
+            _ => RedirectToPage(new { CategoryId }),
+            () => ErrorMessage = "Nothing was un-archived, because the category above it is archived.",
+            cancellationToken);
     }
 
     /// <summary>Shows the page as it is now, with why nothing was changed.</summary>
@@ -154,24 +141,20 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
         return LoadAsync(cancellationToken);
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryPageDto> category = await ReadAccessAsync(
+        (CategoryPageDto? category, IActionResult? failure) = await ReadOrFailAsync(
             api.GetCategoryAsync(CategoryId, After, cancellationToken));
-        if (category.Value is null)
-            return StaffAccessFilter.Failure(category.StatusCode);
+        if (failure is not null)
+            return failure;
 
-        Category = category.Value;
+        Category = category!;
         NewName ??= Current?.Name;
         if (string.IsNullOrWhiteSpace(Search))
             return Page();
 
-        ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true));
-        if (matches.Value is null)
-            return StaffAccessFilter.Failure(matches.StatusCode);
-
-        Matches = matches.Value;
-        return Page();
+        return await LoadPageAsync(
+            api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true),
+            matches => Matches = matches);
     }
 }

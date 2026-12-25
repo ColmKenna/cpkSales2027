@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -26,8 +25,6 @@ public sealed class LocationDetailsModel(SalesAuthorizedApiClient api) : StaffDa
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CustomerDirectory.MaxNameLength)] public string? Name { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public LocationDetailsDto Details { get; private set; } = null!;
@@ -47,17 +44,14 @@ public sealed class LocationDetailsModel(SalesAuthorizedApiClient api) : StaffDa
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
-        ApiCallResult<ContactDto> result = await ReadAccessAsync(
-            api.AddContactAsync(CustomerId, LocationId, Name!, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ModelState.AddModelError(nameof(Name),
-                "This customer already has a contact with this name. Link that person, or add something that " +
-                "tells the two apart, such as “John Byrne (Arklow)”.");
-            return await LoadAsync(cancellationToken);
-        }
-
-        return Finish(result, contact => $"Added {contact.Name}.");
+        return await FinishPostAsync(
+            api.AddContactAsync(CustomerId, LocationId, Name!, cancellationToken),
+            nameof(Name),
+            "This customer already has a contact with this name. Link that person, or add something that " +
+            "tells the two apart, such as “John Byrne (Arklow)”.",
+            contact => $"Added {contact.Name}.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostLinkAsync(CancellationToken cancellationToken)
@@ -68,9 +62,10 @@ public sealed class LocationDetailsModel(SalesAuthorizedApiClient api) : StaffDa
             return await LoadAsync(cancellationToken);
         }
 
-        return Finish(
-            await ReadAccessAsync(api.LinkContactAsync(CustomerId, LocationId, contactId, cancellationToken)),
-            contact => $"Linked {contact.Name}.");
+        return await FinishPostAsync(
+            api.LinkContactAsync(CustomerId, LocationId, contactId, cancellationToken),
+            contact => $"Linked {contact.Name}.",
+            _ => RedirectToPage(new { CustomerId, LocationId }));
     }
 
     public async Task<IActionResult> OnPostReplaceMainAsync(CancellationToken cancellationToken)
@@ -78,36 +73,16 @@ public sealed class LocationDetailsModel(SalesAuthorizedApiClient api) : StaffDa
         if (NewMainId is not { } newMainId || ReplacesId is not { } replacesId)
             return BadRequest();
 
-        ApiCallResult<ContactDto> result = await ReadAccessAsync(
-            api.ReplaceMainContactAsync(CustomerId, LocationId, newMainId, replacesId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ErrorMessage = "Someone else has just changed the main contact, so nothing was replaced.";
-            return await LoadAsync(cancellationToken);
-        }
-
-        return Finish(result, contact => $"{contact.Name} is now the main contact.");
+        return await FinishPostAsync(
+            api.ReplaceMainContactAsync(CustomerId, LocationId, newMainId, replacesId, cancellationToken),
+            contact => $"{contact.Name} is now the main contact.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            () => ErrorMessage = "Someone else has just changed the main contact, so nothing was replaced.",
+            cancellationToken);
     }
 
-    private IActionResult Finish(ApiCallResult<ContactDto> result, Func<ContactDto, string> describe)
-    {
-        if (result.Value is not { } contact)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = describe(contact);
-        return RedirectToPage(new { CustomerId, LocationId });
-    }
-
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
-    {
-        ApiCallResult<LocationDetailsDto> result = await ReadAccessAsync(
-            api.GetLocationAsync(CustomerId, LocationId, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Details = result.Value;
-        return Page();
-    }
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        LoadPageAsync(api.GetLocationAsync(CustomerId, LocationId, cancellationToken), details => Details = details);
 
     private ContactDto? FindContact(int? id) => Array.Find(Details.Contacts, contact => contact.Id == id);
 }

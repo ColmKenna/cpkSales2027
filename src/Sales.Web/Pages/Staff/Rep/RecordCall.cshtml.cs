@@ -115,9 +115,6 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>How many pages of the products found are shown.</summary>
     [BindProperty] public int ProductPages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
 
-    /// <summary>Shown on the location's page, which reads the same entry.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     /// <summary>Whether this form's call was saved before with other content, so that it can never be saved again.</summary>

@@ -49,9 +49,6 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
 
     [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
 
-    /// <summary>Shown on the call's own page, which reads the same entry.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     /// <summary>The call as it is saved now.</summary>
@@ -59,7 +56,7 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } elsewhere)
+        if (await LoadCallAsync(cancellationToken) is { } elsewhere)
             return elsewhere;
 
         StartAgain();
@@ -72,7 +69,7 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         // make fails to bind.
         if (!ModelState.IsValid)
             return BadRequest();
-        if (await LoadAsync(cancellationToken) is { } elsewhere)
+        if (await LoadCallAsync(cancellationToken) is { } elsewhere)
             return elsewhere;
 
         Validate();
@@ -107,10 +104,10 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
                 or HttpStatusCode.BadRequest:
                 return StaffAccessFilter.Failure(result.StatusCode);
             case HttpStatusCode.Conflict:
-                return await LoadAsync(cancellationToken) ?? ShowChanged();
+                return await LoadCallAsync(cancellationToken) ?? ShowChanged();
             case HttpStatusCode.UnprocessableEntity:
                 // The product shows as unavailable now, with the values that were saved.
-                if (await LoadAsync(cancellationToken) is { } failure)
+                if (await LoadCallAsync(cancellationToken) is { } failure)
                     return failure;
                 if (Revision != Call.Revision)
                     return ShowChanged();
@@ -201,7 +198,7 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
     }
 
     /// <summary>Reads the call. Returns where to go instead when the rep cannot correct it.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadCallAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<SavedCallRecordDto> result = await ReadAccessAsync(
             api.GetSavedCallAsync(LocationId, CallId, cancellationToken));

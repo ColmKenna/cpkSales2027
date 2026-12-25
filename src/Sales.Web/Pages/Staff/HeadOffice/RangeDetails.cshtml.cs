@@ -14,9 +14,6 @@ public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataP
     [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxSkuLength)]
     public string? After { get; set; }
 
-    /// <summary>Set by the pages that create, copy or archive a Range, and that add products to it or remove them.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public RangeDetailsDto Details { get; private set; } = null!;
