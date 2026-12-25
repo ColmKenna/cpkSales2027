@@ -602,6 +602,25 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     margin-top: 0;
 }
 
+/* The form that fixes a gap opens beneath its location. */
+.places li > .fix {
+    display: block;
+    border-top: 0;
+    border-left: .25rem solid var(--accent);
+    margin-bottom: 1rem;
+    padding: .25rem 0 .25rem 1rem;
+}
+
+.fix h3 {
+    margin: 0 0 .75rem;
+    font-size: 1rem;
+}
+
+.places .gap-detail {
+    display: block;
+    color: var(--muted);
+}
+
 /* Keeps the line breaks that the rep typed. */
 .typed {
     white-space: pre-line;

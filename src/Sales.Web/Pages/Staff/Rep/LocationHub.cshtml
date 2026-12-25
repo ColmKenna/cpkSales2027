@@ -83,7 +83,7 @@ else
             }
             else
             {
-                <p><strong>Confirmed on site</strong>, @position.TakenText<br />@position.PlaceText</p>
+                <p><strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText</p>
             }
             <form method="post" id="set-position" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
                 <input type="hidden" name="latitude" />

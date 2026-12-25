@@ -60,26 +60,11 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                 l.Town.NormalizedName.Contains(word) ||
                 l.Customer.NormalizedName.Contains(word));
 
-        if (afterLocationId.HasValue)
-        {
-            var last = await owned
-                .Where(l => l.Id == afterLocationId)
-                .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
-                .SingleOrDefaultAsync(cancellationToken);
-            if (last is null)
-                return null;
+        if (await locations.AfterAsync(owned, afterLocationId, cancellationToken) is not { } following)
+            return null;
 
-            locations = locations.Where(l =>
-                string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
-                (l.NormalizedName == last.NormalizedName &&
-                 (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
-                  (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
-        }
-
-        List<RepLocationMatch> rows = await locations
-            .OrderBy(l => l.NormalizedName)
-            .ThenBy(l => l.Town.NormalizedName)
-            .ThenBy(l => l.Id)
+        List<RepLocationMatch> rows = await following
+            .InListOrder()
             .Take(PageLimit + 1)
             .Select(l => new RepLocationMatch(l.Id, l.Name, l.Customer.Name, l.Town.Name))
             .ToListAsync(cancellationToken);

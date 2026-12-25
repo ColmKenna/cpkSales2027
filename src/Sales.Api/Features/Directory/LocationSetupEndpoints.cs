@@ -1,13 +1,11 @@
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
-///     Registers the services and endpoints that Head Office uses to add Location Types, and to set each location's
-///     type, profiles and Master Location.
+///     Registers the services and endpoints that Head Office uses to set each location's type, profiles and
+///     Master Location.
 /// </summary>
 internal static class LocationSetupEndpoints
 {
-    private sealed record NameType(string? Name);
-
     private sealed record Setup(int? TypeId, int[]? ProfileIds, int? MasterLocationId)
     {
         public LocationSetup ToSetup() => new(TypeId, [.. (ProfileIds ?? []).Distinct()], MasterLocationId);
@@ -18,33 +16,16 @@ internal static class LocationSetupEndpoints
 
     public static IServiceCollection AddLocationSetupFeature(this IServiceCollection services)
     {
-        services.AddScoped<LocationTypeStore>();
         services.AddScoped<LocationSetupStore>();
         return services;
     }
 
     public static void MapLocationSetupEndpoints(this RouteGroupBuilder headOffice)
     {
-        RouteGroupBuilder types = headOffice.MapGroup("/location-types");
-        types.MapGet("/", async (LocationTypeStore store, CancellationToken cancellationToken) =>
-            Results.Ok(await store.ListAsync(cancellationToken)));
-        types.MapPost("/", CreateTypeAsync);
-
         RouteGroupBuilder location = headOffice.MapGroup("/customers/{customerId:int}/locations/{locationId:int}");
         location.MapGet("/overview", FindOverviewAsync);
         location.MapGet("/setup", FindAsync);
         location.MapPut("/setup", SetAsync);
-    }
-
-    private static async Task<IResult> CreateTypeAsync(
-        NameType request, LocationTypeStore store, CancellationToken cancellationToken)
-    {
-        if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
-            return problem;
-
-        return await store.AddAsync(name, cancellationToken) is { } type
-            ? Results.Created((string?)null, type)
-            : Results.Conflict();
     }
 
     /// <param name="after">The SKU to list the thresholds after.</param>
@@ -65,8 +46,8 @@ internal static class LocationSetupEndpoints
             : Results.NotFound();
 
     /// <summary>
-    ///     Answers 409 when the location has another setup than the caller saw, or when the Master Location would be a
-    ///     branch itself, which another request can cause.
+    ///     Answers 409 when the location has another setup than the caller saw, when the Location Type can't be chosen
+    ///     any more, or when the Master Location would be a branch itself. Another request can cause each of them.
     /// </summary>
     private static async Task<IResult> SetAsync(
         int customerId,
@@ -83,7 +64,6 @@ internal static class LocationSetupEndpoints
         {
             SetLocationSetupStatus.Saved => Results.Ok(setup),
             SetLocationSetupStatus.LocationNotFound => Results.NotFound(),
-            SetLocationSetupStatus.UnknownType => Refuse(nameof(request.TypeId), "Choose a Location Type."),
             SetLocationSetupStatus.UnknownProfile => Refuse(nameof(request.ProfileIds), "Choose Location Profiles."),
             SetLocationSetupStatus.MasterNotAllowed => Refuse(
                 nameof(request.MasterLocationId), "Choose another Location of the same Customer."),

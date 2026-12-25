@@ -760,6 +760,42 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_ListGapsAndEnterOnePosition_When_TwoPeopleFixTheSameGap()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int first = (await customers.AddLocationAsync(customer, "First", town)).Location!.Id;
+        int second = (await customers.AddLocationAsync(customer, "Second", town)).Location!.Id;
+        var gaps = new LocationGapStore(db, new CoverageStore(db, geography, new RepStore(db), TimeProvider.System));
+        LocationGapPage noRep = (await gaps.ListAsync(LocationGap.NoRep, first))!;
+        Assert.Equal(second, Assert.Single(noRep.Items).Location.Id);
+        Assert.Equal([0, 2, 2, 2], noRep.Counts.OrderBy(count => count.Key).Select(count => count.Value));
+
+        EnterPositionStatus[] entered = await Task.WhenAll(EnterAsync(52.9329, "one"), EnterAsync(52.9339, "two"));
+
+        Assert.Equal([EnterPositionStatus.Saved, EnterPositionStatus.HasPosition], entered.Order());
+        Assert.Single(await db.LocationPositions.ToListAsync());
+        LocationGapPage positions = (await gaps.ListAsync(LocationGap.UnconfirmedPosition, null))!;
+        Assert.Equal(second, Assert.Single(positions.Items).Location.Id);
+
+        async Task<EnterPositionStatus> EnterAsync(double latitude, string by)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            return (await new LocationPositionStore(own, coverage, TimeProvider.System).EnterMissingAsync(
+                customer, first, new GeoPosition(latitude, -6.2244), isConfirmed: false, by)).Status;
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneMove_When_TheTownIsMovedToTwoCountiesAtOnce()
     {
         await MigrateAsync();
@@ -805,8 +841,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
-        Assert.NotNull(await new LocationTypeStore(db).AddAsync("Pharmacy"));
-        Assert.Null(await new LocationTypeStore(db).AddAsync("PHARMACY"));
+        Assert.NotNull(await new DirectoryTypeStore(db).AddAsync(DirectoryTypeKind.Locations, "Pharmacy"));
+        Assert.Null(await new DirectoryTypeStore(db).AddAsync(DirectoryTypeKind.Locations, "PHARMACY"));
         int large = (await new LocationProfileStore(db).AddAsync("Large pharmacy"))!.Id;
         Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
         await new LocationProfileStore(db).SetThresholdAsync(
@@ -837,6 +873,47 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .Options);
             return await new LocationSetupStore(own).SetAsync(
                 customer, location, new LocationSetup(null, [large], master), new LocationSetup(null, [], null));
+        }
+    }
+
+    [Fact]
+    public async Task Should_NeverLoseAChosenType_When_DeletingRacesWithChoosing()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        int mary = (await new ContactStore(db).AddAsync(customer, shop, "Mary Walsh")).Contact!.Id;
+        var types = new DirectoryTypeStore(db);
+
+        for (int round = 0; round < 10; round++)
+        {
+            int type = (await types.AddAsync(DirectoryTypeKind.Contacts, $"Type {round}"))!.Id;
+            Task<SetContactTypeResult> choosing = RunAsync(own =>
+                new ContactStore(own).SetTypeAsync(customer, shop, mary, type));
+            Task<DeleteTypeResult> deleting = RunAsync(own =>
+                new DirectoryTypeStore(own).DeleteAsync(DirectoryTypeKind.Contacts, type));
+
+            Assert.Contains(
+                ((await choosing).Status, (await deleting).Status),
+                new[]
+                {
+                    (SetContactTypeStatus.Saved, DeleteTypeStatus.InUse),
+                    (SetContactTypeStatus.TypeNotAvailable, DeleteTypeStatus.Deleted)
+                });
+        }
+
+        async Task<T> RunAsync<T>(Func<OrderingDbContext, Task<T>> change)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await change(own);
         }
     }
 
