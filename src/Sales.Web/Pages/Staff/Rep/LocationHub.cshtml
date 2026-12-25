@@ -50,6 +50,23 @@ else if (Model.Hub.Closure is { Text: { } closed })
 {
     <div class="notice"><span><strong>@cover.FullText.</strong> Finish Draft Orders by then. The Location stays theirs.</span></div>
 }
+@if (Model.Hub.Handover is { } handover)
+{
+    <div class="notice">
+        <span>
+            @if (handover.IsVisitOpen)
+            {
+                <strong>@RepHandoverDto.FinishVisit.</strong>
+                @:@handover.OwnerText You can work here until you have made the visit.
+            }
+            else
+            {
+                <strong>You have made your last visit here.</strong>
+                @:@handover.OwnerText Finish Draft Orders today.
+            }
+        </span>
+    </div>
+}
 @if (Model.Hub.CanRecord)
 {
     <p class="actions">
@@ -81,7 +98,7 @@ else if (!Model.Hub.IsAssigned)
     }
     @foreach (VisitDueDto due in Model.Hub.VisitsDue)
     {
-        <p>Visit due: <strong>@due.DeadlineText</strong></p>
+        <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
     }
 </section>
 @if (Model.Hub.IsAssigned)

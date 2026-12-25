@@ -43,10 +43,25 @@ public sealed record LocationVisitsDto(
 }
 
 /// <summary>A visit that a location should get in one Cycle Period.</summary>
-/// <param name="State">Open, Done or Cancelled.</param>
+/// <param name="State">Open, Done, Missed or Cancelled.</param>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
-public sealed record VisitDueDto(DateOnly StartsOn, DateOnly EndsOn, string State, bool IsOverdue)
+/// <param name="FinishedBy">The rep that it was left with when the location changed hands. Null when that is the reader.</param>
+/// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
+public sealed record VisitDueDto(
+    DateOnly StartsOn,
+    DateOnly EndsOn,
+    string State,
+    bool IsOverdue,
+    string? FinishedBy = null,
+    string? InheritedFrom = null)
 {
+    /// <summary>Such as "Colm finishes this visit" or "Inherited from Colm". Null when it never changed hands.</summary>
+    public string? HandoverText => FinishedBy is not null ? $"{FinishedBy} finishes this visit"
+        : InheritedFrom is not null ? DescribeInherited(InheritedFrom)
+        : null;
+
+    internal static string DescribeInherited(string fromRepName) => $"Inherited from {fromRepName}";
+
     public string PeriodText => $"{Format(StartsOn)} to {Format(EndsOn)}";
 
     public string StateText => IsOverdue ? "Overdue" : State;

@@ -5,7 +5,7 @@ using Sales.Api.Features.Coverage;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     A visit due that another rep makes while the location's owner is off, because a manager decided so. See
+///     A visit due that another rep makes while the one who has it is off, because a manager decided so. See
 ///     <see cref="AbsenceDecision.Cover" />.
 /// </summary>
 internal sealed class VisitCover
@@ -18,7 +18,7 @@ internal sealed class VisitCover
     public required string RepId { get; init; }
     public required string RepName { get; init; }
 
-    /// <summary>The owner, who is off.</summary>
+    /// <summary>The rep who has the visit and is off: the owner, or the one it was left with.</summary>
     public required string AbsentRepId { get; init; }
     public required string AbsentRepName { get; init; }
 
@@ -42,29 +42,42 @@ internal static class VisitCovers
         db.AllCovers().Where(cover => cover.EndsOn >= today);
 
     /// <summary>
-    ///     The visits that are a rep's to make: those at the locations that they own, without the ones that somebody else
-    ///     covers, and those that they cover. One that was not made is the owner's again when the cover has ended, and one
-    ///     that was made stays with the rep who covered it.
+    ///     The visits that are a rep's to make: those that they have, without the ones that somebody else covers, and those
+    ///     that they cover. One that was not made is theirs again when the cover has ended, and one that was made stays with
+    ///     the rep who covered it.
     /// </summary>
     public static IQueryable<VisitDue> VisitsOf(this OrderingDbContext db, string repId, DateOnly today)
     {
-        IQueryable<LocationOwner> owned = db.OwnersNow().Where(owner => owner.RepId == repId);
+        IQueryable<VisitDue> held = db.VisitsHeldBy(repId);
         IQueryable<VisitCover> covers = db.AllCovers().Where(cover => cover.EndsOn >= today || cover.IsDone);
         return db.VisitDues.AsNoTracking().Where(due =>
             covers.Any(cover => cover.VisitDueId == due.Id && cover.RepId == repId) ||
-            (owned.Any(own => own.Location.Id == due.LocationId) && !covers.Any(cover => cover.VisitDueId == due.Id)));
+            (held.Any(own => own.Id == due.Id) && !covers.Any(cover => cover.VisitDueId == due.Id)));
     }
 
     /// <summary>
-    ///     Every cover, ended ones included. There is none when the location went to another owner, who is not the one that
-    ///     is off, or when it was closed for good before the visit.
+    ///     The visits that a rep has, whoever covers them: those at the locations that they own, without the ones that were
+    ///     left with an earlier owner, and those that were left with them.
+    /// </summary>
+    public static IQueryable<VisitDue> VisitsHeldBy(this OrderingDbContext db, string repId)
+    {
+        IQueryable<LocationOwner> owned = db.OwnersNow().Where(owner => owner.RepId == repId);
+        return db.VisitDues.AsNoTracking().Where(due => due.LeftWithId == repId ||
+            (due.LeftWithId == null && owned.Any(own => own.Location.Id == due.LocationId)));
+    }
+
+    /// <summary>
+    ///     Every cover, ended ones included. There is none when the visit went to another rep, who is not the one that is
+    ///     off, or when the location was closed for good before the visit.
     /// </summary>
     private static IQueryable<VisitCover> AllCovers(this OrderingDbContext db) =>
         from visit in db.AbsenceVisits.AsNoTracking()
         where visit.Decision == AbsenceDecision.Cover
         join due in db.VisitDues on visit.VisitDueId equals due.Id
         where due.State != VisitDueState.Cancelled &&
-            db.OwnersNow().Any(owner => owner.Location.Id == due.LocationId && owner.RepId == visit.Absence.RepId)
+            (due.LeftWithId == visit.Absence.RepId ||
+                (due.LeftWithId == null && db.OwnersNow().Any(owner =>
+                    owner.Location.Id == due.LocationId && owner.RepId == visit.Absence.RepId)))
         select new VisitCover
         {
             AbsenceId = visit.AbsenceId,

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -135,7 +136,9 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
             : null;
     }
 
-    /// <summary>Transfers the places from this moment and keeps the previous assignments in the history.</summary>
+    /// <summary>
+    ///     Transfers the places from this moment and keeps the previous assignments in the history. Open visits go with them.
+    /// </summary>
     /// <param name="agreed">Nothing changes when the transfer would now do something else than this.</param>
     public async Task<TransferStatus> TransferAsync(
         string fromRepId,
@@ -172,7 +175,8 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
                 AssignedById = assignedById,
                 AssignedAtUtc = now
             }));
-            await db.SaveChangesAsync(cancellation);
+            await db.SaveNewOwnersAsync(
+                coverage.OwnedBy(fromRepId), new BusinessCalendar(timeProvider).Today, leaveAt: null, cancellation);
             return TransferStatus.Transferred;
         }, cancellationToken);
     }

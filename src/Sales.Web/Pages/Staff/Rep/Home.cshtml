@@ -80,6 +80,24 @@
         </ul>
     </section>
 }
+@if (Model.Home.Left.Length > 0)
+{
+    <section class="card">
+        <h2>@RepHandoverDto.FinishVisit</h2>
+        <p>These Locations went to someone else, but the open visit is still yours. Choose the days in your <a asp-page="./Planner">Planner</a>.</p>
+        <ul class="visits" role="list">
+            @foreach (LeftVisitDto visit in Model.Home.Left)
+            {
+                <li>
+                    <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                    <div>@visit.Customer, @visit.Town</div>
+                    <div>@RepHandoverDto.DescribeOwner(visit.OwnerName)</div>
+                    <div>Visit due: @visit.Due.DeadlineText · @visit.DayText</div>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>Today</h2>
     <p>

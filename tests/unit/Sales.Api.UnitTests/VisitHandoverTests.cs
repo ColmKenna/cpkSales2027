@@ -1,0 +1,392 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.UnitTests;
+
+/// <summary>
+///     Colm holds Wicklow with two shops in Rathdrum. Each has an open visit that is due by Friday 16 October, and Colm
+///     means to make both on Tuesday 13.
+/// </summary>
+public sealed class VisitHandoverTests : IAsyncLifetime
+{
+    private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
+    private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
+    private static readonly StaffMember Brian = new("rep-brian", "Brian", null);
+
+    // Thursday.
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
+    private OrderingTestDatabase _database = null!;
+    private OrderingDbContext _db = null!;
+    private CoverageStore _coverage = null!;
+    private BatchStore _batches = null!;
+    private AbsenceVisitStore _decisions = null!;
+    private PlannedAbsenceStore _absences = null!;
+    private VisitScheduleStore _schedule = null!;
+    private PlannerStore _planner = null!;
+    private RepHomeStore _home = null!;
+    private RepLocationStore _locations = null!;
+    private CallStore _calls = null!;
+    private CycleEndStore _digest = null!;
+    private int _wicklow;
+    private int _kildare;
+    private int _town;
+    private int _murphys;
+    private int _byrnes;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await OrderingTestDatabase.CreateAsync();
+        _db = _database.CreateContext();
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        _wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        _kildare = (await geography.AddAsync("Kildare", region, null)).Place!.Id;
+        _town = (await geography.AddAsync("Rathdrum", region, _wicklow)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        _murphys = (await customers.AddLocationAsync(customer, "Murphy's", _town)).Location!.Id;
+        _byrnes = (await customers.AddLocationAsync(customer, "Byrne's", _town)).Location!.Id;
+        var reps = new RepStore(_db);
+        var workingDays = new RepWorkingDayStore(_db, reps);
+        var calendar = new BusinessCalendar(_clock);
+        var products = new RepProductStore(_db, _clock);
+        _coverage = new CoverageStore(_db, geography, reps, _clock);
+        _batches = new BatchStore(_db, _coverage, reps, _clock);
+        _decisions = new AbsenceVisitStore(_db, reps, _clock);
+        _absences = new PlannedAbsenceStore(_db, reps, workingDays, _decisions, _clock);
+        _schedule = new VisitScheduleStore(_db, _coverage, _clock);
+        _planner = new PlannerStore(_db, new LocationSetupStore(_db), workingDays, calendar);
+        _home = new RepHomeStore(_db, calendar);
+        _locations = new RepLocationStore(
+            _db, _coverage, new LocationPositionStore(_db, _coverage, _clock),
+            new TemporaryClosureStore(_db, _coverage, _clock), products, calendar);
+        _calls = new CallStore(_db, _coverage, products, _clock);
+        _digest = new CycleEndStore(_db, _clock);
+        await AssignAsync(CoverageLevel.County, _wicklow, Colm);
+        await AddVisitAsync(_murphys, 5, 16, 13);
+        await AddVisitAsync(_byrnes, 5, 16, 13);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_MoveOneAndLeaveTheOther_When_TheManagerChoosesForEach()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+
+        // Aoife inherits the visit at Murphy's, and chooses her own day.
+        PlannedLocation inherited = Assert.Single((await PlannerAsync(Aoife)).Locations);
+        PlannedVisit moved = Assert.Single(inherited.Visits);
+        Assert.Equal((_murphys, "Colm", false), (inherited.Location.Id, moved.InheritedFrom, moved.IsLeft));
+        Assert.Equal((null, true), (moved.ScheduledOn, moved.NeedsDay));
+        Assert.Empty(await _home.ReadLeftAsync(Aoife.Id));
+
+        // Colm keeps the visit at Byrne's with its day, and can work there but not at Murphy's.
+        LeftVisit left = Assert.Single(await _home.ReadLeftAsync(Colm.Id));
+        Assert.Equal((_byrnes, "Aoife", Oct(13)), (left.LocationId, left.OwnerName, left.ScheduledOn));
+        PlannedVisit kept = Assert.Single(Assert.Single((await PlannerAsync(Colm)).Locations).Visits);
+        Assert.Equal((true, null), (kept.IsLeft, kept.InheritedFrom));
+        Assert.True(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+        Assert.False(await _coverage.IsAssignedAsync(_murphys, Colm.Id));
+        RepLocationMatch match = Assert.Single((await _locations.SearchAsync(Colm.Id, null, null))!.Items);
+        Assert.Equal((_byrnes, true), (match.Id, match.IsFinishing));
+
+        // Each sees at the location what the other does.
+        RepLocation colms = (await _locations.FindAsync(_byrnes, Colm.Id))!;
+        Assert.Equal((true, new RepHandover("Aoife", true)), (colms.IsAssigned, colms.Handover));
+        Assert.Null(Assert.Single(colms.VisitsDue).FinishedBy);
+        RepLocation aoifes = (await _locations.FindAsync(_byrnes, Aoife.Id))!;
+        Assert.Equal(("Colm", null), (Assert.Single(aoifes.VisitsDue).FinishedBy, aoifes.Handover));
+        Assert.Equal(
+            "Colm", Assert.Single((await _locations.FindAsync(_murphys, Aoife.Id))!.VisitsDue).InheritedFrom);
+        IReadOnlyList<VisitDueSummary> managers = await new VisitDueStore(_db, _clock).ListAsync(_byrnes);
+        Assert.Equal(("Colm", null), (Assert.Single(managers).FinishedBy, managers[0].InheritedFrom));
+    }
+
+    [Fact]
+    public async Task Should_EndTheAccessAfterTheLastDay_When_TheLeftVisitIsMade()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+        _clock.Advance(TimeSpan.FromDays(5));
+
+        await CallAsync(_byrnes, Colm);
+
+        Assert.Empty(await _home.ReadLeftAsync(Colm.Id));
+        Assert.True(Assert.Single(Assert.Single((await PlannerAsync(Colm)).Locations).Visits).IsLeft);
+        Assert.Equal(new RepHandover("Aoife", false), (await _locations.FindAsync(_byrnes, Colm.Id))!.Handover);
+        _clock.Advance(TimeSpan.FromDays(3));
+        Assert.True(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+        _clock.Advance(TimeSpan.FromDays(1));
+        Assert.False(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+        Assert.False((await _locations.FindAsync(_byrnes, Colm.Id))!.IsAssigned);
+    }
+
+    [Fact]
+    public async Task Should_KeepAccessForTheRestOfTheDay_When_TheLeftVisitIsMadeLate()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+        _clock.Advance(TimeSpan.FromDays(20));
+        Assert.True(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+
+        await CallAsync(_byrnes, Colm);
+
+        Assert.True(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+        _clock.Advance(TimeSpan.FromDays(1));
+        Assert.False(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+    }
+
+    [Fact]
+    public async Task Should_EndTheAccessAtOnce_When_TheNewOwnerMakesTheVisit()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+
+        await CallAsync(_byrnes, Aoife);
+
+        Assert.Empty(await _home.ReadLeftAsync(Colm.Id));
+        Assert.False(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+    }
+
+    [Fact]
+    public async Task Should_AskTheRepWhoFinishes_When_TheLeftVisitIsNotMadeInTime()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+        _clock.Advance(TimeSpan.FromDays(10));
+
+        EndedVisit left = Assert.Single((await _digest.ReadAsync(Colm.Id)).Waiting);
+        Assert.Equal((_byrnes, true), (left.Location.Id, left.IsLeft));
+        EndedVisit inherited = Assert.Single((await _digest.ReadAsync(Aoife.Id)).Waiting);
+        Assert.Equal((_murphys, false), (inherited.Location.Id, inherited.IsLeft));
+
+        await _digest.SettleAsync(Colm.Id, [new VisitSettlement(left.Id, CycleEndDecision.Missed)], true);
+
+        Assert.False(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+    }
+
+    [Fact]
+    public async Task Should_LetOnlyTheRepWhoFinishesChooseTheDay_When_TheVisitIsLeft()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+
+        Assert.Equal(ScheduleVisitStatus.VisitChanged, await ScheduleAsync(_byrnes, Aoife, 13, 14));
+        Assert.Equal(ScheduleVisitStatus.Saved, await ScheduleAsync(_byrnes, Colm, 13, 14));
+        Assert.Equal(ScheduleVisitStatus.NotFound, await ScheduleAsync(_murphys, Colm, null, 14));
+        Assert.Equal(ScheduleVisitStatus.Saved, await ScheduleAsync(_murphys, Aoife, null, 15));
+    }
+
+    [Fact]
+    public async Task Should_MoveOpenVisitsWithoutTheirDay_When_NobodyWasAsked()
+    {
+        await AssignAsync(CoverageLevel.Town, _town, Aoife);
+        await AssertAllMovedAsync(Aoife, "Colm");
+
+        await ScheduleAsync(_murphys, Aoife, null, 14);
+        var transfers = new TransferStore(_db, _coverage, new RepStore(_db), _clock);
+        Assert.Equal(TransferStatus.Transferred, await transfers.TransferAsync(
+            Aoife.Id, Brian, [new PlaceKey(CoverageLevel.Town, _town)], new AgreedTransfer(2, []), "manager"));
+
+        await AssertAllMovedAsync(Brian, "Aoife");
+        Assert.Empty((await PlannerAsync(Aoife)).Locations);
+    }
+
+    [Fact]
+    public async Task Should_MoveOpenVisits_When_TheTownMovesToAnotherRepsCounty()
+    {
+        await AssignAsync(CoverageLevel.County, _kildare, Aoife);
+        var moves = new TownMoveStore(_db, new GeographyStore(_db), _coverage, _clock);
+
+        Assert.Equal(MoveTownStatus.Moved, await moves.MoveAsync(
+            _town, _kildare, new AgreedTownMove(_wicklow, 2, 2, Colm.Id, Aoife.Id), "head-office"));
+
+        await AssertAllMovedAsync(Aoife, "Colm");
+    }
+
+    [Fact]
+    public async Task Should_GiveBothVisitsBack_When_TheBatchIsReversed()
+    {
+        int batch = await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+        await ScheduleAsync(_murphys, Aoife, null, 14);
+        var reversals = new BatchReversalStore(_db, _batches, _clock);
+        HashSet<string> reps = [Colm.Id, Aoife.Id];
+        BatchReturns returns = (await reversals.PreviewAsync(batch, reps))!;
+
+        Assert.NotNull(await reversals.ReverseAsync(
+            batch, reps, [.. returns.Locations.Select(item => item.Key!)], "manager"));
+
+        // The one that was left never went away, so it keeps its day and is an ordinary visit again.
+        VisitDue[] visits = await VisitsAsync();
+        Assert.Equal((null, null, Oct(13)), Describe(visits.Single(due => due.LocationId == _byrnes)));
+        Assert.Equal((null, Aoife.Id, null), Describe(visits.Single(due => due.LocationId == _murphys)));
+        Assert.Empty(await _home.ReadLeftAsync(Colm.Id));
+        Assert.Equal(2, (await PlannerAsync(Colm)).Locations.Count);
+    }
+
+    [Fact]
+    public async Task Should_KeepOrTakeALeftVisit_When_TheLocationGoesToAThirdRep()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_murphys, _byrnes]);
+
+        // Nobody is asked, so what was decided stays.
+        await AssignAsync(CoverageLevel.Location, _murphys, Brian);
+        Assert.Equal((Colm.Id, null, Oct(13)), Describe((await VisitsAsync()).Single(due => due.LocationId == _murphys)));
+
+        // The manager is told who has it, and moves it.
+        ReassignableLocations found = await _batches.FindLocationsAsync(
+            Aoife.Id, new LocationFilter(null, null, null, null, null));
+        Assert.Equal(new OpenVisit(_byrnes, Oct(16), false, Oct(13), "Colm"), Assert.Single(found.OpenVisits));
+        Assert.NotNull(await _batches.ReassignAsync(
+            "Cover", Aoife.Id, Brian, [_byrnes], "manager", new HashSet<int>()));
+        Assert.Equal((null, Colm.Id, null), Describe((await VisitsAsync()).Single(due => due.LocationId == _byrnes)));
+        Assert.False(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+    }
+
+    [Fact]
+    public async Task Should_OnlyHandOverWhatIsOpen_When_OtherVisitsAreDoneOrToCome()
+    {
+        await _db.VisitDues.ExecuteDeleteAsync();
+        await AddVisitAsync(_murphys, -9, 4, null, VisitDueState.Missed);
+        await AddVisitAsync(_murphys, 19, 30, null);
+        await AddVisitAsync(_byrnes, 5, 16, 6);
+        await AddVisitAsync(_byrnes, 19, 30, 20);
+
+        // Byrne's needs one visit, however many it completes. Murphy's needs none yet.
+        ReassignableLocations found = await _batches.FindLocationsAsync(
+            Colm.Id, new LocationFilter(null, null, null, null, null));
+        Assert.Equal(new OpenVisit(_byrnes, Oct(16), false, Oct(20), null), Assert.Single(found.OpenVisits));
+        await BatchAsync(Colm, Aoife, leaveAt: [_murphys, _byrnes]);
+
+        VisitDue[] visits = await VisitsAsync();
+        Assert.All(visits.Where(due => due.LocationId == _murphys), due => Assert.Equal((null, null, null), Describe(due)));
+        Assert.All(visits.Where(due => due.LocationId == _byrnes), due => Assert.Equal(Colm.Id, due.LeftWithId));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheCover_When_TheVisitStaysWithTheRepWhoIsOff()
+    {
+        int absence = await CoverBothAsync();
+        await ScheduleAsync(_byrnes, Brian, null, 14);
+
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+
+        // Brian still makes the one at Byrne's for Colm. The one at Murphy's is not Colm's any more.
+        VisitCover cover = await _db.CoversNow(Oct(8)).SingleAsync();
+        Assert.Equal((_byrnes, Brian.Id, "Colm"), (cover.LocationId, cover.RepId, cover.AbsentRepName));
+        Assert.Equal(Oct(14), (await VisitsAsync()).Single(due => due.LocationId == _byrnes).ScheduledOn);
+        Assert.Empty(await _home.ReadLeftAsync(Colm.Id));
+        Assert.Equal([_byrnes], (await _decisions.FindAsync(absence))!.Visits.Select(visit => visit.Location.Id));
+        Assert.False(await _coverage.IsAssignedAsync(_murphys, Brian.Id));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheDay_When_TheCoveringRepBecomesTheOwner()
+    {
+        await CoverBothAsync();
+        await ScheduleAsync(_byrnes, Brian, null, 14);
+
+        await BatchAsync(Colm, Brian, leaveAt: []);
+
+        Assert.Equal((null, Colm.Id, Oct(14)), Describe((await VisitsAsync()).Single(due => due.LocationId == _byrnes)));
+        Assert.Empty(await _db.CoversNow(Oct(8)).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Should_AskAboutTheVisitForTheRepWhoFinishes_When_TheyAreOff()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+
+        int colms = await RecordAsync(Colm, 12, 16), aoifes = await RecordAsync(Aoife, 12, 16);
+
+        AffectedVisit left = Assert.Single((await _decisions.FindAsync(colms))!.Visits);
+        Assert.Equal((_byrnes, Oct(13)), (left.Location.Id, left.WasScheduledOn));
+        Assert.Equal(_murphys, Assert.Single((await _decisions.FindAsync(aoifes))!.Visits).Location.Id);
+    }
+
+    [Fact]
+    public async Task Should_NotGiveTheOwnerTheOtherRepsDay_When_TheVisitPlanChanges()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+        var dues = new VisitDueStore(_db, _clock);
+
+        await new VisitPlanStore(_db, new LocationSetupStore(_db), dues, _clock).SetAsync(
+            _byrnes, new VisitPlan(2, null, Oct(8)), new VisitPlan(null, null, null), "manager");
+
+        Assert.All(
+            (await VisitsAsync()).Where(due => due.LocationId == _byrnes),
+            due => Assert.Equal((null, null, null), Describe(due)));
+        Assert.False(await _coverage.IsAssignedAsync(_byrnes, Colm.Id));
+    }
+
+    private static DateOnly Oct(int day) => new DateOnly(2026, 10, 1).AddDays(day - 1);
+
+    private static (string? LeftWith, string? InheritedFrom, DateOnly? Day) Describe(VisitDue due) =>
+        (due.LeftWithId, due.InheritedFromId, due.ScheduledOn);
+
+    private Task<VisitDue[]> VisitsAsync() => _db.VisitDues.AsNoTracking().ToArrayAsync();
+
+    private async Task AssertAllMovedAsync(StaffMember rep, string from)
+    {
+        RepPlanner planner = await PlannerAsync(rep);
+        Assert.Equal(2, planner.Locations.Count);
+        Assert.All(planner.Locations.SelectMany(location => location.Visits), visit =>
+            Assert.Equal((null, false, from), (visit.ScheduledOn, visit.IsLeft, visit.InheritedFrom)));
+    }
+
+    private Task<RepPlanner> PlannerAsync(StaffMember rep) => _planner.ReadAsync(rep.Id, Oct(13));
+
+    private async Task<int> BatchAsync(StaffMember from, StaffMember to, int[] leaveAt) =>
+        (await _batches.ReassignAsync(
+            "Paternity cover", from.Id, to, [_murphys, _byrnes], "manager", leaveAt.ToHashSet()))!.Value;
+
+    private async Task<int> CoverBothAsync()
+    {
+        int absence = await RecordAsync(Colm, 12, 13);
+        AbsenceDecisions found = (await _decisions.FindAsync(absence))!;
+        Assert.Equal(new DecideVisitsResult(DecideVisitsStatus.Decided, 2), await _decisions.DecideAsync(
+            absence, found.Days, [.. found.Visits.Select(visit => visit.Id)],
+            new VisitDecision(AbsenceDecision.Cover, CoveringRep: Brian), false, "manager"));
+        return absence;
+    }
+
+    private async Task<int> RecordAsync(StaffMember rep, int first, int last)
+    {
+        Assert.Equal(
+            RecordAbsenceStatus.Recorded,
+            (await _absences.RecordAsync(rep, new AbsentDays(Oct(first), Oct(last), null), null, "manager")).Status);
+        return await _db.PlannedAbsences.Where(absence => absence.RepId == rep.Id).Select(absence => absence.Id).SingleAsync();
+    }
+
+    private async Task<ScheduleVisitStatus> ScheduleAsync(int location, StaffMember rep, int? from, int day) =>
+        (await _schedule.SetDayAsync(location, rep.Id, from is { } old ? Oct(old) : null, Oct(day), true)).Status;
+
+    private async Task CallAsync(int location, StaffMember rep) => Assert.Equal(
+        SaveCallStatus.Saved,
+        (await _calls.SaveAsync(
+            location, rep.Id, new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Pitched", [], []))).Status);
+
+    private async Task AssignAsync(CoverageLevel level, int id, StaffMember rep)
+    {
+        var place = new PlaceKey(level, id);
+        AssignmentImpact impact = (await _coverage.PreviewAsync(place, rep.Id))!;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            place, rep, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+    }
+
+    private async Task AddVisitAsync(
+        int location, int startsOn, int endsOn, int? day, VisitDueState state = VisitDueState.Open)
+    {
+        _db.VisitDues.Add(new VisitDue
+        {
+            LocationId = location, StartsOn = Oct(startsOn), EndsOn = Oct(endsOn), State = state,
+            ScheduledOn = day is { } chosen ? Oct(chosen) : null
+        });
+        await _db.SaveChangesAsync();
+    }
+}

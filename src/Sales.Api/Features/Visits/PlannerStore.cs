@@ -9,6 +9,8 @@ namespace Sales.Api.Features.Visits;
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
+/// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
+/// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 internal sealed record PlannedVisit(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -16,7 +18,9 @@ internal sealed record PlannedVisit(
     bool IsOverdue,
     DateOnly? ScheduledOn,
     bool NeedsDay,
-    int? Minutes);
+    int? Minutes,
+    bool IsLeft,
+    string? InheritedFrom);
 
 /// <summary>A rep's part at a location where they cover visits.</summary>
 /// <param name="ForRepName">The owner, who is off.</param>
@@ -68,8 +72,8 @@ internal sealed class PlannerStore(
 {
     /// <summary>
     ///     Reads the visits that are scheduled in a week, and those that need a day and can be made by the end of it,
-    ///     overdue ones included. They are the visits at the locations that the rep owns and those that they cover: a
-    ///     specialist only helps there. Locations without such visits are left out.
+    ///     overdue ones included. They are the visits at the locations that the rep owns, those that they cover and those
+    ///     that were left with them: a specialist only helps there. Locations without such visits are left out.
     /// </summary>
     /// <param name="day">Any day of the week, or null for this week. It is kept within a year from today.</param>
     public async Task<RepPlanner> ReadAsync(
@@ -96,7 +100,9 @@ internal sealed class PlannerStore(
                         due.State == VisitDueState.Open && due.EndsOn < today,
                         due.ScheduledOn,
                         due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today),
-                        due.Minutes)
+                        due.Minutes,
+                        due.LeftWithId == repId,
+                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null)
                 })
                 .ToListAsync(cancellationToken))
             .ToLookup(row => row.LocationId, row => row.Visit);
