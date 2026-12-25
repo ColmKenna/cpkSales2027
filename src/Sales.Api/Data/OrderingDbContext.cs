@@ -190,6 +190,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             position.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(position.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(position.Property(p => p.EnteredById).HasMaxLength(Order.MaxSubjectIdLength));
             position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
             position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
         });
@@ -499,7 +500,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         entry.HasIndex(e => e.NormalizedName).IsUnique();
     }
 
-    private void UseCaseSensitiveCollation(PropertyBuilder<string> property)
+    private void UseCaseSensitiveCollation<T>(PropertyBuilder<T> property)
     {
         if (Database.IsSqlServer())
             property.UseCollation(CaseSensitiveCollation);
