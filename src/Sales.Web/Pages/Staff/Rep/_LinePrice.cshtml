@@ -1,0 +1,25 @@
+@model Sales.Web.Pages.Staff.Rep.LinePrice
+@{
+    PriceBreakdown breakdown = Model.Breakdown;
+    string unit = Model.Product.Measure.Unit;
+}
+<details class="line-price">
+    <summary>@(Model.Line is { } quantity ? $"{Units.Describe(quantity, unit)} at " : null)@Units.RateText(breakdown.Winner.Price, unit) — @breakdown.SourceText@if (Model.Total is { } total)
+        {<text>: <strong>@total.ToString("C")</strong></text>}</summary>
+    <table aria-label="Prices for @Model.Product.Name, without tax">
+        <thead>
+            <tr><th scope="col">Price from</th><th scope="col">Price</th><th scope="col">Result</th></tr>
+        </thead>
+        <tbody>
+            @foreach (PriceCandidate price in breakdown.Candidates)
+            {
+                bool isWinner = ReferenceEquals(price, breakdown.Winner);
+                <tr class="@(isWinner ? "winner" : null)">
+                    <th scope="row">@price.Title</th>
+                    <td>@Units.PriceText(price.Price, unit)</td>
+                    <td>@(isWinner ? "Best price" : price.Needs is not null ? $"Needs {price.Needs}" : null)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</details>

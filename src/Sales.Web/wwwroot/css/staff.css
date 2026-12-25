@@ -535,6 +535,42 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     flex-basis: 100%;
 }
 
+/* A price that opens the ones that it was chosen from. */
+.line-price > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.line-price table {
+    border-collapse: collapse;
+    margin-bottom: .5rem;
+}
+
+.line-price :is(th, td) {
+    border-top: 1px solid var(--border);
+    padding: .375rem .75rem .375rem 0;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+}
+
+/* Only a long tier name is split. A price stays in one piece. */
+.line-price td {
+    overflow-wrap: normal;
+}
+
+.line-price thead th {
+    border-top: 0;
+    color: var(--muted);
+}
+
+.line-price .winner :is(th, td) {
+    font-weight: 700;
+}
+
 /* What replaces a product, on a line of its own beneath it. */
 .replacements {
     flex-basis: 100%;

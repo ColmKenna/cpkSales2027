@@ -149,7 +149,7 @@
                 <li id="product-@product.Id">
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (@product.PriceKind)</div>
+                        <partial name="_LinePrice" model="new LinePrice(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
@@ -223,9 +223,13 @@ else if (!isEmpty || !isConfirming)
                     <li id="product-@line.ProductId">
                         <div>
                             <strong>@name</strong> @line.Product?.Sku
-                            @if (line is { UnitPrice: { } price, Total: { } total })
+                            @if (!isPending && line is { Product: { } priced, Total: { } lineTotal })
                             {
-                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(isPending ? OrderEntryModel.FixedPriceKind : line.Product?.PriceKindAt(line.Quantity))): <strong>@total.ToString("C")</strong></div>
+                                <partial name="_LinePrice" model="new LinePrice(priced, line.Quantity, lineTotal)" />
+                            }
+                            else if (line is { UnitPrice: { } price, Total: { } total })
+                            {
+                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@OrderEntryModel.FixedPriceKind): <strong>@total.ToString("C")</strong></div>
                             }
                             else
                             {
