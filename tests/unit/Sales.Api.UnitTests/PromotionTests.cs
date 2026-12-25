@@ -814,6 +814,120 @@ public sealed class PromotionTests : IAsyncLifetime
         Assert.Equal(isEndRefused, PromotionRules.FindEndProblem(startsOn, endsOn, today) is not null);
     }
 
+    [Fact]
+    public async Task Should_SayWhatIsWithinReach_When_ADraftIsNearlyThere()
+    {
+        await AddAsync();
+        await AddBundleAsync();
+        await AddThresholdAsync(150m, 15m);
+        int order = await StartAsync(8m);
+        await SetAsync(order, _spf50, 1m);
+
+        // 8 x 10 and 12 is 92, which is 58 short. The bundle would take one of the 8 away, but saves 6 at once.
+        IReadOnlyList<DraftOfferWithinReach> offers = (await ReadAsync(order)).WithinReach;
+        Assert.Equal(["Summer", "Spend 150", "Summer Starter"], offers.Select(offer => offer.Terms.Name));
+        MissingProduct missing = Assert.Single(offers[0].Missing);
+        Assert.Equal((_spf30, 2m, true), (missing.Product!.Id, missing.Quantity, missing.IsOnOrder));
+        Assert.Equal((2m, 16m), (offers[0].Gains, offers[0].Saving));
+        Assert.Equal((58m, 15m, 0m), (offers[1].MoreSpend, offers[1].Saving, offers[1].InsteadOf));
+        missing = Assert.Single(offers[2].Missing);
+        Assert.Equal(("AFT-1", 1m, false), (missing.Product!.Sku, missing.Quantity, missing.IsOnOrder));
+        Assert.Equal(6m, offers[2].Saving);
+
+        // Doing what it says gives the offer.
+        await SetAsync(order, _spf30, 10m);
+        DraftOrderOffer earned = Assert.Single((await ReadAsync(order)).Offers);
+        Assert.Equal(("Summer", 16m), (earned.Terms!.Name, earned.Saving));
+        await SubmitAsync(order);
+        DraftOrder pending = await ReadAsync(order);
+        Assert.Equal(16m, Assert.Single(pending.Offers).Saving);
+        Assert.Equal("Spend 150", Assert.Single(pending.WithinReach).Terms.Name);
+    }
+
+    [Fact]
+    public async Task Should_NotMentionAnOffer_When_TheRepMayNotSeeOrOrderWhatIsMissing()
+    {
+        await AddBundleAsync();
+        int order = await StartAsync(1m);
+        await SetAsync(order, _spf50, 1m);
+        Assert.Single((await ReadAsync(order)).WithinReach);
+
+        await MarkAsync(_aftersun, ProductAvailability.TemporarilyUnavailable);
+        Assert.Empty((await ReadAsync(order)).WithinReach);
+        await MarkAsync(_aftersun, ProductAvailability.Active);
+        Assert.Single((await ReadAsync(order)).WithinReach);
+        await RestrictAsync(_aftersun);
+        Assert.Empty((await ReadAsync(order)).WithinReach);
+    }
+
+    [Fact]
+    public async Task Should_NotAskForMoreOfAnAgreedPrice_When_TheOrderIsSubmitted()
+    {
+        await AddAsync();
+        int order = await StartAsync(8m);
+        await OverrideAsync(order, 9m);
+        Assert.Single((await ReadAsync(order)).WithinReach);
+        await SubmitAsync(order);
+
+        Assert.Empty((await ReadAsync(order)).WithinReach);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_SayWhichOfferIsLost_When_AChangeTakesItAway(bool isSubmitted)
+    {
+        await AddAsync();
+        int order = await StartAsync(20m);
+        await SetAsync(order, _spf50, 1m);
+        LocationOrderState state = isSubmitted ? Pending : LocationOrderState.Draft;
+        if (isSubmitted)
+            await SubmitAsync(order);
+
+        // Less of the reward is no lost offer.
+        Assert.Null((await ChangeAsync(10m)).LostOffers);
+        DraftOrderOffer lost = Assert.Single((await ChangeAsync(9m)).LostOffers!);
+        Assert.Equal(("Summer", 2m), (lost.Terms!.Name, lost.Quantity));
+        Assert.Null((await ChangeAsync(8m)).LostOffers);
+        await ChangeAsync(10m);
+        Assert.Single((await _store.RemoveLineAsync(_shop, Colm, order, _spf30, state)).LostOffers!);
+
+        Task<DraftOrderResult> ChangeAsync(decimal quantity) =>
+            _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, quantity), state);
+    }
+
+    [Fact]
+    public async Task Should_NotCallAnOfferLost_When_ABetterOneReplacesItOrOnlyItsRewardIsGone()
+    {
+        await AddThresholdAsync(100m, 10m);
+        await AddThresholdAsync(200m, 30m);
+        await AddAsync(price: 5m);
+        int order = await StartAsync(11m);
+        await SetAsync(order, _aftersun, 2m);
+
+        // The larger threshold replaces the smaller one, and the other way round the larger one is lost.
+        DraftOrderResult result = await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, 21m));
+        Assert.Null(result.LostOffers);
+        result = await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, 11m));
+        Assert.Equal("Spend 200", Assert.Single(result.LostOffers!).Terms!.Name);
+
+        result = await _store.RemoveLineAsync(_shop, Colm, order, _aftersun);
+        Assert.Null(result.LostOffers);
+        Assert.Contains((await ReadAsync(order)).Offers, offer => offer is { Earned: 2m, Quantity: 0m });
+    }
+
+    [Fact]
+    public async Task Should_NotNameALostOffer_When_TheRepMayNoLongerSeeItsProduct()
+    {
+        await AddBundleAsync();
+        int order = await StartBundleAsync();
+        await SubmitAsync(order);
+        await RestrictAsync(_spf50);
+
+        DraftOrderResult result = await _store.RemoveLineAsync(_shop, Colm, order, _aftersun, Pending);
+        Assert.Null(Assert.Single(result.LostOffers!).Terms);
+    }
+
     /// <summary>Adds an offer that an order of 10 SPF30 and 1 Aftersun earns.</summary>
     private async Task<int> AddShapeAsync(string shape, string name, NewReach reach) => (shape switch
     {

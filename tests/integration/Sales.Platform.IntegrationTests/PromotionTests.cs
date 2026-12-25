@@ -128,6 +128,57 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_ShowWhatIsWithinReachAndWhatIsLost_When_ARepChangesQuantities()
+    {
+        Guid trigger = await AddProductAsync("Reach SPF30", 10m), reward = await AddProductAsync("Reach Aftersun", 8m),
+            other = await AddProductAsync("Reach Balm", 5m);
+        await CreateAsync(new
+        {
+            name = "Reach summer", triggerProductId = trigger, triggerQuantity = 10, rewardProductId = reward, rewardQuantity = 2
+        });
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string bundle = $"{BundlePage}?Products={trigger},{other}";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, bundle, await ReadAsync(office, bundle),
+            Bundle("Reach pair", "14", (trigger, "1"), (other, "1"))));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, trigger, "8"), pad = $"{order}?tab=pad";
+
+        string page = await ReadAsync(browser, pad);
+        Assert.Contains("Within reach", page);
+        Assert.Contains($"Add 2 more Reach SPF30 to get 2 Reach Aftersun free, worth {16m:C}", page);
+        Assert.Contains($"Add 1 Reach Balm to get 1 set for {14m:C}, saving {1m:C}", page);
+        Assert.Contains("Change Reach SPF30", page);
+
+        // The link for a product that is not on the order opens its popover on the order pad.
+        string add = page[..page.IndexOf(">Add Reach Balm<", StringComparison.Ordinal)].Split(@"href=""")[^1].Split('"')[0];
+        Assert.Contains(@"id=""popover""", await ReadAsync(browser, add));
+
+        page = await SetAsync("10", null);
+        Assert.Contains($"Offers save the Customer <strong>{16m:C}</strong> on this Order.", page);
+        Assert.Contains($"2 Reach Aftersun free: <strong>worth {16m:C}</strong>", page);
+        Assert.DoesNotContain("no longer applies", page);
+
+        Assert.Contains("to get another 2 Reach Aftersun free", await SetAsync("16", null));
+
+        // The alert is where the page opens, and goes away again.
+        const string lost = "Reach summer no longer applies. The Order had 2 Reach Aftersun free.";
+        Assert.Contains(lost, await SetAsync("9", "offers"));
+        page = await ReadAsync(browser, pad);
+        Assert.DoesNotContain("no longer applies", page);
+        Assert.Contains("Add 1 more Reach SPF30", page);
+
+        async Task<string> SetAsync(string quantity, string? fragment)
+        {
+            using HttpResponseMessage changed = await PostAsync(
+                browser, $"{order}?handler=Set&tab=pad&productId={trigger}", page, ("OrderQuantity", quantity));
+            string address = changed.Headers.Location!.OriginalString;
+            Assert.EndsWith($"#{fragment ?? $"product-{trigger}"}", address);
+            return await ReadAsync(browser, address.Split('#')[0]);
+        }
+    }
+
+    [Fact]
     public async Task Should_BuyFromARange_When_HeadOfficeChoosesOne()
     {
         Guid reward = await AddProductAsync("Range reward", 8m), member = await AddProductAsync("Range member", 8m);
@@ -192,7 +243,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         string draft = await ReadAsync(browser, review);
         foreach (Guid product in new[] { aftersun, balm })
         {
-            Assert.DoesNotContain("Offers on this Order", draft);
+            Assert.DoesNotContain($"1 set for {18m:C}: <strong>", draft);
             await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
                 browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "1")));
             draft = await ReadAsync(browser, review);
@@ -459,7 +510,8 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         using HttpClient browser = site.Browser(rep);
         string order = await StartAsync(browser, location, product, "49"), review = $"{order}?tab=review";
         string draft = await ReadAsync(browser, review);
-        Assert.DoesNotContain("Offers on this Order", draft);
+        Assert.Contains($"Add {10m:C} more for {25m:C} off", draft);
+        Assert.DoesNotContain("Taken off by offers", draft);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
             browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "50")));
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
