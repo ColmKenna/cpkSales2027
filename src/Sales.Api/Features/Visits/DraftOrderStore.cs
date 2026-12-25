@@ -880,7 +880,15 @@ internal sealed class DraftOrderStore(
 
             DraftOrderStatus status = await changeAsync(order);
             if (status != DraftOrderStatus.Done)
+            {
+                // The order and its lines are read one after the other. Another request can have changed them in between,
+                // and what was refused is then not the order as it is.
+                int? revision = await db.LocationOrders.Where(o => o.Id == orderId)
+                    .Select(o => (int?)o.Revision).SingleOrDefaultAsync(cancellationToken);
+                if (revision != order.Revision && attempt < MaxAttempts)
+                    continue;
                 return new DraftOrderResult(status);
+            }
 
             // A repeated request changes nothing, and must not get in the way of others.
             if (!db.ChangeTracker.HasChanges())

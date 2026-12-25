@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -83,6 +85,28 @@ public sealed class PromotionTests : IAsyncLifetime
         for (int i = 0; i < 2; i++)
             Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [line], new ReviewedOffer(offer, 4m, 0m)));
         Assert.Equal([(_spf30, 25m, false), (_aftersun, 4m, true)], await ReadStoredAsync(order));
+    }
+
+    [Fact]
+    public async Task Should_SucceedAgain_When_ACopyOfTheSubmissionSavesWhileTheOrderIsRead()
+    {
+        int offer = await AddAsync();
+        int order = await StartAsync(10m);
+        ReviewedLine[] lines = [new(_spf30, 10m, 10m)];
+        ReviewedOffer reviewed = new(offer, 2m, 0m);
+
+        // The order is read as a draft, and its lines once the copy has added the reward to them.
+        var between = new BeforeLinesInterceptor(async () =>
+            Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, lines, reviewed)));
+        await using OrderingDbContext own = _database.CreateContext(between);
+        var geography = new GeographyStore(own);
+        var store = new DraftOrderStore(
+            own, new CoverageStore(own, geography, new RepStore(own), _clock), new RepProductStore(own, _clock),
+            TestCutOff.At(17, _clock), _clock);
+
+        Assert.Equal(DraftOrderStatus.Done, (await store.SubmitAsync(_shop, Colm, order, lines, [reviewed])).Status);
+        Assert.True(between.HasRun);
+        Assert.Equal([(_spf30, 10m, false), (_aftersun, 2m, true)], await ReadStoredAsync(order));
     }
 
     [Fact]
@@ -1053,4 +1077,25 @@ public sealed class PromotionTests : IAsyncLifetime
         .. (await _db.LocationOrderLines.AsNoTracking().Where(line => line.OrderId == order).ToListAsync())
             .OrderBy(line => line.IsReward).Select(line => (line.ProductId, line.Quantity, line.IsReward))
     ];
+
+    /// <summary>Runs an action once, just before an order's lines are read, to stand in for another request.</summary>
+    private sealed class BeforeLinesInterceptor(Func<Task> action) : DbCommandInterceptor
+    {
+        public bool HasRun { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!HasRun && command.CommandText.Contains("\"LocationOrderLines\"", StringComparison.Ordinal))
+            {
+                HasRun = true;
+                await action();
+            }
+
+            return result;
+        }
+    }
 }
