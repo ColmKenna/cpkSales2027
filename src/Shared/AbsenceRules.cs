@@ -28,4 +28,39 @@ internal static class AbsenceRules
             : minutes >= workingDayMinutes ? "That is the rep's whole Working Day. Leave the hours empty for a day off."
             : null;
     }
+
+    /// <summary>
+    ///     The last deadline that a rep who is off for whole days can't meet after their absence. Reps rarely work at the
+    ///     weekend, so one that falls on the weekend right after it counts too.
+    /// </summary>
+    public static DateOnly LastDeadline(DateOnly endsOn)
+    {
+        while (endsOn.AddDays(1).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+            endsOn = endsOn.AddDays(1);
+        return endsOn;
+    }
+
+    /// <summary>
+    ///     Suggests a deadline that is as many days later as the rep is off. When that has passed, or comes before they
+    ///     are back, it is a week later than that.
+    /// </summary>
+    /// <param name="deadline">The deadline that the visit has now.</param>
+    public static DateOnly SuggestExtension(DateOnly deadline, DateOnly startsOn, DateOnly endsOn, DateOnly today)
+    {
+        DateOnly later = deadline.AddDays(endsOn.DayNumber - startsOn.DayNumber + 1);
+        DateOnly tooEarly = endsOn > today ? endsOn : today;
+        return later > tooEarly ? later : tooEarly.AddDays(7);
+    }
+
+    /// <summary>Says what is wrong with a later deadline, or null when a visit can get it.</summary>
+    /// <param name="deadline">The deadline that the visit has now.</param>
+    /// <param name="absentUntil">The last day off.</param>
+    public static string? FindExtensionProblem(
+        DateOnly extendTo, DateOnly deadline, DateOnly absentUntil, DateOnly today) =>
+        extendTo < today ? "The new due date can't be in the past."
+        : extendTo <= absentUntil ? "The new due date must be after the absence."
+        : extendTo <= deadline ? "The new due date must be later than the one that the visit has."
+        : extendTo > (absentUntil > today ? absentUntil : today).AddYears(1)
+            ? "The new due date must be within a year after the absence."
+        : null;
 }

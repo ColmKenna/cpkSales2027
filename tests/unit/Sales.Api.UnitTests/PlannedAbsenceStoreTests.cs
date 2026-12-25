@@ -18,6 +18,7 @@ public sealed class PlannedAbsenceStoreTests : IAsyncLifetime
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private PlannedAbsenceStore _store = null!;
+    private AbsenceVisitStore _visits = null!;
     private VisitScheduleStore _schedule = null!;
     private int _shop;
     private int _second;
@@ -38,7 +39,9 @@ public sealed class PlannedAbsenceStoreTests : IAsyncLifetime
         _shop = await AddShopAsync("Murphy's", Colm);
         _second = await AddShopAsync("Byrne's", Colm);
         _aoifes = await AddShopAsync("Kelly's", Aoife);
-        _store = new PlannedAbsenceStore(_db, coverage, reps, new RepWorkingDayStore(_db, reps), _clock);
+        _visits = new AbsenceVisitStore(_db, coverage, reps, _clock);
+        _store = new PlannedAbsenceStore(
+            _db, coverage, reps, new RepWorkingDayStore(_db, reps), _visits, _clock);
         _schedule = new VisitScheduleStore(_db, coverage, _clock);
 
         async Task<int> AddShopAsync(string name, StaffMember rep)
@@ -71,7 +74,7 @@ public sealed class PlannedAbsenceStoreTests : IAsyncLifetime
         // One visit completes both visits due at the first shop.
         Assert.Equal((RecordAbsenceStatus.Recorded, 2), (result.Status, result.VisitsOffTheirDay));
         Assert.Equal([null, null, null, 15, 12, 13], await ScheduledDaysAsync());
-        Assert.Equal([new RepAbsence(1, "Colm", Days(12, 14))], await _store.ListAsync());
+        Assert.Equal([new RepAbsence(1, "Colm", Days(12, 14), 3, 3)], await _store.ListAsync());
 
         foreach (int day in new[] { 12, 14 })
             Assert.Equal("You are off on this day.",
@@ -140,7 +143,7 @@ public sealed class PlannedAbsenceStoreTests : IAsyncLifetime
         int begun = await IdAsync(5), later = await IdAsync(12);
 
         Assert.Equal(EndAbsenceStatus.AbsenceChanged, await _store.EndAsync(later, Days(12, 13), "manager"));
-        Assert.Equal(EndAbsenceStatus.Ended, await _store.EndAsync(later, Days(12, 14), "manager"));
+        Assert.Equal(EndAbsenceStatus.Removed, await _store.EndAsync(later, Days(12, 14), "manager"));
         Assert.Equal(EndAbsenceStatus.AbsenceChanged, await _store.EndAsync(later, Days(12, 14), "manager"));
         Assert.Equal(EndAbsenceStatus.Ended, await _store.EndAsync(begun, Days(5, 9), "manager"));
         Assert.Equal(EndAbsenceStatus.AbsenceChanged, await _store.EndAsync(begun, Days(5, 7), "manager"));

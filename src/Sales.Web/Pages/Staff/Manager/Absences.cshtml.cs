@@ -100,7 +100,10 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = "The absence was ended. Visits that lost their day still need another.";
+        StatusMessage = result.Value.IsRemoved
+            ? "The absence was removed. Visits that lost their day still need another, and what was decided about them " +
+            "is undone."
+            : "The absence was ended. Visits that lost their day still need another.";
         return RedirectToPage();
     }
 

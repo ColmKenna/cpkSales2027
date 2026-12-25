@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225214010_AddPlannedAbsences";
+    public override string LastMigrationId => "20261225220558_AddAbsenceVisits";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1522,6 +1522,54 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("QuantityBreaks");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("AbsenceId")
+                    .HasColumnType("int");
+
+                b.Property<string>("CoveringRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("DecidedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("Decision")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ExtendedTo")
+                    .HasColumnType("date");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("WasScheduledOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CoveringRepId");
+
+                b.HasIndex("VisitDueId");
+
+                b.HasIndex("AbsenceId", "VisitDueId")
+                    .IsUnique();
+
+                b.ToTable("AbsenceVisits");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 var id = b.Property<int>("Id")
@@ -2067,6 +2115,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int");
 
                 b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("ExtendedFrom")
                     .HasColumnType("date");
 
                 b.Property<int>("LocationId")
@@ -2831,6 +2882,30 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.PlannedAbsence", "Absence")
+                    .WithMany()
+                    .HasForeignKey("AbsenceId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveringRep")
+                    .WithMany()
+                    .HasForeignKey("CoveringRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Absence");
+
+                b.Navigation("CoveringRep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>

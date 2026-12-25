@@ -80,6 +80,39 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
                 }),
             cancellationToken);
 
+    /// <summary>Reads the visits that an absence affects, and the reps who can cover them.</summary>
+    internal Task<ApiCallResult<AbsenceVisitPageDto>> GetAbsenceVisitsAsync(
+        int absenceId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<AbsenceVisitPageDto>(AbsenceVisitsPath(absenceId), cancellationToken);
+
+    /// <param name="seen">The days off that the manager saw.</param>
+    /// <param name="extendTo">Null to give each visit the due date that is suggested for it.</param>
+    /// <param name="onlyUndecided">Whether to leave visits alone that have a decision.</param>
+    internal Task<ApiCallResult<DecidedVisitsDto>> DecideAbsenceVisitsAsync(
+        int absenceId,
+        AbsentDaysDto seen,
+        int[] visitIds,
+        string decision,
+        DateOnly? extendTo,
+        string? coveringRepId,
+        bool onlyUndecided,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<DecidedVisitsDto>(
+            AbsenceVisitsPath(absenceId),
+            new
+            {
+                seen = new { seen.StartsOn, seen.EndsOn, seen.MinutesOff },
+                visitIds,
+                decision,
+                extendTo,
+                coveringRepId,
+                onlyUndecided
+            },
+            cancellationToken);
+
+    private static string AbsenceVisitsPath(int absenceId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{AbsencesPath}/{absenceId}/visits");
+
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(
         int? regionId, int? countyId, string? after, CancellationToken cancellationToken) =>

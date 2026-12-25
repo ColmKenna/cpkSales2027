@@ -14,14 +14,22 @@ public sealed record AbsentDaysDto(DateOnly StartsOn, DateOnly EndsOn, int? Minu
 /// <param name="WorkingDayMinutes">How long the rep works on a day.</param>
 public sealed record AbsenceRepDto(string Id, string Name, string? Email, int WorkingDayMinutes);
 
-public sealed record RepAbsenceDto(int Id, string RepName, AbsentDaysDto Days)
+/// <param name="AffectedVisits">How many visits the rep can't make as planned, decided ones included.</param>
+/// <param name="UndecidedVisits">How many of them need a manager's decision.</param>
+public sealed record RepAbsenceDto(
+    int Id, string RepName, AbsentDaysDto Days, int AffectedVisits, int UndecidedVisits)
 {
     /// <summary>Whether the rep was off before today, so that ending it keeps those days.</summary>
     public bool HasBegun(DateOnly today) => Days.StartsOn < today;
+
+    /// <summary>Whether it is only listed because a visit still needs a decision.</summary>
+    public bool HasEnded(DateOnly today) => Days.EndsOn < today;
 }
 
 /// <param name="Today">The day in Ireland that this was read on.</param>
-/// <param name="Absences">Those that have not ended, first day first.</param>
+/// <param name="Absences">
+///     Those that have not ended, first day first, and those that ended lately and still need a decision.
+/// </param>
 public sealed record AbsencePageDto(DateOnly Today, AbsenceRepDto[] Reps, RepAbsenceDto[] Absences);
 
 /// <summary>What became of an absence that a manager recorded.</summary>
@@ -36,4 +44,58 @@ public sealed record RecordedAbsenceDto(
     AbsentDaysDto[] Existing,
     AbsentDaysDto? Extended);
 
-public sealed record EndedAbsenceDto(int Id);
+/// <param name="IsRemoved">Whether nothing is left of it, because it had not begun before today.</param>
+public sealed record EndedAbsenceDto(int Id, bool IsRemoved);
+
+/// <summary>A visit due that a rep's absence affects.</summary>
+/// <param name="EndsOn">Its due date without the extension that was decided for this absence.</param>
+/// <param name="WasScheduledOn">The day off that it was scheduled on, or null.</param>
+/// <param name="ScheduledOn">The day that the rep has chosen since, or null while it needs one.</param>
+/// <param name="Decision">Extend, Keep, Cover, or null while nobody has decided.</param>
+/// <param name="SuggestedExtension">The due date that it gets when the manager chooses no other.</param>
+/// <param name="NeedsDecision">Whether nobody has decided, or the absence has grown past the new due date.</param>
+public sealed record AffectedVisitDto(
+    int Id,
+    LocationDto Location,
+    DateOnly StartsOn,
+    DateOnly EndsOn,
+    DateOnly? WasScheduledOn,
+    DateOnly? ScheduledOn,
+    string? Decision,
+    DateOnly? ExtendedTo,
+    string? CoveringRepId,
+    string? CoveringRepName,
+    DateOnly SuggestedExtension,
+    bool NeedsDecision)
+{
+    /// <summary>Such as "Due by Wed 14 Oct 2026 · Was scheduled for Mon 12 Oct 2026".</summary>
+    public string PlanText => $"Due by {VisitDueDto.Format(EndsOn)}" +
+        (WasScheduledOn is { } lost ? $" · Was scheduled for {VisitDueDto.Format(lost)}" : "") +
+        (ScheduledOn is { } day ? $" · Now scheduled for {VisitDueDto.Format(day)}" : "");
+
+    /// <summary>What was decided, or that nobody has.</summary>
+    public string DecisionText => Decision switch
+    {
+        null => "Needs a decision",
+        "Extend" when NeedsDecision =>
+            $"Needs a decision: it was extended to {VisitDueDto.Format(ExtendedTo!.Value)}, but the absence is longer now",
+        "Extend" => $"Extended to {VisitDueDto.Format(ExtendedTo!.Value)}",
+        "Cover" => $"{CoveringRepName} covers",
+        _ => "The due date stays"
+    };
+}
+
+/// <summary>An absence with the visits that it affects, first due date first.</summary>
+/// <param name="Today">The day in Ireland that this was read on.</param>
+public sealed record AbsenceDecisionsDto(
+    DateOnly Today, int Id, string RepId, string RepName, AbsentDaysDto Days, AffectedVisitDto[] Visits)
+{
+    public int UndecidedCount => Visits.Count(visit => visit.NeedsDecision);
+}
+
+/// <param name="Reps">Who can cover: every current rep but the one who is off.</param>
+public sealed record AbsenceVisitPageDto(AbsenceDecisionsDto Absence, RepDto[] Reps);
+
+/// <param name="Count">How many visits have the decision now.</param>
+/// <param name="Skipped">How many of the chosen visits were left as they are.</param>
+public sealed record DecidedVisitsDto(int Count, int Skipped);
