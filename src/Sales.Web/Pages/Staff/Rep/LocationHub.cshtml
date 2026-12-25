@@ -39,6 +39,13 @@ else if (Model.Hub.Closure is { Text: { } closed })
         You can still record Calls and take Orders. <a href="#@ClosureCard.Fragment">See the closure</a>
     </div>
 }
+@if (Model.Hub.Specialist is { } specialist)
+{
+    <p>
+        <strong>@specialist.Text.</strong>
+        @(specialist.IsPrimaryRep ? "You are also its Primary Rep." : $"Primary Rep: {specialist.PrimaryRep ?? "nobody yet"}.")
+    </p>
+}
 @if (Model.Hub.CanRecord)
 {
     <p class="actions">

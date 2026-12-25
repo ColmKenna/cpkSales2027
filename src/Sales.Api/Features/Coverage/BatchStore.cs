@@ -198,12 +198,18 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
         IQueryable<Location> locations, CancellationToken cancellationToken) =>
         locations
             .InListOrder()
-            .Select(l => new BatchLocation(
-                new CustomerSummary(l.CustomerId, l.Customer.Name),
-                new LocationSummary(
-                    l.Id,
-                    l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
-                    l.PermanentClosures.Any(c => c.ReopenedAtUtc == null))))
+            .ToBatchLocations()
             .ToListAsync(cancellationToken);
+}
+
+internal static class BatchLocations
+{
+    public static IQueryable<BatchLocation> ToBatchLocations(this IQueryable<Location> locations) =>
+        locations.Select(l => new BatchLocation(
+            new CustomerSummary(l.CustomerId, l.Customer.Name),
+            new LocationSummary(
+                l.Id,
+                l.Name,
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null))));
 }
