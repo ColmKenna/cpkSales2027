@@ -337,6 +337,20 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     margin-top: 1rem;
 }
 
+.bundle-items {
+    display: grid;
+    gap: 1rem;
+    border: 0;
+    margin: 1rem 0 0;
+    padding: 0;
+}
+
+.bundle-items legend {
+    padding: 0;
+    margin-bottom: .5rem;
+    font-weight: 600;
+}
+
 .promotion-form:has([value="Free"]:checked) .discounted-only {
     display: none;
 }

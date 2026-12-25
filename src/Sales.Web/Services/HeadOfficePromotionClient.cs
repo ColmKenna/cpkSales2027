@@ -19,6 +19,18 @@ public sealed record NewPromotionDto(
     decimal? RewardPrice,
     int? MaxRepeats);
 
+/// <summary>A Bundle promotion to create.</summary>
+/// <param name="Price">What one set of the items costs, without tax.</param>
+public sealed record NewBundleDto(string Name, decimal Price, NewBundleItemDto[] Items);
+
+/// <param name="Unit">What the quantity is in, as Head Office saw it.</param>
+public sealed record NewBundleItemDto(Guid ProductId, decimal Quantity, string Unit);
+
+/// <summary>A Mix and Match promotion to create, from a Range, a category or a list of products.</summary>
+/// <param name="Price">What the quantity costs together, without tax.</param>
+public sealed record NewMixAndMatchDto(
+    string Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[] ProductIds);
+
 public sealed record PromotionDto(int Id, PromotionTermsDto Terms);
 
 public sealed record ChangedPromotionDto(int Id);
@@ -40,6 +52,22 @@ public sealed class HeadOfficePromotionClient(HttpClient httpClient, ILogger<Hea
     public Task<ApiCallResult<ChangedPromotionDto>> AddPromotionAsync(
         NewPromotionDto promotion, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ChangedPromotionDto>(PromotionsPath, promotion, cancellationToken);
+
+    /// <summary>
+    ///     Answers 409 when a running promotion has the name, 404 when a product is gone, and 412 when a product is sold by
+    ///     another unit now.
+    /// </summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddBundleAsync(
+        NewBundleDto bundle, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/bundles", bundle, cancellationToken);
+
+    /// <summary>
+    ///     Answers 409 when a running promotion has the name, 404 when the Range, the category or a product is gone, 412
+    ///     when a product is not sold as Each, and 400 when the dearest products cost no more than the price.
+    /// </summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddMixAndMatchAsync(
+        NewMixAndMatchDto mix, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/mix-and-match", mix, cancellationToken);
 
     /// <summary>Ends a promotion now. Doing it twice is safe.</summary>
     public Task<ApiCallResult<ChangedPromotionDto>> EndPromotionAsync(
