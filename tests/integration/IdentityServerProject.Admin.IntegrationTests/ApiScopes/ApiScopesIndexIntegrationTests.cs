@@ -26,14 +26,6 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
         return mock;
     }
 
-    private static ListResult<ApiScopeListItem> EmptyResult(int pageNumber = 1, int pageSize = 10) => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = pageNumber,
-        PageSize = pageSize
-    };
-
     private static ApiScopeListItem MakeItem(string suffix, bool enabled = true, int referenceCount = 0) => new()
     {
         Name = $"scope-{suffix}",
@@ -47,7 +39,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_RenderAdminLayoutSidebarWithApiScopesNavItemActive_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()).Object);
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>()).Object);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/ApiScopes");
         IDocument document = await GetDocumentAsync(response);
@@ -61,7 +53,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_RenderPageTitleAndSubtitle_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()).Object);
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>()).Object);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/ApiScopes");
         IDocument document = await GetDocumentAsync(response);
@@ -75,7 +67,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_RenderTableColumnHeaders_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()).Object);
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>()).Object);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/ApiScopes");
         IDocument document = await GetDocumentAsync(response);
@@ -153,7 +145,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_RenderEmptyStateMessage_When_GetWithNoApiScopesExist()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()).Object);
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>()).Object);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/ApiScopes");
         IDocument document = await GetDocumentAsync(response);
@@ -168,7 +160,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_RenderDeleteModalDialog_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()).Object);
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>()).Object);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/ApiScopes");
         IDocument document = await GetDocumentAsync(response);
@@ -204,7 +196,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_DeleteAndRedirectToIndex_When_PostDeleteWithScopeUnreferenced()
     {
-        Mock<IApiScopeListService> mock = MockService(EmptyResult());
+        Mock<IApiScopeListService> mock = MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>());
         mock.Setup(s => s.DeleteApiScopeAsync("scope-alpha", It.IsAny<CancellationToken>()))
             .ReturnsAsync(ApiScopeDeleteResult.Deleted);
         using HttpClient client = CreateClient(mock.Object, false);
@@ -229,7 +221,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     [Fact]
     public async Task Should_RedirectWithoutDeletingAndSurfaceErrorMessage_When_PostDeleteWithScopeBlocked()
     {
-        Mock<IApiScopeListService> mock = MockService(EmptyResult());
+        Mock<IApiScopeListService> mock = MockService(ListResultTestHelpers.EmptyListResult<ApiScopeListItem>());
         mock.Setup(s => s.DeleteApiScopeAsync("scope-inuse", It.IsAny<CancellationToken>()))
             .ReturnsAsync(ApiScopeDeleteResult.Blocked);
         using HttpClient client = CreateClient(mock.Object, false);
