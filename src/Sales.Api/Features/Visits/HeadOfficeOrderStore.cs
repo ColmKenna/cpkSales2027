@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
@@ -16,6 +17,10 @@ internal sealed record HeadOfficeOrder(
 
 /// <summary>One page of orders. Next is the id of the last order shown, or null on the last page.</summary>
 internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items, int? Next);
+
+/// <summary>A line that was taken off an order at its cut-off, in the unit that it was ordered in.</summary>
+internal sealed record NotSuppliedOrderLine(
+    Guid ProductId, SavedProduct Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason);
 
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
@@ -35,7 +40,8 @@ internal sealed record HeadOfficeOrderDetails(
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
     DespatchWindow? DespatchWindow,
-    IReadOnlyList<SavedOrderLine> Lines);
+    IReadOnlyList<SavedOrderLine> Lines,
+    IReadOnlyList<NotSuppliedOrderLine> NotSupplied);
 
 /// <summary>
 ///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
@@ -113,7 +119,8 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         o.Location.TownId,
                         o.Location.Town.Name,
                         o.Location.Town.County.Name,
-                        o.Location.Town.County.Region.Name)),
+                        o.Location.Town.County.Region.Name),
+                    o.Location.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
                 RepName = o.Rep.Name,
                 o.CapturedAtUtc,
                 o.SubmittedAtUtc,
@@ -123,8 +130,17 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     {
                         line.ProductId, line.Product.Sku, line.Product.Name, line.Quantity, line.Unit, line.UnitPrice
                     })
+                    .ToList(),
+                NotSupplied = o.NotSuppliedLines
+                    .Select(line => new NotSuppliedOrderLine(
+                        line.ProductId,
+                        new SavedProduct(line.Product.Sku, line.Product.Name),
+                        line.Quantity,
+                        line.Unit,
+                        line.Reason))
                     .ToList()
             })
+            .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
         if (order is null)
             return null;
@@ -159,6 +175,11 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         line.Unit,
                         line.UnitPrice!.Value,
                         [.. despatches[line.ProductId]]))
+            ],
+            [
+                .. order.NotSupplied
+                    .OrderBy(line => line.Product.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(line => line.Product.Sku, StringComparer.Ordinal)
             ]);
     }
 

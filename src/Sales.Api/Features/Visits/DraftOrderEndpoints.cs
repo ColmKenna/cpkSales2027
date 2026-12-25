@@ -10,8 +10,13 @@ namespace Sales.Api.Features.Visits;
 internal static class DraftOrderEndpoints
 {
     // Unit is the one that the rep saw, so that a quantity never ends up in another unit than they meant.
+    // Replaces is the product that this one is ordered instead of.
     private sealed record StartOrder(
-        Guid SubmissionId, Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+        Guid SubmissionId,
+        Guid ProductId,
+        decimal Quantity,
+        UnitOfMeasure Unit = UnitOfMeasure.Each,
+        Guid? Replaces = null);
 
     // State is the one that the rep saw, so that a page showing a draft never changes an order submitted since.
     // UnitPrice is the price that they saw, and only a product new to a submitted order needs it.
@@ -19,7 +24,8 @@ internal static class DraftOrderEndpoints
         decimal Quantity,
         UnitOfMeasure Unit = UnitOfMeasure.Each,
         LocationOrderState State = LocationOrderState.Draft,
-        decimal? UnitPrice = null);
+        decimal? UnitPrice = null,
+        Guid? Replaces = null);
 
     private sealed record SubmitOrder(ReviewedLine[]? Lines);
 
@@ -62,6 +68,7 @@ internal static class DraftOrderEndpoints
                 user.FindFirstValue("sub")!,
                 request.SubmissionId,
                 new OrderEntry(request.ProductId, request.Quantity, request.Unit),
+                request.Replaces,
                 cancellationToken));
 
     private static async Task<IResult> SetLineAsync(
@@ -79,6 +86,7 @@ internal static class DraftOrderEndpoints
             new OrderEntry(productId, request.Quantity, request.Unit),
             request.State,
             request.UnitPrice,
+            request.Replaces,
             cancellationToken));
 
     private static async Task<IResult> RemoveLineAsync(

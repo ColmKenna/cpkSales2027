@@ -3,7 +3,10 @@
 @model Sales.Web.Pages.Staff.HeadOffice.LocationDetailsModel
 @{
     LocationDto location = Model.Details.Location;
+    LocationOverviewDto overview = Model.Overview;
     ViewData["Title"] = $"{location.Name}, {location.Town.Name}";
+    string DescribeContact(ContactDto contact) =>
+        contact.Type is { } type ? $"{contact.Name} · {type.Label}" : contact.Name;
     string? InvalidField(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -16,6 +19,24 @@
 </nav>
 <h1>@location.Name</h1>
 <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
+@if (Model.PermanentClosure.ClosedAt is { } closedAt)
+{
+    if (Model.ClosureProblem is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
+    }
+    <div class="alert alert-warning">
+        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
+        <form method="post" asp-page-handler="ReopenLocation">
+            <button class="btn btn-secondary" type="submit">Reopen this location</button>
+        </form>
+    </div>
+}
+else if (Model.Closure!.Text is { } closed)
+{
+    <div class="alert alert-warning"><strong>@closed</strong>. Orders carry on. <a href="#@ClosureCard.Fragment">See the closure</a></div>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -28,21 +49,224 @@
 {
     <section class="card" aria-labelledby="replace-heading">
         <h2 id="replace-heading">Replace @replaced.Name as main contact?</h2>
-        <p>@newMain.Name will be the main contact here. @replaced.Name stays a contact of this location.</p>
+        <p>@newMain.Name will be the main contact here. @replaced.Name stays @(Model.InactiveMain is null ? "a contact" : "an inactive contact") of this location.</p>
         <form method="post" class="actions" asp-page-handler="ReplaceMain">
             <input type="hidden" name="@nameof(Model.NewMainId)" value="@newMain.Id" />
             <input type="hidden" name="@nameof(Model.ReplacesId)" value="@replaced.Id" />
             <button class="btn btn-primary" type="submit">Replace main contact</button>
             <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
-               asp-route-locationId="@Model.LocationId">Keep @replaced.Name</a>
+               asp-route-locationId="@Model.LocationId">@(Model.InactiveMain is null ? $"Keep {replaced.Name}" : "Not now")</a>
         </form>
     </section>
 }
+@if (Model.Retiring is { } retiring)
+{
+    <section class="card" aria-labelledby="retire-heading">
+        <h2 id="retire-heading">Mark @retiring.Name inactive?</h2>
+        <p>
+            @retiring.Name is the main contact here. They will be inactive at every location they are linked to, and any
+            other location where they are the main contact will need a replacement too.
+        </p>
+        <form method="post" class="form-row" asp-page-handler="MarkInactive">
+            <input type="hidden" name="@nameof(Model.ContactId)" value="@retiring.Id" />
+            @if (Model.Details.Contacts.Length > 1)
+            {
+                <div class="field">
+                    <label for="replacement">New main contact here</label>
+                    <select id="replacement" name="@nameof(Model.NewMainId)">
+                        <option value="">Choose later</option>
+                        @foreach (ContactDto contact in Model.Details.Contacts.Where(contact => contact.Id != retiring.Id))
+                        {
+                            <option value="@contact.Id">@contact.Name</option>
+                        }
+                    </select>
+                </div>
+            }
+            <button class="btn btn-primary" type="submit">Mark inactive</button>
+            <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+               asp-route-locationId="@Model.LocationId">Keep active</a>
+        </form>
+    </section>
+}
+@if (Model.Closing && !location.IsClosed)
+{
+    <section class="card" aria-labelledby="close-heading">
+        <h2 id="close-heading">Close @location.Name for good?</h2>
+        <ul>
+            <li>Reps can't record new Calls or take new Orders here.</li>
+            @if (Model.PermanentClosure.DraftText is { } drafts)
+            {
+                <li>@drafts</li>
+            }
+            @if (Model.PermanentClosure.PendingText is { } pending)
+            {
+                <li>@pending</li>
+            }
+            @if (overview.Branches.Length > 0)
+            {
+                <li>Its branches (@overview.Branches.Length) are not closed with it, and keep it as their Master Location.</li>
+            }
+            <li>Its Calls and Orders so far can still be found. You can reopen it later.</li>
+        </ul>
+        <form method="post" class="actions" asp-page-handler="CloseLocation">
+            <button class="btn btn-primary" type="submit">Close for good</button>
+            <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+               asp-route-locationId="@Model.LocationId">Keep it open</a>
+        </form>
+    </section>
+}
+@if (Model.Typing is { } typing)
+{
+    TypeChoiceDto[] types = typing.Type is { IsArchived: true } kept
+        ? [kept, .. Model.Details.ContactTypes]
+        : Model.Details.ContactTypes;
+    <section class="card" aria-labelledby="type-heading">
+        <h2 id="type-heading">Contact Type of @typing.Name</h2>
+        @if (types.Length == 0)
+        {
+            <p>There are no Contact Types to choose. <a asp-page="./ContactTypes">Add one</a> first.</p>
+        }
+        else
+        {
+            <p>It says what they do, and is the same at every location they are linked to.</p>
+            <form method="post" class="form-row" asp-page-handler="SetType">
+                <input type="hidden" name="@nameof(Model.ContactId)" value="@typing.Id" />
+                <div class="field">
+                    <label for="contact-type">Contact Type</label>
+                    <select id="contact-type" name="@nameof(Model.TypeId)">
+                        <option value="">None</option>
+                        @foreach (TypeChoiceDto type in types)
+                        {
+                            <option value="@type.Id" selected="@(type.Id == typing.Type?.Id)">@type.Label</option>
+                        }
+                    </select>
+                </div>
+                <button class="btn btn-primary" type="submit">Save</button>
+                <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                   asp-route-locationId="@Model.LocationId">Cancel</a>
+            </form>
+        }
+    </section>
+}
+<section class="card">
+    <h2>Type, Location Profiles and Master Location</h2>
+    <dl class="summary">
+        <dt>Location Type</dt>
+        <dd>@(overview.Type ?? "Not set")</dd>
+        <dt>Location Profiles</dt>
+        <dd>
+            @if (overview.Profiles.Length == 0)
+            {
+                @:None
+            }
+            @for (int i = 0; i < overview.Profiles.Length; i++)
+            {
+                <a asp-page="./LocationProfileDetails" asp-route-profileId="@overview.Profiles[i].Id">@overview.Profiles[i].Name</a>@(i < overview.Profiles.Length - 1 ? "," : "")
+            }
+        </dd>
+        <dt>Master Location</dt>
+        <dd>
+            @if (overview.MasterLocation is { } master)
+            {
+                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@master.Id">@master.FullName</a>
+            }
+            else
+            {
+                @(overview.Branches.Length > 0 ? "This is a Master Location" : "None")
+            }
+        </dd>
+    </dl>
+    @if (overview.Branches.Length > 0)
+    {
+        <details>
+            <summary>Branches (@overview.Branches.Length)</summary>
+            <ul class="places">
+                @foreach (LocationDto branch in overview.Branches)
+                {
+                    <li><div><a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@branch.Id">@branch.FullName</a></div></li>
+                }
+            </ul>
+        </details>
+    }
+    <p><a class="btn btn-secondary" asp-page="./LocationSetup" asp-route-customerId="@Model.CustomerId"
+          asp-route-locationId="@Model.LocationId">Change these</a></p>
+</section>
+<section class="card">
+    <h2>Defaults here</h2>
+    @if (overview.Profiles.Length == 0)
+    {
+        <p>None yet. They come from the Location Profiles of this location.</p>
+    }
+    else
+    {
+        <p>Each one is the most demanding that the Location Profiles ask for.</p>
+        <dl class="summary">
+            <dt>Visit Frequency</dt>
+            <dd>@overview.FrequencyText</dd>
+            <dt>Visit Duration</dt>
+            <dd>@overview.DurationText</dd>
+            @if (overview.Thresholds.Length == 0 && Model.After is null)
+            {
+                <dt>Low Stock Thresholds</dt>
+                <dd>Not set</dd>
+            }
+        </dl>
+        @if (overview.Thresholds.Length > 0)
+        {
+            <partial name="_DataTable" model='new DataTableModel(
+                "Low Stock Thresholds",
+                ["Product", "Code", "Low Stock Threshold", "From"],
+                overview.Thresholds
+                    .Select(threshold => (IReadOnlyList<string>)[
+                        threshold.Product.Name,
+                        threshold.Product.Sku,
+                        threshold.ThresholdText,
+                        string.Join(", ", threshold.Threshold.From)
+                    ])
+                    .ToArray(),
+                WrapColumnIndexes: new HashSet<int> { 0, 1, 3 },
+                RowLinks: overview.Thresholds
+                    .Select(threshold => Url.Page("./ProductDetails", new { productId = threshold.Product.Id }))
+                    .ToArray())' />
+        }
+        @if (Model.After is not null || overview.Next is not null)
+        {
+            <nav class="pagination" aria-label="Threshold pages">
+                @if (Model.After is not null)
+                {
+                    <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@Model.LocationId">First page</a>
+                }
+                @if (overview.Next is not null)
+                {
+                    <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@Model.LocationId"
+                       asp-route-after="@overview.Next">Next page</a>
+                }
+            </nav>
+        }
+    }
+</section>
+@if (!location.IsClosed)
+{
+    <partial name="_ClosureCard"
+             model='new ClosureCard(Model.Closure!, "a rep", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
+}
 <section class="card">
     <h2>Contacts</h2>
+    @if (Model.InactiveMain is { } inactiveMain)
+    {
+        <div class="alert alert-warning">
+            <strong>@ContactDto.DescribeReplacementNeeded(inactiveMain.Name)</strong><br />
+            @(Model.Details.Contacts.Length == 0
+                ? "There are no active contacts here. Add one below, then make them the main contact."
+                : "Make one of the contacts below the main contact.")
+        </div>
+    }
     @if (Model.Details.Contacts.Length == 0)
     {
-        <p>No contacts yet. The first one becomes the main contact.</p>
+        if (Model.InactiveMain is null)
+        {
+            <p>No contacts yet. The first one becomes the main contact.</p>
+        }
     }
     else
     {
@@ -51,21 +275,56 @@
             {
                 <li>
                     <div>
-                        @contact.Name
+                        <span>@DescribeContact(contact)</span>
                         @if (contact.Id == Model.Details.MainContactId)
                         {
                             <strong>Main contact</strong>
+                            <div class="actions">
+                                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-typingId="@contact.Id">@(contact.Type is null ? "Set type" : "Change type")<span class="sr-only">: @contact.Name</span></a>
+                                <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-retireId="@contact.Id">Mark inactive<span class="sr-only">: @contact.Name</span></a>
+                            </div>
                         }
                         else
                         {
-                            <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
-                               asp-route-locationId="@Model.LocationId"
-                               asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                            <form method="post" class="actions" asp-page-handler="MarkInactive">
+                                <input type="hidden" name="@nameof(Model.ContactId)" value="@contact.Id" />
+                                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-typingId="@contact.Id">@(contact.Type is null ? "Set type" : "Change type")<span class="sr-only">: @contact.Name</span></a>
+                                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                                <button class="btn btn-secondary" type="submit">Mark inactive<span class="sr-only">: @contact.Name</span></button>
+                            </form>
                         }
                     </div>
                 </li>
             }
         </ul>
+    }
+    @if (Model.Details.InactiveContacts.Length > 0)
+    {
+        <details class="inactive">
+            <summary>Show inactive (@Model.Details.InactiveContacts.Length)</summary>
+            <ul class="places">
+                @foreach (ContactDto contact in Model.Details.InactiveContacts)
+                {
+                    <li>
+                        <div>
+                            <span>@DescribeContact(contact)</span>
+                            <form method="post" class="actions" asp-page-handler="MarkActive">
+                                <input type="hidden" name="@nameof(Model.ContactId)" value="@contact.Id" />
+                                <button class="btn btn-secondary" type="submit">Mark active<span class="sr-only">: @contact.Name</span></button>
+                            </form>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </details>
     }
 </section>
 <section class="card">
@@ -96,6 +355,29 @@
                    aria-invalid="@InvalidField(nameof(Model.Name))" />
             <span id="name-error" asp-validation-for="Name"></span>
         </div>
+        @if (Model.Details.ContactTypes.Length > 0)
+        {
+            <div class="field">
+                <label asp-for="TypeId">Contact Type</label>
+                <select asp-for="TypeId" aria-describedby="type-error" aria-invalid="@InvalidField(nameof(Model.TypeId))">
+                    <option value="">None</option>
+                    @foreach (TypeChoiceDto type in Model.Details.ContactTypes)
+                    {
+                        <option value="@type.Id">@type.Name</option>
+                    }
+                </select>
+                <span id="type-error" asp-validation-for="TypeId"></span>
+            </div>
+        }
         <button class="btn btn-primary" type="submit">Add contact</button>
     </form>
 </section>
+@if (!location.IsClosed)
+{
+    <section class="card">
+        <h2>Close for good</h2>
+        <p>For a location that has shut and won't open again. You see what it affects before anything changes.</p>
+        <p><a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+              asp-route-locationId="@Model.LocationId" asp-route-closing="true">Close this location</a></p>
+    </section>
+}

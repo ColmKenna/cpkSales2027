@@ -67,13 +67,21 @@ internal sealed record SavedOrderLine(
     decimal UnitPrice,
     IReadOnlyList<LineDespatch> Despatches);
 
+/// <summary>
+///     What was taken off an order at its cut-off. ToldAt is when the rep who took the order said that they told the
+///     customer, or null. SettledAt is when the first call at the location after the cut-off was, which settles it too,
+///     or null when there was none. The times are in the reps' local time.
+/// </summary>
+internal sealed record SavedNotSupplied(
+    DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, IReadOnlyList<RepNotSuppliedLine> Lines);
+
 /// <summary>The call that an order was taken on.</summary>
 internal sealed record OrderCall(int Id, CallChannel Channel);
 
 /// <summary>
 ///     A submitted order and its state now. RepName is who took it, or null when the reader did. Call is null when
-///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. The times are
-///     in the reps' local time.
+///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. NotSupplied is
+///     null when the order lost nothing at its cut-off. The times are in the reps' local time.
 /// </summary>
 internal sealed record SavedOrderRecord(
     int Id,
@@ -86,6 +94,7 @@ internal sealed record SavedOrderRecord(
     DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCall? Call,
+    SavedNotSupplied? NotSupplied,
     IReadOnlyList<SavedOrderLine> Lines);
 
 /// <summary>
@@ -200,14 +209,44 @@ internal sealed class SavedRecordStore(
                 o.RepId,
                 RepName = o.Rep.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
+                NotSupplied = o.NotSuppliedLines.Select(line => new
+                {
+                    line.ProductId, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                }).ToList(),
                 Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.Unit, line.UnitPrice }).ToList()
             })
+            .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
         if (order is null)
             return null;
 
-        Dictionary<Guid, SavedProduct> visible =
-            await ReadProductsAsync(repId, [.. order.Lines.Select(line => line.ProductId)], cancellationToken);
+        Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
+            repId,
+            [.. order.Lines.Select(line => line.ProductId).Union(order.NotSupplied.Select(line => line.ProductId))],
+            cancellationToken);
+        SavedNotSupplied? notSupplied = null;
+        if (order.NotSupplied.Count > 0)
+        {
+            // An order loses all its lines at once, so each of them says the same about the whole order.
+            DateTimeOffset removedAt = order.NotSupplied[0].RemovedAtUtc;
+            DateTimeOffset? settledAt = await db.Calls
+                .Where(call => call.LocationId == locationId && call.CapturedAtUtc > removedAt)
+                .MinAsync(call => (DateTimeOffset?)call.CapturedAtUtc, cancellationToken);
+            notSupplied = new SavedNotSupplied(
+                order.NotSupplied[0].ToldAtUtc is { } told ? BusinessCalendar.ToLocal(told) : null,
+                settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
+                [
+                    .. InNameOrder(
+                        order.NotSupplied.Select(line => new RepNotSuppliedLine(
+                            line.ProductId,
+                            visible.GetValueOrDefault(line.ProductId),
+                            line.Quantity,
+                            line.Unit,
+                            line.Reason)),
+                        line => line.Product)
+                ]);
+        }
+
         ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
         return new SavedOrderRecord(
             orderId,
@@ -222,6 +261,7 @@ internal sealed class SavedRecordStore(
                 : null,
             order.RepId == repId ? null : order.RepName,
             order.Call,
+            notSupplied,
             [
                 // Submitting an order fixes the price of every line.
                 .. InNameOrder(
@@ -243,7 +283,10 @@ internal sealed class SavedRecordStore(
         db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new LocationSummary(
-                l.Id, l.Name, new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                l.Id,
+                l.Name,
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .SingleAsync(cancellationToken);
 
     private async Task<Dictionary<Guid, SavedProduct>> ReadProductsAsync(

@@ -109,8 +109,9 @@ public sealed class SmtpEmailTransportTests : IAsyncLifetime
                     conversations.Add(TalkAsync(client));
                 }
             }
-            catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+            catch (Exception exception) when (exception is SocketException or InvalidOperationException)
             {
+                // The listener was stopped, either while it was waiting or just before it waited again.
                 await Task.WhenAll(conversations);
             }
         }

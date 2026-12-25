@@ -27,7 +27,7 @@ public sealed class RunOutProductTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains("<td>Run-out</td>", await ReadAsync(headOffice, $"/head-office/products?Search={key}"));
 
         string pad = await ReadAsync(browser, $"{orders}?search={key}");
-        Assert.Contains($@"class=""notice"">{Notice}. About 340 left<", pad);
+        Assert.Contains($"<span>{Notice}. About 340 left</span>", pad);
         string order = (await RedirectAsync(PostAsync(
             browser, $"{orders}?handler=Set&productId={product}", pad,
             ("SubmissionId", $"{Guid.NewGuid()}"), ("OrderQuantity", "350")))).Split('?')[0];

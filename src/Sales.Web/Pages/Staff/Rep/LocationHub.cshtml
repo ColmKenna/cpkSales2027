@@ -21,14 +21,32 @@
 {
     <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
 }
-@if (Model.Hub.IsAssigned)
+@if (Model.Hub.ClosedAt is { } closedAt)
+{
+    if (Model.ClosureProblem is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
+    }
+    <div class="alert alert-warning">
+        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
+    </div>
+}
+else if (Model.Hub.Closure is { Text: { } closed })
+{
+    <div class="alert alert-warning">
+        <strong>@closed</strong><br />
+        You can still record Calls and take Orders. <a href="#@ClosureCard.Fragment">See the closure</a>
+    </div>
+}
+@if (Model.Hub.CanRecord)
 {
     <p class="actions">
         <a class="btn btn-primary" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
         <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
     </p>
 }
-else
+else if (!Model.Hub.IsAssigned)
 {
     <div class="alert alert-warning">
         <strong>No longer assigned to you</strong><br />
@@ -38,8 +56,95 @@ else
 <section class="card">
     <h2>Details</h2>
     <p>Customer: <strong>@Model.Hub.Customer</strong></p>
-    <p>Main contact: <strong>@(Model.Hub.MainContact ?? "None yet")</strong></p>
+    @if (Model.Hub.MainContact is { IsActive: false } inactive)
+    {
+        <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
+    }
+    else if (Model.Hub.MainContact is { } active)
+    {
+        <p>Main contact: <strong>@active.Name</strong> (active)</p>
+    }
+    else
+    {
+        <p>Main contact: <strong>None yet</strong></p>
+    }
 </section>
+@if (Model.Hub.IsAssigned)
+{
+    RepPositionDto? position = Model.Hub.Positions.FirstOrDefault();
+    <section class="card" id="position">
+        <h2>Position</h2>
+        @if (Model.PositionMessage is not null)
+        {
+            <div class="alert alert-success" role="status">@Model.PositionMessage</div>
+        }
+        @if (Model.PositionProblem is not null)
+        {
+            <div class="alert alert-error" role="alert">@Model.PositionProblem</div>
+        }
+        @if (!location.IsClosed && Model is { ToConfirm: { } reading, Far: { } far })
+        {
+            <div class="alert alert-warning" role="alert">
+                <strong>Are you at @location.Name now?</strong><br />
+                Your device says that you are @far.DistanceText. Nothing is saved yet.
+            </div>
+            <form method="post" class="actions" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
+                <input type="hidden" name="latitude" value="@reading.Latitude.ToString("R", CultureInfo.InvariantCulture)" />
+                <input type="hidden" name="longitude" value="@reading.Longitude.ToString("R", CultureInfo.InvariantCulture)" />
+                <input type="hidden" name="accuracy" value="@reading.AccuracyMetres.ToString("R", CultureInfo.InvariantCulture)" />
+                <input type="hidden" name="isConfirmed" value="true" />
+                <button class="btn btn-primary" type="submit">Yes, save this position</button>
+                <a class="btn btn-secondary" asp-page="./LocationHub" asp-route-locationId="@location.Id" asp-fragment="position">Don't save</a>
+            </form>
+        }
+        else
+        {
+            @if (position is null)
+            {
+                <p>Not confirmed on site yet.</p>
+            }
+            else
+            {
+                <p><strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText</p>
+            }
+            @if (!location.IsClosed)
+            {
+                <form method="post" id="set-position" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
+                    <input type="hidden" name="latitude" />
+                    <input type="hidden" name="longitude" />
+                    <input type="hidden" name="accuracy" />
+                    <button class="btn btn-secondary" type="submit" autocomplete="off">Set location from GPS</button>
+                    <p id="position-progress" role="status">Tap this while you are at the Location.</p>
+                </form>
+                @if (position is not null)
+                {
+                    <details class="revert">
+                        <summary>Is this position wrong?</summary>
+                        <form method="post" asp-page-handler="Revert" asp-route-locationId="@location.Id" asp-fragment="position">
+                            <input type="hidden" name="positionId" value="@position.Id" />
+                            @if (Model.Hub.Positions.ElementAtOrDefault(1) is { } earlier)
+                            {
+                                <p>The one before it was set on @earlier.TakenText: @earlier.PlaceText.</p>
+                                <button class="btn btn-secondary" type="submit">Go back to the earlier position</button>
+                            }
+                            else
+                            {
+                                <p>There is no earlier position to go back to.</p>
+                                <button class="btn btn-secondary" type="submit">Remove this position</button>
+                            }
+                        </form>
+                    </details>
+                }
+                <script src="~/js/set-position.js" asp-append-version="true" defer></script>
+            }
+        }
+    </section>
+}
+@if (!Model.Hub.Location.IsClosed && Model.Hub.Closure is { } closure)
+{
+    <partial name="_ClosureCard"
+             model='new ClosureCard(closure, "you", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
+}
 <section class="card">
     <h2>Recent Calls and Orders</h2>
     @if (Model.Hub.Recent.Length == 0)
@@ -61,7 +166,7 @@ else
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
                             <partial name="_RecordedOrder"
-                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.IsAssigned) : null)" />
+                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.CanRecord) : null)" />
                         }
                         <p>
                             Recorded by @(activity.RepName ?? "you")

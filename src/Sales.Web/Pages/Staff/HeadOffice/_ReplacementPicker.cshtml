@@ -1,0 +1,67 @@
+@model Sales.Web.Pages.Staff.HeadOffice.ReplacementPageModel
+@using Sales.Web.Pages.Staff.HeadOffice
+@if (Model.Picker is not { } picker)
+{
+    return;
+}
+@{
+    CatalogItemDto product = picker.Product;
+}
+
+<dialog open class="popover" id="popover" aria-labelledby="replacement-title">
+    <h2 id="replacement-title">@(Model.Replaces ? $"What does {product.Name} replace?" : $"What replaces {product.Name}?")</h2>
+    @if (Model.LinkProblem is not null)
+    {
+        <p class="field-validation-error" role="alert">@Model.LinkProblem</p>
+    }
+    <form method="get" role="search" class="form-row">
+        <input type="hidden" name="linkTo" value="@product.Id" />
+        <input type="hidden" name="replaces" value="@(Model.Replaces ? "true" : "false")" />
+        <div class="field">
+            <label for="find-replacement">Product name or code</label>
+            <input id="find-replacement" name="find" value="@Model.Find" type="search" required
+                   maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" autofocus />
+        </div>
+        <button class="btn btn-secondary" type="submit">Search</button>
+    </form>
+    @if (picker.Found is { } found)
+    {
+        <p role="status">@(found.Matching == 0 ? $"No products match '{Model.Find}'"
+            : found.Matching > found.Items.Length ? $"Showing the first {found.Items.Length} of {found.Matching} products. Type more to narrow them down."
+            : ProductCount.Describe(found.Matching))</p>
+        <ul class="products" role="list">
+            @foreach (ProductMatchDto match in found.Items)
+            {
+                <li>
+                    <div>
+                        <strong>@match.Item.Name</strong> @match.Item.Sku
+                        @if (match.Availability != AvailabilityNames.Active)
+                        {
+                            <div class="source">@match.AvailabilityText</div>
+                        }
+                    </div>
+                    @if (match.Item.Id == product.Id)
+                    {
+                        <span>Can't replace itself</span>
+                    }
+                    else if (picker.Linked.Contains(match.Item.Id))
+                    {
+                        <span>Linked already</span>
+                    }
+                    else
+                    {
+                        <form method="post" asp-page-handler="LinkReplacement"
+                              asp-all-route-data="ReplacementPageModel.RouteFor(product.Id, Model.Replaces, match.Item.Id)">
+                            <input type="hidden" name="find" value="@Model.Find" />
+                            <button class="btn btn-secondary" type="submit" aria-label="Link @match.Item.Name">Link</button>
+                        </form>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <div class="actions">
+        <a class="btn btn-secondary" id="popover-close" asp-page="" asp-fragment="@Model.AnchorFor(product.Id, Model.Replaces)">Cancel</a>
+    </div>
+</dialog>
+<script src="~/js/popover.js" asp-append-version="true" defer></script>

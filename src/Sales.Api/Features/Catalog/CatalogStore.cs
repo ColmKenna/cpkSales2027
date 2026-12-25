@@ -54,14 +54,14 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
             .ToListAsync(cancellationToken);
 
         bool hasMore = CursorPagination.TrimLookahead(items, effectiveLimit);
-        return new CatalogPage(items, hasMore ? EncodeCursor(items[^1].Sku) : null);
+        return new CatalogPage(await NameReplacementsAsync(items, cancellationToken), hasMore ? EncodeCursor(items[^1].Sku) : null);
     }
 
-    public Task<PublicCatalogItem?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<PublicCatalogItem?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
-        return PublicItems
+        PublicCatalogItem? found = await PublicItems
             .Where(item => item.Id == id)
             .Select(item => new PublicCatalogItem(
                 item.Id, item.Sku, item.Name, item.UnitPrice,
@@ -71,6 +71,20 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
                     : null,
                 item.ExpectedBack >= today ? item.ExpectedBack : null))
             .FirstOrDefaultAsync(cancellationToken);
+        return found is null ? null : (await NameReplacementsAsync([found], cancellationToken))[0];
+    }
+
+    private async Task<IReadOnlyList<PublicCatalogItem>> NameReplacementsAsync(
+        IReadOnlyList<PublicCatalogItem> items, CancellationToken cancellationToken)
+    {
+        Guid[] leaving = [.. items.Where(item => item.Availability != ProductAvailability.Active).Select(item => item.Id)];
+        ILookup<Guid, LinkedProduct> replacements = await db.ReadReplacementsAsync(leaving, PublicItems, cancellationToken);
+        return
+        [
+            .. items.Select(item => replacements.Contains(item.Id)
+                ? item with { ReplacedBy = [.. replacements[item.Id].Select(replacement => replacement.Name)] }
+                : item)
+        ];
     }
 
     public async Task<CatalogCreateResult> TryAddAsync(
