@@ -58,9 +58,6 @@ internal sealed class CoverageStore(
 
     private sealed record Holder(string RepId, string RepName);
 
-    /// <summary>The county and region that a town is in.</summary>
-    private sealed record Area(int CountyId, int RegionId);
-
     private sealed record NamedPlace(PlaceKey Key, string Name, string? Customer = null);
 
     private IQueryable<TerritoryAssignment> Current =>
@@ -92,63 +89,74 @@ internal sealed class CoverageStore(
     public async Task<RepOwnership> ReadOwnershipAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
+        if (await ReadHistoryAsync(locationId, cancellationToken) is not { } history)
+            return RepOwnership.Never;
+
+        List<AssignmentEffect> effects =
+            [.. history.Assignments.Where(period => period.RepId == repId).Select(period => period.Effect)];
+        return effects.Contains(AssignmentEffect.OwnerNow) ? RepOwnership.Current
+            : effects.Contains(AssignmentEffect.OwnerBefore) ? RepOwnership.Former
+            : RepOwnership.Never;
+    }
+
+    /// <summary>
+    ///     Reads who covers a location, why, and every assignment that has reached it. Returns null when it does not
+    ///     exist.
+    /// </summary>
+    public async Task<LocationCoverage?> FindLocationCoverageAsync(
+        int locationId, CancellationToken cancellationToken = default) =>
+        await FindAsync(new PlaceKey(CoverageLevel.Location, locationId), cancellationToken) is { } path &&
+        await ReadHistoryAsync(locationId, cancellationToken) is { } history
+            ? new LocationCoverage(path, history)
+            : null;
+
+    private async Task<LocationHistory?> ReadHistoryAsync(int locationId, CancellationToken cancellationToken)
+    {
         var location = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
-            .Select(l => new { l.TownId, Area = new Area(l.Town.CountyId, l.Town.County.RegionId) })
+            .Select(l => new
+            {
+                l.TownId,
+                Area = new TownArea(l.Town.CountyId, l.Town.County.Name, l.Town.County.RegionId)
+            })
             .SingleOrDefaultAsync(cancellationToken);
         if (location is null)
-            return RepOwnership.Never;
+            return null;
 
         // The town can have been in other counties, whose reps owned the location then.
         var moves = await db.TownMoves.AsNoTracking()
             .Where(m => m.TownId == location.TownId)
             .OrderBy(m => m.MovedAtUtc)
             .ThenBy(m => m.Id)
-            .Select(m => new { m.MovedAtUtc, From = new Area(m.FromCountyId, m.FromCounty.RegionId) })
+            .Select(m => new
+            {
+                m.MovedAtUtc,
+                From = new TownArea(m.FromCountyId, m.FromCounty.Name, m.FromCounty.RegionId)
+            })
             .ToListAsync(cancellationToken);
         int?[] counties = [location.Area.CountyId, .. moves.Select(m => m.From.CountyId)];
         int?[] regions = [location.Area.RegionId, .. moves.Select(m => m.From.RegionId)];
 
-        var history = await db.TerritoryAssignments.AsNoTracking()
+        List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
             .Where(a => a.LocationId == locationId || a.TownId == location.TownId ||
                 counties.Contains(a.CountyId) || regions.Contains(a.RegionId))
-            .Select(a => new
-            {
-                Level = a.LocationId != null ? CoverageLevel.Location
+            .Select(a => new AssignmentRow(
+                a.LocationId != null ? CoverageLevel.Location
                     : a.TownId != null ? CoverageLevel.Town
                     : a.CountyId != null ? CoverageLevel.County
                     : CoverageLevel.Region,
-                a.CountyId,
-                a.RegionId,
+                (a.LocationId ?? a.TownId ?? a.CountyId ?? a.RegionId)!.Value,
+                a.LocationId != null ? a.Location!.Name
+                    : a.TownId != null ? a.Town!.Name
+                    : a.CountyId != null ? a.County!.Name
+                    : a.Region!.Name,
                 a.RepId,
+                a.Rep.Name,
                 a.AssignedAtUtc,
-                a.EndedAtUtc
-            })
+                a.EndedAtUtc,
+                a.Batch == null ? null : new BatchLink(a.Batch.Id, a.Batch.Name)))
             .ToListAsync(cancellationToken);
-
-        // The most specific assignment comes first, so it decides the owner at any moment.
-        history = [.. history.OrderByDescending(a => a.Level)];
-        if (history.Find(a => a.EndedAtUtc is null && Covers(a.CountyId, a.RegionId, location.Area))?.RepId == repId)
-            return RepOwnership.Current;
-
-        // The owner can only change when an assignment starts or ends, or when the town moves.
-        return history
-            .SelectMany(a => new[] { a.AssignedAtUtc, a.EndedAtUtc ?? a.AssignedAtUtc })
-            .Concat(moves.Select(m => m.MovedAtUtc))
-            .Any(moment => FindOwnerAt(moment) == repId)
-            ? RepOwnership.Former
-            : RepOwnership.Never;
-
-        string? FindOwnerAt(DateTimeOffset moment)
-        {
-            // It was where the first move after that moment took it from.
-            Area area = moves.Find(m => m.MovedAtUtc > moment)?.From ?? location.Area;
-            return history.Find(a => a.AssignedAtUtc <= moment && !(a.EndedAtUtc <= moment) &&
-                Covers(a.CountyId, a.RegionId, area))?.RepId;
-        }
-
-        static bool Covers(int? countyId, int? regionId, Area area) =>
-            (countyId ?? area.CountyId) == area.CountyId && (regionId ?? area.RegionId) == area.RegionId;
+        return LocationHistory.Create(location.Area, [.. moves.Select(m => (m.From, m.MovedAtUtc))], rows);
     }
 
     /// <summary>Counts the town's locations that have an assignment of their own, by rep.</summary>

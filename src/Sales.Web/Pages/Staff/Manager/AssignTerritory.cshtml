@@ -22,6 +22,10 @@
     @(place.IsLocation ? $"{place.Customer} · " : null)@place.Level@(path.Length > 1 ? $" in {string.Join(", ", path[..^1].Reverse().Select(p => p.Name))}" : null).
     Effective owner: <strong>@place.OwnerText</strong>
 </p>
+@if (place.IsLocation)
+{
+    <p><a asp-page="./LocationCoverage" asp-route-id="@place.Id">See who has covered it</a></p>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
