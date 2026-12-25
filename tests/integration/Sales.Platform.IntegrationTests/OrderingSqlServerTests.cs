@@ -1468,6 +1468,28 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             batch.ToRepId, new LocationFilter("murphy’s 0999", county, town, null, null));
         Assert.Equal((shops.Length, 1), (found.Owned, found.Matching));
 
+        // Managers race to reverse it as well.
+        HashSet<string> reps = ["colm", batch.ToRepId];
+        BatchReturns returns = (await new BatchReversalStore(db, store, TimeProvider.System).PreviewAsync(saved, reps))!;
+        Assert.Equal(shops.Length, returns.Locations.Count(item => item.State == BatchReturnState.Unchanged));
+        IReadOnlyList<OwnedLocations>?[] reversals = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new BatchReversalStore(
+                    own, new BatchStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System), TimeProvider.System)
+                .ReverseAsync(saved, reps, [.. returns.Locations.Select(item => item.Key!)], "manager");
+        }));
+
+        Assert.Equal(
+            new OwnedLocations("colm", "Colm", shops.Length),
+            Assert.Single(Assert.Single(reversals, returned => returned is not null)!));
+        Assert.Equal(shops.Length, await coverage.OwnedBy("colm").CountAsync());
+        Assert.Equal(shops[0], (await db.TerritoryAssignments.AsNoTracking()
+            .SingleAsync(a => a.LocationId != null && a.EndedAtUtc == null)).LocationId);
+        Assert.Equal(shops.Length, (await db.BatchReversals.AsNoTracking().SingleAsync()).LocationCount);
+
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
     }

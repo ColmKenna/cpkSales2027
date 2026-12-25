@@ -59,6 +59,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
+    public DbSet<BatchReversal> BatchReversals => Set<BatchReversal>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<CompetitorNote> CompetitorNotes => Set<CompetitorNote>();
@@ -257,6 +258,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(batch.Property(b => b.ToRepId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(batch.Property(b => b.CreatedById).HasMaxLength(Order.MaxSubjectIdLength));
             batch.Property(b => b.CreatedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<BatchReversal>(reversal =>
+        {
+            reversal.HasOne(r => r.Batch).WithMany(b => b.Reversals).HasForeignKey(r => r.BatchId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(reversal.Property(r => r.ReversedById).HasMaxLength(Order.MaxSubjectIdLength));
+            reversal.Property(r => r.ReversedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<Call>(call =>
