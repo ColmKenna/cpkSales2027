@@ -22,10 +22,11 @@ internal sealed record RepProduct(
     bool IsRetired = false)
 {
     /// <summary>
-    ///     The names of the products that replace this one, without those that are unavailable or that the rep may not
-    ///     see. Empty while this one is active.
+    ///     The products that replace this one, without those that the rep may not see. Empty while this one is active.
+    ///     One that is not active either has its own, so that the rep can follow a chain. A product is never listed
+    ///     beneath itself.
     /// </summary>
-    public IReadOnlyList<string> ReplacedBy { get; init; } = [];
+    public IReadOnlyList<RepProduct> Replacements { get; init; } = [];
 
     internal bool IsOrderable =>
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
@@ -41,6 +42,9 @@ internal sealed record RepRange(int Id, string Name);
 internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public const int PageLimit = 20;
+
+    /// <summary>How many steps of a chain of replacements are read.</summary>
+    public const int MaxReplacementSteps = 5;
 
     /// <summary>The products that the rep may see now: unrestricted ones, and those they have active permission for.</summary>
     public IQueryable<CatalogItem> VisibleTo(string repId) =>
@@ -155,10 +159,68 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     private async Task<List<RepProduct>> DescribeAsync(
         string repId, IQueryable<CatalogItem> products, CancellationToken cancellationToken)
     {
+        List<RepProduct> rows = await ReadRowsAsync(products, cancellationToken);
+
+        // Each step of the chains is read at once: first the links, then the products that are not known yet.
+        Dictionary<Guid, RepProduct> known = rows.ToDictionary(row => row.Id);
+        Dictionary<Guid, Guid[]> links = [];
+        Guid[] leaving = [.. known.Keys.Where(HasLeftActive)];
+        for (int step = 0; step < MaxReplacementSteps && leaving.Length > 0; step++)
+        {
+            ILookup<Guid, Guid> found = (await db.ProductReplacements.AsNoTracking()
+                    .Where(link => leaving.Contains(link.ProductId))
+                    .ToListAsync(cancellationToken))
+                .ToLookup(link => link.ProductId, link => link.ReplacementId);
+            foreach (Guid id in leaving)
+                links[id] = [.. found[id]];
+
+            Guid[] replacementIds = [.. found.SelectMany(ids => ids).Distinct()];
+            Guid[] unread = [.. replacementIds.Except(known.Keys)];
+            if (unread.Length > 0)
+            {
+                foreach (RepProduct row in await ReadRowsAsync(
+                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), cancellationToken))
+                    known[row.Id] = row;
+            }
+
+            leaving = [.. replacementIds.Where(id => HasLeftActive(id) && !links.ContainsKey(id))];
+        }
+
+        return links.Count == 0 ? rows : [.. rows.Select(row => AddReplacements(row, []))];
+
+        bool HasLeftActive(Guid id) =>
+            known.TryGetValue(id, out RepProduct? row) && row.Availability != ProductAvailability.Active;
+
+        // Chains can meet or go round in a circle, so what is above a product is left out beneath it.
+        RepProduct AddReplacements(RepProduct product, Guid[] above)
+        {
+            if (above.Length >= MaxReplacementSteps || !links.TryGetValue(product.Id, out Guid[]? replacementIds))
+                return product;
+
+            Guid[] path = [.. above, product.Id];
+            return product with
+            {
+                Replacements =
+                [
+                    .. replacementIds.Except(path)
+                        .Select(id => known.GetValueOrDefault(id))
+                        .OfType<RepProduct>()
+                        .OrderBy(replacement => replacement.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(replacement => replacement.Sku, StringComparer.Ordinal)
+                        .Select(replacement => AddReplacements(replacement, path))
+                ]
+            };
+        }
+    }
+
+    /// <summary>Reads products without their replacements.</summary>
+    private Task<List<RepProduct>> ReadRowsAsync(
+        IQueryable<CatalogItem> products, CancellationToken cancellationToken)
+    {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
-        List<RepProduct> rows = await products.Select(item => new RepProduct(
+        return products.Select(item => new RepProduct(
             item.Id,
             item.Sku,
             item.Name,
@@ -172,16 +234,6 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 : null,
             item.ExpectedBack >= today ? item.ExpectedBack : null,
             item.MarkedAs == ProductAvailability.Unavailable)).ToListAsync(cancellationToken);
-
-        Guid[] leaving = [.. rows.Where(row => row.Availability != ProductAvailability.Active).Select(row => row.Id)];
-        ILookup<Guid, LinkedProduct> replacements = await db.ReadReplacementsAsync(
-            leaving, VisibleTo(repId).Where(item => listed.Any(other => other.Id == item.Id)), cancellationToken);
-        return
-        [
-            .. rows.Select(row => replacements.Contains(row.Id)
-                ? row with { ReplacedBy = [.. replacements[row.Id].Select(replacement => replacement.Name)] }
-                : row)
-        ];
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

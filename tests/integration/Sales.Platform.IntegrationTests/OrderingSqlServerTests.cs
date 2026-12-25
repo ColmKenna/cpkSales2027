@@ -793,7 +793,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         string name = link.ProductId == old ? "SPF30 v2 200ml" : "SPF30";
         Assert.Equal([name], (await catalog.FindByIdAsync(link.ProductId))!.ReplacedBy);
         Assert.Equal([name], Assert.Single(await new RepProductStore(db, TimeProvider.System)
-            .ReadAsync("rep-a", [link.ProductId])).ReplacedBy);
+            .ReadAsync("rep-a", [link.ProductId])).Replacements.Select(product => product.Name));
         Assert.Equal([name], (await new ProductRetirementStore(db, TimeProvider.System).PreviewAsync(link.ProductId))
             .Preview!.Product.ReplacedBy.Select(product => product.Name));
         Assert.Single((await new ProductReplacementStore(db).FindAsync(link.ReplacementId)).Replaces);

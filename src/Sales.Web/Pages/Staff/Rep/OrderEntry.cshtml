@@ -138,6 +138,7 @@
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
+                    <partial name="_Replacements" model="Model.ListReplacements(product)" />
                 </li>
             }
         </ul>
@@ -167,7 +168,8 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                 @foreach (LowProductDto item in low.Items)
                 {
                     string? quantity = Model.FindLine(item.Product.Id)?.QuantityText;
-                    bool cannotAdd = quantity is null && !item.Product.IsOrderable;
+                    string? replacedBy = quantity is null ? Model.DescribeReplacements(item) : null;
+                    bool cannotAdd = quantity is null && replacedBy is null && !item.Product.IsOrderable;
                     <li id="product-@item.Product.Id">
                         <div>
                             <strong>@item.Product.Name</strong> @item.Product.Sku
@@ -177,10 +179,11 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                                 : AvailabilityNotice.For(item.Product))" />
                             @if (!cannotAdd)
                             {
-                                <div>@(quantity is not null ? $"Added ({quantity})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                                <div>@(quantity is not null ? $"Added ({quantity})" : replacedBy is not null ? $"Replaced ({replacedBy})" : item.WasRemoved ? "Removed" : "Not added")</div>
                             }
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
+                        <partial name="_Replacements" model="Model.ListReplacements(item.Product)" />
                     </li>
                 }
             </ul>
@@ -249,6 +252,10 @@ else if (!isEmpty || !isConfirming)
                                 <button class="btn btn-secondary" type="submit" aria-label="Remove from order: @name">Remove</button>
                             </form>
                         </div>
+                        @if (line.Product is { } replaced)
+                        {
+                            <partial name="_Replacements" model="Model.ListReplacements(replaced)" />
+                        }
                     </li>
                 }
             </ul>
@@ -292,7 +299,8 @@ else if (!isEmpty || !isConfirming)
 @if (Model.Popover is { } popover)
 {
     <dialog open class="popover" id="popover" aria-labelledby="quantity-title">
-        <form method="post" asp-page="./OrderEntry" asp-page-handler="Set" asp-all-route-data="Model.Here(popover.Product.Id)">
+        <form method="post" asp-page="./OrderEntry" asp-page-handler="Set"
+              asp-all-route-data="Model.Here(popover.Product.Id, replaces: popover.Replaces?.Id)">
             <input type="hidden" asp-for="SubmissionId" />
             <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
             <input type="hidden" name="SeenPrice" value="@popover.Product.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
@@ -300,7 +308,7 @@ else if (!isEmpty || !isConfirming)
             <div class="actions">
                 <button class="btn btn-primary" type="submit">@(Model.FindLine(popover.Product.Id) is null ? "Add to order" : "Change quantity")</button>
                 <a class="btn btn-secondary" id="popover-close" asp-page="./OrderEntry" asp-all-route-data="Model.Here()"
-                   asp-fragment="product-@popover.Product.Id">Cancel</a>
+                   asp-fragment="product-@(popover.Replaces?.Id ?? popover.Product.Id)">Cancel</a>
             </div>
         </form>
     </dialog>

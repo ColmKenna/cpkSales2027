@@ -212,6 +212,157 @@ public sealed class ReplacementTests(StaffSite site) : IClassFixture<StaffSite>
             RegexOptions.Singleline));
     }
 
+    [Fact]
+    public async Task Should_OrderAReplacementFromTheLowTab_When_TheLowProductIsUnavailable()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-old", $"{key}-gone", $"{key}-new", $"{key}-secret", $"{key}-newest");
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        using HttpClient repApi = site.Api(rep);
+        await site.RestrictAsync(products[3]);
+        foreach ((int old, int replacement) in new[] { (0, 1), (1, 2), (1, 3), (2, 4) })
+            await AssertStatusAsync(
+                HttpStatusCode.OK, api.PutAsync(Address(products[old], products[replacement]), null));
+        string orders = $"/rep/locations/{location}/orders", low = $"{orders}?tab=low";
+        await AssertStatusAsync(HttpStatusCode.OK, repApi.PostAsJsonAsync($"/api/v1/staff/rep/locations/{location}/calls",
+            new { submissionId = Guid.NewGuid(), channel = "Phone", stock = new[] { new { productId = products[0], isLow = true } } }));
+
+        // An Active product shows no Replacements.
+        Assert.DoesNotContain("class=\"replacements", await ReadAsync(browser, low));
+        foreach (Guid product in products[..2])
+            await AssertStatusAsync(HttpStatusCode.OK, api.PostAsync($"{Products}/{product}/retirement", null));
+
+        // The first Replacement is retired too, so only what replaces that one can be ordered.
+        string page = await ReadAsync(browser, low);
+        Assert.Contains("Can't add: retired", page);
+        Assert.Contains($"<strong>{key}-gone</strong>", page);
+        Assert.Contains($"<summary>What replaces {key}-gone (1)</summary>", page);
+        Assert.DoesNotContain($"Add to order: {key}-gone", page);
+        Assert.DoesNotContain($"{key}-secret", page);
+        Assert.DoesNotContain($"{key}-newest", page);
+        string open = $"{low}&productId={products[2]}&replaces={products[0]}";
+        Assert.Contains($@"href=""{open}"" aria-label=""Add to order: {key}-new""", page);
+
+        page = await ReadAsync(browser, open);
+        Assert.Contains($"<p>Instead of <strong>{key}-old</strong></p>", page);
+        string set = $"{orders}?tab=low&productId={products[2]}&replaces={products[0]}&handler=Set";
+        Assert.Contains($@"action=""{set}""", page);
+        Assert.Contains($@"href=""{low}#product-{products[0]}"">Cancel</a>", page);
+        (string, string) id = ("SubmissionId", $"{Guid.NewGuid()}");
+        page = await PostPageAsync(browser, set, page, id, ("OrderQuantity", "0"));
+        Assert.Contains("Enter a whole number, 1 or more", page);
+        Assert.Contains($@"action=""{set}""", page);
+        string saved = await RedirectAsync(PostAsync(browser, set, page, id, ("OrderQuantity", "6")));
+        Assert.EndsWith($"?tab=low#product-{products[0]}", saved);
+
+        page = await ReadAsync(browser, saved);
+        Assert.Contains($"<div>Replaced ({key}-new, 6)</div>", page);
+        Assert.DoesNotContain("Can't add", page);
+        Assert.Contains(">On order (6)</a>", page);
+
+        // Taking it off again leaves the product as it was. A restricted one can't be ordered by its address either.
+        string order = saved.Split('?')[0];
+        await RedirectAsync(PostAsync(browser, $"{order}?handler=Remove&tab=review&productId={products[2]}", page));
+        page = await ReadAsync(browser, $"{order}?tab=low&productId={products[3]}&replaces={products[0]}");
+        Assert.Contains("Can't add: retired", page);
+        Assert.DoesNotContain("<dialog", page);
+        Assert.DoesNotContain($"{key}-secret", await PostPageAsync(
+            browser, $"{order}?handler=Set&tab=low&productId={products[3]}&replaces={products[0]}", page, ("OrderQuantity", "1")));
+        Assert.DoesNotContain("Replaced (", await ReadAsync(browser, $"{order}?tab=low"));
+    }
+
+    [Fact]
+    public async Task Should_LetTheRepChoose_When_SeveralProductsReplaceOneOnTheOrder()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-old", $"{key}-new1", $"{key}-new2");
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        foreach (Guid replacement in products[1..])
+            await AssertStatusAsync(HttpStatusCode.OK, api.PutAsync(Address(products[0], replacement), null));
+        await AssertStatusAsync(HttpStatusCode.OK, api.PutAsJsonAsync(
+            $"{Products}/{products[0]}/availability", new { markedAs = "Discontinuing" }));
+
+        // It can still be ordered itself, beside its Replacements.
+        string orders = $"/rep/locations/{location}/orders", pad = $"{orders}?search={key}-old";
+        string page = await ReadAsync(browser, pad);
+        Assert.Contains($"<summary>What replaces {key}-old (2)</summary>", page);
+        Assert.Contains($@"aria-label=""Add to order: {key}-old""", page);
+        string order = (await RedirectAsync(PostAsync(browser, $"{orders}?handler=Set&productId={products[0]}", page,
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("OrderQuantity", "4")))).Split('?')[0];
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsync($"{Products}/{products[0]}/retirement", null));
+
+        page = await ReadAsync(browser, $"{order}?tab=review");
+        Assert.Contains("Unavailable since you added it", page);
+        foreach (int i in new[] { 1, 2 })
+        {
+            Assert.Contains($@"aria-label=""Add to order: {key}-new{i}""", page);
+            await RedirectAsync(PostAsync(
+                browser, $"{order}?handler=Set&tab=review&productId={products[i]}&replaces={products[0]}", page,
+                ("OrderQuantity", $"{i}")));
+        }
+
+        // The original goes through as it was ordered, unless the rep takes it off.
+        page = await ReadAsync(browser, $"{order}?tab=review");
+        Assert.Contains("Review order (3)", page);
+        Assert.Contains(">On order (2)</a>", page);
+    }
+
+    [Fact]
+    public async Task Should_SaveTheReplacementWithTheCall_When_ALowProductCannotBeOrdered()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-old", $"{key}-new");
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        await AssertStatusAsync(HttpStatusCode.OK, api.PutAsync(Address(products[0], products[1]), null));
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsync($"{Products}/{products[0]}/retirement", null));
+        string call = $"/rep/locations/{location}/calls/new";
+        string route = $"productId={products[1]}&replaces={products[0]}", place = $"replace-{products[0]}";
+        List<(string, string)> fields =
+        [
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("Channel", "InPerson"),
+            ("Stock[0].ProductId", $"{products[0]}"), ("Stock[0].IsLow", "true"), ("Stock[0].Count", "1")
+        ];
+
+        string page = await PostPageAsync(browser, $"{call}?handler=Edit", await ReadAsync(browser, call), [.. fields]);
+        Assert.Contains($@"<div class=""replacements low-only"" id=""{place}"">", page);
+        Assert.Contains($@"formaction=""{call}?{route}&handler=Order#{place}""", page);
+
+        // The open popover takes over the id that the browser goes to.
+        page = await PostPageAsync(browser, $"{call}?handler=Order&{route}", page, [.. fields]);
+        Assert.Contains($"<p>Instead of <strong>{key}-old</strong></p>", page);
+        Assert.Contains($@"name=""OrderQuantity"" id=""{place}""", page);
+        Assert.Equal(1, Regex.Count(page, $@"id=""{place}"""));
+        Assert.Contains($@"formaction=""{call}?{route}&handler=SetOrder#{place}""", page);
+        Assert.Contains("Enter a whole number, 1 or more", await PostPageAsync(
+            browser, $"{call}?handler=SetOrder&{route}", page, [.. fields, ("OrderQuantity", "")]));
+
+        page = await PostPageAsync(browser, $"{call}?handler=SetOrder&{route}", page, [.. fields, ("OrderQuantity", "6")]);
+        Assert.Contains($"<div>Replaced ({key}-new, 6)</div>", page);
+        Assert.Contains($"<strong>{key}-new</strong>", page[page.IndexOf("<h2>Draft Order</h2>", StringComparison.Ordinal)..]);
+        Assert.Contains($@"name=""Order[0].Replaces"" value=""{products[0]}""", page);
+        fields.AddRange([("Order[0].ProductId", $"{products[1]}"), ("Order[0].Quantity", "6"), ("Order[0].Replaces", $"{products[0]}")]);
+        page = await PostPageAsync(browser, call, page, [.. fields]);
+        Assert.Contains($@"name=""Order[0].Replaces"" value=""{products[0]}""", page);
+        for (int i = 0; i < 2; i++)
+            await RedirectAsync(PostAsync(browser, call, page, [.. fields, ("confirmed", "true")]));
+
+        string order = Regex.Match(await ReadAsync(browser, $"/rep/locations/{location}"), @"/orders/\d+").Value;
+        Assert.Contains($"<div>Replaced ({key}-new, 6)</div>",
+            await ReadAsync(browser, $"/rep/locations/{location}{order}?tab=low"));
+
+        // A Replacement that went off sale in the meantime is not lost without a word.
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsync($"{Products}/{products[1]}/retirement", null));
+        page = await PostPageAsync(browser, $"{call}?handler=SetOrder&{route}", page, [.. fields[..5], ("OrderQuantity", "6")]);
+        Assert.Contains("that Replacement can no longer be ordered here", page);
+        Assert.DoesNotContain("<h2>Draft Order</h2>", page);
+    }
+
     private sealed record CreatedRange(int Id);
 
     private static string NewKey() => Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
