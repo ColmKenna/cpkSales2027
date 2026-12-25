@@ -709,6 +709,43 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneWholePlan_When_ManagersSetVisitsAtTheSameMoment()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
+        int large = (await new LocationProfileStore(db).AddAsync("Large pharmacy"))!.Id;
+        db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = shop, ProfileId = large });
+        await db.SaveChangesAsync();
+        DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        VisitPlan[] rivals = [.. Enumerable.Range(1, 5).Select(i => new VisitPlan(i, i * 10, today.AddDays(i)))];
+        SetVisitPlanResult[] results = await Task.WhenAll(rivals.Select(async rival =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new VisitPlanStore(own, new LocationSetupStore(own), TimeProvider.System)
+                .SetAsync(shop, rival, VisitPlan.None, "manager");
+        }));
+
+        // Whoever saves first wins, and the others are told that something else is set now.
+        int winner = Array.FindIndex(results, result => result.Status == SetVisitPlanStatus.Saved);
+        Assert.All(
+            results.Where((_, i) => i != winner),
+            result => Assert.Equal(SetVisitPlanStatus.PlanChanged, result.Status));
+        LocationVisits visits = await new LocationSetupStore(db).ReadVisitsAsync(shop);
+        Assert.Equal(rivals[winner], visits.Own);
+        Assert.Equal(new LocationProfileImpact(1, 0), await new LocationProfileStore(db).PreviewVisitsAsync(large, 6, 60));
+    }
+
+    [Fact]
     public async Task Should_StartFromTheBasePriceNow_When_AFixedPriceWasSavedBeforeDriftWasRecorded()
     {
         await using OrderingDbContext db = CreateContext();
@@ -2303,8 +2340,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.Database.MigrateAsync();
 
         // Its first day is the one on which it was created in Ireland, where it was past midnight.
-        CurrentPromotion promotion = Assert.Single(await new PromotionStore(db, TimeProvider.System).ListAsync());
-        Assert.Equal((true, new DateOnly(2026, 7, 2), null), (promotion.IsLive, promotion.StartsOn, promotion.EndsOn));
+        PromotionSummary promotion =
+            Assert.Single((await new PromotionStore(db, TimeProvider.System).ListAsync()).Items).Promotion;
+        Assert.Equal((new DateOnly(2026, 7, 2), null), (promotion.StartsOn, promotion.EndsOn));
         Assert.Empty(promotion.PriceTiers.Concat(promotion.Customers));
         BuyXGetYTerms terms = Assert.IsType<BuyXGetYTerms>(promotion.Terms);
         Assert.Equal(("SPF30", 10m, 2m, 0m), (terms.TriggerName, terms.TriggerQuantity, terms.RewardQuantity, terms.RewardPrice));
@@ -2404,11 +2442,30 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int threshold = (await promotions.AddSpendThresholdAsync(
             "Spend 20", 20m, 2.5m, new NewReach(null, null, [tier], []))).Id!.Value;
         Assert.Equal("Byrne Group", Assert.Single((await promotions.ReadChoicesAsync("byrne", [customer])).Found).Name);
+
+        // A promotion that another one beats for the customers of the tier is not added until the caller has seen that.
+        var toTier = new NewReach(null, DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)), [tier], []);
+        PromotionOverlap overlap = Assert.Single((await promotions.AddSpendThresholdAsync("Less", 20m, 2m, toTier, [])).Overlaps!);
+        Assert.Equal((threshold, 2.5m, 2m), (overlap.Promotion.Id, overlap.Saving, overlap.AddedSaving));
+        overlap = Assert.Single((await promotions.AddMixAndMatchAsync(
+            new NewMixAndMatch("Dearer", 3, 19m, null, category, []), toTier, [])).Overlaps!, found => found.Promotion.Id == mix);
+        Assert.Equal((6m, 5m, 1, 1), (overlap.Saving, overlap.AddedSaving, overlap.Others, overlap.OthersBeaten));
         int fourth = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(spf30, 2m))).OrderId!.Value;
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
             location, "rep-a", fourth, [new(spf30, 2m, 10m)], [new(threshold, 1m, 2.5m)])).Status);
         LocationOrderOffer spend = Assert.Single(await SavedOffer.ReadAsync(db, fourth, TestContext.Current.CancellationToken));
         Assert.Equal((20m, 2.5m), (Assert.IsType<SpendThresholdPromotion>(spend.Promotion).MinimumSpend, spend.Discount));
+
+        // Aftersun is retired by now, so the bundle cannot apply, and the first promotion has ended.
+        Assert.Equal(
+            [("Any 3", 2, null), ("Not theirs", null, null), ("Spend 20", null, null),
+                ("Starter", 2, PromotionObstacleReason.ProductsUnavailable), ("Summer", (int?)1, (PromotionObstacleReason?)null)],
+            (await promotions.ListAsync()).Items
+                .Select(listed => (listed.Promotion.Terms.Name, listed.ProductCount, listed.Obstacle?.Reason)));
+        Assert.Empty((await promotions.ListAsync(PromotionStatus.Scheduled)).Items);
+        ListedPromotion ended = Assert.Single((await promotions.ListAsync(PromotionStatus.Ended)).Items);
+        Assert.Equal((promotion, 2), (ended.Promotion.Id, ended.ProductCount));
+        Assert.NotNull(ended.EndedEarlyOn);
 
         static DraftOrderStore Store(OrderingDbContext own) => new(
             own,

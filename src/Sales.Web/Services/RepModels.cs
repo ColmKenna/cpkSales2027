@@ -398,6 +398,9 @@ public sealed record DraftOrderLineDto(
     /// <summary>Whether an offer uses the line, so that it takes no other discount and an override has no effect.</summary>
     public bool IsInOffer { get; init; }
 
+    /// <summary>The offers that use the line. Can be empty on a submitted order even if IsInOffer is true.</summary>
+    public LineOfferDto[] Offers { get; init; } = [];
+
     /// <summary>The override that the line has the price of, unless it costs no more without it.</summary>
     internal PriceOverrideDto? ActiveOverride => IsInOffer ? null : Override;
 
@@ -443,6 +446,9 @@ public sealed record DraftOrderLineDto(
         : null;
 }
 
+/// <summary>One of the order's offers that uses a line, and how much of the line it uses.</summary>
+public sealed record LineOfferDto(int PromotionId, decimal Quantity);
+
 /// <summary>A lower price that a rep gave a customer for one line, and why.</summary>
 public sealed record PriceOverrideDto(decimal Price, string Reason);
 
@@ -487,6 +493,12 @@ public sealed record DraftOrderDto(
     /// <summary>The offers that apply or that the order has earned, which are fixed once it is submitted.</summary>
     public DraftOrderOfferDto[] Offers { get; init; } = [];
 
+    /// <summary>The offers that the order is close to, those that save most first.</summary>
+    public OfferWithinReachDto[] WithinReach { get; init; } = [];
+
+    /// <summary>What the customer saves with all the offers that apply.</summary>
+    public decimal OfferSavings => Offers.Sum(offer => offer.Saving ?? 0m);
+
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
@@ -508,12 +520,80 @@ public sealed record DraftOrderOfferDto(
     int PromotionId, PromotionTermsDto? Terms, decimal Earned, decimal Quantity, decimal Discount)
     : OrderOfferDto(Terms, Quantity, Discount)
 {
+    /// <summary>
+    ///     What the customer saves with it: Discount, or what a free reward costs today. Null when the rep may not see the
+    ///     reward.
+    /// </summary>
+    public decimal? Saving { get; init; }
+
+    /// <summary>What a free reward saves the customer, such as "worth €16.00". Null for other offers.</summary>
+    public string? WorthText => Discount == 0m && Saving > 0m ? $"worth {Saving:C}" : null;
+
+    /// <summary>
+    ///     What to say when a change took it off the order, such as "Summer no longer applies. The Order had 2 Aftersun free."
+    /// </summary>
+    public string LostText => Terms switch
+    {
+        null => "An offer no longer applies.",
+        SpendThresholdTermsDto => $"{Name} no longer applies. The Order had {Discount:C} off.",
+        _ => $"{Name} no longer applies. The Order had {GetsText}."
+    };
+
     /// <summary>Such as "Add up to 2 more Aftersun at €5.00 each". Null when the order has everything that it earned.</summary>
     public string? MoreText => Terms is BuyXGetYTermsDto terms && Earned > Quantity
         ? $"Add up to {Units.Describe(Earned - Quantity, terms.RewardUnit)}{(Quantity > 0m ? " more" : null)} {terms.RewardName} at {Units.RateText(terms.RewardPrice, terms.RewardUnit)}"
         : null;
 }
-public sealed record ChangedOrderDto(int Id);
+
+/// <summary>How much more of a product an offer needs.</summary>
+/// <param name="Product">Null when any product that counts towards the offer will do.</param>
+public sealed record MissingProductDto(NamedProductDto? Product, decimal Quantity, string Unit, bool IsOnOrder);
+
+public sealed record NamedProductDto(Guid Id, string Sku, string Name);
+
+/// <summary>A promotion that an order gets, or gets more of, with a little more on it.</summary>
+/// <param name="Missing">What to add. Empty for a Spend Threshold.</param>
+/// <param name="MoreSpend">How much more the order must come to. Only a Spend Threshold needs it.</param>
+/// <param name="Gains">How much more of the reward the order would earn, or how many more sets it would have.</param>
+/// <param name="Saving">What the customer would save more than now.</param>
+/// <param name="InsteadOf">What the Spend Threshold that this one would replace takes off, or zero.</param>
+/// <param name="IsRepeat">Whether the order has earned the promotion already, and would do so once more.</param>
+public sealed record OfferWithinReachDto(
+    int PromotionId,
+    PromotionTermsDto Terms,
+    MissingProductDto[] Missing,
+    decimal MoreSpend,
+    decimal Gains,
+    decimal Saving,
+    decimal InsteadOf,
+    bool IsRepeat)
+{
+    /// <summary>
+    ///     Such as "Add €40.00 more for €25.00 off", "Add 2 more SPF30 to get 2 Aftersun free, worth €16.00" or "Add 1 more
+    ///     from Suncare to get 3 for €25.00".
+    /// </summary>
+    public string Text => Terms switch
+    {
+        SpendThresholdTermsDto spend =>
+            $"Add {MoreSpend:C} more for {spend.Discount:C} off{(InsteadOf > 0m ? $" instead of {InsteadOf:C}" : null)}",
+
+        // What a mix saves depends on which product the rep adds.
+        MixAndMatchTermsDto mix => $"Add {MissingText(mix.ChoiceText)} to get {GetsText}",
+        BuyXGetYTermsDto { IsFree: true } offer =>
+            $"Add {MissingText(offer.TriggerName)} to get {GetsText}, worth {Saving:C}",
+        BuyXGetYTermsDto offer =>
+            $"Add {MissingText(offer.TriggerName)} to get {GetsText}, saving {Saving:C}",
+        _ => $"Add {MissingText(null)} to get {GetsText}, saving {Saving:C}"
+    };
+
+    private string GetsText => $"{(IsRepeat ? "another " : null)}{Terms.DescribeGets(Gains)}";
+
+    private string MissingText(string? source) => string.Join(" + ", Missing.Select(product =>
+        $"{Units.Describe(product.Quantity, product.Unit)}{(product.IsOnOrder ? " more" : null)} {product.Product?.Name ?? $"from {source}"}"));
+}
+
+/// <param name="LostOffers">The offers that the change took off the order, as they were before it.</param>
+public sealed record ChangedOrderDto(int Id, DraftOrderOfferDto[]? LostOffers = null);
 
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
 /// <param name="Unit">What the count is in.</param>

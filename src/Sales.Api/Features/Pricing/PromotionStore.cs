@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -6,18 +7,60 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Pricing;
 
-/// <summary>A promotion that is live, or that is scheduled for a later day.</summary>
+/// <summary>What a promotion offers, to whom and on which days.</summary>
 /// <param name="EndsOn">The last day, or null when it runs until Head Office ends it.</param>
 /// <param name="PriceTiers">The names of the tiers whose customers it is for.</param>
 /// <param name="Customers">The names of the customers that it is for. Without tiers and customers it is for everyone.</param>
-internal sealed record CurrentPromotion(
+internal sealed record PromotionSummary(
     int Id,
     PromotionTerms Terms,
-    bool IsLive,
     DateOnly StartsOn,
     DateOnly? EndsOn,
     IReadOnlyList<string> PriceTiers,
-    IReadOnlyList<string> Customers);
+    IReadOnlyList<string> Customers)
+{
+    /// <summary>
+    ///     Describes a promotion that was loaded <see cref="PromotionQueries.WithNames">with names</see> and
+    ///     <see cref="PromotionQueries.WithAudience">with its audience</see>.
+    /// </summary>
+    public static PromotionSummary Of(Promotion promotion) => new(
+        promotion.Id,
+        PromotionTerms.Of(promotion),
+        promotion.StartsOn,
+        promotion.EndsOn,
+        [.. promotion.PriceTiers.Select(chosen => chosen.Tier.Name).Order(StringComparer.OrdinalIgnoreCase)],
+        [.. promotion.Customers.Select(chosen => chosen.Customer.Name).Order(StringComparer.OrdinalIgnoreCase)]);
+}
+
+/// <summary>Where a promotion is in its life. Each one is in exactly one of these.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<PromotionStatus>))]
+internal enum PromotionStatus
+{
+    /// <summary>It counts today.</summary>
+    Live,
+
+    /// <summary>Its first day is still to come.</summary>
+    Scheduled,
+
+    /// <summary>Its last day has passed, or Head Office ended it, perhaps before it started.</summary>
+    Ended
+}
+
+/// <param name="ProductCount">
+///     How many products can count towards it, with the reward. Null for a promotion on whole orders.
+/// </param>
+/// <param name="Obstacle">Why no order can earn it now, or null. It is always null for one that has ended.</param>
+/// <param name="EndedEarlyOn">The day on which Head Office ended it, or null when it did not.</param>
+/// <param name="IsCancelled">Whether Head Office ended it before it started.</param>
+internal sealed record ListedPromotion(
+    PromotionSummary Promotion,
+    int? ProductCount,
+    PromotionObstacle? Obstacle,
+    DateOnly? EndedEarlyOn,
+    bool IsCancelled);
+
+/// <param name="Next">The id to continue after, or null on the last page.</param>
+internal sealed record PromotionPage(IReadOnlyList<ListedPromotion> Items, int? Next);
 
 /// <summary>
 ///     Who a new promotion is for and when it counts, already checked by <see cref="PromotionEndpoints" />. It is for every
@@ -93,10 +136,15 @@ internal enum AddPromotionStatus
     PriceNotLower,
 
     /// <summary>A promotion that is live or scheduled has the name.</summary>
-    DuplicateName
+    DuplicateName,
+
+    /// <summary>Another promotion beats it, which the caller has not seen yet. Nothing is saved.</summary>
+    Beaten
 }
 
-internal readonly record struct AddPromotionResult(AddPromotionStatus Status, int? Id = null);
+/// <param name="Overlaps">The promotions that beat it, when that is why it was not added.</param>
+internal readonly record struct AddPromotionResult(
+    AddPromotionStatus Status, int? Id = null, IReadOnlyList<PromotionOverlap>? Overlaps = null);
 
 internal static class PromotionQueries
 {
@@ -128,6 +176,12 @@ internal static class PromotionQueries
             .Include(p => ((MixAndMatchPromotion)p).Category)
             .Include(p => ((MixAndMatchPromotion)p).Products).ThenInclude(product => product.Product)
             .AsSplitQuery();
+
+    /// <summary>Loads the tiers and customers that promotions are for.</summary>
+    public static IQueryable<Promotion> WithAudience(this IQueryable<Promotion> promotions) =>
+        promotions
+            .Include(p => p.PriceTiers).ThenInclude(chosen => chosen.Tier)
+            .Include(p => p.Customers).ThenInclude(chosen => chosen.Customer);
 }
 
 /// <summary>
@@ -141,30 +195,82 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
 
     private DateOnly Today => new BusinessCalendar(timeProvider).Today;
 
-    /// <summary>Lists the live promotions by name, and then the scheduled ones, first to start first.</summary>
-    public async Task<IReadOnlyList<CurrentPromotion>> ListAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    ///     Lists the promotions with one status: the live ones by name, the scheduled ones with the first to start first,
+    ///     and the ended ones with the last to end first. Only the ended ones come in pages, because they add up.
+    /// </summary>
+    /// <param name="after">The ended promotion to continue after, or null for the first page.</param>
+    public async Task<PromotionPage> ListAsync(
+        PromotionStatus status = PromotionStatus.Live, int? after = null, CancellationToken cancellationToken = default)
     {
         DateOnly today = Today;
-        List<Promotion> promotions = await db.Promotions.AsNoTracking().WithNames()
-            .Include(p => p.PriceTiers).ThenInclude(chosen => chosen.Tier)
-            .Include(p => p.Customers).ThenInclude(chosen => chosen.Customer)
-            .NotOver(today)
-            .ToListAsync(cancellationToken);
-        return
-        [
-            .. promotions
-                .OrderBy(p => p.StartsOn > today ? p.StartsOn : DateOnly.MinValue)
-                .ThenBy(p => p.NormalizedName, StringComparer.Ordinal)
-                .Select(p => new CurrentPromotion(
-                    p.Id,
-                    PromotionTerms.Of(p),
-                    p.StartsOn <= today,
-                    p.StartsOn,
-                    p.EndsOn,
-                    [.. p.PriceTiers.Select(chosen => chosen.Tier.Name).Order(StringComparer.OrdinalIgnoreCase)],
-                    [.. p.Customers.Select(chosen => chosen.Customer.Name).Order(StringComparer.OrdinalIgnoreCase)]))
-        ];
+        IQueryable<Promotion> wanted = db.Promotions.NotOver(today);
+        int? next = null;
+        if (status == PromotionStatus.Ended)
+        {
+            (int[] pageIds, next) = await ReadEndedPageAsync(today, after, cancellationToken);
+            wanted = db.Promotions.Where(p => pageIds.Contains(p.Id));
+        }
+        else
+        {
+            wanted = status == PromotionStatus.Live
+                ? wanted.Where(p => p.StartsOn <= today)
+                : wanted.Where(p => p.StartsOn > today);
+        }
+
+        List<Promotion> promotions =
+            await wanted.AsNoTracking().WithNames().WithAudience().ToListAsync(cancellationToken);
+        IReadOnlyDictionary<int, PromotionProductState> products =
+            await new PromotionProducts(db).ReadAsync(promotions, cancellationToken);
+        IOrderedEnumerable<Promotion> ordered = status switch
+        {
+            PromotionStatus.Live => promotions.OrderBy(p => p.NormalizedName, StringComparer.Ordinal),
+            PromotionStatus.Scheduled => promotions.OrderBy(p => p.StartsOn)
+                .ThenBy(p => p.NormalizedName, StringComparer.Ordinal),
+            _ => promotions.OrderByDescending(p => EndOf(p.EndedAtUtc, p.EndsOn)).ThenByDescending(p => p.Id)
+        };
+        return new PromotionPage([.. ordered.Select(Describe)], next);
+
+        ListedPromotion Describe(Promotion promotion)
+        {
+            // Freeing the name of one whose last day has passed sets when it ended too, to the end of that day.
+            DateTimeOffset? endedEarly =
+                promotion.EndsOn is { } last && promotion.EndedAtUtc >= BusinessCalendar.StartOf(last.AddDays(1))
+                    ? null
+                    : promotion.EndedAtUtc;
+            PromotionProductState state = products[promotion.Id];
+            return new ListedPromotion(
+                PromotionSummary.Of(promotion),
+                state.Count,
+                status == PromotionStatus.Ended ? null : state.Obstacle,
+                endedEarly is { } moment ? DateOnly.FromDateTime(BusinessCalendar.ToLocal(moment).DateTime) : null,
+                endedEarly < BusinessCalendar.StartOf(promotion.StartsOn));
+        }
     }
+
+    /// <summary>Finds the ids on a page of ended promotions, last to end first.</summary>
+    // When one ended is in either of two columns, so this sorts those of all of them here. They are few and small.
+    private async Task<(int[] Ids, int? Next)> ReadEndedPageAsync(
+        DateOnly today, int? after, CancellationToken cancellationToken)
+    {
+        var ended = await db.Promotions
+            .Where(p => p.EndedAtUtc != null || p.EndsOn < today)
+            .Select(p => new { p.Id, p.EndedAtUtc, p.EndsOn })
+            .ToListAsync(cancellationToken);
+        List<int> ids =
+        [
+            .. ended.OrderByDescending(p => EndOf(p.EndedAtUtc, p.EndsOn)).ThenByDescending(p => p.Id).Select(p => p.Id)
+        ];
+
+        // An id that is not in the list, which no link has, starts at the first page.
+        int start = after is { } last ? ids.IndexOf(last) + 1 : 0;
+        List<int> page = [.. ids.Skip(start).Take(CursorPagination.DefaultPageLimit + 1)];
+        return CursorPagination.TrimLookahead(page, CursorPagination.DefaultPageLimit) ? ([.. page], page[^1]) : ([.. page], null);
+    }
+
+    /// <summary>Returns the moment when a promotion that is over stopped counting.</summary>
+    private static DateTimeOffset EndOf(DateTimeOffset? endedAt, DateOnly? endsOn) =>
+        endedAt ?? BusinessCalendar.StartOf(endsOn!.Value.AddDays(1));
 
     /// <summary>Reads what the audience of a new promotion can be.</summary>
     /// <param name="find">Part of the name of customers to find, or null to find none.</param>
@@ -199,8 +305,15 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
                 .ToListAsync(cancellationToken);
     }
 
+    /// <param name="seen">
+    ///     The promotions that the caller knows beat this one, or null to add it whatever beats it. This is the same for
+    ///     every kind of promotion.
+    /// </param>
     public async Task<AddPromotionResult> AddAsync(
-        NewPromotion added, NewReach? reach = null, CancellationToken cancellationToken = default)
+        NewPromotion added,
+        NewReach? reach = null,
+        IReadOnlyCollection<int>? seen = null,
+        CancellationToken cancellationToken = default)
     {
         Guid[] productIds = [added.RewardProductId, .. added.TriggerProductId is { } id ? [id] : Array.Empty<Guid>()];
         Dictionary<Guid, SoldProduct> products = await ReadProductsAsync(productIds, cancellationToken);
@@ -232,7 +345,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
             RewardPrice = added.RewardPrice,
             MaxRepeats = added.MaxRepeats,
             CreatedAtUtc = timeProvider.GetUtcNow()
-        }, reach ?? NewReach.Everyone, cancellationToken);
+        }, reach ?? NewReach.Everyone, seen, cancellationToken);
     }
 
     /// <summary>Creates a bundle of different products, already checked by <see cref="PromotionEndpoints" />.</summary>
@@ -242,6 +355,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
         decimal price,
         IReadOnlyCollection<NewBundleItem> items,
         NewReach? reach = null,
+        IReadOnlyCollection<int>? seen = null,
         CancellationToken cancellationToken = default)
     {
         Dictionary<Guid, SoldProduct> products =
@@ -268,14 +382,17 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
                 })
             ],
             CreatedAtUtc = timeProvider.GetUtcNow()
-        }, reach ?? NewReach.Everyone, cancellationToken);
+        }, reach ?? NewReach.Everyone, seen, cancellationToken);
     }
 
     /// <summary>
     ///     Creates a mix and match. A range or category without products can get them later, so its price is not checked.
     /// </summary>
     public async Task<AddPromotionResult> AddMixAndMatchAsync(
-        NewMixAndMatch added, NewReach? reach = null, CancellationToken cancellationToken = default)
+        NewMixAndMatch added,
+        NewReach? reach = null,
+        IReadOnlyCollection<int>? seen = null,
+        CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> members;
         if (added.RangeId is { } rangeId)
@@ -318,7 +435,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
             CategoryId = added.CategoryId,
             Products = [.. added.ProductIds.Select(id => new MixAndMatchProduct { ProductId = id })],
             CreatedAtUtc = timeProvider.GetUtcNow()
-        }, reach ?? NewReach.Everyone, cancellationToken);
+        }, reach ?? NewReach.Everyone, seen, cancellationToken);
     }
 
     /// <summary>Creates a spend threshold, already checked by <see cref="PromotionEndpoints" />.</summary>
@@ -327,6 +444,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
         decimal minimumSpend,
         decimal discount,
         NewReach? reach = null,
+        IReadOnlyCollection<int>? seen = null,
         CancellationToken cancellationToken = default) =>
         InsertAsync(new SpendThresholdPromotion
         {
@@ -335,7 +453,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
             MinimumSpend = minimumSpend,
             OrderDiscount = discount,
             CreatedAtUtc = timeProvider.GetUtcNow()
-        }, reach ?? NewReach.Everyone, cancellationToken);
+        }, reach ?? NewReach.Everyone, seen, cancellationToken);
 
     private sealed record SoldProduct(Guid Id, decimal UnitPrice, ProductMeasure Measure);
 
@@ -348,7 +466,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
 
     /// <summary>Adds a promotion for its audience, unless one that is live or scheduled has its name.</summary>
     private async Task<AddPromotionResult> InsertAsync(
-        Promotion promotion, NewReach reach, CancellationToken cancellationToken)
+        Promotion promotion, NewReach reach, IReadOnlyCollection<int>? seen, CancellationToken cancellationToken)
     {
         if (await db.PriceTiers.CountAsync(tier => reach.PriceTierIds.Contains(tier.Id), cancellationToken) !=
             reach.PriceTierIds.Count ||
@@ -367,6 +485,13 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
         await FreeNameAsync(same, today, cancellationToken);
         if (await same.AnyAsync(cancellationToken))
             return new AddPromotionResult(AddPromotionStatus.DuplicateName);
+        if (seen is not null)
+        {
+            IReadOnlyList<PromotionOverlap> overlaps =
+                await new PromotionOverlaps(db).FindAsync(promotion, today, cancellationToken);
+            if (overlaps.Any(overlap => !seen.Contains(overlap.Promotion.Id)))
+                return new AddPromotionResult(AddPromotionStatus.Beaten, Overlaps: overlaps);
+        }
 
         return await db.TryInsertAsync(promotion, () => same.AnyAsync(cancellationToken), cancellationToken)
             ? new AddPromotionResult(AddPromotionStatus.Added, promotion.Id)
