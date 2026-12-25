@@ -2366,11 +2366,30 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal((bundle, 2m, 6m), (applied.PromotionId, applied.Quantity, applied.Discount));
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
             location, "rep-a", second, [new(spf30, 2m, 10m), new(aftersun, 2m, 8m)], [new(bundle, 2m, 6m)])).Status);
+
+        // So is a mix and match, whose saving is shared out over the lines that it stored.
+        int category = (await new CategoryStore(db).AddAsync("Suncare", null)).Category!.Id;
+        await db.CatalogItems.Where(item => item.Id == spf30 || item.Id == aftersun)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
+        int mix = (await promotions.AddMixAndMatchAsync(new NewMixAndMatch("Any 3", 3, 18m, null, category, []))).Id!.Value;
+        int third = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(aftersun, 3m))).OrderId!.Value;
+        await Store(db).SetLineAsync(location, "rep-a", third, new OrderEntry(spf30, 1m));
+        applied = Assert.Single((await Store(db).ReadAsync(location, "rep-a", third)).Order!.Offers);
+        Assert.Equal((mix, 1m, 8m), (applied.PromotionId, applied.Quantity, applied.Discount));
+        Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
+            location, "rep-a", third, [new(spf30, 1m, 10m), new(aftersun, 3m, 8m)], [new(mix, 1m, 8m)])).Status);
+        Assert.Equal(DraftOrderStatus.Done, (await Store(db).SetLineAsync(
+            location, "rep-a", third, new OrderEntry(spf30, 2m), LocationOrderState.Pending)).Status);
+        Assert.Equal([1m, 2m], await db.Set<OfferMatch>().Select(match => match.Quantity).OrderBy(q => q).ToListAsync());
+
         await db.CatalogItems.Where(item => item.Id == aftersun)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, ProductAvailability.Unavailable));
         var later = new FakeTimeProvider(DateTimeOffset.UtcNow.AddDays(2));
         await new OrderAcceptanceStore(db, TestCutOff.At(17, later), later).AcceptDueAsync();
         Assert.Equal(3.33m, (await db.LocationOrderOffers.AsNoTracking().SingleAsync(offer => offer.OrderId == second)).Discount);
+
+        // 20 of the 28 that saved 10 is left.
+        Assert.Equal(7.14m, (await db.LocationOrderOffers.AsNoTracking().SingleAsync(offer => offer.OrderId == third)).Discount);
 
         static DraftOrderStore Store(OrderingDbContext own) => new(
             own,

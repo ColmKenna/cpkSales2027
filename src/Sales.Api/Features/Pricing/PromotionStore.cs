@@ -26,14 +26,21 @@ internal sealed record NewPromotion(
 /// <summary>A product for a new bundle. The unit is the one that the caller saw.</summary>
 internal sealed record NewBundleItem(Guid ProductId, decimal Quantity, UnitOfMeasure Unit);
 
+/// <summary>
+///     A Mix and Match promotion to create, already checked by <see cref="PromotionEndpoints" />. It has a range, a category
+///     or products to choose from.
+/// </summary>
+internal sealed record NewMixAndMatch(
+    string Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, IReadOnlyCollection<Guid> ProductIds);
+
 internal enum AddPromotionStatus
 {
     Added,
 
-    /// <summary>One of the products does not exist, or the range does not or is archived.</summary>
+    /// <summary>One of the products does not exist, or the range or category does not or is archived.</summary>
     NotFound,
 
-    /// <summary>A product is sold by another unit than the caller saw.</summary>
+    /// <summary>A product is sold by another unit than the caller saw, or by measure in a mix and match.</summary>
     UnitChanged,
 
     /// <summary>
@@ -41,7 +48,7 @@ internal enum AddPromotionStatus
     /// </summary>
     QuantityNotAllowed,
 
-    /// <summary>The price of the reward or the bundle is not below what it costs at base prices.</summary>
+    /// <summary>The price is not below what the reward, the bundle or the dearest mix costs at base prices.</summary>
     PriceNotLower,
 
     /// <summary>A promotion that runs now has the name.</summary>
@@ -58,7 +65,11 @@ internal static class PromotionQueries
             .Include(p => ((BuyXGetYPromotion)p).TriggerProduct)
             .Include(p => ((BuyXGetYPromotion)p).TriggerRange)
             .Include(p => ((BuyXGetYPromotion)p).RewardProduct)
-            .Include(p => ((BundlePromotion)p).Items).ThenInclude(item => item.Product);
+            .Include(p => ((BundlePromotion)p).Items).ThenInclude(item => item.Product)
+            .Include(p => ((MixAndMatchPromotion)p).Range)
+            .Include(p => ((MixAndMatchPromotion)p).Category)
+            .Include(p => ((MixAndMatchPromotion)p).Products).ThenInclude(product => product.Product)
+            .AsSplitQuery();
 }
 
 /// <summary>
@@ -139,6 +150,56 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
                     ProductId = item.ProductId, Quantity = item.Quantity, Unit = item.Unit
                 })
             ],
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Creates a mix and match. A range or category without products can get them later, so its price is not checked.
+    /// </summary>
+    public async Task<AddPromotionResult> AddMixAndMatchAsync(
+        NewMixAndMatch added, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> members;
+        if (added.RangeId is { } rangeId)
+        {
+            if (!await db.ProductRanges.AnyAsync(r => r.Id == rangeId && !r.IsArchived, cancellationToken))
+                return new AddPromotionResult(AddPromotionStatus.NotFound);
+            members = db.CatalogItems.Where(item =>
+                db.RangeProducts.Any(link => link.RangeId == rangeId && link.ProductId == item.Id));
+        }
+        else if (added.CategoryId is { } categoryId)
+        {
+            CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(cancellationToken);
+            if (tree.Find(categoryId) is not { IsArchived: false } category)
+                return new AddPromotionResult(AddPromotionStatus.NotFound);
+            int?[] categoryIds = [.. tree.WithDescendants(category).Select(node => (int?)node.Id)];
+            members = db.CatalogItems.Where(item => categoryIds.Contains(item.CategoryId));
+        }
+        else
+        {
+            Guid[] productIds = [.. added.ProductIds];
+            members = db.CatalogItems.Where(item => productIds.Contains(item.Id));
+            if (await members.CountAsync(cancellationToken) != productIds.Length)
+                return new AddPromotionResult(AddPromotionStatus.NotFound);
+            if (await members.AnyAsync(item => item.Unit != UnitOfMeasure.Each, cancellationToken))
+                return new AddPromotionResult(AddPromotionStatus.UnitChanged);
+        }
+
+        decimal? dearest = await members.Where(item => item.Unit == UnitOfMeasure.Each)
+            .MaxAsync(item => (decimal?)item.UnitPrice, cancellationToken);
+        if (added.Price >= added.Quantity * dearest)
+            return new AddPromotionResult(AddPromotionStatus.PriceNotLower);
+
+        return await InsertAsync(new MixAndMatchPromotion
+        {
+            Name = added.Name,
+            NormalizedName = NameRules.Normalize(added.Name),
+            SetQuantity = added.Quantity,
+            SetPrice = added.Price,
+            RangeId = added.RangeId,
+            CategoryId = added.CategoryId,
+            Products = [.. added.ProductIds.Select(id => new MixAndMatchProduct { ProductId = id })],
             CreatedAtUtc = timeProvider.GetUtcNow()
         }, cancellationToken);
     }

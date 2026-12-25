@@ -411,6 +411,186 @@ public sealed class PromotionTests : IAsyncLifetime
             Assert.Equal(expected, (await _promotions.AddBundleAsync(name, price, items)).Status);
     }
 
+    [Fact]
+    public async Task Should_GiveTheMixPriceAndFixIt_When_TheOrderHasEnoughFromTheRange()
+    {
+        int mix = await AddMixAsync(range: await AddRangeAsync(_spf30, _spf50, _aftersun));
+        int order = await StartAsync(1m);
+        await SetAsync(order, _spf50, 1m);
+        Assert.Empty((await ReadAsync(order)).Offers);
+
+        // 12 + 12 + 10 for 25, and the Aftersun at 8 is left alone.
+        await SetAsync(order, _aftersun, 1m);
+        await SetAsync(order, _spf50, 2m);
+        DraftOrder draft = await ReadAsync(order);
+        DraftOrderOffer offer = Assert.Single(draft.Offers);
+        Assert.Equal((mix, 1m, 1m, 9m), (offer.PromotionId, offer.Earned, offer.Quantity, offer.Discount));
+        MixAndMatchTerms terms = Assert.IsType<MixAndMatchTerms>(offer.Terms);
+        Assert.Equal((3, 25m, "Suncare"), (terms.Quantity, terms.Price, terms.SourceName));
+        Assert.Equal([(_spf30, true), (_spf50, true), (_aftersun, false)],
+            draft.Lines.OrderBy(line => line.ResolvedPrice == 8m).ThenBy(line => line.ResolvedPrice)
+                .Select(line => (line.ProductId, line.IsInOffer)));
+        Assert.Equal(DraftOrderStatus.InOffer, await OverrideAsync(order, 9m));
+        await SubmitAsync(order);
+        Assert.Equal([(_spf30, 1m), (_spf50, 2m)], await ReadMatchesAsync());
+
+        // A submitted order keeps it after it has ended and a product has left the range, and matches again.
+        await _promotions.EndAsync(mix);
+        await _db.RangeProducts.Where(link => link.ProductId == _spf50).ExecuteDeleteAsync();
+        await SetAsync(order, _aftersun, 4m, Pending);
+        Assert.Equal((1m, 9m), await ReadStoredOfferAsync());
+
+        // 12 + 12 + 12 and then 10 + 8 + 8.
+        await SetAsync(order, _spf50, 3m, Pending);
+        Assert.Equal((2m, 12m), await ReadStoredOfferAsync());
+        Assert.Equal([(_spf30, 1m), (_spf50, 3m), (_aftersun, 2m)], await ReadMatchesAsync());
+        await _store.RemoveLineAsync(_shop, Colm, order, _spf50, Pending);
+        Assert.Equal((1m, 1m), await ReadStoredOfferAsync());
+        Assert.Equal([(_spf30, 1m), (_aftersun, 2m)], await ReadMatchesAsync());
+        await SetAsync(order, _aftersun, 1m, Pending);
+        Assert.False(await _db.LocationOrderOffers.AnyAsync());
+        Assert.Empty(await ReadMatchesAsync());
+    }
+
+    [Fact]
+    public async Task Should_CountEverythingBeneathIt_When_TheMixIsFromACategory()
+    {
+        var categories = new CategoryStore(_db);
+        int suncare = (await categories.AddAsync("Suncare", null)).Category!.Id;
+        int lotions = (await categories.AddAsync("Lotions", suncare)).Category!.Id;
+        int other = (await categories.AddAsync("Other", null)).Category!.Id;
+        await FileAsync(_spf30, suncare);
+        await FileAsync(_spf50, lotions);
+        await FileAsync(_aftersun, other);
+        await AddMixAsync(category: suncare);
+        int order = await StartAsync(1m);
+        await SetAsync(order, _aftersun, 5m);
+        await SetAsync(order, _spf50, 1m);
+        Assert.Empty((await ReadAsync(order)).Offers);
+
+        await SetAsync(order, _spf30, 2m);
+        DraftOrderOffer offer = Assert.Single((await ReadAsync(order)).Offers);
+        Assert.Equal((7m, "Suncare"), (offer.Discount, Assert.IsType<MixAndMatchTerms>(offer.Terms).SourceName));
+
+        await FileAsync(_spf50, other);
+        Assert.Empty((await ReadAsync(order)).Offers);
+        await _db.Categories.Where(category => category.Id == lotions)
+            .ExecuteUpdateAsync(category => category.SetProperty(c => c.IsArchived, true));
+        Assert.Equal(AddPromotionStatus.NotFound,
+            (await _promotions.AddMixAndMatchAsync(NewMix("Late", category: lotions))).Status);
+
+        Task FileAsync(Guid product, int category) => _db.CatalogItems.Where(item => item.Id == product)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
+    }
+
+    [Fact]
+    public async Task Should_NameOnlyWhatTheRepMaySee_When_TheMixListsARestrictedProduct()
+    {
+        await AddMixAsync(products: [_spf30, _spf50, _aftersun]);
+        await RestrictAsync(_aftersun);
+        int order = await StartAsync(3m);
+
+        MixAndMatchTerms terms = Assert.IsType<MixAndMatchTerms>(Assert.Single((await ReadAsync(order)).Offers).Terms);
+        Assert.Null(terms.SourceName);
+        Assert.Equal(["SPF30", "SPF50"], terms.ProductNames);
+
+        // Once the order is submitted, the rep still sees it without the product, but not when it uses a hidden one.
+        await SubmitAsync(order);
+        Assert.Equal(terms.ProductNames,
+            Assert.IsType<MixAndMatchTerms>(Assert.Single((await ReadAsync(order)).Offers).Terms).ProductNames);
+        await RestrictAsync(_spf30);
+        DraftOrderOffer hidden = Assert.Single((await ReadAsync(order)).Offers);
+        Assert.Equal((null, 5m), (hidden.Terms, hidden.Discount));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheShareOfWhatIsLeft_When_TheCutOffTakesPartOfAMixOff()
+    {
+        await AddMixAsync(range: await AddRangeAsync(_spf30, _spf50, _aftersun));
+        int order = await StartAsync(1m), untouched = await StartAsync(1m);
+        await SetAsync(order, _spf50, 2m);
+        await SetAsync(order, _aftersun, 1m);
+        await SetAsync(untouched, _spf50, 1m);
+        await SetAsync(untouched, _aftersun, 5m);
+        await SubmitAsync(order);
+        await SubmitAsync(untouched);
+        await MarkAsync(_spf50, ProductAvailability.Unavailable);
+        await AcceptAsync();
+
+        // 10 of the 34 is left, and so is 10/34 of the 9 that the mix saved.
+        var orders = new HeadOfficeOrderStore(_db, TestCutOff.At(17, _clock), new BusinessCalendar(_clock));
+        SavedOffer saved = Assert.Single((await orders.FindAsync(order))!.Offers);
+        Assert.Equal((true, 1m, 2.65m), (saved.IsPartial, saved.Quantity, saved.Discount));
+
+        // 12 + 10 + 8 saved 5, and 18 of that 30 is left.
+        Assert.Equal(3m, Assert.Single((await orders.FindAsync(untouched))!.Offers).Discount);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheWholeSaving_When_TheCutOffTakesOnlyOtherLinesOff()
+    {
+        await AddMixAsync(range: await AddRangeAsync(_spf30, _spf50, _aftersun));
+        int order = await StartAsync(1m);
+        await SetAsync(order, _spf50, 2m);
+        await SetAsync(order, _aftersun, 1m);
+        await SubmitAsync(order);
+        await MarkAsync(_aftersun, ProductAvailability.Unavailable);
+        await AcceptAsync();
+
+        var orders = new HeadOfficeOrderStore(_db, TestCutOff.At(17, _clock), new BusinessCalendar(_clock));
+        SavedOffer saved = Assert.Single((await orders.FindAsync(order))!.Offers);
+        Assert.Equal((false, 9m), (saved.IsPartial, saved.Discount));
+    }
+
+    [Fact]
+    public async Task Should_RefuseAMix_When_ItDoesNotFitTheProducts()
+    {
+        await AddAsync();
+        Guid[] both = [_spf30, _spf50];
+        await AssertAsync(AddPromotionStatus.DuplicateName, NewMix("SUMMER", products: both));
+        await AssertAsync(AddPromotionStatus.NotFound, NewMix("Other", products: [_spf30, Guid.NewGuid()]));
+        await AssertAsync(AddPromotionStatus.NotFound, NewMix("Other", range: 999));
+        await AssertAsync(AddPromotionStatus.NotFound, NewMix("Other", category: 999));
+        await AssertAsync(AddPromotionStatus.PriceNotLower, NewMix("Other", products: both) with { Price = 36m });
+        await AssertAsync(AddPromotionStatus.Added, NewMix("Other", products: both) with { Price = 35.99m });
+        await AssertAsync(AddPromotionStatus.Added, NewMix("Empty for now", range: await AddRangeAsync()));
+        await _db.CatalogItems.Where(item => item.Id == _spf50)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, UnitOfMeasure.Kilogram));
+        await AssertAsync(AddPromotionStatus.UnitChanged, NewMix("Another", products: both));
+
+        async Task AssertAsync(AddPromotionStatus expected, NewMixAndMatch mix) =>
+            Assert.Equal(expected, (await _promotions.AddMixAndMatchAsync(mix)).Status);
+    }
+
+    /// <summary>Any 3 for 25.</summary>
+    private static NewMixAndMatch NewMix(string name, int? range = null, int? category = null, Guid[]? products = null) =>
+        new(name, 3, 25m, range, category, products ?? []);
+
+    private async Task<int> AddMixAsync(int? range = null, int? category = null, Guid[]? products = null) =>
+        (await _promotions.AddMixAndMatchAsync(NewMix("Any 3", range, category, products))).Id!.Value;
+
+    private async Task<int> AddRangeAsync(params Guid[] products) =>
+        (await new ProductRangeStore(_db).CreateAsync("Suncare", products.ToHashSet())).Range!.Id;
+
+    private async Task RestrictAsync(Guid product)
+    {
+        var group = new RestrictionGroup { Name = $"Group {product}", NormalizedName = $"GROUP {product}" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(product, group.Id);
+    }
+
+    /// <summary>What the only stored mix uses, SPF30 first and Aftersun last.</summary>
+    private async Task<(Guid, decimal)[]> ReadMatchesAsync()
+    {
+        List<Guid> inOrder = [_spf30, _spf50, _aftersun];
+        return
+        [
+            .. (await _db.Set<OfferMatch>().AsNoTracking().ToListAsync())
+                .OrderBy(match => inOrder.IndexOf(match.ProductId)).Select(match => (match.ProductId, match.Quantity))
+        ];
+    }
+
     /// <summary>One each of SPF30, SPF50 and Aftersun, which cost 30 together, for 24.</summary>
     private async Task<int> AddBundleAsync() => (await _promotions.AddBundleAsync("Summer Starter", 24m,
         [.. new[] { _spf30, _spf50, _aftersun }.Select(id => new NewBundleItem(id, 1m, UnitOfMeasure.Each))])).Id!.Value;

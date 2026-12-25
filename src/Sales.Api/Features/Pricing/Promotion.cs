@@ -94,13 +94,55 @@ internal sealed class BundleItem
     public required UnitOfMeasure Unit { get; init; }
 }
 
+/// <summary>
+///     Any products of a set that cost less when an order has enough of them together. The dearest ones go first, and an
+///     order with several times enough gets the price for each time that it saves something. It counts only products that
+///     are sold as Each.
+/// </summary>
+internal sealed class MixAndMatchPromotion : Promotion
+{
+    /// <summary>How many it takes to get <see cref="SetPrice" />. They can be the same product.</summary>
+    public required int SetQuantity { get; init; }
+
+    /// <summary>What that many cost together, without tax.</summary>
+    public required decimal SetPrice { get; init; }
+
+    /// <summary>The range to choose from, or null when it is a category or <see cref="Products" />.</summary>
+    public int? RangeId { get; init; }
+
+    public ProductRange? Range { get; init; }
+
+    /// <summary>The category to choose from, with everything beneath it.</summary>
+    public int? CategoryId { get; init; }
+
+    public Category? Category { get; init; }
+
+    /// <summary>The products to choose from. Empty when it is a range or a category.</summary>
+    public ICollection<MixAndMatchProduct> Products { get; init; } = [];
+
+    public override IEnumerable<Guid> NamedProductIds => Products.Select(product => product.ProductId);
+}
+
+/// <summary>A product to choose in a <see cref="MixAndMatchPromotion" />.</summary>
+internal sealed class MixAndMatchProduct
+{
+    public int PromotionId { get; init; }
+    public required Guid ProductId { get; init; }
+    public CatalogItem Product { get; init; } = null!;
+}
+
 /// <summary>What a promotion offers, for people to read.</summary>
 [JsonDerivedType(typeof(BuyXGetYTerms), "BuyXGetY")]
 [JsonDerivedType(typeof(BundleTerms), "Bundle")]
+[JsonDerivedType(typeof(MixAndMatchTerms), "MixAndMatch")]
 internal abstract record PromotionTerms(string Name)
 {
     /// <summary>Describes a promotion that was loaded <see cref="PromotionQueries.WithNames">with names</see>.</summary>
-    public static PromotionTerms Of(Promotion promotion) => promotion switch
+    /// <param name="maySee">
+    ///     Whether the reader may see a product, or null for one who sees all. It leaves products out of a mix and match,
+    ///     which works without them. Other promotions must not be described to someone who may not see every product.
+    /// </param>
+    public static PromotionTerms Of(Promotion promotion, Func<Guid, bool>? maySee = null) => promotion switch
     {
         BuyXGetYPromotion offer => new BuyXGetYTerms(
             offer.Name,
@@ -121,6 +163,18 @@ internal abstract record PromotionTerms(string Name)
                     .OrderBy(item => item.Product.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(item => item.Product.Sku, StringComparer.Ordinal)
                     .Select(item => new BundleItemTerms(item.Product.Name, item.Quantity, item.Unit))
+            ]),
+        MixAndMatchPromotion mix => new MixAndMatchTerms(
+            mix.Name,
+            mix.SetQuantity,
+            mix.SetPrice,
+            mix.Range?.Name ?? mix.Category?.Name,
+            [
+                .. mix.Products
+                    .Where(product => maySee?.Invoke(product.ProductId) != false)
+                    .OrderBy(product => product.Product.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(product => product.Product.Sku, StringComparer.Ordinal)
+                    .Select(product => product.Product.Name)
             ]),
         _ => throw new NotSupportedException($"{promotion.GetType().Name} has no terms.")
     };
@@ -144,3 +198,11 @@ internal sealed record BundleTerms(string Name, decimal Price, IReadOnlyList<Bun
     : PromotionTerms(Name);
 
 internal sealed record BundleItemTerms(string ProductName, decimal Quantity, UnitOfMeasure Unit);
+
+/// <summary>
+///     Price is for Quantity of them together. SourceName is the range or category to choose from, or null when it is
+///     ProductNames.
+/// </summary>
+internal sealed record MixAndMatchTerms(
+    string Name, int Quantity, decimal Price, string? SourceName, IReadOnlyList<string> ProductNames)
+    : PromotionTerms(Name);

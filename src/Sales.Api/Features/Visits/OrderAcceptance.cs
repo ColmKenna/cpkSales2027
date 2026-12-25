@@ -9,8 +9,8 @@ namespace Sales.Api.Features.Visits;
 ///     Accepts the pending orders whose cut-off has passed, which releases them to the warehouse. It first takes off the
 ///     lines whose product Head Office has taken off sale since. Products that are temporarily unavailable, and those in
 ///     run-out with nothing left, stay on: the first come back, and these orders took the last of the others. An offer
-///     stays when what earned it cannot be supplied, unless its reward is all that is left. What is left of a bundle keeps
-///     its share of what the bundle saved.
+///     stays when what earned it cannot be supplied, unless its reward is all that is left. What is left of a bundle or a
+///     mix and match keeps its share of what that saved.
 /// </summary>
 internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cutOff, TimeProvider timeProvider)
 {
@@ -58,6 +58,7 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                 .Include(o => o.Replacements)
                 .Include(o => o.Offers).ThenInclude(offer => offer.Promotion)
                 .ThenInclude(promotion => ((BundlePromotion)promotion).Items)
+                .Include(o => o.Offers).ThenInclude(offer => offer.Matches)
                 .AsSplitQuery()
                 .SingleOrDefaultAsync(
                     o => o.Id == orderId && o.State == LocationOrderState.Pending, cancellationToken);
@@ -84,14 +85,13 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
             foreach (LocationOrderOffer offer in order.Offers.ToArray())
             {
                 bool isLeft;
-                if (offer.Promotion is BundlePromotion bundle)
+                if (offer.Promotion is BuyXGetYPromotion { RewardProductId: var rewardId })
+                    isLeft = order.Lines.Any(line => line.ProductId == rewardId);
+                else
                 {
-                    offer.Discount = ShareOf(offer, bundle);
+                    offer.Discount = ShareOf(offer.Discount, UsedBy(offer));
                     isLeft = offer.Discount > 0m;
                 }
-                else
-                    isLeft = offer.Promotion is BuyXGetYPromotion { RewardProductId: var rewardId } &&
-                        order.Lines.Any(line => line.ProductId == rewardId);
 
                 if (!isLeft)
                     order.Offers.Remove(offer);
@@ -114,15 +114,19 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                     throw;
             }
 
-            decimal ShareOf(LocationOrderOffer offer, BundlePromotion bundle)
-            {
-                decimal whole = CostOf(bundle.Items), left = CostOf(bundle.Items.Where(item => kept.Contains(item.ProductId)));
-                return left == whole
-                    ? offer.Discount
-                    : decimal.Round(offer.Discount * left / whole, 2, MidpointRounding.AwayFromZero);
+            static MatchedLine[] UsedBy(LocationOrderOffer offer) => offer.Promotion is BundlePromotion bundle
+                ? [.. bundle.Items.Select(item => new MatchedLine(item.ProductId, offer.Quantity * item.Quantity))]
+                : [.. offer.Matches.Select(match => new MatchedLine(match.ProductId, match.Quantity))];
 
-                decimal CostOf(IEnumerable<BundleItem> items) =>
-                    items.Sum(item => Quantities.Cost(offer.Quantity * item.Quantity, prices[item.ProductId]));
+            decimal ShareOf(decimal discount, MatchedLine[] used)
+            {
+                decimal whole = CostOf(used), left = CostOf(used.Where(line => kept.Contains(line.ProductId)));
+                return left == whole
+                    ? discount
+                    : decimal.Round(discount * left / whole, 2, MidpointRounding.AwayFromZero);
+
+                decimal CostOf(IEnumerable<MatchedLine> lines) =>
+                    lines.Sum(line => Quantities.Cost(line.Quantity, prices[line.ProductId]));
             }
 
             void Remove(LocationOrderLine line, NotSuppliedReason reason)

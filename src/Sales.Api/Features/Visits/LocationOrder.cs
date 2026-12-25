@@ -160,7 +160,8 @@ internal sealed class LocationOrderLine
 
 /// <summary>
 ///     A promotion that applies to a submitted order. A free reward is on the order as a line. A reward at a lower price
-///     and the products of a bundle stay on the lines that the customer pays for, whose own prices do not change.
+///     and the products of a bundle or a mix and match stay on the lines that the customer pays for, whose own prices do
+///     not change.
 /// </summary>
 internal sealed class LocationOrderOffer
 {
@@ -168,11 +169,26 @@ internal sealed class LocationOrderOffer
     public required int PromotionId { get; init; }
     public Promotion Promotion { get; init; } = null!;
 
-    /// <summary>How much of the reward the order gets, in the promotion's unit, or how many sets of a bundle.</summary>
+    /// <summary>How much of the reward the order gets, in the promotion's unit, or how many sets.</summary>
     public required decimal Quantity { get; set; }
 
     /// <summary>What the offer takes off the order's total. Zero for a free reward.</summary>
     public required decimal Discount { get; set; }
+
+    /// <summary>
+    ///     What a mix and match uses. It is stored because which products those are depends on the whole order. Empty for
+    ///     other promotions. The cut-off leaves it as it was.
+    /// </summary>
+    public ICollection<OfferMatch> Matches { get; init; } = [];
+}
+
+/// <summary>How much of a line that the customer pays for a <see cref="LocationOrderOffer" /> uses.</summary>
+internal sealed class OfferMatch
+{
+    public int OrderId { get; init; }
+    public int PromotionId { get; init; }
+    public required Guid ProductId { get; init; }
+    public required decimal Quantity { get; set; }
 }
 
 /// <summary>A product that a rep took off an order, so that the Low tab can say so.</summary>

@@ -412,6 +412,16 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             // Several times one line's quantity can be earned, which needs more digits than a line has.
             offer.Property(o => o.Quantity).HasPrecision(13, Quantities.MaxDecimals);
             offer.Property(o => o.Discount).HasPrecision(18, 2);
+            offer.HasMany(o => o.Matches).WithOne().HasForeignKey(match => new { match.OrderId, match.PromotionId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OfferMatch>(match =>
+        {
+            match.ToTable("OfferMatches");
+            match.HasKey(m => new { m.OrderId, m.PromotionId, m.ProductId });
+            match.HasOne<CatalogItem>().WithMany().HasForeignKey(m => m.ProductId).OnDelete(DeleteBehavior.Restrict);
+            match.Property(m => m.Quantity).HasPrecision(9, Quantities.MaxDecimals);
         });
 
         modelBuilder.Entity<RemovedOrderLine>(line =>
@@ -627,7 +637,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             // The names are stored, so they must not change.
             promotion.HasDiscriminator<string>("Shape")
                 .HasValue<BuyXGetYPromotion>("BuyXGetY")
-                .HasValue<BundlePromotion>("Bundle");
+                .HasValue<BundlePromotion>("Bundle")
+                .HasValue<MixAndMatchPromotion>("MixAndMatch");
             promotion.Property("Shape").HasMaxLength(20);
 
             // Every shape shares the table, so the database lets the columns of each one be empty.
@@ -637,6 +648,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                     "CK_Promotions_OneTrigger",
                     "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
                 table.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+                table.HasCheckConstraint(
+                    "CK_Promotions_MixAndMatch",
+                    "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
             });
         });
 
@@ -666,6 +680,23 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasKey(i => new { i.PromotionId, i.ProductId });
             item.HasOne(i => i.Product).WithMany().HasForeignKey(i => i.ProductId).OnDelete(DeleteBehavior.Restrict);
             item.Property(i => i.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+        });
+
+        modelBuilder.Entity<MixAndMatchPromotion>(promotion =>
+        {
+            promotion.Property(p => p.SetPrice).HasPrecision(18, 2);
+            promotion.HasOne(p => p.Range).WithMany().HasForeignKey(p => p.RangeId).OnDelete(DeleteBehavior.Restrict);
+            promotion.HasOne(p => p.Category).WithMany().HasForeignKey(p => p.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+            promotion.HasMany(p => p.Products).WithOne().HasForeignKey(product => product.PromotionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MixAndMatchProduct>(product =>
+        {
+            product.ToTable("MixAndMatchProducts");
+            product.HasKey(p => new { p.PromotionId, p.ProductId });
+            product.HasOne(p => p.Product).WithMany().HasForeignKey(p => p.ProductId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Order>(order =>

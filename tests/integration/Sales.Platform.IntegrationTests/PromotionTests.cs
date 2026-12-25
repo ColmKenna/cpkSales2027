@@ -16,6 +16,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     private const string PromotionsPage = "/head-office/promotions";
     private const string CreatePage = $"{PromotionsPage}/new";
     private const string BundlePage = $"{PromotionsPage}/new-bundle";
+    private const string MixPage = $"{PromotionsPage}/new-mix-and-match";
     private const string PromotionsApi = "/api/v1/staff/head-office/promotions";
 
     [Fact]
@@ -225,6 +226,134 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Its share for what could be supplied", await ReadAsync(browser, $"{order}/details"));
     }
 
+    [Fact]
+    public async Task Should_MatchTheDearestOnARepsOrder_When_HeadOfficeCreatesAMixFromARange()
+    {
+        (Guid Id, string Price)[] products =
+        [
+            (await AddProductAsync("Mix A", 12m), "12.00"), (await AddProductAsync("Mix B", 11m), "11.00"),
+            (await AddProductAsync("Mix C", 10m), "10.00"), (await AddProductAsync("Mix D", 6m), "6.00")
+        ];
+        int range = await AddRangeAsync("Suncare Range", [.. products.Select(product => product.Id)]);
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        Assert.Contains($@"href=""{MixPage}""", await ReadAsync(office, PromotionsPage));
+        Assert.Contains($@"<option value=""{range}"">Suncare Range</option>", await ReadAsync(office, MixPage));
+        string form = $"{MixPage}?RangeId={range}", page = await ReadAsync(office, form);
+        Assert.Contains("What is in it can change", page);
+
+        string refused = await PostPageAsync(office, form, page, Mix("Suncare 3", "1", "0"));
+        Assert.Contains("Enter a whole number from 2 to 999.", refused);
+        Assert.Contains("Enter a price above zero, such as 25.00", refused);
+        Assert.Contains(@"value=""Suncare 3""", refused);
+        Assert.Contains("Enter less than 3 of the dearest product cost",
+            await PostPageAsync(office, form, page, Mix("Suncare 3", "3", "36")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, Mix("Suncare 3", "3", "25.00")));
+        string list = await ReadAsync(office, PromotionsPage);
+        Assert.Contains("Suncare 3 is live.", list);
+        Assert.Contains($"Any 3 from Suncare Range for {25m:C}", list);
+        Assert.Contains("For every 3 on an Order, starting with the highest prices", list);
+        Assert.Contains("A live promotion already has this name.",
+            await PostPageAsync(office, form, page, Mix("suncare 3", "3", "25.00")));
+
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, products[0].Id, "1"), review = $"{order}?tab=review";
+        string draft = await ReadAsync(browser, review);
+        foreach ((Guid id, _) in products[1..])
+        {
+            await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+                browser, $"{order}?handler=Set&productId={id}", draft, ("OrderQuantity", "1")));
+            draft = await ReadAsync(browser, review);
+        }
+
+        Assert.Contains($"3 for {25m:C}: <strong>{8m:C} off</strong>", draft);
+        Assert.Contains($"Total without tax: <strong>{31m:C}</strong>", draft);
+
+        string offers = draft[draft.IndexOf("ReviewedOffers[0].PromotionId", StringComparison.Ordinal)..];
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", draft, [
+            .. products.SelectMany((product, i) => new[]
+            {
+                ($"Reviewed[{i}].ProductId", $"{product.Id}"), ($"Reviewed[{i}].Quantity", "1"),
+                ($"Reviewed[{i}].UnitPrice", product.Price)
+            }),
+            ("ReviewedOffers[0].PromotionId", offers.Split(@"value=""")[1].Split('"')[0]),
+            ("ReviewedOffers[0].Quantity", "1"), ("ReviewedOffers[0].Discount", "8.00")]));
+        foreach (string saved in new[]
+                 {
+                     await ReadAsync(browser, $"{order}/details"),
+                     await ReadAsync(office, $"/head-office/orders/{order.Split('/')[^1]}")
+                 })
+        {
+            Assert.Contains($"3 for {25m:C}: <strong>{8m:C} off</strong>", saved);
+            Assert.Contains($"{31m:C}", saved);
+        }
+    }
+
+    [Fact]
+    public async Task Should_ChooseFromAListOrACategory_When_HeadOfficeCreatesAMix()
+    {
+        Guid first = await AddProductAsync("Listed A", 12m), second = await AddProductAsync("Listed B", 11m),
+            loose = await AddProductAsync("Listed loose", 9m);
+        int category;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            category = (await scope.ServiceProvider.GetRequiredService<CategoryStore>().AddAsync("Mix category", null)).Category!.Id;
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CatalogItems.Where(item => item.Id == loose)
+                .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, UnitOfMeasure.Kilogram));
+        }
+
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = await ReadAsync(office, $"{MixPage}?Products={first}&Find=Listed");
+        Assert.Contains($"{MixPage}?Products={first},{second}", Uri.UnescapeDataString(page));
+        Assert.DoesNotContain("The offer", page);
+
+        // A product sold by weight has to come out again before there is an offer.
+        string withLoose = $"{MixPage}?Products={first},{second},{loose}";
+        page = await ReadAsync(office, withLoose);
+        Assert.Contains("only counts products sold as Each", page);
+        Assert.DoesNotContain("The offer", page);
+        Assert.Contains("Nothing was saved.", await PostPageAsync(office, withLoose, page, Mix("Listed", "2", "20")));
+
+        string form = $"{MixPage}?Products={first},{second}";
+        page = await ReadAsync(office, form);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, Mix("Listed", "2", "20")));
+        Assert.Contains($"Any 2 from Listed A or Listed B for {20m:C}", await ReadAsync(office, PromotionsPage));
+
+        Assert.Contains($@"<option value=""{category}"">Mix category</option>", await ReadAsync(office, MixPage));
+        form = $"{MixPage}?CategoryId={category}";
+        page = await ReadAsync(office, form);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, Mix("From category", "2", "20")));
+        Assert.Contains($"Any 2 from Mix category for {20m:C}", await ReadAsync(office, PromotionsPage));
+
+        await AssertStatusAsync(HttpStatusCode.BadRequest, office.GetAsync($"{form}&Products={first}"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, office.GetAsync($"{MixPage}?Products={first},{first}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, office.GetAsync($"{MixPage}?RangeId=99999"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, office.GetAsync($"{MixPage}?CategoryId=99999"));
+    }
+
+    [Fact]
+    public async Task Should_RefuseAMix_When_TheRequestIsNotOne()
+    {
+        Guid first = await AddProductAsync("Refused mix A", 8m), second = await AddProductAsync("Refused mix B", 8m);
+        Guid[] both = [first, second];
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        foreach (object body in new object[]
+                 {
+                     new { name = "", quantity = 3, price = 20, productIds = both },
+                     new { name = "A", quantity = 3, price = 20 },
+                     new { name = "A", quantity = 3, price = 20, productIds = both, rangeId = 1 },
+                     new { name = "A", quantity = 3, price = 20, categoryId = 1, rangeId = 1 },
+                     new { name = "A", quantity = 3, price = 20, productIds = new[] { first } },
+                     new { name = "A", quantity = 3, price = 20, productIds = new[] { first, first } },
+                     new { name = "A", quantity = 3, price = 20, productIds = Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()) },
+                     new { name = "A", quantity = 1, price = 5, productIds = both },
+                     new { name = "A", quantity = 1000, price = 20, productIds = both },
+                     new { name = "A", quantity = 3, price = 0, productIds = both },
+                     new { name = "A", quantity = 3, price = 24, productIds = both }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{PromotionsApi}/mix-and-match", body));
+    }
+
     [Theory]
     [InlineData("not-an-id")]
     [InlineData("00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000001")]
@@ -281,12 +410,14 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     {
         StaffSite.Account account = site.CreateAccount([role]);
         using HttpClient browser = site.Browser(account), api = site.Api(account);
-        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage })
+        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage, MixPage })
             await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(page));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(PromotionsApi));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(PromotionsApi, new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
             api.PostAsJsonAsync($"{PromotionsApi}/bundles", new { name = "Refused" }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PostAsJsonAsync($"{PromotionsApi}/mix-and-match", new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsync($"{PromotionsApi}/1/end", null));
     }
 
@@ -301,6 +432,16 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             ($"Items[{i}].ProductId", $"{item.Product}"), ($"Items[{i}].Unit", "Each"), ($"Items[{i}].Quantity", item.Quantity)
         })
     ];
+
+    private static (string, string)[] Mix(string name, string quantity, string price) =>
+        [("Name", name), ("Quantity", quantity), ("Price", price)];
+
+    private async Task<int> AddRangeAsync(string name, Guid[] products)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<ProductRangeStore>()
+            .CreateAsync(name, products.ToHashSet())).Range!.Id;
+    }
 
     private async Task CreateAsync(object promotion)
     {
