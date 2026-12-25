@@ -679,7 +679,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }));
         Assert.Equal(5, added.Sum(result => result.Range!.Added));
         var ranges = new ProductRangeStore(db);
-        Assert.Equal([range with { ProductCount = 6 }], await ranges.ListAsync());
+        Assert.Equal([new RangeAvailability(range with { ProductCount = 6 }, 6)], await ranges.ListAsync());
         Assert.Equal(
             [new ProductRangeChoice(range.Id, range.Name, true)], await ranges.ListForProductAsync(products[1]));
 
@@ -697,7 +697,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }));
         Assert.Equal(6, Assert.Single(copied, result => result.Status == ChangeRangeStatus.Done).Range!.ProductCount);
         Assert.Equal(5, copied.Count(result => result.Status == ChangeRangeStatus.DuplicateName));
-        Assert.Equal([6, 6], (await ranges.ListAsync()).Select(r => r.ProductCount));
+        Assert.Equal([6, 6], (await ranges.ListAsync()).Select(r => r.Range.ProductCount));
 
         // An archived range gives its name back.
         await db.ProductRanges.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
@@ -726,7 +726,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         Assert.Equal(3, archived.Count(result => result.Status == ArchiveRangeStatus.Archived));
         Assert.Single(archived, result => result.Status == ArchiveRangeStatus.ImpactChanged);
-        int last = Assert.Single(await ranges.ListAsync()).Id;
+        int last = Assert.Single(await ranges.ListAsync()).Range.Id;
         var store = new RangeArchiveStore(db, TimeProvider.System);
         RangeArchivePreview preview = (await store.PreviewAsync(last)).Preview!;
         Assert.Equal((new RangeArchiveImpact(1, 0), 0), (preview.Impact, preview.OpenOrders));
@@ -761,7 +761,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         UnarchivedRange active = Assert.Single(results, result => result.Status == UnarchiveRangeStatus.Active).Range!;
         Assert.Equal(1, active.BackOnSale);
         Assert.Equal(3, results.Count(result => result.Status == UnarchiveRangeStatus.DuplicateName));
-        Assert.Equal(active.Id, Assert.Single(await ranges.ListAsync()).Id);
+        Assert.Equal(active.Id, Assert.Single(await ranges.ListAsync()).Range.Id);
         Assert.Equal(ProductAvailability.Active,
             (await new ProductStore(db, TimeProvider.System).FindAsync(product))!.Availability);
     }
@@ -793,7 +793,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         string name = link.ProductId == old ? "SPF30 v2 200ml" : "SPF30";
         Assert.Equal([name], (await catalog.FindByIdAsync(link.ProductId))!.ReplacedBy);
         Assert.Equal([name], Assert.Single(await new RepProductStore(db, TimeProvider.System)
-            .ReadAsync("rep-a", [link.ProductId])).ReplacedBy);
+            .ReadAsync("rep-a", [link.ProductId])).Replacements.Select(product => product.Name));
         Assert.Equal([name], (await new ProductRetirementStore(db, TimeProvider.System).PreviewAsync(link.ProductId))
             .Preview!.Product.ReplacedBy.Select(product => product.Name));
         Assert.Single((await new ProductReplacementStore(db).FindAsync(link.ReplacementId)).Replaces);
@@ -1428,6 +1428,40 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
             Assert.True(indexes is [string only] && only == $"[{index}]",
                 $"Expected only {index}, but {string.Join(" and ", indexes)} read {reads} pages for:\n{sql}");
+        }
+    }
+
+    [Fact]
+    public async Task Should_CountAvailableProductsInOneQuery_When_RangesAreLarge()
+    {
+        await MigrateAsync();
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        await using (OrderingDbContext seed = CreateContext())
+            await SeedLargeListsAsync(seed);
+        var ranges = new ProductRangeStore(db);
+
+        IReadOnlyList<RangeAvailability> active = await ranges.ListAsync(), archived = await ranges.ListAsync(archived: true);
+        Assert.Equal(2, capture.Commands.Count);
+
+        // Every range has the same 3,500 products. Of those, 50 are temporarily unavailable, and those in run-out have
+        // some left or none.
+        int available = await db.OrderableItems()
+            .CountAsync(item => db.RangeProducts.Any(link => link.ProductId == item.Id));
+        Assert.InRange(available, 1, 3450);
+        Assert.Equal(["Range 1", "Range 3"], active.Select(listed => listed.Range.Name));
+        Assert.Equal(["Range 2", "Range 4"], archived.Select(listed => listed.Range.Name));
+        Assert.All(active.Concat(archived), listed =>
+            Assert.Equal((3500, available), (listed.Range.ProductCount, listed.Available)));
+
+        // Each product of the two ranges in a list is looked up by itself, in a few pages.
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands.Take(2))
+        {
+            long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
+            Assert.True(reads is >= 1 and <= 5 * 7000, $"Read {reads} pages for:\n{sql}");
         }
     }
 

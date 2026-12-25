@@ -415,10 +415,24 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     font-weight: 700;
 }
 
-.products .notice {
+.notice {
+    display: flex;
+    gap: .375rem;
     border-left: .25rem solid #e8ad41;
     margin-top: .25rem;
     padding-left: .5rem;
+}
+
+.notice .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .order-total {
@@ -480,6 +494,29 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .products li > .field-validation-error {
     flex-basis: 100%;
+}
+
+/* What replaces a product, on a line of its own beneath it. */
+.replacements {
+    flex-basis: 100%;
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.replacements > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.replacements > .products {
+    margin: 0;
+}
+
+.replacements > .products > li:first-child {
+    border-top: 0;
 }
 
 .stock-line {

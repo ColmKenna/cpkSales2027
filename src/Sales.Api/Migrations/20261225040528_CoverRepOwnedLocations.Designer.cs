@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225032106_CoverRepOwnedLocations")]
-partial class _20261225032106_CoverRepOwnedLocations
+[Migration("20261225040528_CoverRepOwnedLocations")]
+partial class _20261225040528_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1069,6 +1069,26 @@ partial class _20261225032106_CoverRepOwnedLocations
                 b.ToTable("LocationOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ReplacementId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("OrderId", "ProductId", "ReplacementId");
+
+                b.HasIndex("ProductId");
+
+                b.HasIndex("ReplacementId");
+
+                b.ToTable("OrderReplacements");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.Property<int>("OrderId")
@@ -1482,6 +1502,27 @@ partial class _20261225032106_CoverRepOwnedLocations
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("Replacements")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ReplacementId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -1533,6 +1574,8 @@ partial class _20261225032106_CoverRepOwnedLocations
                 b.Navigation("Lines");
 
                 b.Navigation("RemovedLines");
+
+                b.Navigation("Replacements");
             });
 #pragma warning restore 612, 618
     }
