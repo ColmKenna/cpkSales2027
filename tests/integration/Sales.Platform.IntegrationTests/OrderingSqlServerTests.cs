@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -617,6 +618,116 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(SetClassificationStatus.Set, await classifications.SetAsync(product, chosen));
 
         async Task<int> AddAsync(ProductListKind kind, string name) => (await lists.AddAsync(kind, name))!.Id;
+    }
+
+    [Fact]
+    public async Task Should_FilterClassificationAvailabilityByIdInBatches_WithoutScanningReferenceTables()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var lists = new ProductListStore(db);
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid product = (await catalog.TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        Guid other = (await catalog.TryAddAsync("SUN-201", "SPF50", 14m)).Item!.Id;
+
+        int profile = (await lists.AddAsync(ProductListKind.Profiles, "Sun care"))!.Id;
+        int primaryBrand = (await lists.AddAsync(ProductListKind.Brands, "SunCo"))!.Id;
+        int altBrand = (await lists.AddAsync(ProductListKind.Brands, "OldCo"))!.Id;
+        int supplier = (await lists.AddAsync(ProductListKind.Suppliers, "Uniphar"))!.Id;
+        int ownedArchived = (await lists.AddAsync(ProductListKind.Attributes, "Owned archived"))!.Id;
+        int newArchived = (await lists.AddAsync(ProductListKind.Attributes, "New archived"))!.Id;
+
+        int batchOverflowCount = ProductClassificationStore.AvailabilityBatchSize + 5;
+        List<ProductAttribute> attributes =
+        [
+            .. Enumerable.Range(0, batchOverflowCount).Select(i => new ProductAttribute
+            {
+                Name = $"Attr {i}",
+                NormalizedName = NameRules.Normalize($"Attr {i}")
+            })
+        ];
+        db.ProductAttributes.AddRange(attributes);
+        await db.SaveChangesAsync();
+        int[] activeAttributeIds = [.. attributes.Select(a => a.Id)];
+
+        Assert.Equal(
+            SetClassificationStatus.Set,
+            await new ProductClassificationStore(db).SetAsync(
+                product, new ProductClassification(null, [ownedArchived], null, [], null)));
+        await lists.SetArchivedAsync(ProductListKind.Attributes, ownedArchived, true);
+        await lists.SetArchivedAsync(ProductListKind.Attributes, newArchived, true);
+
+        var recorder = new SqlCommandRecorder();
+        await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+            .AddInterceptors(recorder)
+            .Options);
+        var store = new ProductClassificationStore(own);
+        int[] requestedAttributes = [.. activeAttributeIds.Append(ownedArchived).Order()];
+        var chosen = new ProductClassification(profile, requestedAttributes, primaryBrand, [altBrand], supplier);
+
+        Assert.Equal(SetClassificationStatus.Set, await store.SetAsync(product, chosen));
+
+        string[] referenceTables = ["[ProductProfiles]", "[ProductAttributes]", "[Brands]", "[Suppliers]"];
+        string[] referenceQueries =
+        [
+            .. recorder.Commands.Where(sql => referenceTables.Any(table => sql.Contains(table, StringComparison.Ordinal)))
+        ];
+        // 1 query each for Profiles, Brands, Suppliers + 2 batched queries for 505 newly requested Attributes.
+        Assert.Equal(5, referenceQueries.Length);
+        Assert.All(referenceQueries, sql =>
+        {
+            Assert.Contains("COUNT(", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("WHERE", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("[Id]", sql, StringComparison.Ordinal);
+        });
+
+        // Rejects an archived or missing attribute in the second batch.
+        Assert.Equal(
+            SetClassificationStatus.EntryNotAvailable,
+            await store.SetAsync(other, new ProductClassification(null, [.. activeAttributeIds, newArchived], null, [], null)));
+        Assert.Equal(
+            SetClassificationStatus.EntryNotAvailable,
+            await store.SetAsync(other, new ProductClassification(null, [.. activeAttributeIds, 999_999], null, [], null)));
+
+        // Re-saving only already-owned entries skips reference-table queries entirely.
+        recorder.Commands.Clear();
+        Assert.Equal(SetClassificationStatus.Set, await store.SetAsync(product, chosen));
+        Assert.DoesNotContain(
+            recorder.Commands,
+            sql => referenceTables.Any(table => sql.Contains(table, StringComparison.Ordinal)));
+
+        // Missing product short-circuits on the locking UPDATE.
+        recorder.Commands.Clear();
+        Assert.Equal(SetClassificationStatus.ProductNotFound, await store.SetAsync(Guid.NewGuid(), chosen));
+        string onlyCommand = Assert.Single(recorder.Commands);
+        Assert.Contains("UPDATE", onlyCommand, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[CatalogItems]", onlyCommand, StringComparison.Ordinal);
+    }
+
+    private sealed class SqlCommandRecorder : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     [Fact]
