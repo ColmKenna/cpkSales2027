@@ -193,9 +193,13 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>Submits a draft if it is still what the rep reviewed. Submitting it again is safe.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> SubmitOrderAsync(
-        int locationId, int orderId, IReadOnlyList<ReviewedLineDto> lines, CancellationToken cancellationToken) =>
+        int locationId,
+        int orderId,
+        IReadOnlyList<ReviewedLineDto> lines,
+        IReadOnlyList<ReviewedOfferDto> offers,
+        CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ChangedOrderDto>(
-            $"{RepOrderPath(locationId, orderId)}/submission", new { lines }, cancellationToken);
+            $"{RepOrderPath(locationId, orderId)}/submission", new { lines, offers }, cancellationToken);
 
     /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
