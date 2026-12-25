@@ -28,6 +28,8 @@ internal static class PromotionEndpoints
     private sealed record AddMixAndMatch(
         string? Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[]? ProductIds);
 
+    private sealed record AddSpendThreshold(string? Name, decimal MinimumSpend, decimal Discount);
+
     private sealed record ChangedPromotion(int Id);
 
     public static IServiceCollection AddPromotionFeature(this IServiceCollection services) =>
@@ -41,6 +43,7 @@ internal static class PromotionEndpoints
         promotions.MapPost("/", AddAsync);
         promotions.MapPost("/bundles", AddBundleAsync);
         promotions.MapPost("/mix-and-match", AddMixAndMatchAsync);
+        promotions.MapPost("/spend-thresholds", AddSpendThresholdAsync);
         promotions.MapPost("/{promotionId:int}/end", EndAsync);
     }
 
@@ -160,6 +163,26 @@ internal static class PromotionEndpoints
                 nameof(request.Price), "Enter less than that many of the dearest product cost at its base price."),
             _ => Results.Conflict()
         };
+    }
+
+    /// <summary>Answers 409 when a running promotion has the name.</summary>
+    private static async Task<IResult> AddSpendThresholdAsync(
+        AddSpendThreshold request, PromotionStore store, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
+            return problem;
+        if (!CatalogLimits.IsPrice(request.MinimumSpend))
+            return Problem(
+                nameof(request.MinimumSpend), "Enter an amount above zero, with at most two decimal places.");
+        if (!CatalogLimits.IsPrice(request.Discount) || request.Discount >= request.MinimumSpend)
+            return Problem(nameof(request.Discount),
+                "Enter an amount above zero and below what the order must come to, with at most two decimal places.");
+
+        AddPromotionResult result = await store.AddSpendThresholdAsync(
+            name, request.MinimumSpend, request.Discount, cancellationToken);
+        return result.Status == AddPromotionStatus.Added
+            ? Results.Created((string?)null, new ChangedPromotion(result.Id!.Value))
+            : Results.Conflict();
     }
 
     private static async Task<IResult> EndAsync(

@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 [JsonDerivedType(typeof(BuyXGetYTermsDto), "BuyXGetY")]
 [JsonDerivedType(typeof(BundleTermsDto), "Bundle")]
 [JsonDerivedType(typeof(MixAndMatchTermsDto), "MixAndMatch")]
+[JsonDerivedType(typeof(SpendThresholdTermsDto), "SpendThreshold")]
 public abstract record PromotionTermsDto(string Name)
 {
     /// <summary>The whole offer in one line.</summary>
@@ -95,13 +96,29 @@ public sealed record MixAndMatchTermsDto(
         : string.Concat(ProductNames);
 }
 
+/// <summary>What a Spend Threshold promotion offers.</summary>
+/// <param name="MinimumSpend">What the Order must come to, without tax.</param>
+/// <param name="Discount">What it takes off the Order.</param>
+public sealed record SpendThresholdTermsDto(string Name, decimal MinimumSpend, decimal Discount) : PromotionTermsDto(Name)
+{
+    /// <summary>Such as "Spend €500.00, get €25.00 off".</summary>
+    public override string Text => $"Spend {MinimumSpend:C}, get {Discount:C} off";
+
+    public override string RepeatText => "Once on one Order";
+
+    internal override string DescribeGets(decimal quantity) => "On the whole Order";
+}
+
 /// <summary>A promotion that applies to an Order, or that the Order has earned.</summary>
 /// <param name="Terms">Null when the signed-in rep may not see one of its products.</param>
-/// <param name="Quantity">How much of the reward the Order gets, or how many sets.</param>
+/// <param name="Quantity">How much of the reward the Order gets, or how many sets. It is 1 for a Spend Threshold.</param>
 /// <param name="Discount">What that takes off the total. Zero for a free reward, which has a line of its own.</param>
 public record OrderOfferDto(PromotionTermsDto? Terms, decimal Quantity, decimal Discount)
 {
-    /// <summary>Whether some of a bundle or a mix and match was taken off the Order at its cut-off. Discount is then for what is left of it.</summary>
+    /// <summary>
+    ///     Whether some of a bundle or a mix and match was taken off the Order at its cut-off, or so much that the Order no
+    ///     longer reaches its Spend Threshold. Discount is then for what is left.
+    /// </summary>
     public bool IsPartial { get; init; }
 
     /// <summary>What to call the offer.</summary>

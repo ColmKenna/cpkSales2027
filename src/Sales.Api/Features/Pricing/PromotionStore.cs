@@ -204,6 +204,18 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
         }, cancellationToken);
     }
 
+    /// <summary>Creates a spend threshold, already checked by <see cref="PromotionEndpoints" />.</summary>
+    public Task<AddPromotionResult> AddSpendThresholdAsync(
+        string name, decimal minimumSpend, decimal discount, CancellationToken cancellationToken = default) =>
+        InsertAsync(new SpendThresholdPromotion
+        {
+            Name = name,
+            NormalizedName = NameRules.Normalize(name),
+            MinimumSpend = minimumSpend,
+            OrderDiscount = discount,
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        }, cancellationToken);
+
     private sealed record SoldProduct(Guid Id, decimal UnitPrice, ProductMeasure Measure);
 
     private Task<Dictionary<Guid, SoldProduct>> ReadProductsAsync(Guid[] productIds, CancellationToken cancellationToken) =>

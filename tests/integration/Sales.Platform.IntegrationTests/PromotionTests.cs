@@ -17,6 +17,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     private const string CreatePage = $"{PromotionsPage}/new";
     private const string BundlePage = $"{PromotionsPage}/new-bundle";
     private const string MixPage = $"{PromotionsPage}/new-mix-and-match";
+    private const string ThresholdPage = $"{PromotionsPage}/new-spend-threshold";
     private const string PromotionsApi = "/api/v1/staff/head-office/promotions";
 
     [Fact]
@@ -410,7 +411,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     {
         StaffSite.Account account = site.CreateAccount([role]);
         using HttpClient browser = site.Browser(account), api = site.Api(account);
-        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage, MixPage })
+        foreach (string page in new[] { PromotionsPage, CreatePage, BundlePage, MixPage, ThresholdPage })
             await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(page));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.GetAsync(PromotionsApi));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsJsonAsync(PromotionsApi, new { name = "Refused" }));
@@ -418,8 +419,89 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             api.PostAsJsonAsync($"{PromotionsApi}/bundles", new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
             api.PostAsJsonAsync($"{PromotionsApi}/mix-and-match", new { name = "Refused" }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PostAsJsonAsync($"{PromotionsApi}/spend-thresholds", new { name = "Refused" }));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PostAsync($"{PromotionsApi}/1/end", null));
     }
+
+    // The other orders in this class stay below the threshold.
+    [Fact]
+    public async Task Should_TakeTheAmountOffTheWholeOrder_When_ItReachesTheThresholdBeforeTheRepsDiscount()
+    {
+        Guid product = await AddProductAsync("Threshold SPF30", 10m);
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        Assert.Contains($@"href=""{ThresholdPage}""", await ReadAsync(office, PromotionsPage));
+        string page = await ReadAsync(office, ThresholdPage);
+
+        string refused = await PostPageAsync(office, ThresholdPage, page, Threshold("Spring", "0", "1.234"));
+        Assert.Contains("Enter an amount above zero, such as 500.00", refused);
+        Assert.Contains("Enter an amount above zero, such as 25.00", refused);
+        Assert.Contains(@"value=""Spring""", refused);
+        Assert.Contains("Enter less than the Customer must spend.",
+            await PostPageAsync(office, ThresholdPage, page, Threshold("Spring", "500", "500")));
+        Assert.Contains("Enter a name.", await PostPageAsync(office, ThresholdPage, page, Threshold("", "500", "25")));
+        using HttpResponseMessage created =
+            await PostAsync(office, ThresholdPage, page, Threshold(" Spring spend ", "500", "25.00"));
+        Assert.Equal(PromotionsPage, created.Headers.Location!.OriginalString);
+        string list = await ReadAsync(office, PromotionsPage);
+        Assert.Contains("Spring spend is live.", list);
+        Assert.Contains($"Spend {500m:C}, get {25m:C} off", list);
+        Assert.Contains("A live promotion already has this name.",
+            await PostPageAsync(office, ThresholdPage, page, Threshold("spring SPEND", "500", "25")));
+
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<RepAllowanceStore>()
+                .SetAsync(new StaffMember(rep.Subject, "Rep", null), new Allowances(20m, 0));
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, product, "49"), review = $"{order}?tab=review";
+        string draft = await ReadAsync(browser, review);
+        Assert.DoesNotContain("Offers on this Order", draft);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "50")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Override&tab=review&priceFor={product}", draft,
+            ("OverridePrice", "9.50"), ("OverrideReason", "Loyal customer")));
+
+        // 50 at 9.50 come to 475, and the order still reaches 500 at its own prices.
+        draft = await ReadAsync(browser, review);
+        Assert.Contains($"On the whole Order: <strong>{25m:C} off</strong>", draft);
+        Assert.Contains($"Total without tax: <strong>{450m:C}</strong>", draft);
+        string offers = draft[draft.IndexOf("ReviewedOffers[0].PromotionId", StringComparison.Ordinal)..];
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", draft, [
+            ("Reviewed[0].ProductId", $"{product}"), ("Reviewed[0].Quantity", "50"), ("Reviewed[0].UnitPrice", "9.50"),
+            ("ReviewedOffers[0].PromotionId", offers.Split(@"value=""")[1].Split('"')[0]),
+            ("ReviewedOffers[0].Quantity", "1"), ("ReviewedOffers[0].Discount", "25.00")]));
+        foreach (string saved in new[]
+                 {
+                     await ReadAsync(browser, $"{order}/details"),
+                     await ReadAsync(office, $"/head-office/orders/{order.Split('/')[^1]}")
+                 })
+        {
+            Assert.Contains($"On the whole Order: <strong>{25m:C} off</strong>", saved);
+            Assert.Contains($"{475m:C}", saved);
+            Assert.Contains($"Total without tax: <strong>{450m:C}</strong>", saved);
+        }
+    }
+
+    [Fact]
+    public async Task Should_RefuseAThreshold_When_TheAmountsAreNotAnOffer()
+    {
+        using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
+        foreach (object body in new object[]
+                 {
+                     new { name = "", minimumSpend = 500, discount = 25 },
+                     new { name = "A", discount = 25 },
+                     new { name = "A", minimumSpend = 500 },
+                     new { name = "A", minimumSpend = 500.001, discount = 25 },
+                     new { name = "A", minimumSpend = 500, discount = -1 },
+                     new { name = "A", minimumSpend = 500, discount = 500 }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{PromotionsApi}/spend-thresholds", body));
+    }
+
+    private static (string, string)[] Threshold(string name, string spend, string discount) =>
+        [("Name", name), ("MinimumSpend", spend), ("Discount", discount)];
 
     private static (string, string)[] Terms(string name, string buy, string get, params (string, string)[] more) =>
         [("Name", name), ("BuyQuantity", buy), ("BuyUnit", "Each"), ("GetQuantity", get), ("GetUnit", "Each"), .. more];

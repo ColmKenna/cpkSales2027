@@ -562,6 +562,113 @@ public sealed class PromotionTests : IAsyncLifetime
             Assert.Equal(expected, (await _promotions.AddMixAndMatchAsync(mix)).Status);
     }
 
+    [Fact]
+    public async Task Should_CountTheSpendBeforeTheRepsDiscount_When_AThresholdIsReached()
+    {
+        int threshold = await AddThresholdAsync(500m, 25m);
+        int order = await StartAsync(49m);
+        Assert.Empty((await ReadAsync(order)).Offers);
+
+        // 51 at 10 come to 510, and the customer pays 489.60 of that before the 25 comes off.
+        await SetAsync(order, _spf30, 51m);
+        Assert.Equal(DraftOrderStatus.Done, await OverrideAsync(order, 9.6m));
+        DraftOrder draft = await ReadAsync(order);
+        DraftOrderLine line = Assert.Single(draft.Lines);
+        Assert.Equal((9.6m, 10m, false), (line.UnitPrice!.Value, line.ResolvedPrice!.Value, line.IsInOffer));
+        DraftOrderOffer offer = Assert.Single(draft.Offers);
+        Assert.Equal((threshold, 1m, 1m, 25m), (offer.PromotionId, offer.Earned, offer.Quantity, offer.Discount));
+        Assert.Equal(new SpendThresholdTerms("Spend 500", 500m, 25m), offer.Terms);
+
+        Assert.Equal(DraftOrderStatus.Changed, await SubmitAsync(order, [new(_spf30, 51m, 9.6m)]));
+        await SubmitAsync(order);
+        Assert.Equal((1m, 25m), await ReadStoredOfferAsync());
+        LocationOrderLine stored = await _db.LocationOrderLines.AsNoTracking().SingleAsync();
+        Assert.Equal((9.6m, 10m, false), (stored.UnitPrice!.Value, stored.PriceBeforeOverride!.Value, stored.IsInOffer));
+
+        // A submitted order follows its lines, and keeps a promotion that has ended while it still reaches it.
+        await _promotions.EndAsync(threshold);
+        await SetAsync(order, _spf30, 50m, Pending);
+        Assert.Equal((1m, 25m), await ReadStoredOfferAsync());
+        Assert.Equal(DraftOrderStatus.Done, await OverrideAsync(order, 8m, Pending));
+        Assert.Equal((1m, 25m), await ReadStoredOfferAsync());
+        await SetAsync(order, _spf30, 49m, Pending);
+        Assert.Empty((await ReadAsync(order)).Offers);
+        await SetAsync(order, _spf30, 51m, Pending);
+        Assert.Empty((await ReadAsync(order)).Offers);
+    }
+
+    [Fact]
+    public async Task Should_ComeOnTopOfOtherOffers_When_TheOrderReachesTheThresholdAfterThem()
+    {
+        int bundle = await AddBundleAsync();
+        await AddThresholdAsync(24.01m, 5m);
+        int order = await StartBundleAsync();
+
+        // The products cost 30, and 24 with the bundle.
+        Assert.Equal(bundle, Assert.Single((await ReadAsync(order)).Offers).PromotionId);
+        int reached = await AddThresholdAsync(24m, 2m);
+        Assert.Equal([(bundle, 6m), (reached, 2m)],
+            (await ReadAsync(order)).Offers.Select(offer => (offer.PromotionId, offer.Discount)));
+        await SubmitAsync(order);
+        Assert.Equal([(bundle, 6m), (reached, 2m)],
+            (await ReadAsync(order)).Offers.Select(offer => (offer.PromotionId, offer.Discount)));
+    }
+
+    [Fact]
+    public async Task Should_NotTakeOffMoreThanTheCustomerPays_When_TheRepLowersThePrice()
+    {
+        await AddThresholdAsync(100m, 99m);
+        int order = await StartAsync(10m);
+        Assert.Equal(99m, Assert.Single((await ReadAsync(order)).Offers).Discount);
+
+        await OverrideAsync(order, 8m);
+        Assert.Equal(80m, Assert.Single((await ReadAsync(order)).Offers).Discount);
+        await SubmitAsync(order);
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.RemoveOverrideAsync(_shop, Colm, order, _spf30, Pending)).Status);
+        Assert.Equal((1m, 99m), await ReadStoredOfferAsync());
+    }
+
+    [Fact]
+    public async Task Should_KeepTheShareOfWhatIsLeft_When_TheCutOffTakesTheOrderBelowTheThreshold()
+    {
+        await AddThresholdAsync(100m, 25m);
+        int below = await StartAsync(8m), above = await StartAsync(10m), nothing = await StartAsync(1m);
+        await SetAsync(below, _spf50, 5m);
+        await SetAsync(above, _spf50, 5m);
+        await SetAsync(nothing, _spf50, 10m);
+        await _store.RemoveLineAsync(_shop, Colm, nothing, _spf30);
+        Assert.Equal(DraftOrderStatus.Done, await OverrideAsync(below, 9m));
+        foreach (int order in new[] { below, above, nothing })
+            await SubmitAsync(order);
+        await MarkAsync(_spf50, ProductAvailability.Unavailable);
+        await AcceptAsync();
+
+        // 80 of the 140 is left before the rep's discount, and so is 80/140 of the 25.
+        var orders = new HeadOfficeOrderStore(_db, TestCutOff.At(17, _clock), new BusinessCalendar(_clock));
+        SavedOffer saved = Assert.Single((await orders.FindAsync(below))!.Offers);
+        Assert.Equal((true, 1m, 14.29m), (saved.IsPartial, saved.Quantity, saved.Discount));
+
+        // 100 still reaches it.
+        saved = Assert.Single((await orders.FindAsync(above))!.Offers);
+        Assert.Equal((false, 25m), (saved.IsPartial, saved.Discount));
+        Assert.Equal(LocationOrderState.Cancelled, await ReadStateAsync(nothing));
+        Assert.Empty((await orders.FindAsync(nothing))!.Offers);
+    }
+
+    [Fact]
+    public async Task Should_RefuseAThreshold_When_ALivePromotionHasItsName()
+    {
+        int offer = await AddAsync();
+        Assert.Equal(AddPromotionStatus.DuplicateName,
+            (await _promotions.AddSpendThresholdAsync("SUMMER", 500m, 25m)).Status);
+        await _promotions.EndAsync(offer);
+        Assert.Equal(AddPromotionStatus.Added, (await _promotions.AddSpendThresholdAsync("SUMMER", 500m, 25m)).Status);
+    }
+
+    private async Task<int> AddThresholdAsync(decimal spend, decimal discount) =>
+        (await _promotions.AddSpendThresholdAsync(FormattableString.Invariant($"Spend {spend:0.##}"), spend, discount)).Id!.Value;
+
     /// <summary>Any 3 for 25.</summary>
     private static NewMixAndMatch NewMix(string name, int? range = null, int? category = null, Guid[]? products = null) =>
         new(name, 3, 25m, range, category, products ?? []);

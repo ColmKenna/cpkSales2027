@@ -62,7 +62,7 @@ internal sealed record DraftOrderLine(
 /// <summary>
 ///     A promotion on an order. Quantity is how much of the reward the order gets, and Earned how much it could have: a
 ///     reward that is not free counts only as far as it is on the order. For a bundle and a mix and match, both are the
-///     number of sets. Discount is what that takes off the total, which is zero for a free reward. Terms is null when the rep may not see one of the products.
+///     number of sets, and for a spend threshold both are 1. Discount is what that takes off the total, which is zero for a free reward. Terms is null when the rep may not see one of the products.
 /// </summary>
 internal sealed record DraftOrderOffer(
     int PromotionId, PromotionTerms? Terms, decimal Earned, decimal Quantity, decimal Discount);
@@ -898,21 +898,72 @@ internal sealed class DraftOrderStore(
     private async Task<IReadOnlyList<OrderOffer>> FindOffersAsync(
         LocationOrder order, IReadOnlyDictionary<Guid, RepProduct> sold, CancellationToken cancellationToken)
     {
-        // A price that the rep lowered on a submitted order was agreed, so no offer takes it away. On a draft the offer
-        // wins, but uses other lines first.
-        OfferLine[] lines =
+        // The price that each line has before the rep lowers it. A draft has none for a product that is hidden or is sold
+        // by another unit now.
+        PricedLine[] priced =
         [
-            .. order.Lines
-                .Where(line => IsPaid(line) && line.PriceBeforeOverride is null)
-                .OrderBy(line => line.OverridePrice is not null)
-                .ThenByDescending(line => line.Quantity)
-                .ThenBy(line => line.ProductId)
-                .Select(line => (Line: line, Price: line.UnitPrice ??
+            .. order.Lines.Where(IsPaid)
+                .Select(line => (Line: line, Price: line.PriceBeforeOverride ?? line.UnitPrice ??
                     (sold.GetValueOrDefault(line.ProductId) is { } product && product.Measure.Unit == line.Unit
                         ? product.PriceAt(line.Quantity)
                         : null)))
                 .Where(line => line.Price is not null)
-                .Select(line => new OfferLine(line.Line.ProductId, line.Line.Quantity, line.Line.Unit, line.Price!.Value))
+                .Select(line => new PricedLine(line.Line, line.Price!.Value))
+        ];
+        IReadOnlyList<OrderOffer> offers = await FindProductOffersAsync(order, priced, cancellationToken);
+        return await FindSpendThresholdAsync(order, priced, offers, cancellationToken) is { } spend
+            ? [.. offers, spend]
+            : offers;
+    }
+
+    /// <summary>A line that the customer pays for, with what one costs before the rep lowers the price.</summary>
+    private sealed record PricedLine(LocationOrderLine Line, decimal Price);
+
+    /// <summary>
+    ///     Finds the spend threshold that applies on top of an order's other offers. What the rep takes off does not stop
+    ///     the order from reaching it.
+    /// </summary>
+    private async Task<OrderOffer?> FindSpendThresholdAsync(
+        LocationOrder order,
+        PricedLine[] lines,
+        IReadOnlyList<OrderOffer> others,
+        CancellationToken cancellationToken)
+    {
+        if (lines.Length == 0)
+            return null;
+
+        int[] keptIds = [.. order.Offers.Select(offer => offer.PromotionId)];
+        List<SpendThresholdPromotion> promotions = await db.Promotions.AsNoTracking().OfType<SpendThresholdPromotion>()
+            .Where(p => p.EndedAtUtc == null || keptIds.Contains(p.Id))
+            .ToListAsync(cancellationToken);
+        if (promotions.Count == 0)
+            return null;
+
+        // A draft does not use the rep's price on a line that another offer uses.
+        HashSet<Guid> inOffer = [.. others.SelectMany(offer => offer.ProductIds)];
+        decimal saved = others.Sum(offer => offer.Discount);
+        return OrderOffers.FindSpendThreshold(
+            lines.Sum(line => Quantities.Cost(line.Line.Quantity, line.Price)) - saved,
+            lines.Sum(line => Quantities.Cost(line.Line.Quantity, inOffer.Contains(line.Line.ProductId)
+                ? line.Price
+                : LowerOf(line.Line.OverridePrice, line.Price)!.Value)) - saved,
+            promotions);
+    }
+
+    /// <summary>Works out the offers that use the order's lines.</summary>
+    private async Task<IReadOnlyList<OrderOffer>> FindProductOffersAsync(
+        LocationOrder order, PricedLine[] priced, CancellationToken cancellationToken)
+    {
+        // A price that the rep lowered on a submitted order was agreed, so no offer takes it away. On a draft the offer
+        // wins, but uses other lines first.
+        OfferLine[] lines =
+        [
+            .. priced
+                .Where(line => line.Line.PriceBeforeOverride is null)
+                .OrderBy(line => line.Line.OverridePrice is not null)
+                .ThenByDescending(line => line.Line.Quantity)
+                .ThenBy(line => line.Line.ProductId)
+                .Select(line => new OfferLine(line.Line.ProductId, line.Line.Quantity, line.Line.Unit, line.Price))
         ];
         if (lines.Length == 0)
             return [];

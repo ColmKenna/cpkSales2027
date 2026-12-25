@@ -131,10 +131,28 @@ internal sealed class MixAndMatchProduct
     public CatalogItem Product { get; init; } = null!;
 }
 
+/// <summary>
+///     Takes an amount off an order that comes to enough. It uses none of the order's lines, so it goes together with other
+///     offers and with prices that the rep lowers. An order gets one of these promotions at most, once.
+/// </summary>
+internal sealed class SpendThresholdPromotion : Promotion
+{
+    /// <summary>
+    ///     What the order must come to, without tax. It counts what other offers take off, but not what the rep does.
+    /// </summary>
+    public required decimal MinimumSpend { get; init; }
+
+    /// <summary>What it takes off the order, without tax. It is always less than <see cref="MinimumSpend" />.</summary>
+    public required decimal OrderDiscount { get; init; }
+
+    public override IEnumerable<Guid> NamedProductIds => [];
+}
+
 /// <summary>What a promotion offers, for people to read.</summary>
 [JsonDerivedType(typeof(BuyXGetYTerms), "BuyXGetY")]
 [JsonDerivedType(typeof(BundleTerms), "Bundle")]
 [JsonDerivedType(typeof(MixAndMatchTerms), "MixAndMatch")]
+[JsonDerivedType(typeof(SpendThresholdTerms), "SpendThreshold")]
 internal abstract record PromotionTerms(string Name)
 {
     /// <summary>Describes a promotion that was loaded <see cref="PromotionQueries.WithNames">with names</see>.</summary>
@@ -176,6 +194,7 @@ internal abstract record PromotionTerms(string Name)
                     .ThenBy(product => product.Product.Sku, StringComparer.Ordinal)
                     .Select(product => product.Product.Name)
             ]),
+        SpendThresholdPromotion spend => new SpendThresholdTerms(spend.Name, spend.MinimumSpend, spend.OrderDiscount),
         _ => throw new NotSupportedException($"{promotion.GetType().Name} has no terms.")
     };
 }
@@ -206,3 +225,6 @@ internal sealed record BundleItemTerms(string ProductName, decimal Quantity, Uni
 internal sealed record MixAndMatchTerms(
     string Name, int Quantity, decimal Price, string? SourceName, IReadOnlyList<string> ProductNames)
     : PromotionTerms(Name);
+
+/// <summary>Discount comes off an order of MinimumSpend or more.</summary>
+internal sealed record SpendThresholdTerms(string Name, decimal MinimumSpend, decimal Discount) : PromotionTerms(Name);
