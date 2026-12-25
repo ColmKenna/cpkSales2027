@@ -1,4 +1,5 @@
 @page "/head-office/products/{productId:guid}/retire"
+@using Sales.Web.Pages.Staff.HeadOffice
 @model Sales.Web.Pages.Staff.HeadOffice.RetireProductModel
 @{
     UnavailableProductDto product = Model.Retirement.Product;
@@ -13,6 +14,10 @@
     <span aria-current="page">Retire</span>
 </nav>
 <h1>Retire @product.Name?</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 <section class="card">
     <h2>What happens</h2>
     <div class="alert alert-warning" role="alert">
@@ -36,3 +41,9 @@
         <a class="btn btn-secondary" asp-page="./ProductDetails" asp-route-productId="@Model.ProductId">Keep it</a>
     </form>
 </section>
+<section class="card">
+    <h2 id="replaced-by">Replaced by</h2>
+    <p>@(product.ReplacedBy.Length == 0 ? "Nothing replaces this product yet. " : null)You can link a Replacement now, or on the product's own page later. It applies at once, even if you keep the product.</p>
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, false, product.ReplacedBy)" />
+</section>
+<partial name="_ReplacementPicker" model="Model" />

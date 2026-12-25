@@ -15,7 +15,11 @@ public sealed record RangeArchiveImpactDto(int Unavailable, int StayOnSale);
 /// <param name="RecentOrders">How many Orders with the product were Accepted in the last 30 days.</param>
 /// <param name="OpenOrders">How many Draft and Pending Orders have the product.</param>
 public sealed record UnavailableProductDto(
-    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders);
+    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders)
+{
+    /// <summary>The products that replace it.</summary>
+    public LinkedProductDto[] ReplacedBy { get; init; } = [];
+}
 
 /// <summary>What archiving a Range would do.</summary>
 /// <param name="OpenOrders">How many Draft and Pending Orders have a product that becomes Unavailable.</param>

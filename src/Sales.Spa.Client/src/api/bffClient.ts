@@ -42,6 +42,8 @@ export interface CatalogItem {
   runOutRemaining: number | null;
   /** The day, such as 2027-10-25, around which a temporarily unavailable item should be back, when that is known. */
   expectedBack: string | null;
+  /** The names of the items that replace this one. Empty while it is active. */
+  replacedBy: string[];
 }
 
 export interface OrderSummary {

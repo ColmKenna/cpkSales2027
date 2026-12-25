@@ -82,6 +82,12 @@ public sealed record RepProductDto(
     DateOnly? ExpectedBack = null,
     bool IsRetired = false)
 {
+    /// <summary>
+    ///     The names of the products that replace it, without those that are Unavailable or that the rep may not see.
+    ///     Empty while it is Active.
+    /// </summary>
+    public string[] ReplacedBy { get; init; } = [];
+
     /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
         IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
@@ -101,7 +107,7 @@ public sealed record RepProductDto(
     private string BackInStock => AvailabilityNames.BackInStock(ExpectedBack);
 
     /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
-    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
+    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy);
 }
 
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);

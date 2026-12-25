@@ -90,7 +90,8 @@ public sealed record ProductDetailsDto(
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,
     ClassificationChoicesDto Choices,
-    ProductRangeChoiceDto[] Ranges)
+    ProductRangeChoiceDto[] Ranges,
+    ProductReplacementsDto Replacements)
 {
     public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
 
@@ -104,6 +105,20 @@ public sealed record ProductDetailsDto(
     public string BackInStockText =>
         AvailabilityNames.BackInStock(ExpectedBack is { HasPassed: false } expected ? expected.Day : null);
 }
+
+/// <summary>A product that replaces another one, or is replaced by it.</summary>
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
+public sealed record LinkedProductDto(Guid Id, string Sku, string Name, string Availability)
+{
+    /// <summary>The state to show beside the name, or null when the product is Active.</summary>
+    public string? StateText =>
+        Availability == AvailabilityNames.Active ? null : AvailabilityNames.Text(Availability);
+}
+
+/// <param name="ReplacedBy">The products that replace it.</param>
+/// <param name="Replaces">The products that it replaces.</param>
+public sealed record ProductReplacementsDto(LinkedProductDto[] ReplacedBy, LinkedProductDto[] Replaces);
+public sealed record ReplacementLinkDto(Guid ProductId, Guid ReplacementId);
 public sealed record MarkedProductDto(string MarkedAs);
 
 /// <summary>What retiring a product would do.</summary>
