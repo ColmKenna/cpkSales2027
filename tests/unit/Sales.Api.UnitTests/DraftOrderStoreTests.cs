@@ -515,7 +515,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         // A corrected quantity keeps what was ordered. Leaving run-out and starting again does not.
         await SetRunOutAsync(15);
         await AssertRemainingAsync(5m, ProductAvailability.RunOut);
-        Assert.True(await products.MarkAsync(_plasters, ProductAvailability.Active));
+        Assert.Equal(MarkProductStatus.Marked, await products.MarkAsync(_plasters, ProductAvailability.Active));
         Assert.Null((await products.FindAsync(_plasters))!.RunOut);
         await Task.Delay(20);
         await SetRunOutAsync(15);

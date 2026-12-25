@@ -13,7 +13,9 @@
     <p>Every rep can choose an active Range on the Order Pad. Adding the product to one applies at once.</p>
     @if (own.Length == 0)
     {
-        <p>@(Model.Product.IsSoldOut || Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable
+        <p>@(Model.Product.IsRetired
+                ? "This product is not in an active Range. It is retired, so adding it to one does not put it back on sale."
+                : Model.Product.IsSoldOut || Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable
                 ? "This product is not in an active Range."
                 : Model.Product.IsUnavailable
                 ? "This product was in a Range and is no longer in an active one, so reps and customers can't order it. Add it to an active Range to put it back on sale."
@@ -21,6 +23,10 @@
     }
     else
     {
+        @if (Model.Product.IsRetired)
+        {
+            <p>It is retired, so it can't be ordered through any of these.</p>
+        }
         <ul class="places">
             @foreach (ProductRangeChoiceDto range in own)
             {

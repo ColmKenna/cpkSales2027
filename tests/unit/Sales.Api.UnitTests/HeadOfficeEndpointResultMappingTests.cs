@@ -299,6 +299,8 @@ public sealed class HeadOfficeEndpointResultMappingTests
 
         Assert.IsType<NotFound>(
             ProductEndpoints.ToResult(SetRunOutStatus.NotFound, payload));
+        Assert.IsType<Conflict>(
+            ProductEndpoints.ToResult(SetRunOutStatus.Retired, payload));
 
         StatusCodeHttpResult preconditionFailed = Assert.IsType<StatusCodeHttpResult>(
             ProductEndpoints.ToResult(SetRunOutStatus.UnitChanged, payload));
@@ -310,6 +312,107 @@ public sealed class HeadOfficeEndpointResultMappingTests
     {
         UnreachableException ex = Assert.Throws<UnreachableException>(() =>
             ProductEndpoints.ToResult((SetRunOutStatus)999, "run-out"));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapMarkProductStatus_When_KnownStatus()
+    {
+        const string payload = "mark-product";
+
+        Ok<string> ok = Assert.IsType<Ok<string>>(
+            ProductEndpoints.ToResult(MarkProductStatus.Marked, payload));
+        Assert.Equal(payload, ok.Value);
+
+        Assert.IsType<NotFound>(
+            ProductEndpoints.ToResult(MarkProductStatus.NotFound, payload));
+        Assert.IsType<Conflict>(
+            ProductEndpoints.ToResult(MarkProductStatus.Retired, payload));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_MarkProductStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ProductEndpoints.ToResult((MarkProductStatus)999, "mark-product"));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapPreviewRetirementStatus_When_KnownStatus()
+    {
+        var preview = new ProductRetirementPreview(
+            new UnavailableProduct(SampleItem.Id, SampleItem.Sku, SampleItem.Name, 3, 2, 1),
+            ["Core"]);
+
+        Ok<ProductRetirementPreview> ok = Assert.IsType<Ok<ProductRetirementPreview>>(
+            ProductEndpoints.ToResult(new PreviewRetirementResult(RetireProductStatus.Retired, preview)));
+        Assert.Equal(preview, ok.Value);
+
+        Assert.IsType<NotFound>(
+            ProductEndpoints.ToResult(new PreviewRetirementResult(RetireProductStatus.NotFound)));
+        Assert.IsType<Conflict>(
+            ProductEndpoints.ToResult(new PreviewRetirementResult(RetireProductStatus.AlreadyRetired)));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_PreviewRetirementStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ProductEndpoints.ToResult(new PreviewRetirementResult((RetireProductStatus)999)));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapRetireProductStatus_When_KnownStatus()
+    {
+        IResult retired = ProductEndpoints.ToResult(RetireProductStatus.Retired, SampleItem.Id);
+        IStatusCodeHttpResult statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(retired);
+        Assert.Equal(StatusCodes.Status200OK, statusResult.StatusCode);
+
+        Assert.IsType<NotFound>(
+            ProductEndpoints.ToResult(RetireProductStatus.NotFound, SampleItem.Id));
+        Assert.IsType<Conflict>(
+            ProductEndpoints.ToResult(RetireProductStatus.AlreadyRetired, SampleItem.Id));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_RetireProductStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ProductEndpoints.ToResult((RetireProductStatus)999, SampleItem.Id));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapLinkReplacementStatus_When_KnownStatus()
+    {
+        Guid replacementId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        IResult linked = ProductEndpoints.ToResult(LinkReplacementStatus.Linked, SampleItem.Id, replacementId);
+        IStatusCodeHttpResult statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(linked);
+        Assert.Equal(StatusCodes.Status200OK, statusResult.StatusCode);
+
+        Assert.IsType<NotFound>(
+            ProductEndpoints.ToResult(LinkReplacementStatus.NotFound, SampleItem.Id, replacementId));
+
+        ProblemHttpResult validation = Assert.IsType<ProblemHttpResult>(
+            ProductEndpoints.ToResult(LinkReplacementStatus.SameProduct, SampleItem.Id, SampleItem.Id));
+        Assert.Equal(StatusCodes.Status400BadRequest, validation.StatusCode);
+        HttpValidationProblemDetails details = Assert.IsType<HttpValidationProblemDetails>(validation.ProblemDetails);
+        Assert.Equal(["A product can't replace itself."], details.Errors["replacementId"]);
+
+        Assert.IsType<Conflict>(
+            ProductEndpoints.ToResult(LinkReplacementStatus.LinkedTheOtherWay, SampleItem.Id, replacementId));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_LinkReplacementStatusIsUnexpected()
+    {
+        Guid replacementId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ProductEndpoints.ToResult((LinkReplacementStatus)999, SampleItem.Id, replacementId));
         Assert.Contains("999", ex.Message);
     }
 

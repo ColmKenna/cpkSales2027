@@ -5,7 +5,8 @@ namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
-///     a price, mark a product as discontinuing, in run-out or temporarily unavailable, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
+///     a price, mark a product as discontinuing, in run-out or temporarily unavailable,
+///     retire it, link it to its replacements, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -27,7 +28,8 @@ internal static class ProductEndpoints
         IReadOnlyList<RestrictionGroupSummary> RestrictionGroups,
         ProductClassification Classification,
         ClassificationChoices Choices,
-        IReadOnlyList<ProductRangeChoice> Ranges);
+        IReadOnlyList<ProductRangeChoice> Ranges,
+        ProductReplacements Replacements);
 
     private sealed record ClassificationChoices(
         IReadOnlyList<ProductListItem> Profiles,
@@ -49,6 +51,10 @@ internal static class ProductEndpoints
 
     private sealed record ChangeBasePrice(decimal Price, decimal ReplacesPrice);
 
+    private sealed record RetiredProduct(Guid Id);
+
+    private sealed record ReplacementLink(Guid ProductId, Guid ReplacementId);
+
     private sealed record CancelledPrice(DateOnly StartsOn);
 
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
@@ -56,17 +62,21 @@ internal static class ProductEndpoints
     /// <summary>
     ///     RunOutQuantity is what there is left to sell, and Unit is what it is in, as the caller saw the product. They
     ///     are for RunOut only. ExpectedBack is for TemporarilyUnavailable only, and null when nobody knows the day.
+    ///     BringBack is whether the caller saw that the product is retired. Without it, a retired one answers 409.
     /// </summary>
     private sealed record MarkProduct(
         ProductAvailability? MarkedAs,
         decimal? RunOutQuantity = null,
         UnitOfMeasure Unit = UnitOfMeasure.Each,
-        DateOnly? ExpectedBack = null);
+        DateOnly? ExpectedBack = null,
+        bool BringBack = false);
 
     public static IServiceCollection AddProductFeature(this IServiceCollection services)
     {
         services.AddScoped<ProductStore>();
         services.AddScoped<ProductSearchStore>();
+        services.AddScoped<ProductRetirementStore>();
+        services.AddScoped<ProductReplacementStore>();
         services.AddScoped<ProductClassificationStore>();
         services.AddHostedService<ScheduledPriceService>();
         return services;
@@ -82,6 +92,10 @@ internal static class ProductEndpoints
         product.MapDelete("/scheduled-prices/{startsOn}", CancelScheduledPriceAsync);
         product.MapPut("/measure", SetMeasureAsync);
         product.MapPut("/availability", MarkAsync);
+        product.MapGet("/retirement", PreviewRetirementAsync);
+        product.MapPost("/retirement", RetireAsync);
+        product.MapPut("/replacements/{replacementId:guid}", LinkReplacementAsync);
+        product.MapDelete("/replacements/{replacementId:guid}", UnlinkReplacementAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
         product.MapPut("/classification", SetClassificationAsync);
     }
@@ -122,6 +136,7 @@ internal static class ProductEndpoints
         ProductClassificationStore classifications,
         ProductListStore lists,
         ProductRangeStore ranges,
+        ProductReplacementStore replacements,
         CancellationToken cancellationToken)
     {
         if (await products.FindAsync(productId, cancellationToken) is not { } product ||
@@ -150,7 +165,8 @@ internal static class ProductEndpoints
                 await ChoicesAsync(
                     ProductListKind.Brands, [classification.PrimaryBrandId, .. classification.AlternativeBrandIds]),
                 await ChoicesAsync(ProductListKind.Suppliers, [classification.SupplierId])),
-            await ranges.ListForProductAsync(productId, cancellationToken)));
+            await ranges.ListForProductAsync(productId, cancellationToken),
+            await replacements.FindAsync(productId, cancellationToken)));
 
         async Task<IReadOnlyList<ProductListItem>> ChoicesAsync(ProductListKind kind, int?[] own) =>
         [
@@ -202,10 +218,13 @@ internal static class ProductEndpoints
                 return Problem(nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
 
             return ToResult(
-                await products.SetRunOutAsync(productId, quantity, request.Unit, cancellationToken), request);
+                await products.SetRunOutAsync(
+                    productId, quantity, request.Unit, request.BringBack, cancellationToken),
+                request);
         }
 
-        // Unavailable is not a choice here: it follows from the product's ranges and what is left of it.
+        // Unavailable is not a choice here: it follows from the product's ranges and what is left of it, or from
+        // retiring the product, which shows the impact first.
         if (request.MarkedAs is not { } markedAs ||
             markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing or
                 ProductAvailability.TemporarilyUnavailable))
@@ -219,10 +238,33 @@ internal static class ProductEndpoints
             return Problem(
                 nameof(request.ExpectedBack), "Expected Back must be after today, in Ireland, and less than a year away.");
 
-        return await products.MarkAsync(productId, markedAs, expectedBack, cancellationToken)
-            ? Results.Ok(request)
-            : Results.NotFound();
+        return ToResult(
+            await products.MarkAsync(productId, markedAs, expectedBack, request.BringBack, cancellationToken), request);
     }
+
+    /// <summary>Answers 409 when the product is retired already.</summary>
+    private static async Task<IResult> PreviewRetirementAsync(
+        Guid productId, ProductRetirementStore store, CancellationToken cancellationToken)
+    {
+        PreviewRetirementResult result = await store.PreviewAsync(productId, cancellationToken);
+        return ToResult(result);
+    }
+
+    /// <summary>Answers 409 when the product is retired already.</summary>
+    private static async Task<IResult> RetireAsync(
+        Guid productId, ProductRetirementStore store, CancellationToken cancellationToken) =>
+        ToResult(await store.RetireAsync(productId, cancellationToken), productId);
+
+    /// <summary>Answers 409 when the product replaces the other one already.</summary>
+    private static async Task<IResult> LinkReplacementAsync(
+        Guid productId, Guid replacementId, ProductReplacementStore store, CancellationToken cancellationToken) =>
+        ToResult(await store.LinkAsync(productId, replacementId, cancellationToken), productId, replacementId);
+
+    private static async Task<IResult> UnlinkReplacementAsync(
+        Guid productId, Guid replacementId, ProductReplacementStore store, CancellationToken cancellationToken) =>
+        await store.UnlinkAsync(productId, replacementId, cancellationToken)
+            ? Results.Ok(new ReplacementLink(productId, replacementId))
+            : Results.NotFound();
 
     private static async Task<IResult> SetRestrictionGroupAsync(
         Guid productId, SetRestrictionGroup request, ProductStore products, CancellationToken cancellationToken) =>
@@ -289,8 +331,46 @@ internal static class ProductEndpoints
         {
             SetRunOutStatus.Set => Results.Ok(response),
             SetRunOutStatus.NotFound => Results.NotFound(),
+            SetRunOutStatus.Retired => Results.Conflict(),
             SetRunOutStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             _ => throw new UnreachableException($"Unexpected {nameof(SetRunOutStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult<T>(MarkProductStatus status, T response) =>
+        status switch
+        {
+            MarkProductStatus.Marked => Results.Ok(response),
+            MarkProductStatus.NotFound => Results.NotFound(),
+            MarkProductStatus.Retired => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(MarkProductStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(PreviewRetirementResult result) =>
+        result.Status switch
+        {
+            RetireProductStatus.Retired => Results.Ok(result.Preview),
+            RetireProductStatus.NotFound => Results.NotFound(),
+            RetireProductStatus.AlreadyRetired => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(RetireProductStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(RetireProductStatus status, Guid productId) =>
+        status switch
+        {
+            RetireProductStatus.Retired => Results.Ok(new RetiredProduct(productId)),
+            RetireProductStatus.NotFound => Results.NotFound(),
+            RetireProductStatus.AlreadyRetired => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(RetireProductStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(LinkReplacementStatus status, Guid productId, Guid replacementId) =>
+        status switch
+        {
+            LinkReplacementStatus.Linked => Results.Ok(new ReplacementLink(productId, replacementId)),
+            LinkReplacementStatus.NotFound => Results.NotFound(),
+            LinkReplacementStatus.SameProduct => Problem(nameof(replacementId), "A product can't replace itself."),
+            LinkReplacementStatus.LinkedTheOtherWay => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(LinkReplacementStatus)}: {status}.")
         };
 
     internal static IResult ToResult<T>(SetRestrictionGroupStatus status, T response) =>
