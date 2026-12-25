@@ -74,6 +74,40 @@ public sealed class RepLocationTests(StaffSite site) : IClassFixture<StaffSite>
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{Page}/{int.MaxValue}"));
     }
 
+    [Fact]
+    public async Task Should_ReturnNotFound_When_ContinuingAfterALocationTheRepDoesNotOwn()
+    {
+        StaffSite.Account colm = site.CreateAccount(["Field Salesperson"]);
+        StaffSite.Account aoife = site.CreateAccount(["Field Salesperson"]);
+        (PlaceKey owned, PlaceKey foreign, PlaceKey unassigned) = await AddScopedLocationsAsync();
+        await AssignAsync(owned, colm.Subject);
+        await AssignAsync(foreign, aoife.Subject);
+
+        using HttpClient api = site.Api(colm);
+        await AssertStatusAsync(HttpStatusCode.OK, api.GetAsync($"{Endpoint}?after={owned.Id}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Endpoint}?after={foreign.Id}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Endpoint}?after={unassigned.Id}"));
+    }
+
+    private async Task<(PlaceKey Owned, PlaceKey Foreign, PlaceKey Unassigned)> AddScopedLocationsAsync()
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Munster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Cork", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Kinsale", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Byrne Group"))!.Id;
+        int owned = (await customers.AddLocationAsync(customer, "Byrne's Pharmacy", town)).Location!.Id;
+        int foreign = (await customers.AddLocationAsync(customer, "Harbour Pharmacy", town)).Location!.Id;
+        int unassigned = (await customers.AddLocationAsync(customer, "Pier Pharmacy", town)).Location!.Id;
+        return (
+            new PlaceKey(CoverageLevel.Location, owned),
+            new PlaceKey(CoverageLevel.Location, foreign),
+            new PlaceKey(CoverageLevel.Location, unassigned));
+    }
+
     private async Task<PlaceKey> AddLocationAsync()
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

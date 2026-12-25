@@ -266,4 +266,80 @@ public class IdentityResourceEditorPageModelTests
         Assert.True(chip.IsLocked);
         Assert.Equal("openid", chip.Text);
     }
+
+    [Fact]
+    public async Task Should_ReturnNotFound_When_OnGetDoesNotResolveResource()
+    {
+        var service = new Mock<IIdentityResourceEditorService>();
+        service.Setup(s => s.GetForEditAsync(ScopeName.Create("missing"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(default(IdentityResourceEditorModel));
+        var model = new EditModel(service.Object) { Name = "missing" };
+
+        IActionResult result = await model.OnGetAsync(CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
+    [Fact]
+    public async Task Should_ReturnNotFound_When_OnPostSaveInvalidModelStateAndResourceNotFound()
+    {
+        var service = new Mock<IIdentityResourceEditorService>();
+        service.Setup(s => s.GetForEditAsync(ScopeName.Create("missing"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(default(IdentityResourceEditorModel));
+        var model = new EditModel(service.Object) { Name = "missing" };
+        model.ModelState.AddModelError("Input.DisplayName", "Too long");
+
+        IActionResult result = await model.OnPostSaveAsync(CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        service.Verify(
+            s => s.UpdateBasicsAsync(It.IsAny<UpdateIdentityResourceBasicsCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task Should_ReturnNotFound_When_OnPostAddClaimInvalidClaimTypeAndResourceNotFound()
+    {
+        var service = new Mock<IIdentityResourceEditorService>();
+        service.Setup(s => s.GetForEditAsync(ScopeName.Create("missing"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(default(IdentityResourceEditorModel));
+        var model = new EditModel(service.Object)
+        {
+            Name = "missing",
+            Claim = new ClaimInputModel { ClaimType = "   " }
+        };
+
+        IActionResult result = await model.OnPostAddClaimAsync(CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        service.Verify(
+            s => s.AddClaimAsync(It.IsAny<ScopeName>(), It.IsAny<ClaimType>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Theory]
+    [InlineData(IdentityResourceEditOutcome.Protected)]
+    [InlineData(IdentityResourceEditOutcome.InvalidClaimType)]
+    public async Task Should_ReturnNotFound_When_RenderOutcomeReloadDoesNotResolveResource(
+        IdentityResourceEditOutcome outcome)
+    {
+        var service = new Mock<IIdentityResourceEditorService>();
+        IdentityResourceEditResult editResult = outcome == IdentityResourceEditOutcome.Protected
+            ? IdentityResourceEditResult.Protected("Protected")
+            : IdentityResourceEditResult.InvalidClaimType("Invalid claim");
+        service.Setup(s =>
+                s.AddClaimAsync(ScopeName.Create("missing"), ClaimType.Create("email"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(editResult);
+        service.Setup(s => s.GetForEditAsync(ScopeName.Create("missing"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(default(IdentityResourceEditorModel));
+        var model = new EditModel(service.Object)
+        {
+            Name = "missing",
+            Claim = new ClaimInputModel { ClaimType = "email" }
+        };
+
+        IActionResult result = await model.OnPostAddClaimAsync(CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
 }

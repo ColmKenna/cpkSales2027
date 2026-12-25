@@ -11,7 +11,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     accepted. Each change is stored at once, and the first one starts the draft. The address says which tab,
 ///     search and popover are open.
 /// </summary>
-public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 {
     public const string PadTab = "pad";
     public const string LowTab = "low";

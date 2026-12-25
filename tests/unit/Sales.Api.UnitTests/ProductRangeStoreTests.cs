@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
@@ -297,7 +298,7 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
 
         async Task AssertSeenDayAsync(DateTimeOffset now, DateOnly? seen)
         {
-            var clock = new FixedTimeProvider(now);
+            var clock = new FakeTimeProvider(now);
             Assert.Equal(seen, Assert.Single(await new RepProductStore(_db, clock).ReadAsync(Colm, [_lotion])).ExpectedBack);
             var catalog = new CatalogStore(_db, clock);
             Assert.Equal(seen, (await catalog.FindByIdAsync(_lotion))!.ExpectedBack);
@@ -337,10 +338,5 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         var archive = new RangeArchiveStore(_db, TimeProvider.System);
         RangeArchivePreview preview = (await archive.PreviewAsync(rangeId)).Preview!;
         Assert.Equal(ArchiveRangeStatus.Archived, (await archive.ArchiveAsync(rangeId, preview.Impact)).Status);
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

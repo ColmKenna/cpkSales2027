@@ -59,8 +59,6 @@ public readonly record struct AuditReasonCode(string Value)
 
     public static implicit operator string(AuditReasonCode code) => code.Value;
 
-    public static explicit operator AuditReasonCode(string? value) => From(value);
-
     public bool Equals(AuditReasonCode other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

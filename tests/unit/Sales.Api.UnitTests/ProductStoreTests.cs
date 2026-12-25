@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 
@@ -257,10 +258,10 @@ public sealed class ProductStoreTests : IAsyncLifetime
             (await ReadAsync(product)).Prices.Select(entry => (entry.Price, entry.Unit)));
     }
 
-    private ProductStore StoreAt(DateTimeOffset now) => new(_db, new FixedTimeProvider(now));
+    private ProductStore StoreAt(DateTimeOffset now) => new(_db, new FakeTimeProvider(now));
 
     private async Task<Guid> AddProductAsync(decimal price, string code = "SUN-200") =>
-        (await new CatalogStore(_db, new FixedTimeProvider(Added)).TryAddAsync(code, "SPF30", price)).Item!.Id;
+        (await new CatalogStore(_db, new FakeTimeProvider(Added)).TryAddAsync(code, "SPF30", price)).Item!.Id;
 
     private async Task<ProductRecord> ReadAsync(Guid product)
     {
@@ -274,10 +275,5 @@ public sealed class ProductStoreTests : IAsyncLifetime
         ProductRecord saved = await ReadAsync(product);
         Assert.Equal(expected, saved.Prices.Select(entry => entry.Price));
         Assert.Equal(expected[0], saved.Item.UnitPrice);
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

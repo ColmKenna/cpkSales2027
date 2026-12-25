@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Shows one Range with its products. An archived one can only be read, copied and un-archived.</summary>
-public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RangeDetailsModel(HeadOfficeRangeClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int RangeId { get; set; }
 
