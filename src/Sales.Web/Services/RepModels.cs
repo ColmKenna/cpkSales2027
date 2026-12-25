@@ -180,9 +180,6 @@ public sealed record RepLocationDto(
 /// <summary>The price of one unit on a line with at least this quantity.</summary>
 public sealed record PriceStepDto(decimal FromQuantity, decimal Price);
 
-/// <summary>What one of a Customer's Price Tiers asks for one unit.</summary>
-public sealed record TierCandidateDto(string TierName, decimal Price);
-
 /// <param name="UnitPrice">What one costs now at the location that it was read for, without tax.</param>
 /// <param name="Availability">
 ///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
