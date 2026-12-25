@@ -6,20 +6,27 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>A search for one of a promotion's products.</summary>
+/// <param name="Page">The page that searches.</param>
 /// <param name="Field">The query parameter for the words to search for.</param>
 /// <param name="Text">The words, or null before a search.</param>
 /// <param name="Found">Null before a search.</param>
 /// <param name="Route">What the address keeps while the reader searches.</param>
-/// <param name="ChosenField">The query parameter for the product that they choose.</param>
+/// <param name="Choose">The address values once the reader chooses a product, or null when it is chosen already.</param>
 public sealed record PromotionProductSearch(
-    string Field, string? Text, ProductMatchesDto? Found, Dictionary<string, string> Route, string ChosenField);
+    string Page,
+    string Field,
+    string? Text,
+    ProductMatchesDto? Found,
+    Dictionary<string, string> Route,
+    Func<Guid, Dictionary<string, string>?> Choose);
 
 /// <summary>
 ///     Creates a Buy X Get Y promotion. The address says what was chosen to buy and to get, and the terms are asked for
 ///     once both are known.
 /// </summary>
 public sealed class CreatePromotionModel(
-    HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog, HeadOfficeRangeClient ranges) : StaffDataPageModel
+    HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog, HeadOfficeRangeClient ranges)
+    : PromotionFormModel(api)
 {
     internal const string Free = "Free";
     internal const string Discounted = "Discounted";
@@ -37,9 +44,6 @@ public sealed class CreatePromotionModel(
 
     [BindProperty(SupportsGet = true)] public string? FindBuy { get; set; }
     [BindProperty(SupportsGet = true)] public string? FindGet { get; set; }
-
-    [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(PromotionRules.MaxNameLength)]
-    public string? Name { get; set; }
 
     /// <summary>Text with a decimal point, whatever the server's language is, as every number here is.</summary>
     [BindProperty] public string? BuyQuantity { get; set; }
@@ -79,9 +83,20 @@ public sealed class CreatePromotionModel(
     /// <summary>What the quantity to buy is in. A Range counts products that are sold as Each.</summary>
     public string UnitToBuy => BuyProduct?.Measure.Unit ?? Units.Each;
 
-    public PromotionProductSearch BuySearch => new(nameof(FindBuy), FindBuy, Found, RouteFor(buy: false, get: true), nameof(BuyProductId));
+    public PromotionProductSearch BuySearch =>
+        SearchFor(nameof(FindBuy), FindBuy, RouteFor(buy: false, get: true), nameof(BuyProductId));
 
-    public PromotionProductSearch GetSearch => new(nameof(FindGet), FindGet, Found, RouteFor(buy: true, get: false), nameof(GetProductId));
+    public PromotionProductSearch GetSearch =>
+        SearchFor(nameof(FindGet), FindGet, RouteFor(buy: true, get: false), nameof(GetProductId));
+
+    private PromotionProductSearch SearchFor(
+        string field, string? text, Dictionary<string, string> route, string chosenField) => new(
+        "./CreatePromotion",
+        field,
+        text,
+        Found,
+        route,
+        productId => new Dictionary<string, string>(route) { [chosenField] = $"{productId}" });
 
     /// <summary>The route values that keep what was chosen to buy, to get or both.</summary>
     internal Dictionary<string, string> RouteFor(bool buy, bool get)
@@ -96,8 +111,6 @@ public sealed class CreatePromotionModel(
         return route;
     }
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
-
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         if (BuyProductId is null == BuyRangeId is null || GetProductId is not { } rewardId)
@@ -106,6 +119,9 @@ public sealed class CreatePromotionModel(
         // What was typed is checked against how the products are sold now.
         IActionResult page = await LoadAsync(cancellationToken);
         if (GetProduct is not { } reward || !HasBuy)
+            return page;
+
+        if (IsOnlySearching())
             return page;
 
         // Numbers for another unit than the form asked for would mean something else.
@@ -141,15 +157,15 @@ public sealed class CreatePromotionModel(
         if (!ModelState.IsValid)
             return page;
 
-        ApiCallResult<ChangedPromotionDto> result = await ReadAccessAsync(api.AddPromotionAsync(
+        ApiCallResult<ChangedPromotionDto> result = await ReadAccessAsync(Api.AddPromotionAsync(
             new NewPromotionDto(
                 Name!, BuyProductId, BuyRangeId, buy!.Value, UnitToBuy, rewardId, get!.Value, reward.Measure.Unit, price,
-                (int?)repeats),
+                (int?)repeats, Reach.ToDto()),
             cancellationToken));
         switch (result.StatusCode)
         {
             case HttpStatusCode.Conflict:
-                ModelState.AddModelError(nameof(Name), "A live promotion already has this name.");
+                AddDuplicateNameError();
                 return page;
             case HttpStatusCode.PreconditionFailed:
                 ErrorMessage = UnitChangedMessage;
@@ -159,15 +175,14 @@ public sealed class CreatePromotionModel(
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"{Name!.Trim()} is live.";
-        return RedirectToPage("./Promotions");
+        return ShowCreated();
     }
 
     private const string UnitChangedMessage =
         "Someone else changed the unit of a product while you had the page open, so nothing was saved. " +
         "Check the quantities in the units shown now.";
 
-    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)
     {
         if (FindBuy?.Length > CatalogLimits.MaxNameLength || FindGet?.Length > CatalogLimits.MaxNameLength ||
             (BuyProductId is not null && BuyRangeId is not null))

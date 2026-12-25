@@ -64,26 +64,71 @@ internal sealed record SavedOverride(decimal InsteadOf, string? Reason);
 
 /// <summary>
 ///     An offer that applies to a submitted order. Terms is null when the reader may not see one of its products, because
-///     its name can give them away. Quantity is how much of the reward the order gets, and Discount what that takes off
-///     the total, which is zero for a free reward.
+///     its name can give them away. Quantity is how much of the reward the order gets, or how many sets (1 for a spend
+///     threshold), and
+///     Discount what that takes off the total, which is zero for a free reward.
 /// </summary>
 internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decimal Discount)
 {
-    /// <summary>Describes an offer whose promotion was loaded <see cref="PromotionQueries.WithNames">with names</see>.</summary>
-    /// <param name="maySee">Whether the reader may see a product.</param>
-    public static SavedOffer From(LocationOrderOffer offer, Func<Guid, bool> maySee) => new(
-        MaySee(offer.Promotion, maySee) ? PromotionTerms.Of(offer.Promotion) : null, offer.Quantity, offer.Discount);
+    /// <summary>
+    ///     Whether some of a bundle or a mix and match was taken off the order at its cut-off, or so much of the order that
+    ///     it no longer reaches its spend threshold. Discount is then only what is left of it.
+    /// </summary>
+    public bool IsPartial { get; init; }
 
-    public static bool MaySee(Promotion promotion, Func<Guid, bool> maySee) =>
-        maySee(promotion.RewardProductId) && (promotion.TriggerProductId is not { } bought || maySee(bought));
+    /// <summary>
+    ///     Describes all the offers on an order, which <see cref="ReadAsync" /> loaded.
+    /// </summary>
+    /// <param name="maySee">Whether the reader may see a product.</param>
+    /// <param name="lines">Every line of the order.</param>
+    public static IReadOnlyList<SavedOffer> FromAll(
+        List<LocationOrderOffer> offers, Func<Guid, bool> maySee, IReadOnlyCollection<OrderedLine> lines)
+    {
+        HashSet<Guid> paid = [.. lines.Where(line => line is { IsFree: false, IsReward: false }).Select(line => line.ProductId)];
+        return offers.ConvertAll(offer => From(offer, maySee) with
+        {
+            IsPartial = offer.Promotion switch
+            {
+                BundlePromotion or MixAndMatchPromotion => !paid.IsSupersetOf(UsedBy(offer)),
+                SpendThresholdPromotion threshold => Spend() < threshold.MinimumSpend,
+                _ => false
+            }
+        });
+
+        // What the order comes to after its other offers, before the rep lowered any price.
+        decimal Spend() =>
+            lines.Sum(line => Quantities.Cost(line.Quantity, line.PriceBeforeOverride ?? line.UnitPrice ?? 0m)) -
+            offers.Where(offer => offer.Promotion is not SpendThresholdPromotion).Sum(offer => offer.Discount);
+    }
+
+    /// <summary>Describes an offer on an order that has lost nothing at its cut-off.</summary>
+    public static SavedOffer From(LocationOrderOffer offer, Func<Guid, bool> maySee) => new(
+        UsedBy(offer).All(maySee) ? PromotionTerms.Of(offer.Promotion, maySee) : null,
+        offer.Quantity,
+        offer.Discount);
+
+    /// <summary>The products to look up before describing the offers.</summary>
+    public static IEnumerable<Guid> ProductsOf(IEnumerable<LocationOrderOffer> offers) =>
+        offers.SelectMany(offer => offer.Promotion.NamedProductIds.Union(UsedBy(offer))).Distinct();
+
+    // A mix and match works without most of its products, so only those that it uses matter.
+    private static IEnumerable<Guid> UsedBy(LocationOrderOffer offer) => offer.Promotion is MixAndMatchPromotion
+        ? offer.Matches.Select(match => match.ProductId)
+        : offer.Promotion.NamedProductIds;
 
     /// <summary>Reads an order's offers with their promotions, in the order in which those were created.</summary>
     public static Task<List<LocationOrderOffer>> ReadAsync(
         OrderingDbContext db, int orderId, CancellationToken cancellationToken) =>
         db.LocationOrderOffers.AsNoTracking()
-            .Include(offer => offer.Promotion.TriggerProduct)
-            .Include(offer => offer.Promotion.TriggerRange)
-            .Include(offer => offer.Promotion.RewardProduct)
+            .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerProduct)
+            .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerRange)
+            .Include(offer => ((BuyXGetYPromotion)offer.Promotion).RewardProduct)
+            .Include(offer => ((BundlePromotion)offer.Promotion).Items).ThenInclude(item => item.Product)
+            .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Range)
+            .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Category)
+            .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Products).ThenInclude(product => product.Product)
+            .Include(offer => offer.Matches)
+            .AsSplitQuery()
             .Where(offer => offer.OrderId == orderId)
             .OrderBy(offer => offer.PromotionId)
             .ToListAsync(cancellationToken);
@@ -310,8 +355,7 @@ internal sealed class SavedRecordStore(
             [
                 .. order.Lines.Select(line => line.ProductId)
                     .Union(order.NotSupplied.Select(line => line.ProductId))
-                    .Union(offers.Select(offer => offer.Promotion.RewardProductId))
-                    .Union(offers.Select(offer => offer.Promotion.TriggerProductId).OfType<Guid>())
+                    .Union(SavedOffer.ProductsOf(offers))
             ],
             cancellationToken);
         SavedNotSupplied? notSupplied = null;
@@ -358,7 +402,7 @@ internal sealed class SavedRecordStore(
                         line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
             ],
-            offers.ConvertAll(offer => SavedOffer.From(offer, visible.ContainsKey)));
+            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines));
     }
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>

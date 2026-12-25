@@ -1,11 +1,50 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Pricing;
 
-/// <summary>A promotion that runs now.</summary>
-internal sealed record RunningPromotion(int Id, PromotionTerms Terms);
+/// <summary>A promotion that is live, or that is scheduled for a later day.</summary>
+/// <param name="EndsOn">The last day, or null when it runs until Head Office ends it.</param>
+/// <param name="PriceTiers">The names of the tiers whose customers it is for.</param>
+/// <param name="Customers">The names of the customers that it is for. Without tiers and customers it is for everyone.</param>
+internal sealed record CurrentPromotion(
+    int Id,
+    PromotionTerms Terms,
+    bool IsLive,
+    DateOnly StartsOn,
+    DateOnly? EndsOn,
+    IReadOnlyList<string> PriceTiers,
+    IReadOnlyList<string> Customers);
+
+/// <summary>
+///     Who a new promotion is for and when it counts, already checked by <see cref="PromotionEndpoints" />. It is for every
+///     customer without tiers and customers.
+/// </summary>
+/// <param name="StartsOn">The first day, or null to start now.</param>
+/// <param name="EndsOn">The last day, or null to run until Head Office ends it.</param>
+internal sealed record NewReach(
+    DateOnly? StartsOn, DateOnly? EndsOn, IReadOnlyCollection<int> PriceTierIds, IReadOnlyCollection<int> CustomerIds)
+{
+    /// <summary>Every customer, from now on.</summary>
+    public static readonly NewReach Everyone = new(null, null, [], []);
+}
+
+internal sealed record TierChoice(int Id, string Name);
+
+/// <summary>What Head Office can choose from to set who a promotion is for.</summary>
+/// <param name="Today">The day in Ireland that this was read on.</param>
+/// <param name="Chosen">The customers that are chosen already.</param>
+/// <param name="Found">Others whose name has the text that was searched for.</param>
+/// <param name="HasMore">Whether more customers were found than Found has.</param>
+internal sealed record AudienceChoices(
+    DateOnly Today,
+    IReadOnlyList<TierChoice> PriceTiers,
+    IReadOnlyList<CustomerSummary> Chosen,
+    IReadOnlyList<CustomerSummary> Found,
+    bool HasMore);
 
 /// <summary>
 ///     A Buy X Get Y promotion to create, already checked by <see cref="PromotionEndpoints" />. The units are those that
@@ -23,23 +62,37 @@ internal sealed record NewPromotion(
     decimal RewardPrice,
     int? MaxRepeats);
 
+/// <summary>A product for a new bundle. The unit is the one that the caller saw.</summary>
+internal sealed record NewBundleItem(Guid ProductId, decimal Quantity, UnitOfMeasure Unit);
+
+/// <summary>
+///     A Mix and Match promotion to create, already checked by <see cref="PromotionEndpoints" />. It has a range, a category
+///     or products to choose from.
+/// </summary>
+internal sealed record NewMixAndMatch(
+    string Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, IReadOnlyCollection<Guid> ProductIds);
+
 internal enum AddPromotionStatus
 {
     Added,
 
-    /// <summary>One of the products does not exist, or the range does not or is archived.</summary>
+    /// <summary>
+    ///     A product, tier or customer does not exist, or the range or category does not or is archived.
+    /// </summary>
     NotFound,
 
-    /// <summary>A product is sold by another unit than the caller saw.</summary>
+    /// <summary>A product is sold by another unit than the caller saw, or by measure in a mix and match.</summary>
     UnitChanged,
 
-    /// <summary>Nobody could order the reward's quantity, because of the product's minimum or step.</summary>
-    RewardQuantityNotAllowed,
+    /// <summary>
+    ///     Nobody could order the quantity of the reward or of a product in the bundle, because of its minimum or step.
+    /// </summary>
+    QuantityNotAllowed,
 
-    /// <summary>The reward's price is not below its base price.</summary>
-    RewardPriceNotLower,
+    /// <summary>The price is not below what the reward, the bundle or the dearest mix costs at base prices.</summary>
+    PriceNotLower,
 
-    /// <summary>A promotion that runs now has the name.</summary>
+    /// <summary>A promotion that is live or scheduled has the name.</summary>
     DuplicateName
 }
 
@@ -47,59 +100,128 @@ internal readonly record struct AddPromotionResult(AddPromotionStatus Status, in
 
 internal static class PromotionQueries
 {
+    /// <summary>Finds the promotions that count today for the customer that a location belongs to.</summary>
+    public static IQueryable<Promotion> LiveFor(this OrderingDbContext db, int locationId, DateOnly today)
+    {
+        IQueryable<int> customer = db.Locations.Where(l => l.Id == locationId).Select(l => l.CustomerId);
+        return db.Promotions
+            .NotOver(today)
+            .Where(p => p.StartsOn <= today)
+            .Where(p => (!p.PriceTiers.Any() && !p.Customers.Any()) ||
+                p.Customers.Any(chosen => customer.Contains(chosen.CustomerId)) ||
+                p.PriceTiers.Any(chosen => db.CustomerPriceTiers.Any(
+                    link => link.TierId == chosen.TierId && customer.Contains(link.CustomerId))));
+    }
+
+    /// <summary>Finds the promotions that are live or scheduled.</summary>
+    public static IQueryable<Promotion> NotOver(this IQueryable<Promotion> promotions, DateOnly today) =>
+        promotions.Where(p => p.EndedAtUtc == null && (p.EndsOn == null || p.EndsOn >= today));
+
     /// <summary>Loads what <see cref="PromotionTerms.Of" /> needs.</summary>
     public static IQueryable<Promotion> WithNames(this IQueryable<Promotion> promotions) =>
-        promotions.Include(p => p.TriggerProduct).Include(p => p.TriggerRange).Include(p => p.RewardProduct);
+        promotions
+            .Include(p => ((BuyXGetYPromotion)p).TriggerProduct)
+            .Include(p => ((BuyXGetYPromotion)p).TriggerRange)
+            .Include(p => ((BuyXGetYPromotion)p).RewardProduct)
+            .Include(p => ((BundlePromotion)p).Items).ThenInclude(item => item.Product)
+            .Include(p => ((MixAndMatchPromotion)p).Range)
+            .Include(p => ((MixAndMatchPromotion)p).Category)
+            .Include(p => ((MixAndMatchPromotion)p).Products).ThenInclude(product => product.Product)
+            .AsSplitQuery();
 }
 
 /// <summary>
-///     Creates, lists and ends promotions. Both changes count at once for drafts. A submitted order keeps what it has.
+///     Creates, lists and ends promotions. A promotion starts and stops counting for drafts by itself when its days begin
+///     and end in Ireland, and at once when Head Office ends it. A submitted order keeps what it has.
 /// </summary>
 internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProvider)
 {
-    /// <summary>Lists the promotions that run now, by name.</summary>
-    public async Task<IReadOnlyList<RunningPromotion>> ListAsync(CancellationToken cancellationToken = default) =>
-    [
-        .. (await db.Promotions.AsNoTracking().WithNames()
-                .Where(p => p.EndedAtUtc == null)
-                .OrderBy(p => p.NormalizedName)
-                .ToListAsync(cancellationToken))
-            .Select(p => new RunningPromotion(p.Id, PromotionTerms.Of(p)))
-    ];
+    /// <summary>How many of the customers that a search finds are shown.</summary>
+    public const int MaxCustomersFound = 20;
 
-    public async Task<AddPromotionResult> AddAsync(NewPromotion added, CancellationToken cancellationToken = default)
+    private DateOnly Today => new BusinessCalendar(timeProvider).Today;
+
+    /// <summary>Lists the live promotions by name, and then the scheduled ones, first to start first.</summary>
+    public async Task<IReadOnlyList<CurrentPromotion>> ListAsync(CancellationToken cancellationToken = default)
+    {
+        DateOnly today = Today;
+        List<Promotion> promotions = await db.Promotions.AsNoTracking().WithNames()
+            .Include(p => p.PriceTiers).ThenInclude(chosen => chosen.Tier)
+            .Include(p => p.Customers).ThenInclude(chosen => chosen.Customer)
+            .NotOver(today)
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. promotions
+                .OrderBy(p => p.StartsOn > today ? p.StartsOn : DateOnly.MinValue)
+                .ThenBy(p => p.NormalizedName, StringComparer.Ordinal)
+                .Select(p => new CurrentPromotion(
+                    p.Id,
+                    PromotionTerms.Of(p),
+                    p.StartsOn <= today,
+                    p.StartsOn,
+                    p.EndsOn,
+                    [.. p.PriceTiers.Select(chosen => chosen.Tier.Name).Order(StringComparer.OrdinalIgnoreCase)],
+                    [.. p.Customers.Select(chosen => chosen.Customer.Name).Order(StringComparer.OrdinalIgnoreCase)]))
+        ];
+    }
+
+    /// <summary>Reads what the audience of a new promotion can be.</summary>
+    /// <param name="find">Part of the name of customers to find, or null to find none.</param>
+    /// <param name="chosenIds">The customers that are chosen already. Those that do not exist are left out.</param>
+    public async Task<AudienceChoices> ReadChoicesAsync(
+        string? find, IReadOnlyCollection<int> chosenIds, CancellationToken cancellationToken = default)
+    {
+        List<TierChoice> tiers = await db.PriceTiers.AsNoTracking()
+            .OrderBy(tier => tier.NormalizedName)
+            .Select(tier => new TierChoice(tier.Id, tier.Name))
+            .ToListAsync(cancellationToken);
+        List<CustomerSummary> chosen = chosenIds.Count == 0
+            ? []
+            : await ListCustomersAsync(db.Customers.Where(c => chosenIds.Contains(c.Id)));
+        List<CustomerSummary> found = [];
+        if (!string.IsNullOrWhiteSpace(find))
+        {
+            string text = NameRules.Normalize(find.Trim());
+            found = await ListCustomersAsync(db.Customers
+                .Where(c => c.NormalizedName.Contains(text) && !chosenIds.Contains(c.Id))
+                .OrderBy(c => c.NormalizedName)
+                .Take(MaxCustomersFound + 1));
+        }
+
+        bool hasMore = CursorPagination.TrimLookahead(found, MaxCustomersFound);
+        return new AudienceChoices(Today, tiers, chosen, found, hasMore);
+
+        Task<List<CustomerSummary>> ListCustomersAsync(IQueryable<Customer> customers) =>
+            customers.AsNoTracking()
+                .OrderBy(c => c.NormalizedName)
+                .Select(c => new CustomerSummary(c.Id, c.Name))
+                .ToListAsync(cancellationToken);
+    }
+
+    public async Task<AddPromotionResult> AddAsync(
+        NewPromotion added, NewReach? reach = null, CancellationToken cancellationToken = default)
     {
         Guid[] productIds = [added.RewardProductId, .. added.TriggerProductId is { } id ? [id] : Array.Empty<Guid>()];
-        var products = await db.CatalogItems.AsNoTracking()
-            .Where(item => productIds.Contains(item.Id))
-            .Select(item => new
-            {
-                item.Id, item.UnitPrice, Measure = new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)
-            })
-            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        Dictionary<Guid, SoldProduct> products = await ReadProductsAsync(productIds, cancellationToken);
         if (productIds.Any(productId => !products.ContainsKey(productId)) ||
             (added.TriggerRangeId is { } rangeId &&
              !await db.ProductRanges.AnyAsync(r => r.Id == rangeId && !r.IsArchived, cancellationToken)))
             return new AddPromotionResult(AddPromotionStatus.NotFound);
 
-        var reward = products[added.RewardProductId];
+        SoldProduct reward = products[added.RewardProductId];
         if (reward.Measure.Unit != added.RewardUnit ||
             (added.TriggerProductId is { } triggerId && products[triggerId].Measure.Unit != added.TriggerUnit))
             return new AddPromotionResult(AddPromotionStatus.UnitChanged);
         if (!reward.Measure.Allows(added.RewardQuantity))
-            return new AddPromotionResult(AddPromotionStatus.RewardQuantityNotAllowed);
+            return new AddPromotionResult(AddPromotionStatus.QuantityNotAllowed);
         if (added.RewardPrice >= reward.UnitPrice)
-            return new AddPromotionResult(AddPromotionStatus.RewardPriceNotLower);
+            return new AddPromotionResult(AddPromotionStatus.PriceNotLower);
 
-        string normalizedName = NameRules.Normalize(added.Name);
-        IQueryable<Promotion> same = db.Promotions.Where(p => p.NormalizedName == normalizedName && p.EndedAtUtc == null);
-        if (await same.AnyAsync(cancellationToken))
-            return new AddPromotionResult(AddPromotionStatus.DuplicateName);
-
-        var promotion = new Promotion
+        return await InsertAsync(new BuyXGetYPromotion
         {
             Name = added.Name,
-            NormalizedName = normalizedName,
+            NormalizedName = NameRules.Normalize(added.Name),
             TriggerProductId = added.TriggerProductId,
             TriggerRangeId = added.TriggerRangeId,
             TriggerQuantity = added.TriggerQuantity,
@@ -110,17 +232,172 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
             RewardPrice = added.RewardPrice,
             MaxRepeats = added.MaxRepeats,
             CreatedAtUtc = timeProvider.GetUtcNow()
-        };
+        }, reach ?? NewReach.Everyone, cancellationToken);
+    }
+
+    /// <summary>Creates a bundle of different products, already checked by <see cref="PromotionEndpoints" />.</summary>
+    /// <param name="price">What one set costs, without tax.</param>
+    public async Task<AddPromotionResult> AddBundleAsync(
+        string name,
+        decimal price,
+        IReadOnlyCollection<NewBundleItem> items,
+        NewReach? reach = null,
+        CancellationToken cancellationToken = default)
+    {
+        Dictionary<Guid, SoldProduct> products =
+            await ReadProductsAsync([.. items.Select(item => item.ProductId)], cancellationToken);
+        if (products.Count != items.Count)
+            return new AddPromotionResult(AddPromotionStatus.NotFound);
+        if (items.Any(item => products[item.ProductId].Measure.Unit != item.Unit))
+            return new AddPromotionResult(AddPromotionStatus.UnitChanged);
+        if (items.Any(item => !products[item.ProductId].Measure.Allows(item.Quantity)))
+            return new AddPromotionResult(AddPromotionStatus.QuantityNotAllowed);
+        if (price >= items.Sum(item => Quantities.Cost(item.Quantity, products[item.ProductId].UnitPrice)))
+            return new AddPromotionResult(AddPromotionStatus.PriceNotLower);
+
+        return await InsertAsync(new BundlePromotion
+        {
+            Name = name,
+            NormalizedName = NameRules.Normalize(name),
+            BundlePrice = price,
+            Items =
+            [
+                .. items.Select(item => new BundleItem
+                {
+                    ProductId = item.ProductId, Quantity = item.Quantity, Unit = item.Unit
+                })
+            ],
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        }, reach ?? NewReach.Everyone, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Creates a mix and match. A range or category without products can get them later, so its price is not checked.
+    /// </summary>
+    public async Task<AddPromotionResult> AddMixAndMatchAsync(
+        NewMixAndMatch added, NewReach? reach = null, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> members;
+        if (added.RangeId is { } rangeId)
+        {
+            if (!await db.ProductRanges.AnyAsync(r => r.Id == rangeId && !r.IsArchived, cancellationToken))
+                return new AddPromotionResult(AddPromotionStatus.NotFound);
+            members = db.CatalogItems.Where(item =>
+                db.RangeProducts.Any(link => link.RangeId == rangeId && link.ProductId == item.Id));
+        }
+        else if (added.CategoryId is { } categoryId)
+        {
+            CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(cancellationToken);
+            if (tree.Find(categoryId) is not { IsArchived: false } category)
+                return new AddPromotionResult(AddPromotionStatus.NotFound);
+            int?[] categoryIds = [.. tree.WithDescendants(category).Select(node => (int?)node.Id)];
+            members = db.CatalogItems.Where(item => categoryIds.Contains(item.CategoryId));
+        }
+        else
+        {
+            Guid[] productIds = [.. added.ProductIds];
+            members = db.CatalogItems.Where(item => productIds.Contains(item.Id));
+            if (await members.CountAsync(cancellationToken) != productIds.Length)
+                return new AddPromotionResult(AddPromotionStatus.NotFound);
+            if (await members.AnyAsync(item => item.Unit != UnitOfMeasure.Each, cancellationToken))
+                return new AddPromotionResult(AddPromotionStatus.UnitChanged);
+        }
+
+        decimal? dearest = await members.Where(item => item.Unit == UnitOfMeasure.Each)
+            .MaxAsync(item => (decimal?)item.UnitPrice, cancellationToken);
+        if (added.Price >= added.Quantity * dearest)
+            return new AddPromotionResult(AddPromotionStatus.PriceNotLower);
+
+        return await InsertAsync(new MixAndMatchPromotion
+        {
+            Name = added.Name,
+            NormalizedName = NameRules.Normalize(added.Name),
+            SetQuantity = added.Quantity,
+            SetPrice = added.Price,
+            RangeId = added.RangeId,
+            CategoryId = added.CategoryId,
+            Products = [.. added.ProductIds.Select(id => new MixAndMatchProduct { ProductId = id })],
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        }, reach ?? NewReach.Everyone, cancellationToken);
+    }
+
+    /// <summary>Creates a spend threshold, already checked by <see cref="PromotionEndpoints" />.</summary>
+    public Task<AddPromotionResult> AddSpendThresholdAsync(
+        string name,
+        decimal minimumSpend,
+        decimal discount,
+        NewReach? reach = null,
+        CancellationToken cancellationToken = default) =>
+        InsertAsync(new SpendThresholdPromotion
+        {
+            Name = name,
+            NormalizedName = NameRules.Normalize(name),
+            MinimumSpend = minimumSpend,
+            OrderDiscount = discount,
+            CreatedAtUtc = timeProvider.GetUtcNow()
+        }, reach ?? NewReach.Everyone, cancellationToken);
+
+    private sealed record SoldProduct(Guid Id, decimal UnitPrice, ProductMeasure Measure);
+
+    private Task<Dictionary<Guid, SoldProduct>> ReadProductsAsync(Guid[] productIds, CancellationToken cancellationToken) =>
+        db.CatalogItems.AsNoTracking()
+            .Where(item => productIds.Contains(item.Id))
+            .Select(item => new SoldProduct(
+                item.Id, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+
+    /// <summary>Adds a promotion for its audience, unless one that is live or scheduled has its name.</summary>
+    private async Task<AddPromotionResult> InsertAsync(
+        Promotion promotion, NewReach reach, CancellationToken cancellationToken)
+    {
+        if (await db.PriceTiers.CountAsync(tier => reach.PriceTierIds.Contains(tier.Id), cancellationToken) !=
+            reach.PriceTierIds.Count ||
+            await db.Customers.CountAsync(customer => reach.CustomerIds.Contains(customer.Id), cancellationToken) !=
+            reach.CustomerIds.Count)
+            return new AddPromotionResult(AddPromotionStatus.NotFound);
+
+        DateOnly today = Today;
+        promotion.StartsOn = reach.StartsOn ?? today;
+        promotion.EndsOn = reach.EndsOn;
+        promotion.PriceTiers = [.. reach.PriceTierIds.Select(id => new PromotionPriceTier { TierId = id })];
+        promotion.Customers = [.. reach.CustomerIds.Select(id => new PromotionCustomer { CustomerId = id })];
+
+        IQueryable<Promotion> same =
+            db.Promotions.Where(p => p.NormalizedName == promotion.NormalizedName && p.EndedAtUtc == null);
+        await FreeNameAsync(same, today, cancellationToken);
+        if (await same.AnyAsync(cancellationToken))
+            return new AddPromotionResult(AddPromotionStatus.DuplicateName);
+
         return await db.TryInsertAsync(promotion, () => same.AnyAsync(cancellationToken), cancellationToken)
             ? new AddPromotionResult(AddPromotionStatus.Added, promotion.Id)
             : new AddPromotionResult(AddPromotionStatus.DuplicateName);
     }
 
-    /// <summary>Ends a promotion now. Doing it again keeps the first time. Returns false when there is none.</summary>
+    /// <summary>
+    ///     Marks a promotion as ended when its last day has passed, because the index on names only looks at that. Until
+    ///     someone wants its name again, nothing depends on it.
+    /// </summary>
+    private async Task FreeNameAsync(IQueryable<Promotion> same, DateOnly today, CancellationToken cancellationToken)
+    {
+        var over = await same.Where(p => p.EndsOn < today)
+            .Select(p => new { p.Id, EndsOn = p.EndsOn!.Value })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (over is null)
+            return;
+
+        DateTimeOffset endedAt = BusinessCalendar.StartOf(over.EndsOn.AddDays(1));
+        await same.Where(p => p.Id == over.Id)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.EndedAtUtc, endedAt), cancellationToken);
+    }
+
+    /// <summary>
+    ///     Ends a promotion now, or stops a scheduled one from starting. Doing it again keeps the first time, and one whose
+    ///     last day has passed stays as it is. Returns false when there is none.
+    /// </summary>
     public async Task<bool> EndAsync(int promotionId, CancellationToken cancellationToken = default)
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
-        return await db.Promotions.Where(p => p.Id == promotionId && p.EndedAtUtc == null)
+        return await db.Promotions.NotOver(Today).Where(p => p.Id == promotionId)
                 .ExecuteUpdateAsync(p => p.SetProperty(x => x.EndedAtUtc, now), cancellationToken) > 0 ||
             await db.Promotions.AnyAsync(p => p.Id == promotionId, cancellationToken);
     }

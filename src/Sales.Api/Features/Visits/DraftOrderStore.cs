@@ -61,8 +61,8 @@ internal sealed record DraftOrderLine(
 
 /// <summary>
 ///     A promotion on an order. Quantity is how much of the reward the order gets, and Earned how much it could have: a
-///     reward that is not free counts only as far as it is on the order. Discount is what that takes off the total, which
-///     is zero for a free reward. Terms is null when the rep may not see one of the products.
+///     reward that is not free counts only as far as it is on the order. For a bundle and a mix and match, both are the
+///     number of sets, and for a spend threshold both are 1. Discount is what that takes off the total, which is zero for a free reward. Terms is null when the rep may not see one of the products.
 /// </summary>
 internal sealed record DraftOrderOffer(
     int PromotionId, PromotionTerms? Terms, decimal Earned, decimal Quantity, decimal Discount);
@@ -259,12 +259,12 @@ internal sealed class DraftOrderStore(
             : [];
         HashSet<Guid> inOffer = [.. earned.SelectMany(offer => offer.ProductIds)];
         lines = [.. lines, .. RewardLinesOf(earned)];
-        foreach (RepProduct reward in earned.Select(offer => offer.Candidate.Reward).OfType<RepProduct>())
+        foreach (RepProduct reward in
+                 earned.Select(offer => (offer.Candidate as BuyXGetYCandidate)?.Reward).OfType<RepProduct>())
             visible.TryAdd(reward.Id, reward);
         IReadOnlyList<DraftOrderOffer> offers = order is { Offers.Count: > 0 }
             ? await DescribeOffersAsync(order, repId, cancellationToken)
-            : [.. earned.Select(offer => new DraftOrderOffer(
-                offer.Promotion.Id, PromotionTerms.Of(offer.Promotion), offer.Earned, offer.Quantity, offer.Discount))];
+            : await DescribeOffersAsync(earned, repId, cancellationToken);
         Dictionary<(Guid, UnitOfMeasure), decimal> usual = isAssigned
             ? await ReadUsualQuantitiesAsync(
                 locationId, orderId, [.. lines.Where(IsPaid).Select(line => line.ProductId)], cancellationToken)
@@ -799,7 +799,8 @@ internal sealed class DraftOrderStore(
         {
             db.ChangeTracker.Clear();
             LocationOrder? order = await db.LocationOrders
-                .Include(o => o.Lines).Include(o => o.RemovedLines).Include(o => o.Replacements).Include(o => o.Offers)
+                .Include(o => o.Lines).Include(o => o.RemovedLines).Include(o => o.Replacements)
+                .Include(o => o.Offers).ThenInclude(offer => offer.Matches)
                 .AsSplitQuery()
                 .SingleOrDefaultAsync(
                     o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
@@ -890,55 +891,138 @@ internal sealed class DraftOrderStore(
     }
 
     /// <summary>
-    ///     Works out the offers that an order earns now. A draft follows the promotions that run now. A submitted order also
+    ///     Works out the offers that an order earns now. A draft follows the promotions that count today for its customer. A submitted order also
     ///     keeps those that it has already, whatever happened to them since, and its lines count at their fixed prices.
     /// </summary>
     /// <param name="sold">The products on a draft that the rep may see. A submitted order does not need them.</param>
     private async Task<IReadOnlyList<OrderOffer>> FindOffersAsync(
         LocationOrder order, IReadOnlyDictionary<Guid, RepProduct> sold, CancellationToken cancellationToken)
     {
-        // A price that the rep lowered on a submitted order was agreed, so no offer takes it away. On a draft the offer
-        // wins, but uses other lines first.
-        OfferLine[] lines =
+        // The price that each line has before the rep lowers it. A draft has none for a product that is hidden or is sold
+        // by another unit now.
+        PricedLine[] priced =
         [
-            .. order.Lines
-                .Where(line => IsPaid(line) && line.PriceBeforeOverride is null)
-                .OrderBy(line => line.OverridePrice is not null)
-                .ThenByDescending(line => line.Quantity)
-                .ThenBy(line => line.ProductId)
-                .Select(line => (Line: line, Price: line.UnitPrice ??
+            .. order.Lines.Where(IsPaid)
+                .Select(line => (Line: line, Price: line.PriceBeforeOverride ?? line.UnitPrice ??
                     (sold.GetValueOrDefault(line.ProductId) is { } product && product.Measure.Unit == line.Unit
                         ? product.PriceAt(line.Quantity)
                         : null)))
                 .Where(line => line.Price is not null)
-                .Select(line => new OfferLine(line.Line.ProductId, line.Line.Quantity, line.Line.Unit, line.Price!.Value))
+                .Select(line => new PricedLine(line.Line, line.Price!.Value))
+        ];
+        IReadOnlyList<OrderOffer> offers = await FindProductOffersAsync(order, priced, cancellationToken);
+        return await FindSpendThresholdAsync(order, priced, offers, cancellationToken) is { } spend
+            ? [.. offers, spend]
+            : offers;
+    }
+
+    /// <summary>A line that the customer pays for, with what one costs before the rep lowers the price.</summary>
+    private sealed record PricedLine(LocationOrderLine Line, decimal Price);
+
+    /// <summary>
+    ///     Finds the spend threshold that applies on top of an order's other offers. What the rep takes off does not stop
+    ///     the order from reaching it.
+    /// </summary>
+    private async Task<OrderOffer?> FindSpendThresholdAsync(
+        LocationOrder order,
+        PricedLine[] lines,
+        IReadOnlyList<OrderOffer> others,
+        CancellationToken cancellationToken)
+    {
+        if (lines.Length == 0)
+            return null;
+
+        int[] keptIds = [.. order.Offers.Select(offer => offer.PromotionId)];
+        IQueryable<int> live = db.LiveFor(order.LocationId, Today).Select(p => p.Id);
+        List<SpendThresholdPromotion> promotions = await db.Promotions.AsNoTracking().OfType<SpendThresholdPromotion>()
+            .Where(p => keptIds.Contains(p.Id) || live.Contains(p.Id))
+            .ToListAsync(cancellationToken);
+        if (promotions.Count == 0)
+            return null;
+
+        // A draft does not use the rep's price on a line that another offer uses.
+        HashSet<Guid> inOffer = [.. others.SelectMany(offer => offer.ProductIds)];
+        decimal saved = others.Sum(offer => offer.Discount);
+        return OrderOffers.FindSpendThreshold(
+            lines.Sum(line => Quantities.Cost(line.Line.Quantity, line.Price)) - saved,
+            lines.Sum(line => Quantities.Cost(line.Line.Quantity, inOffer.Contains(line.Line.ProductId)
+                ? line.Price
+                : LowerOf(line.Line.OverridePrice, line.Price)!.Value)) - saved,
+            promotions);
+    }
+
+    /// <summary>Works out the offers that use the order's lines.</summary>
+    private async Task<IReadOnlyList<OrderOffer>> FindProductOffersAsync(
+        LocationOrder order, PricedLine[] priced, CancellationToken cancellationToken)
+    {
+        // A price that the rep lowered on a submitted order was agreed, so no offer takes it away. On a draft the offer
+        // wins, but uses other lines first.
+        OfferLine[] lines =
+        [
+            .. priced
+                .Where(line => line.Line.PriceBeforeOverride is null)
+                .OrderBy(line => line.Line.OverridePrice is not null)
+                .ThenByDescending(line => line.Line.Quantity)
+                .ThenBy(line => line.Line.ProductId)
+                .Select(line => new OfferLine(line.Line.ProductId, line.Line.Quantity, line.Line.Unit, line.Price))
         ];
         if (lines.Length == 0)
             return [];
 
         Guid[] productIds = [.. lines.Select(line => line.ProductId)];
         int[] keptIds = [.. order.Offers.Select(offer => offer.PromotionId)];
+        IQueryable<int> live = db.LiveFor(order.LocationId, Today).Select(p => p.Id);
         var promotions = await db.Promotions.AsNoTracking().WithNames()
-            .Where(p => (keptIds.Contains(p.Id) || (p.EndedAtUtc == null && (p.TriggerRange == null || !p.TriggerRange.IsArchived))) &&
-                (productIds.Contains(p.TriggerProductId!.Value) ||
-                 db.RangeProducts.Any(link => link.RangeId == p.TriggerRangeId && productIds.Contains(link.ProductId))))
+            .Where(p => (keptIds.Contains(p.Id) || (live.Contains(p.Id) &&
+                 (((BuyXGetYPromotion)p).TriggerRange == null || !((BuyXGetYPromotion)p).TriggerRange!.IsArchived) &&
+                 (((MixAndMatchPromotion)p).Range == null || !((MixAndMatchPromotion)p).Range!.IsArchived))) &&
+                (productIds.Contains(((BuyXGetYPromotion)p).TriggerProductId!.Value) ||
+                 db.RangeProducts.Any(link => link.RangeId == ((BuyXGetYPromotion)p).TriggerRangeId &&
+                     productIds.Contains(link.ProductId)) ||
+                 (p is BundlePromotion && ((BundlePromotion)p).Items.All(item => productIds.Contains(item.ProductId))) ||
+
+                 // Which products a category has beneath it takes the whole tree, so that is worked out below.
+                 (p is MixAndMatchPromotion && (keptIds.Contains(p.Id) || ((MixAndMatchPromotion)p).CategoryId != null ||
+                     ((MixAndMatchPromotion)p).Products.Any(product => productIds.Contains(product.ProductId)) ||
+                     db.RangeProducts.Any(link => link.RangeId == ((MixAndMatchPromotion)p).RangeId &&
+                         productIds.Contains(link.ProductId))))))
             .ToListAsync(cancellationToken);
         if (promotions.Count == 0)
             return [];
 
-        int?[] rangeIds = [.. promotions.Select(p => p.TriggerRangeId).Where(id => id is not null).Distinct()];
+        BuyXGetYPromotion[] rewarding = [.. promotions.OfType<BuyXGetYPromotion>()];
+        MixAndMatchPromotion[] mixes = [.. promotions.OfType<MixAndMatchPromotion>()];
+        int?[] rangeIds =
+        [
+            .. rewarding.Select(p => p.TriggerRangeId).Concat(mixes.Select(p => p.RangeId)).Where(id => id is not null).Distinct()
+        ];
         ILookup<int, Guid> inRanges = (await db.RangeProducts.AsNoTracking()
                 .Where(link => rangeIds.Contains(link.RangeId) && productIds.Contains(link.ProductId))
                 .ToListAsync(cancellationToken))
             .ToLookup(link => link.RangeId, link => link.ProductId);
+        ILookup<int, Guid> inCategories = mixes.Any(mix => mix.CategoryId is not null)
+            ? await ReadCategoriesAboveAsync(productIds, cancellationToken)
+            : Array.Empty<(int, Guid)>().ToLookup(link => link.Item1, link => link.Item2);
         Dictionary<Guid, RepProduct> rewards = (await products.ReadAtAsync(
-                order.LocationId, order.RepId, [.. promotions.Select(p => p.RewardProductId).Distinct()], cancellationToken))
+                order.LocationId, order.RepId, [.. rewarding.Select(p => p.RewardProductId).Distinct()], cancellationToken))
             .ToDictionary(product => product.Id);
-        return OrderOffers.Find(lines, promotions.Select(Describe).OfType<OfferCandidate>());
+        return OrderOffers.Find(lines, [
+            .. rewarding.Select(Describe).OfType<BuyXGetYCandidate>(),
+            .. promotions.OfType<BundlePromotion>().Select(bundle => new BundleCandidate(bundle)),
+            .. mixes.Select(mix => new MixAndMatchCandidate(mix, ProductsOf(mix)))
+        ]);
+
+        // What an order has matched already still counts after it has left the range or the category.
+        HashSet<Guid> ProductsOf(MixAndMatchPromotion mix) =>
+        [
+            .. mix.RangeId is { } range ? inRanges[range] : mix.CategoryId is { } category ? inCategories[category] : mix.NamedProductIds,
+            .. order.Offers.Where(offer => offer.PromotionId == mix.Id)
+                .SelectMany(offer => offer.Matches).Select(match => match.ProductId)
+        ];
 
         // A new offer needs a reward that the rep can order. One that the order has already keeps its reward, which can
         // only go down once the product is off sale.
-        OfferCandidate? Describe(Promotion promotion)
+        BuyXGetYCandidate? Describe(BuyXGetYPromotion promotion)
         {
             RepProduct? reward = rewards.GetValueOrDefault(promotion.RewardProductId);
             bool isOnSale = reward is { IsOrderable: true } && reward.Measure.Unit == promotion.RewardUnit;
@@ -951,11 +1035,32 @@ internal sealed class DraftOrderStore(
                 order.Lines.Any(line => line.ProductId == promotion.RewardProductId && line.Unit != promotion.RewardUnit))
                 return null;
 
-            return new OfferCandidate(
+            return new BuyXGetYCandidate(
                 promotion,
                 promotion.TriggerProductId is { } bought ? new HashSet<Guid> { bought } : inRanges[promotion.TriggerRangeId!.Value].ToHashSet(),
                 reward,
                 isOnSale ? CallLimits.MaxOrderQuantity : kept!.Quantity);
+        }
+    }
+
+    /// <summary>Finds the products that are in or beneath each category, among those given.</summary>
+    private async Task<ILookup<int, Guid>> ReadCategoriesAboveAsync(
+        Guid[] productIds, CancellationToken cancellationToken)
+    {
+        Dictionary<int, int?> parents = await db.Categories.AsNoTracking()
+            .ToDictionaryAsync(category => category.Id, category => category.ParentId, cancellationToken);
+        var items = await db.CatalogItems.AsNoTracking()
+            .Where(item => productIds.Contains(item.Id))
+            .Select(item => new { item.Id, item.CategoryId })
+            .ToListAsync(cancellationToken);
+        return items
+            .SelectMany(item => Above(item.CategoryId).Select(categoryId => (categoryId, item.Id)))
+            .ToLookup(link => link.categoryId, link => link.Id);
+
+        IEnumerable<int> Above(int? categoryId)
+        {
+            for (int? next = categoryId; next is { } id; next = parents.GetValueOrDefault(id))
+                yield return id;
         }
     }
 
@@ -978,13 +1083,15 @@ internal sealed class DraftOrderStore(
             order.Offers.Remove(gone);
         foreach (OrderOffer offer in applied)
         {
-            if (order.Offers.SingleOrDefault(stored => stored.PromotionId == offer.Promotion.Id) is { } stored)
+            LocationOrderOffer? stored = order.Offers.SingleOrDefault(o => o.PromotionId == offer.Promotion.Id);
+            if (stored is not null)
                 (stored.Quantity, stored.Discount) = (offer.Quantity, offer.Discount);
             else
-                order.Offers.Add(new LocationOrderOffer
+                order.Offers.Add(stored = new LocationOrderOffer
                 {
                     PromotionId = offer.Promotion.Id, Quantity = offer.Quantity, Discount = offer.Discount
                 });
+            FixMatches(stored, offer.Matched);
         }
 
         LocationOrderLine[] rewards = [.. RewardLinesOf(applied)];
@@ -1004,10 +1111,26 @@ internal sealed class DraftOrderStore(
             line.IsInOffer = inOffer.Contains(line.ProductId);
     }
 
+    private static void FixMatches(LocationOrderOffer stored, IReadOnlyList<MatchedLine> matched)
+    {
+        foreach (OfferMatch gone in stored.Matches
+                     .Where(match => matched.All(line => line.ProductId != match.ProductId)).ToArray())
+            stored.Matches.Remove(gone);
+        foreach (MatchedLine line in matched)
+        {
+            if (stored.Matches.SingleOrDefault(match => match.ProductId == line.ProductId) is { } match)
+                match.Quantity = line.Quantity;
+            else
+                stored.Matches.Add(new OfferMatch { ProductId = line.ProductId, Quantity = line.Quantity });
+        }
+    }
+
     /// <summary>What offers give free, with one line for each product however many offers give it.</summary>
     private static IEnumerable<LocationOrderLine> RewardLinesOf(IEnumerable<OrderOffer> offers) => offers
-        .Where(offer => offer.Applies && offer.Promotion.IsFree)
-        .GroupBy(offer => (offer.Promotion.RewardProductId, offer.Promotion.RewardUnit), offer => offer.Quantity)
+        .Where(offer => offer.Applies)
+        .Select(offer => (offer.Quantity, Terms: offer.Promotion as BuyXGetYPromotion))
+        .Where(offer => offer.Terms is { IsFree: true })
+        .GroupBy(offer => (offer.Terms!.RewardProductId, offer.Terms.RewardUnit), offer => offer.Quantity)
         .Select(reward => new LocationOrderLine
         {
             ProductId = reward.Key.RewardProductId,
@@ -1017,20 +1140,42 @@ internal sealed class DraftOrderStore(
             UnitPrice = 0m
         });
 
+    /// <summary>Describes the offers that a draft earns now. The rep may see every product that those use.</summary>
+    private async Task<IReadOnlyList<DraftOrderOffer>> DescribeOffersAsync(
+        IReadOnlyList<OrderOffer> earned, string repId, CancellationToken cancellationToken)
+    {
+        // Only a mix and match also names products that it can do without.
+        HashSet<Guid> visible = await ReadVisibleAsync(
+            repId, earned.Select(offer => offer.Promotion).OfType<MixAndMatchPromotion>().SelectMany(mix => mix.NamedProductIds),
+            cancellationToken);
+        return
+        [
+            .. earned.Select(offer => new DraftOrderOffer(
+                offer.Promotion.Id,
+                PromotionTerms.Of(offer.Promotion, visible.Contains),
+                offer.Earned,
+                offer.Quantity,
+                offer.Discount))
+        ];
+    }
+
+    /// <summary>Finds the products that the rep may see, among those given.</summary>
+    private async Task<HashSet<Guid>> ReadVisibleAsync(
+        string repId, IEnumerable<Guid> productIds, CancellationToken cancellationToken)
+    {
+        Guid[] ids = [.. productIds.Distinct()];
+        return ids.Length == 0
+            ? []
+            : await products.VisibleTo(repId).Where(item => ids.Contains(item.Id)).Select(item => item.Id)
+                .ToHashSetAsync(cancellationToken);
+    }
+
     /// <summary>Describes the offers that a submitted order has.</summary>
     private async Task<IReadOnlyList<DraftOrderOffer>> DescribeOffersAsync(
         LocationOrder order, string repId, CancellationToken cancellationToken)
     {
         List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, order.Id, cancellationToken);
-        Guid[] productIds =
-        [
-            .. offers.Select(offer => offer.Promotion.RewardProductId)
-                .Union(offers.Select(offer => offer.Promotion.TriggerProductId).OfType<Guid>())
-        ];
-        HashSet<Guid> visible = await products.VisibleTo(repId)
-            .Where(item => productIds.Contains(item.Id))
-            .Select(item => item.Id)
-            .ToHashSetAsync(cancellationToken);
+        HashSet<Guid> visible = await ReadVisibleAsync(repId, SavedOffer.ProductsOf(offers), cancellationToken);
         return offers.ConvertAll(offer => new DraftOrderOffer(
             offer.PromotionId,
             SavedOffer.From(offer, visible.Contains).Terms,

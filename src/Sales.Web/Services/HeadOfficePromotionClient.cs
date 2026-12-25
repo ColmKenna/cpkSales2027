@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Sales.Web.Services;
 
@@ -17,9 +18,24 @@ public sealed record NewPromotionDto(
     decimal RewardQuantity,
     string RewardUnit,
     decimal? RewardPrice,
-    int? MaxRepeats);
+    int? MaxRepeats,
+    PromotionReachDto Reach);
 
-public sealed record PromotionDto(int Id, PromotionTermsDto Terms);
+/// <summary>A Bundle promotion to create.</summary>
+/// <param name="Price">What one set of the items costs, without tax.</param>
+public sealed record NewBundleDto(string Name, decimal Price, NewBundleItemDto[] Items, PromotionReachDto Reach);
+
+/// <param name="Unit">What the quantity is in, as Head Office saw it.</param>
+public sealed record NewBundleItemDto(Guid ProductId, decimal Quantity, string Unit);
+
+/// <summary>A Mix and Match promotion to create, from a Range, a category or a list of products.</summary>
+/// <param name="Price">What the quantity costs together, without tax.</param>
+public sealed record NewMixAndMatchDto(
+    string Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[] ProductIds, PromotionReachDto Reach);
+
+/// <summary>A Spend Threshold promotion to create. Both amounts are without tax.</summary>
+public sealed record NewSpendThresholdDto(
+    string Name, decimal MinimumSpend, decimal Discount, PromotionReachDto Reach);
 
 public sealed record ChangedPromotionDto(int Id);
 
@@ -29,19 +45,56 @@ public sealed class HeadOfficePromotionClient(HttpClient httpClient, ILogger<Hea
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
-    /// <summary>Lists the promotions that run now.</summary>
+    /// <summary>Lists the live promotions, and then the scheduled ones.</summary>
     public Task<ApiCallResult<PromotionDto[]>> GetPromotionsAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<PromotionDto[]>(PromotionsPath, cancellationToken);
 
+    /// <summary>Reads the Price Tiers and Customers that a new promotion can be for.</summary>
+    /// <param name="find">Part of the name of Customers to find, or null to find none.</param>
+    /// <param name="chosenIds">
+    ///     The Customers that are chosen already, at most <see cref="PromotionRules.MaxCustomers" />.
+    /// </param>
+    public Task<ApiCallResult<AudienceChoicesDto>> GetAudienceChoicesAsync(
+        string? find, IEnumerable<int> chosenIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<AudienceChoicesDto>(
+            QueryHelpers.AddQueryString($"{PromotionsPath}/audience-choices",
+            [
+                KeyValuePair.Create("find", find),
+                .. chosenIds.Select(id =>
+                    KeyValuePair.Create("customerIds", (string?)id.ToString(CultureInfo.InvariantCulture)))
+            ]),
+            cancellationToken);
+
     /// <summary>
-    ///     Answers 409 when a running promotion has the name, 404 when a product or the Range is gone, and 412 when a
-    ///     product is sold by another unit now.
+    ///     Answers 409 when a live or scheduled promotion has the name, 404 when a product or the Range is gone, and
+    ///     412 when a product is sold by another unit now.
     /// </summary>
     public Task<ApiCallResult<ChangedPromotionDto>> AddPromotionAsync(
         NewPromotionDto promotion, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ChangedPromotionDto>(PromotionsPath, promotion, cancellationToken);
 
-    /// <summary>Ends a promotion now. Doing it twice is safe.</summary>
+    /// <summary>
+    ///     Answers 409 when a live or scheduled promotion has the name, 404 when a product is gone, and 412 when a
+    ///     product is sold by another unit now.
+    /// </summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddBundleAsync(
+        NewBundleDto bundle, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/bundles", bundle, cancellationToken);
+
+    /// <summary>
+    ///     Answers 409 when a live or scheduled promotion has the name, 404 when the Range, the category or a product
+    ///     is gone, 412 when a product is not sold as Each, and 400 when the dearest products cost no more than the price.
+    /// </summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddMixAndMatchAsync(
+        NewMixAndMatchDto mix, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/mix-and-match", mix, cancellationToken);
+
+    /// <summary>Answers 409 when a live or scheduled promotion has the name.</summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddSpendThresholdAsync(
+        NewSpendThresholdDto threshold, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/spend-thresholds", threshold, cancellationToken);
+
+    /// <summary>Ends a promotion now, or stops a scheduled one from starting. Doing it twice is safe.</summary>
     public Task<ApiCallResult<ChangedPromotionDto>> EndPromotionAsync(
         int promotionId, CancellationToken cancellationToken) =>
         _sender.PostAsync<ChangedPromotionDto>(

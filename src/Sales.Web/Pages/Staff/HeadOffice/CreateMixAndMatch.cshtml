@@ -1,0 +1,129 @@
+@page "/head-office/promotions/new-mix-and-match"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.CreateMixAndMatchModel
+@{
+    ViewData["Title"] = "Create a Mix and Match";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Promotions">Promotions</a>
+    <span aria-current="page">Create a Mix and Match</span>
+</nav>
+<h1>Create a Mix and Match promotion</h1>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>What can the Customer choose from?</h2>
+    @if (Model.SourceText is { } source)
+    {
+        <p><strong>@source</strong></p>
+        <p>What is in it can change while the offer runs. Products sold by weight, volume or length don't count.</p>
+        <a class="btn btn-secondary" asp-page="./CreateMixAndMatch">Choose something else</a>
+    }
+    else
+    {
+        @if (Model.Chosen.Length > 0)
+        {
+            <ul class="products" role="list">
+                @foreach (CatalogItemDto product in Model.Chosen)
+                {
+                    <li>
+                        <div>
+                            <strong>@product.Name</strong> @product.Sku
+                            <div class="source">Base Price @product.PriceText</div>
+                            @if (product.Measure.Unit != Units.Each)
+                            {
+                                <div class="notice">Take this out. A Mix and Match only counts products sold as Each.</div>
+                            }
+                        </div>
+                        <a class="btn btn-secondary" asp-page="./CreateMixAndMatch" asp-all-route-data="Model.RouteWithout(product.Id)"
+                           aria-label="Take @product.Name out">Take out</a>
+                    </li>
+                }
+            </ul>
+        }
+        else
+        {
+            @if (Model.Ranges.Length > 0)
+            {
+                <form method="get" class="form-row" asp-page="./CreateMixAndMatch">
+                    <div class="field">
+                        <label for="range">Any products from a Range</label>
+                        <select id="range" name="RangeId">
+                            @foreach (RangeDto choice in Model.Ranges)
+                            {
+                                <option value="@choice.Id">@choice.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <button class="btn btn-secondary" type="submit">Choose Range</button>
+                </form>
+            }
+            @if (Model.Categories.Length > 0)
+            {
+                <form method="get" class="form-row" asp-page="./CreateMixAndMatch">
+                    <div class="field">
+                        <label for="category">Or from a category and everything beneath it</label>
+                        <select id="category" name="CategoryId">
+                            @foreach (CategoryMatchDto choice in Model.Categories)
+                            {
+                                <option value="@choice.Id">@string.Join(" > ", choice.Path)</option>
+                            }
+                        </select>
+                    </div>
+                    <button class="btn btn-secondary" type="submit">Choose category</button>
+                </form>
+            }
+        }
+        @if (Model.IsFull)
+        {
+            <p>A Mix and Match can list up to @PromotionRules.MaxMixProducts products. Create a Range for more.</p>
+        }
+        else
+        {
+            <p>@(Model.HasSource ? "Add another product, or set the offer below."
+                : Model.Chosen.Length > 0 ? $"Choose at least {PromotionRules.MinMixProducts} products that are sold as Each."
+                : "Or list the products yourself:")</p>
+            <partial name="_PromotionProductSearch" model="Model.Search" />
+        }
+    }
+</section>
+@if (Model.HasSource)
+{
+    <section class="card">
+        <h2>The offer</h2>
+        <form method="post" class="promotion-form" asp-page="./CreateMixAndMatch" asp-all-route-data="Model.RouteWithout()">
+            <div class="field">
+                <label for="name">Promotion name</label>
+                <input id="name" name="Name" value="@Model.Name" required maxlength="@PromotionRules.MaxNameLength"
+                       autocomplete="off" aria-describedby="name-help name-error" aria-invalid="@InvalidField("Name")" />
+                <span id="name-help" class="source">Reps see it on the Order, such as "Suncare 3 for €25".</span>
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label for="quantity">How many to buy</label>
+                    <input id="quantity" name="Quantity" value="@Model.Quantity" type="text" required inputmode="numeric"
+                           autocomplete="off" aria-describedby="quantity-error" aria-invalid="@InvalidField("Quantity")" />
+                    <span id="quantity-error" asp-validation-for="Quantity"></span>
+                </div>
+                <div class="field">
+                    <label for="price">Price for all of them, without tax</label>
+                    <input id="price" name="Price" value="@Model.Price" type="text" required inputmode="decimal"
+                           autocomplete="off" aria-describedby="price-error" aria-invalid="@InvalidField("Price")" />
+                    <span id="price-error" asp-validation-for="Price"></span>
+                </div>
+            </div>
+            <p class="source">Any mix counts, and so do several of one product. The highest prices on the Order go first, so that
+                the Customer saves the most. An Order with twice as many gets the price twice, as long as that saves something.</p>
+            <partial name="_PromotionReach" model="Model.ReachFields" />
+            <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
+            <button class="btn btn-primary" type="submit">Create Mix and Match</button>
+        </form>
+    </section>
+}
