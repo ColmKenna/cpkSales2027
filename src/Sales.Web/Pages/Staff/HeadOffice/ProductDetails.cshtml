@@ -150,7 +150,7 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
             <span id="run-out-error" asp-validation-for="RunOutQuantity"></span>
         </div>
         <div class="field for-temporarily-unavailable">
-            <label asp-for="ExpectedBack">Expected Back (leave empty if you don't know)</label>
+            <label asp-for="ExpectedBack">Expected Back (optional)</label>
             <input name="@nameof(Model.ExpectedBack)" id="ExpectedBack" type="date"
                    value="@(Model.ExpectedBack is { } day ? RecordDespatchModel.FormatDate(day) : null)"
                    aria-describedby="expected-back-error" aria-invalid="@InvalidField(nameof(Model.ExpectedBack))" />
