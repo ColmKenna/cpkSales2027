@@ -55,6 +55,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
+    public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<Call> Calls => Set<Call>();
@@ -191,6 +192,19 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(position.Property(p => p.EnteredById).HasMaxLength(Order.MaxSubjectIdLength));
             position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
             position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<PermanentClosure>(closure =>
+        {
+            closure.HasOne<Location>().WithMany(l => l.PermanentClosures).HasForeignKey(c => c.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // A location is closed once at a time.
+            closure.HasIndex(c => c.LocationId).IsUnique().HasFilter("ReopenedAtUtc IS NULL");
+            UseCaseSensitiveCollation(closure.Property(c => c.ClosedById).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(closure.Property(c => c.ReopenedById).HasMaxLength(Order.MaxSubjectIdLength));
+            closure.Property(c => c.ClosedAtUtc).HasConversion(UtcDateTime);
+            closure.Property(c => c.ReopenedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<TemporaryClosure>(closure =>

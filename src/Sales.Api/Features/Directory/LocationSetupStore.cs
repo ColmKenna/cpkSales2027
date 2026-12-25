@@ -16,7 +16,10 @@ internal sealed record NamedChoice(int Id, string Name);
 
 /// <summary>A location's setup with everything it can be changed to.</summary>
 /// <param name="Types">The active types, and the one that the location has even if it is archived.</param>
-/// <param name="Masters">The customer's locations that can be the Master Location: all but itself and branches.</param>
+/// <param name="Masters">
+///     The customer's locations that can be the Master Location: all but itself, branches and closed ones. The one that
+///     it has is there even if it is closed.
+/// </param>
 /// <param name="BranchCount">How many locations it is the Master Location of. With any, it cannot have one itself.</param>
 internal sealed record LocationSetupChoices(
     CustomerSummary Customer,
@@ -58,6 +61,9 @@ internal enum SetLocationSetupStatus
     /// <summary>The Master Location is a branch, or the location has branches, so there would be two levels.</summary>
     MasterIsBranch,
 
+    /// <summary>The Master Location is closed for good, and not the one that the location has.</summary>
+    MasterIsClosed,
+
     /// <summary>The location no longer has the setup that this one was to replace.</summary>
     SetupChanged
 }
@@ -96,7 +102,9 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         List<LocationSummary> masters = branchCount > 0
             ? []
             : await Summaries(db.Locations.AsNoTracking()
-                    .Where(l => l.CustomerId == customerId && l.Id != locationId && l.MasterLocationId == null))
+                    .Where(l => l.CustomerId == customerId && l.Id != locationId && l.MasterLocationId == null)
+                    .Where(l => l.Id == saved.MasterLocationId ||
+                        !l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
                 .ToListAsync(cancellationToken);
         return new LocationSetupChoices(customer, location, saved, types, profiles, masters, branchCount);
     }
@@ -196,10 +204,12 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
 
         var master = await db.Locations
             .Where(l => l.Id == masterId && l.Id != locationId && l.CustomerId == customerId)
-            .Select(l => new { l.MasterLocationId })
+            .Select(l => new { l.MasterLocationId, IsClosed = l.PermanentClosures.Any(c => c.ReopenedAtUtc == null) })
             .SingleOrDefaultAsync(cancellationToken);
         if (master is null)
             return SetLocationSetupStatus.MasterNotAllowed;
+        if (master.IsClosed && masterId != saved.MasterLocationId)
+            return SetLocationSetupStatus.MasterIsClosed;
 
         return master.MasterLocationId is not null ||
                await db.Locations.AnyAsync(l => l.MasterLocationId == locationId, cancellationToken)
@@ -276,5 +286,6 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
             .Select(l => new LocationSummary(
                 l.Id,
                 l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)));
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)));
 }

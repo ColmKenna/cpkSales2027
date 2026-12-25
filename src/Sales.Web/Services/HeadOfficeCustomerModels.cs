@@ -2,10 +2,11 @@ namespace Sales.Web.Services;
 
 public sealed record CustomerDto(int Id, string Name);
 public sealed record CustomerListDto(CustomerDto[] Items, string? Next);
-public sealed record LocationDto(int Id, string Name, TownDto Town)
+/// <param name="IsClosed">Whether it is closed for good, and not just for a while.</param>
+public sealed record LocationDto(int Id, string Name, TownDto Town, bool IsClosed = false)
 {
     /// <summary>Tells it from the customer's other locations, which often share its name.</summary>
-    public string FullName => $"{Name}, {Town.Name}, {Town.County}";
+    public string FullName => $"{Name}, {Town.Name}, {Town.County}{(IsClosed ? " (closed)" : "")}";
 }
 
 public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);

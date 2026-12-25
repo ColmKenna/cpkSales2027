@@ -33,6 +33,13 @@
         You cannot record a Call here. Nothing on this page has been saved.
     </div>
 }
+else if (location.IsClosed)
+{
+    <div class="alert alert-warning" role="alert">
+        <strong>Closed for good</strong><br />
+        Head Office closed this Location, so you cannot record a Call here. Nothing on this page has been saved.
+    </div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">
@@ -450,6 +457,6 @@ else
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
         }
         <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
-        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned || Model.IsSavedAlready)">Save Call</button>
+        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
     </form>
 }

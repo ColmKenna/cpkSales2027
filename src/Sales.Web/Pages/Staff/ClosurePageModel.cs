@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff;
@@ -18,6 +19,9 @@ public abstract class ClosurePageModel : StaffDataPageModel
 
     /// <summary>The closure as it is now. Null until the page is loaded, and for someone who may not see it.</summary>
     public abstract ClosureStateDto? Closure { get; }
+
+    /// <summary>Whether the location is closed for good, so that the page doesn't show the card.</summary>
+    private protected abstract bool IsClosedForGood { get; }
 
     /// <summary>What the page's address needs to open the same location.</summary>
     private protected abstract object LocationRoute { get; }
@@ -56,9 +60,12 @@ public abstract class ClosurePageModel : StaffDataPageModel
             SetClosureAsync(days, form.Seen, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ClosureProblem = "The closure was changed or ended while you had this page open, so nothing was saved. " +
+            IActionResult page = await LoadAsync(cancellationToken);
+            ClosureProblem = page is PageResult && IsClosedForGood
+                ? "This Location was closed for good while you had this page open, so nothing was saved."
+                : "The closure was changed or ended while you had this page open, so nothing was saved. " +
                 "This is what is recorded now.";
-            return await LoadAsync(cancellationToken);
+            return page;
         }
 
         if (result.StatusCode == HttpStatusCode.BadRequest && days is not null)

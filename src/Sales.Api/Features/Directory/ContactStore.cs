@@ -103,7 +103,8 @@ internal sealed class ContactStore(OrderingDbContext db)
                 Location = new LocationSummary(
                     l.Id,
                     l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
+                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                    l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
                 l.MainContactId
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -274,7 +275,8 @@ internal sealed class ContactStore(OrderingDbContext db)
                     .Select(l => new LocationSummary(
                         l.Id,
                         l.Name,
-                        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                        l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
                     .ToListAsync(cancellation);
             return new SetContactActiveResult(
                 SetContactActiveStatus.Saved,

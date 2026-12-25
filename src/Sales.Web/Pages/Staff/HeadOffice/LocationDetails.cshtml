@@ -19,7 +19,21 @@
 </nav>
 <h1>@location.Name</h1>
 <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
-@if (Model.Closure!.Text is { } closed)
+@if (Model.PermanentClosure.ClosedAt is { } closedAt)
+{
+    if (Model.ClosureProblem is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
+    }
+    <div class="alert alert-warning">
+        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
+        <form method="post" asp-page-handler="ReopenLocation">
+            <button class="btn btn-secondary" type="submit">Reopen this location</button>
+        </form>
+    </div>
+}
+else if (Model.Closure!.Text is { } closed)
 {
     <div class="alert alert-warning"><strong>@closed</strong>. Orders carry on. <a href="#@ClosureCard.Fragment">See the closure</a></div>
 }
@@ -71,6 +85,33 @@
             <button class="btn btn-primary" type="submit">Mark inactive</button>
             <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
                asp-route-locationId="@Model.LocationId">Keep active</a>
+        </form>
+    </section>
+}
+@if (Model.Closing && !location.IsClosed)
+{
+    <section class="card" aria-labelledby="close-heading">
+        <h2 id="close-heading">Close @location.Name for good?</h2>
+        <ul>
+            <li>Reps can't record new Calls or take new Orders here.</li>
+            @if (Model.PermanentClosure.DraftText is { } drafts)
+            {
+                <li>@drafts</li>
+            }
+            @if (Model.PermanentClosure.PendingText is { } pending)
+            {
+                <li>@pending</li>
+            }
+            @if (overview.Branches.Length > 0)
+            {
+                <li>Its branches (@overview.Branches.Length) are not closed with it, and keep it as their Master Location.</li>
+            }
+            <li>Its Calls and Orders so far can still be found. You can reopen it later.</li>
+        </ul>
+        <form method="post" class="actions" asp-page-handler="CloseLocation">
+            <button class="btn btn-primary" type="submit">Close for good</button>
+            <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+               asp-route-locationId="@Model.LocationId">Keep it open</a>
         </form>
     </section>
 }
@@ -204,8 +245,11 @@
         }
     }
 </section>
-<partial name="_ClosureCard"
-         model='new ClosureCard(Model.Closure, "a rep", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
+@if (!location.IsClosed)
+{
+    <partial name="_ClosureCard"
+             model='new ClosureCard(Model.Closure!, "a rep", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
+}
 <section class="card">
     <h2>Contacts</h2>
     @if (Model.InactiveMain is { } inactiveMain)
@@ -328,3 +372,12 @@
         <button class="btn btn-primary" type="submit">Add contact</button>
     </form>
 </section>
+@if (!location.IsClosed)
+{
+    <section class="card">
+        <h2>Close for good</h2>
+        <p>For a location that has shut and won't open again. You see what it affects before anything changes.</p>
+        <p><a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+              asp-route-locationId="@Model.LocationId" asp-route-closing="true">Close this location</a></p>
+    </section>
+}

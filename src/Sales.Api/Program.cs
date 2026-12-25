@@ -125,6 +125,7 @@ headOffice.MapDirectoryTypeEndpoints();
 headOffice.MapLocationSetupEndpoints();
 headOffice.MapLocationGapEndpoints();
 headOffice.MapHeadOfficeClosureEndpoints();
+headOffice.MapPermanentClosureEndpoints();
 headOffice.MapCategoryEndpoints();
 headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();
