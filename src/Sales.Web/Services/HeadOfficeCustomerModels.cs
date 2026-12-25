@@ -11,8 +11,16 @@ public sealed record LocationDto(int Id, string Name, TownDto Town)
 public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);
 
 public sealed record ContactDto(int Id, string Name);
+
+/// <param name="Contacts">The active contacts of the location.</param>
+/// <param name="OtherContacts">The customer's active people who are not linked to the location yet.</param>
 public sealed record LocationDetailsDto(
-    CustomerDto Customer, LocationDto Location, int? MainContactId, ContactDto[] Contacts, ContactDto[] OtherContacts);
+    CustomerDto Customer,
+    LocationDto Location,
+    int? MainContactId,
+    ContactDto[] Contacts,
+    ContactDto[] InactiveContacts,
+    ContactDto[] OtherContacts);
 
 public sealed record LocationTypeDto(int Id, string Name, int LocationCount);
 

@@ -59,8 +59,9 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name),
-                "This customer already has a contact with this name. Link that person, or add something that " +
-                "tells the two apart, such as “John Byrne (Arklow)”.");
+                "This customer already has a contact with this name. Link that person, or mark them active at one of " +
+                "their locations if they are inactive. For someone else, add something that tells the two apart, " +
+                "such as “John Byrne (Arklow)”.");
             return await LoadAsync(cancellationToken);
         }
 
@@ -75,10 +76,22 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
             return await LoadAsync(cancellationToken);
         }
 
-        return Finish(
-            await ReadAccessAsync(api.LinkContactAsync(CustomerId, LocationId, contactId, cancellationToken)),
-            contact => $"Linked {contact.Name}.");
+        ApiCallResult<ContactDto> result = await ReadAccessAsync(
+            api.LinkContactAsync(CustomerId, LocationId, contactId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = "Someone else has just marked that contact inactive, so nobody was linked.";
+            return await LoadAsync(cancellationToken);
+        }
+
+        return Finish(result, contact => $"Linked {contact.Name}.");
     }
+
+    public Task<IActionResult> OnPostMarkInactiveAsync(CancellationToken cancellationToken) =>
+        SetActiveAsync(false, cancellationToken);
+
+    public Task<IActionResult> OnPostMarkActiveAsync(CancellationToken cancellationToken) =>
+        SetActiveAsync(true, cancellationToken);
 
     public async Task<IActionResult> OnPostReplaceMainAsync(CancellationToken cancellationToken)
     {
@@ -89,11 +102,33 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
             api.ReplaceMainContactAsync(CustomerId, LocationId, newMainId, replacesId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = "Someone else has just changed the main contact, so nothing was replaced.";
-            return await LoadAsync(cancellationToken);
+            IActionResult page = await LoadAsync(cancellationToken);
+            ErrorMessage = Array.Exists(Details?.InactiveContacts ?? [], contact => contact.Id == newMainId)
+                ? "Someone else has just marked that contact inactive, so nothing was replaced."
+                : "Someone else has just changed the main contact, so nothing was replaced.";
+            return page;
         }
 
         return Finish(result, contact => $"{contact.Name} is now the main contact.");
+    }
+
+    private async Task<IActionResult> SetActiveAsync(bool isActive, CancellationToken cancellationToken)
+    {
+        if (ContactId is not { } contactId)
+            return BadRequest();
+
+        ApiCallResult<ContactDto> result = await ReadAccessAsync(
+            api.SetContactActiveAsync(CustomerId, LocationId, contactId, isActive, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = "That person is the main contact of a location, so they stay active. " +
+                "Choose another main contact there first.";
+            return await LoadAsync(cancellationToken);
+        }
+
+        return Finish(result, contact => isActive
+            ? $"{contact.Name} is active again at every location they are linked to."
+            : $"{contact.Name} is now inactive at every location they are linked to.");
     }
 
     private IActionResult Finish(ApiCallResult<ContactDto> result, Func<ContactDto, string> describe)

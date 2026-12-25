@@ -149,21 +149,45 @@
             {
                 <li>
                     <div>
-                        @contact.Name
+                        <span>@contact.Name</span>
                         @if (contact.Id == Model.Details.MainContactId)
                         {
                             <strong>Main contact</strong>
                         }
                         else
                         {
-                            <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
-                               asp-route-locationId="@Model.LocationId"
-                               asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                            <form method="post" class="actions" asp-page-handler="MarkInactive">
+                                <input type="hidden" name="@nameof(Model.ContactId)" value="@contact.Id" />
+                                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                                <button class="btn btn-secondary" type="submit">Mark inactive<span class="sr-only">: @contact.Name</span></button>
+                            </form>
                         }
                     </div>
                 </li>
             }
         </ul>
+    }
+    @if (Model.Details.InactiveContacts.Length > 0)
+    {
+        <details class="inactive">
+            <summary>Show inactive (@Model.Details.InactiveContacts.Length)</summary>
+            <ul class="places">
+                @foreach (ContactDto contact in Model.Details.InactiveContacts)
+                {
+                    <li>
+                        <div>
+                            <span>@contact.Name</span>
+                            <form method="post" class="actions" asp-page-handler="MarkActive">
+                                <input type="hidden" name="@nameof(Model.ContactId)" value="@contact.Id" />
+                                <button class="btn btn-secondary" type="submit">Mark active<span class="sr-only">: @contact.Name</span></button>
+                            </form>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </details>
     }
 </section>
 <section class="card">
