@@ -42,11 +42,3 @@ internal sealed class Location
 
     public Location? MasterLocation { get; init; }
 }
-
-/// <summary>What kind of shop a location is, such as "Pharmacy". Unlike a profile, it sets no defaults.</summary>
-internal sealed class LocationType
-{
-    public int Id { get; init; }
-    public required string Name { get; init; }
-    public required string NormalizedName { get; init; }
-}

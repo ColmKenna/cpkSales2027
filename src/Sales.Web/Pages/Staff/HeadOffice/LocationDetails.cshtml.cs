@@ -26,6 +26,12 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
     /// <summary>The main contact to ask about marking inactive.</summary>
     [BindProperty(SupportsGet = true)] public int? RetireId { get; set; }
 
+    /// <summary>The active contact whose Contact Type to choose.</summary>
+    [BindProperty(SupportsGet = true)] public int? TypingId { get; set; }
+
+    /// <summary>The Contact Type chosen for a new or an existing contact. Null means none.</summary>
+    [BindProperty] public int? TypeId { get; set; }
+
     /// <summary>The main contact that the question named.</summary>
     [BindProperty] public int? ReplacesId { get; set; }
 
@@ -54,6 +60,9 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
     /// </summary>
     public ContactDto? Retiring => RetireId == Details.MainContactId ? FindContact(RetireId) : null;
 
+    /// <summary>Who to choose a Contact Type for, or null when nobody was chosen.</summary>
+    public ContactDto? Typing => FindContact(TypingId);
+
     /// <summary>Who to ask about, or null when nobody was chosen or they are the main contact already.</summary>
     public ContactDto? NewMain => NewMainId == Details.MainContactId ? null : FindContact(NewMainId);
 
@@ -68,7 +77,13 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
             return await LoadAsync(cancellationToken);
 
         ApiCallResult<ContactDto> result = await ReadAccessAsync(
-            api.AddContactAsync(CustomerId, LocationId, Name!, cancellationToken));
+            api.AddContactAsync(CustomerId, LocationId, Name!, TypeId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.BadRequest && TypeId is not null)
+        {
+            ModelState.AddModelError(nameof(TypeId), "This Contact Type was archived or deleted. Choose another.");
+            return await LoadAsync(cancellationToken);
+        }
+
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name),
@@ -79,6 +94,31 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         }
 
         return Finish(result, contact => $"Added {contact.Name}.");
+    }
+
+    public async Task<IActionResult> OnPostSetTypeAsync(CancellationToken cancellationToken)
+    {
+        // An unreadable type must not pass for none, which would remove what is saved.
+        if (ContactId is not { } contactId || !ModelState.IsValid)
+            return BadRequest();
+
+        ApiCallResult<ContactDto> result = await ReadAccessAsync(
+            api.SetContactTypeAsync(CustomerId, LocationId, contactId, TypeId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = "Someone else has just archived or deleted that Contact Type, so nothing was saved. " +
+                "Choose another.";
+            TypingId = contactId;
+
+            // The question shows what is saved, and the form for a new contact starts empty again.
+            ModelState.Remove(nameof(TypeId));
+            TypeId = null;
+            return await LoadAsync(cancellationToken);
+        }
+
+        return Finish(result, contact => contact.Type is null
+            ? $"{contact.Name} has no Contact Type now."
+            : $"{contact.Name} now has the Contact Type {contact.Type.Name} at every location they are linked to.");
     }
 
     public async Task<IActionResult> OnPostLinkAsync(CancellationToken cancellationToken)

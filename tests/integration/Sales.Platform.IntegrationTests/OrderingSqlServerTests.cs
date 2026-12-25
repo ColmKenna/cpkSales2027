@@ -841,8 +841,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
-        Assert.NotNull(await new LocationTypeStore(db).AddAsync("Pharmacy"));
-        Assert.Null(await new LocationTypeStore(db).AddAsync("PHARMACY"));
+        Assert.NotNull(await new DirectoryTypeStore(db).AddAsync(DirectoryTypeKind.Locations, "Pharmacy"));
+        Assert.Null(await new DirectoryTypeStore(db).AddAsync(DirectoryTypeKind.Locations, "PHARMACY"));
         int large = (await new LocationProfileStore(db).AddAsync("Large pharmacy"))!.Id;
         Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
         await new LocationProfileStore(db).SetThresholdAsync(
@@ -873,6 +873,47 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .Options);
             return await new LocationSetupStore(own).SetAsync(
                 customer, location, new LocationSetup(null, [large], master), new LocationSetup(null, [], null));
+        }
+    }
+
+    [Fact]
+    public async Task Should_NeverLoseAChosenType_When_DeletingRacesWithChoosing()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        int mary = (await new ContactStore(db).AddAsync(customer, shop, "Mary Walsh")).Contact!.Id;
+        var types = new DirectoryTypeStore(db);
+
+        for (int round = 0; round < 10; round++)
+        {
+            int type = (await types.AddAsync(DirectoryTypeKind.Contacts, $"Type {round}"))!.Id;
+            Task<SetContactTypeResult> choosing = RunAsync(own =>
+                new ContactStore(own).SetTypeAsync(customer, shop, mary, type));
+            Task<DeleteTypeResult> deleting = RunAsync(own =>
+                new DirectoryTypeStore(own).DeleteAsync(DirectoryTypeKind.Contacts, type));
+
+            Assert.Contains(
+                ((await choosing).Status, (await deleting).Status),
+                new[]
+                {
+                    (SetContactTypeStatus.Saved, DeleteTypeStatus.InUse),
+                    (SetContactTypeStatus.TypeNotAvailable, DeleteTypeStatus.Deleted)
+                });
+        }
+
+        async Task<T> RunAsync<T>(Func<OrderingDbContext, Task<T>> change)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await change(own);
         }
     }
 

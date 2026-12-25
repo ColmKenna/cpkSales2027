@@ -10,7 +10,8 @@ public sealed record LocationDto(int Id, string Name, TownDto Town)
 
 public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);
 
-public sealed record ContactDto(int Id, string Name)
+/// <param name="Type">Their Contact Type, where the page needs it. Null also means that they have none.</param>
+public sealed record ContactDto(int Id, string Name, TypeChoiceDto? Type = null)
 {
     /// <summary>What a location shows while its main contact is inactive, to Head Office and to reps alike.</summary>
     public static string DescribeReplacementNeeded(string name) => $"{name} (inactive) — replacement needed";
@@ -43,15 +44,27 @@ public sealed record ContactActiveChangeDto(
 
 /// <param name="Contacts">The active contacts of the location.</param>
 /// <param name="OtherContacts">The customer's active people who are not linked to the location yet.</param>
+/// <param name="ContactTypes">The active ones, to choose from.</param>
 public sealed record LocationDetailsDto(
     CustomerDto Customer,
     LocationDto Location,
     int? MainContactId,
     ContactDto[] Contacts,
     ContactDto[] InactiveContacts,
-    ContactDto[] OtherContacts);
+    ContactDto[] OtherContacts,
+    TypeChoiceDto[] ContactTypes);
 
-public sealed record LocationTypeDto(int Id, string Name, int LocationCount);
+/// <summary>A Location Type or Contact Type with the number of locations or contacts that have it.</summary>
+public sealed record DirectoryTypeDto(int Id, string Name, bool IsArchived, int UseCount)
+{
+    public bool IsUsed => UseCount > 0;
+}
+
+/// <summary>A Location Type or Contact Type to choose, or one that was chosen before it was archived.</summary>
+public sealed record TypeChoiceDto(int Id, string Name, bool IsArchived)
+{
+    public string Label => IsArchived ? $"{Name} (archived)" : Name;
+}
 
 public sealed record NamedChoiceDto(int Id, string Name);
 
@@ -64,7 +77,7 @@ public sealed record LocationSetupChoicesDto(
     CustomerDto Customer,
     LocationDto Location,
     LocationSetupDto Saved,
-    NamedChoiceDto[] Types,
+    TypeChoiceDto[] Types,
     NamedChoiceDto[] Profiles,
     LocationDto[] Masters,
     int BranchCount);

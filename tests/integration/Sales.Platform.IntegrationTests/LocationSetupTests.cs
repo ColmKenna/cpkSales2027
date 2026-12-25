@@ -19,14 +19,14 @@ public sealed class LocationSetupTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains($@"href=""{TypesPage}""", await browser.GetStringAsync("/head-office/worklist"));
         string html = await ReadAsync(browser, TypesPage);
 
-        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, TypesPage, html, ("Name", " Pharmacy ")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{TypesPage}?handler=Add", html, ("Name", " Pharmacy ")));
         string saved = await ReadAsync(browser, TypesPage);
         Assert.Contains("Added Pharmacy.", saved);
-        Assert.Contains(@"<td class=""cell-wrap"">Pharmacy</td>", saved);
-        string taken = await PostPageAsync(browser, TypesPage, html, ("Name", "PHARMACY"));
-        Assert.Contains("Another Location Type already has this name.", taken);
+        Assert.Contains("Pharmacy · Not used", saved);
+        string taken = await PostPageAsync(browser, $"{TypesPage}?handler=Add", html, ("Name", "PHARMACY"));
+        Assert.Contains("Another Location Type already has this name. It may be archived.", taken);
         Assert.Contains(@"value=""PHARMACY""", taken);
-        Assert.Contains("Enter a name.", await PostPageAsync(browser, TypesPage, html, ("Name", " ")));
+        Assert.Contains("Enter a name.", await PostPageAsync(browser, $"{TypesPage}?handler=Add", html, ("Name", " ")));
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public sealed class LocationSetupTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains("Choose another Location of the same Customer.", await refused.Content.ReadAsStringAsync());
         await AssertStatusAsync(HttpStatusCode.BadRequest,
             SetAsync(path, new { masterLocationId = locations[0], replaces = new { } }));
-        await AssertStatusAsync(HttpStatusCode.BadRequest, SetAsync(path, new { typeId = 999999, replaces = new { } }));
+        await AssertStatusAsync(HttpStatusCode.Conflict, SetAsync(path, new { typeId = 999999, replaces = new { } }));
         await AssertStatusAsync(HttpStatusCode.BadRequest,
             SetAsync(path, new { profileIds = new[] { 999999 }, replaces = new { } }));
         await AssertStatusAsync(HttpStatusCode.BadRequest, SetAsync(path, new { masterLocationId = locations[1] }));
@@ -145,7 +145,8 @@ public sealed class LocationSetupTests(StaffSite site) : IClassFixture<StaffSite
     private async Task<int> AddTypeAsync(string name)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return (await scope.ServiceProvider.GetRequiredService<LocationTypeStore>().AddAsync(name))!.Id;
+        return (await scope.ServiceProvider.GetRequiredService<DirectoryTypeStore>()
+            .AddAsync(DirectoryTypeKind.Locations, name))!.Id;
     }
 
     private async Task<int> AddProfileAsync(string name, int everyWeeks, int minutes, Guid product, decimal threshold)
