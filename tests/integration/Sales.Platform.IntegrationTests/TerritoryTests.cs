@@ -22,6 +22,9 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
     [GeneratedRegex(@"<[^>]+>|\s+")]
     private static partial Regex TagsAndSpace();
 
+    [GeneratedRegex(@"<nav class=""path"" aria-label=""Breadcrumb"">([\s\S]*?)</nav>")]
+    private static partial Regex BreadcrumbNav();
+
     [Fact]
     public async Task Should_PreviewThenMoveOnlyTheTown_When_ItsCountyHasAnotherRep()
     {
@@ -178,6 +181,23 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Shop 50", last);
         Assert.Contains("Locations in Rathdrum", last);
         Assert.DoesNotContain("Next page", last);
+    }
+
+    [Fact]
+    public async Task Should_LabelTheVisitsBreadcrumbConsistently_When_ViewingTerritoryPages()
+    {
+        Area area = await AddAreaAsync(rathdrum: 1, arklow: 0);
+        using HttpClient browser = Manager();
+
+        string territories = await browser.GetStringAsync(Page);
+        string assign = await browser.GetStringAsync($"{Page}/town/{area.RathdrumId}");
+
+        foreach (string html in new[] { territories, assign })
+        {
+            Match breadcrumb = BreadcrumbNav().Match(html);
+            Assert.True(breadcrumb.Success);
+            Assert.Contains(@"<a href=""/manager/visits"">Visit planning</a>", breadcrumb.Groups[1].Value);
+        }
     }
 
     private HttpClient Manager() => site.Browser(site.CreateAccount(["Sales Manager"]));
