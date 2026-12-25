@@ -41,8 +41,8 @@ public sealed class LocationSetupModel(HeadOfficeCustomerClient api) : StaffData
             api.SetLocationSetupAsync(CustomerId, LocationId, Chosen.ToDto(), Replaces.ToDto(), cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = "Someone else changed this location or its Master Location while you had the page open, " +
-                "so nothing was saved. The form shows what is saved now. Choose again.";
+            ErrorMessage = "Someone else changed this location, its Master Location or the Location Type you chose while " +
+                "you had the page open, so nothing was saved. The form shows what is saved now. Choose again.";
             return RedirectToPage(new { CustomerId, LocationId });
         }
 

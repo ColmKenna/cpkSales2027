@@ -6,7 +6,7 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
 {
     private const string CustomersPath = "/api/v1/staff/head-office/customers";
 
-    private const string LocationTypesPath = "/api/v1/staff/head-office/location-types";
+    private const string GapsPath = "/api/v1/staff/head-office/location-gaps";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
@@ -31,10 +31,24 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         int customerId, int locationId, CancellationToken cancellationToken) =>
         _sender.GetAsync<LocationDetailsDto>(LocationPath(customerId, locationId), cancellationToken);
 
+    /// <summary>
+    ///     Answers 409 when the customer already has a contact with the name, and 400 when the Contact Type can't be
+    ///     chosen any more.
+    /// </summary>
     public Task<ApiCallResult<ContactDto>> AddContactAsync(
-        int customerId, int locationId, string name, CancellationToken cancellationToken) =>
+        int customerId, int locationId, string name, int? typeId, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ContactDto>(
-            $"{LocationPath(customerId, locationId)}/contacts", new { name }, cancellationToken);
+            $"{LocationPath(customerId, locationId)}/contacts", new { name, typeId }, cancellationToken);
+
+    /// <summary>Answers 409 when the Contact Type can't be chosen any more.</summary>
+    /// <param name="typeId">Null removes the type that the contact has.</param>
+    public Task<ApiCallResult<ContactDto>> SetContactTypeAsync(
+        int customerId, int locationId, int contactId, int? typeId, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ContactDto>(
+            string.Create(
+                CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}/type"),
+            new { typeId },
+            cancellationToken);
 
     /// <summary>Answers 409 when the contact is inactive.</summary>
     public Task<ApiCallResult<ContactDto>> LinkContactAsync(
@@ -92,17 +106,52 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
             new { setup.TypeId, setup.ProfileIds, setup.MasterLocationId, replaces },
             cancellationToken);
 
-    public Task<ApiCallResult<LocationTypeDto[]>> GetLocationTypesAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<LocationTypeDto[]>(LocationTypesPath, cancellationToken);
+    /// <param name="list">"location-types" or "contact-types".</param>
+    public Task<ApiCallResult<DirectoryTypeDto[]>> GetTypesAsync(string list, CancellationToken cancellationToken) =>
+        _sender.GetAsync<DirectoryTypeDto[]>(TypesPath(list), cancellationToken);
 
-    /// <summary>Answers 409 when another type has the name.</summary>
-    public Task<ApiCallResult<LocationTypeDto>> AddLocationTypeAsync(
-        string name, CancellationToken cancellationToken) =>
-        _sender.PostJsonAsync<LocationTypeDto>(LocationTypesPath, new { name }, cancellationToken);
+    /// <summary>Answers 409 when another type in the list has the name.</summary>
+    public Task<ApiCallResult<DirectoryTypeDto>> AddTypeAsync(
+        string list, string name, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<DirectoryTypeDto>(TypesPath(list), new { name }, cancellationToken);
+
+    public Task<ApiCallResult<DirectoryTypeDto>> SetTypeArchivedAsync(
+        string list, int typeId, bool isArchived, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<DirectoryTypeDto>(
+            $"{TypePath(list, typeId)}/archived", new { isArchived }, cancellationToken);
+
+    /// <summary>Answers 409 when something has the type.</summary>
+    public Task<ApiCallResult<DirectoryTypeDto>> DeleteTypeAsync(
+        string list, int typeId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<DirectoryTypeDto>(TypePath(list, typeId), cancellationToken);
+
+    /// <param name="gap">The <see cref="LocationGapDto.Id" /> of the gap to list the locations of.</param>
+    public Task<ApiCallResult<LocationGapPageDto>> GetLocationGapsAsync(
+        string gap, int? afterLocationId, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<LocationGapPageDto>(
+            $"{GapsPath}/{Uri.EscapeDataString(gap)}",
+            afterLocationId?.ToString(CultureInfo.InvariantCulture),
+            cancellationToken);
+
+    /// <summary>
+    ///     Enters a position from a map for a location that has none. Answers 409 when it has another one by now.
+    /// </summary>
+    /// <param name="isConfirmed">Whether the caller has seen that it is far from the location's town.</param>
+    public Task<ApiCallResult<CapturedPositionDto>> EnterPositionAsync(
+        int customerId, int locationId, PositionDto position, bool isConfirmed, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<CapturedPositionDto>(
+            $"{LocationPath(customerId, locationId)}/position",
+            new { position.Latitude, position.Longitude, isConfirmed },
+            cancellationToken);
 
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");
 
     private static string LocationPath(int customerId, int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomerPath(customerId)}/locations/{locationId}");
+
+    private static string TypesPath(string list) => $"/api/v1/staff/head-office/{list}";
+
+    private static string TypePath(string list, int typeId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{TypesPath(list)}/{typeId}");
 }

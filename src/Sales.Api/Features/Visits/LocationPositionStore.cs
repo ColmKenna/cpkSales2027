@@ -6,11 +6,11 @@ using Sales.Api.Features.Directory;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     A position as a rep sees it. RepName is who took it, or null when the reader did. CapturedAt is in the reps'
-///     local time.
+///     A position as a rep sees it. RepName is who took it, or null when the reader did. AccuracyMetres is null when
+///     Head Office entered it, and then RepName is null too. CapturedAt is in the reps' local time.
 /// </summary>
 internal sealed record RepPosition(
-    int Id, double Latitude, double Longitude, double AccuracyMetres, string? RepName, DateTimeOffset CapturedAt);
+    int Id, double Latitude, double Longitude, double? AccuracyMetres, string? RepName, DateTimeOffset CapturedAt);
 
 /// <summary>What a rep's device read.</summary>
 internal sealed record PositionReading(GeoPosition Position, double AccuracyMetres);
@@ -33,7 +33,23 @@ internal enum RevertPositionStatus
     PositionChanged
 }
 
-/// <summary>Keeps the positions that reps take at their locations.</summary>
+internal enum EnterPositionStatus
+{
+    Saved,
+
+    /// <summary>It is far from the town, so it must be confirmed before it is saved.</summary>
+    Far,
+
+    /// <summary>The customer has no such location.</summary>
+    NotFound,
+
+    /// <summary>The location has another position by now.</summary>
+    HasPosition
+}
+
+internal readonly record struct EnterPositionResult(EnterPositionStatus Status, FarReading? Far = null);
+
+/// <summary>Keeps the positions that reps take at their locations, and those that Head Office enters.</summary>
 internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore coverage, TimeProvider timeProvider)
 {
     /// <summary>
@@ -47,7 +63,7 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             .Take(2)
             .Select(p => new
             {
-                p.Id, p.Latitude, p.Longitude, p.AccuracyMetres, p.RepId, RepName = p.Rep.Name, p.CapturedAtUtc
+                p.Id, p.Latitude, p.Longitude, p.AccuracyMetres, p.RepId, RepName = p.Rep!.Name, p.CapturedAtUtc
             })
             .ToListAsync(cancellationToken);
         return positions.ConvertAll(p => new RepPosition(
@@ -119,6 +135,44 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             position.RevertedAtUtc = timeProvider.GetUtcNow();
             await db.SaveChangesAsync(cancellation);
             return RevertPositionStatus.Reverted;
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Saves a position that Head Office read from a map, for a location that has none. It never replaces one, so
+    ///     what a rep's device read on site stays. Sending the same position again saves it once.
+    /// </summary>
+    public Task<EnterPositionResult> EnterMissingAsync(
+        int customerId,
+        int locationId,
+        GeoPosition position,
+        bool isConfirmed,
+        string enteredById,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            if (!await db.Locations.AnyAsync(l => l.Id == locationId && l.CustomerId == customerId, cancellation))
+                return new EnterPositionResult(EnterPositionStatus.NotFound);
+
+            if (await Standing(locationId).FirstOrDefaultAsync(cancellation) is { } current)
+                return new EnterPositionResult(
+                    current.EnteredById == enteredById &&
+                    new GeoPosition(current.Latitude, current.Longitude) == position
+                        ? EnterPositionStatus.Saved
+                        : EnterPositionStatus.HasPosition);
+
+            if (!isConfirmed && await FindFarAsync(locationId, position, saved: null, cancellation) is { } far)
+                return new EnterPositionResult(EnterPositionStatus.Far, far);
+
+            db.LocationPositions.Add(new LocationPosition
+            {
+                LocationId = locationId,
+                Latitude = position.Latitude,
+                Longitude = position.Longitude,
+                EnteredById = enteredById,
+                CapturedAtUtc = timeProvider.GetUtcNow()
+            });
+            await db.SaveChangesAsync(cancellation);
+            return new EnterPositionResult(EnterPositionStatus.Saved);
         }, cancellationToken);
 
     // The town is where Head Office expects the location. Without its position, the last one taken is the best guess.
