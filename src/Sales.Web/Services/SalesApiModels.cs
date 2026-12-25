@@ -1,0 +1,128 @@
+using System.Net;
+
+namespace Sales.Web.Services;
+
+public sealed record CatalogItemDto(Guid Id, string Sku, string Name, decimal UnitPrice, MeasureDto Measure)
+{
+    public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
+}
+
+/// <summary>The states that a product can be in, and what reps and customers read about them.</summary>
+public static class AvailabilityNames
+{
+    public const string Active = "Active";
+    public const string Discontinuing = "Discontinuing";
+    public const string RunOut = "RunOut";
+    public const string Unavailable = "Unavailable";
+
+    /// <summary>What pages call a state.</summary>
+    public static string Text(string availability) => availability == RunOut ? "Run-out" : availability;
+
+    /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
+    /// <param name="runOutRemaining">How much is left of a product in run-out, in the unit, when that is known.</param>
+    internal static string? Notice(string availability, decimal? runOutRemaining, string unit) => availability switch
+    {
+        Discontinuing => "Being discontinued",
+        RunOut => "Limited stock, no restock — not guaranteed until confirmed by head office" +
+            (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null),
+        _ => null
+    };
+}
+
+/// <summary>A product as the public catalogue shows it.</summary>
+/// <param name="Availability">Active, Discontinuing or RunOut.</param>
+/// <param name="RunOutRemaining">How much is left of a product in run-out. Null for any other.</param>
+public sealed record PublicCatalogItemDto(
+    Guid Id,
+    string Sku,
+    string Name,
+    decimal UnitPrice,
+    MeasureDto Measure,
+    string Availability,
+    decimal? RunOutRemaining = null)
+{
+    public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
+
+    /// <summary>The name, and what customers should know before they order the product.</summary>
+    public string Label => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit) is { } notice
+        ? $"{Name} ({notice})"
+        : Name;
+}
+
+public sealed record OrderDto(
+    Guid Id,
+    string CustomerSubjectId,
+    Guid CatalogItemId,
+    string ItemName,
+    decimal Quantity,
+    string Unit,
+    decimal UnitPrice,
+    decimal TotalPrice,
+    DateTimeOffset CreatedAtUtc)
+{
+    public string QuantityText => Units.Describe(Quantity, Unit);
+}
+
+public sealed record CreateOrderDto(Guid CatalogItemId, decimal Quantity);
+
+public sealed record ApiInfoDto(string Service, string Architecture, string[] Modules, DateTimeOffset ServerTimeUtc);
+
+public sealed record CatalogPageDto(IReadOnlyList<PublicCatalogItemDto> Items, string? NextCursor);
+
+public sealed record OrderPageDto(IReadOnlyList<OrderDto> Items, string? NextCursor);
+
+public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMessage)
+{
+    internal HttpStatusCode? StatusCode { get; init; }
+
+    /// <summary>The caller's current staff roles, when a role-protected endpoint reported them.</summary>
+    internal string[]? StaffRoles { get; init; }
+}
+
+/// <summary>How much of an order the warehouse has sent, as the API names it.</summary>
+internal static class DespatchProgressNames
+{
+    public const string Part = "Part";
+    public const string All = "All";
+
+    /// <summary>What an order's state is called on the page.</summary>
+    public static string DescribeState(string state, string despatched) => despatched switch
+    {
+        Part => $"{state}, partly despatched",
+        All => $"{state} (all despatched)",
+        _ => state
+    };
+
+    /// <summary>What to add to an order in a list of one state, or null when nothing was sent.</summary>
+    public static string? Describe(string despatched) => despatched switch
+    {
+        Part => "Partly despatched",
+        All => "All despatched",
+        _ => null
+    };
+}
+
+public sealed record LineDespatchDto(DateOnly On, decimal Quantity);
+
+public sealed record SavedProductDto(string Sku, string Name);
+
+/// <param name="Product">Null when the signed-in rep may not see it.</param>
+/// <param name="Unit">What the quantity, the price and the despatches are in, as it was fixed for the order.</param>
+/// <param name="UnitPrice">Without tax, as it was fixed for the order.</param>
+/// <param name="Despatches">What was sent of it, earliest first, with one entry for each day.</param>
+public sealed record SavedOrderLineDto(
+    Guid ProductId,
+    SavedProductDto? Product,
+    decimal Quantity,
+    string Unit,
+    decimal UnitPrice,
+    LineDespatchDto[] Despatches)
+{
+    /// <summary>How much was not sent yet.</summary>
+    public decimal Outstanding => Quantity - Despatches.Sum(despatch => despatch.Quantity);
+
+    public decimal Total => Quantities.Cost(Quantity, UnitPrice);
+
+    /// <summary>What was ordered at which price, such as "2.5 kg at €4.80 per kg".</summary>
+    public string OrderedText => $"{Units.Describe(Quantity, Unit)} at {Units.RateText(UnitPrice, Unit)}";
+}

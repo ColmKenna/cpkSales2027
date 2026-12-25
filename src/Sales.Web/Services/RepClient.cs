@@ -1,0 +1,180 @@
+using System.Globalization;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace Sales.Web.Services;
+
+public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
+{
+    private const string RepHomePath = "/api/v1/staff/rep/home";
+    private const string RepLocationsPath = "/api/v1/staff/rep/locations";
+    private const string RepProductsPath = "/api/v1/staff/rep/products";
+
+    private readonly SalesApiSender _sender = new(httpClient, logger);
+
+    /// <summary>Reads what the signed-in rep has recorded today.</summary>
+    internal Task<ApiCallResult<RepDayDto>> GetRepDayAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepDayDto>(RepHomePath, cancellationToken);
+
+    /// <summary>Searches the locations that the signed-in rep owns, or lists them all when there is no search.</summary>
+    internal Task<ApiCallResult<RepLocationMatchesDto>> FindRepLocationsAsync(
+        string? search, int? after, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepLocationMatchesDto>(
+            QueryHelpers.AddQueryString(
+                RepLocationsPath,
+                new Dictionary<string, string?>
+                {
+                    ["search"] = search,
+                    ["after"] = after?.ToString(CultureInfo.InvariantCulture)
+                }),
+            cancellationToken);
+
+    /// <summary>Reads a location that the signed-in rep owns or has owned.</summary>
+    internal Task<ApiCallResult<RepLocationDto>> GetRepLocationAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepLocationDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}"), cancellationToken);
+
+    /// <summary>
+    ///     Records a call at a location that the signed-in rep owns. Sending the same call again is safe: it is
+    ///     recorded once.
+    /// </summary>
+    internal Task<ApiCallResult<SavedCallDto>> SaveCallAsync(
+        int locationId, SaveCallDto call, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedCallDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls"),
+            call,
+            cancellationToken);
+
+    /// <summary>Reads a call that the signed-in rep recorded, or anyone's at a location that is theirs now.</summary>
+    internal Task<ApiCallResult<SavedCallRecordDto>> GetSavedCallAsync(
+        int locationId, int callId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<SavedCallRecordDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}"),
+            cancellationToken);
+
+    /// <summary>
+    ///     Corrects a call that the signed-in rep recorded. It can change and remove what is there, but not add to
+    ///     it. Sending the same correction again is safe.
+    /// </summary>
+    internal Task<ApiCallResult<SavedCallDto>> CorrectCallAsync(
+        int locationId, int callId, CorrectCallDto correction, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedCallDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}"),
+            correction,
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads a submitted order that the signed-in rep took, or anyone's at a location that is theirs now. A
+    ///     draft is not found.
+    /// </summary>
+    internal Task<ApiCallResult<SavedOrderRecordDto>> GetSavedOrderAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<SavedOrderRecordDto>($"{RepOrderPath(locationId, orderId)}/details", cancellationToken);
+
+    /// <summary>Reads the signed-in rep's draft or pending order, or what a new order starts from when there is no order id.</summary>
+    internal Task<ApiCallResult<DraftOrderDto>> GetDraftOrderAsync(
+        int locationId, int? orderId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<DraftOrderDto>(
+            orderId is { } id ? RepOrderPath(locationId, id) : RepOrdersPath(locationId), cancellationToken);
+
+    /// <summary>Starts an order with its first product. Sending the same submission id again starts no other.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> StartOrderAsync(
+        int locationId, Guid submissionId, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedOrderDto>(
+            RepOrdersPath(locationId),
+            new { submissionId, line.ProductId, line.Quantity, line.Unit },
+            cancellationToken);
+
+    /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
+    /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
+    internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
+        SeenOrder order, OrderEntryDto line, decimal? seenPrice, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{line.ProductId}",
+            new { line.Quantity, line.Unit, state = order.State, unitPrice = seenPrice },
+            cancellationToken);
+
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveOrderLineAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}?state={order.State}",
+            cancellationToken);
+
+    /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> CancelOrderAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.PostAsync<ChangedOrderDto>($"{RepOrderPath(locationId, orderId)}/cancellation", cancellationToken);
+
+    /// <summary>Deletes a draft for good. One that is gone already is not found.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> DeleteOrderAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(RepOrderPath(locationId, orderId), cancellationToken);
+
+    /// <summary>Submits a draft if it is still what the rep reviewed. Submitting it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SubmitOrderAsync(
+        int locationId, int orderId, IReadOnlyList<ReviewedLineDto> lines, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(locationId, orderId)}/submission", new { lines }, cancellationToken);
+
+    /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
+    internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<SuggestedStockDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/suggested-stock"),
+            cancellationToken);
+
+    /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
+    internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
+        int locationId, int callId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<FollowUpStartDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/calls/{callId}/follow-up"),
+            cancellationToken);
+
+    /// <summary>
+    ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
+    ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
+    /// </summary>
+    /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
+    internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
+        string? search,
+        int? categoryId,
+        int? rangeId,
+        int pages,
+        CancellationToken cancellationToken,
+        bool orderableOnly = false) =>
+        _sender.GetAsync<RepProductMatchesDto>(
+            QueryHelpers.AddQueryString(
+                RepProductsPath,
+                new Dictionary<string, string?>
+                {
+                    ["search"] = search,
+                    ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
+                    ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
+                    ["orderableOnly"] = orderableOnly ? "true" : "false",
+                    ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
+                }),
+            cancellationToken);
+
+    /// <summary>Reads the categories that hold products the signed-in rep may see.</summary>
+    internal Task<ApiCallResult<RepCategoryDto[]>> GetRepCategoriesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepCategoryDto[]>($"{RepProductsPath}/categories", cancellationToken);
+
+    /// <summary>Reads the active Ranges that hold products the signed-in rep may see.</summary>
+    internal Task<ApiCallResult<RepRangeDto[]>> GetRepRangesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
+
+    /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
+    internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
+        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepProductDto[]>(
+            QueryHelpers.AddQueryString(
+                $"{RepProductsPath}/named",
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+            cancellationToken);
+
+    private static string RepOrdersPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/orders");
+
+    private static string RepOrderPath(int locationId, int orderId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepOrdersPath(locationId)}/{orderId}");
+}

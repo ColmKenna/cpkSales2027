@@ -11,7 +11,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
 ///     supplier, profile, attributes and restriction group, mark it as Discontinuing or Run-out, and add it to Ranges, and every price it has had.
 /// </summary>
-public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ProductDetailsModel(
+    HeadOfficeCatalogClient api, HeadOfficeRangeClient ranges) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public Guid ProductId { get; set; }
 
@@ -230,7 +231,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         }
 
         ApiCallResult<AddedToRangeDto> result = await ReadAccessAsync(
-            api.AddToRangeAsync(rangeId, [ProductId], cancellationToken));
+            ranges.AddToRangeAsync(rangeId, [ProductId], cancellationToken));
         if (result.StatusCode == HttpStatusCode.NotFound)
         {
             ModelState.AddModelError(nameof(RangeId),
@@ -259,7 +260,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         }
 
         ApiCallResult<RangeDto> result = await ReadAccessAsync(
-            api.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken));
+            ranges.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(NewRangeName),
