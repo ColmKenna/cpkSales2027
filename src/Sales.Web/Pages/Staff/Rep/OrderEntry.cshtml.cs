@@ -41,9 +41,8 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The Range that the order pad is narrowed to.</summary>
     [BindProperty(SupportsGet = true)] public int? RangeId { get; set; }
 
-    /// <summary>How many pages of the products found are shown.</summary>
-    [BindProperty(SupportsGet = true)]
-    public int Pages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
+    /// <summary>The last product on the previous page, as an opaque cursor.</summary>
+    [BindProperty(SupportsGet = true)] public string? Cursor { get; set; }
 
     /// <summary>The product whose quantity popover is open.</summary>
     [BindProperty(SupportsGet = true)] public Guid? ProductId { get; set; }
@@ -216,7 +215,11 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         Array.Find(Order.Lines, line => line.ProductId == productId);
 
     /// <summary>The route values that keep the rep where they are, with the popover open for a product or closed.</summary>
-    internal Dictionary<string, string> Here(Guid? productId = null, int? pages = null)
+    internal Dictionary<string, string> Here(Guid? productId = null) =>
+        HereAt(Cursor, productId);
+
+    /// <summary>The route values for a specific page cursor on the current search.</summary>
+    internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null)
     {
         Dictionary<string, string> values = AtTab(Tab ?? PadTab);
         if (!string.IsNullOrWhiteSpace(Search))
@@ -225,8 +228,8 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
             values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
         if (RangeId is { } rangeId)
             values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
-        if ((pages ?? Pages) is > 1 and var shown)
-            values["pages"] = shown.ToString(CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(cursor))
+            values["cursor"] = cursor;
         if (productId is { } id)
             values["productId"] = id.ToString();
         return values;
@@ -343,7 +346,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
                 Search,
                 CategoryId,
                 RangeId,
-                Pages,
+                Cursor,
                 cancellationToken,
                 orderableOnly: string.IsNullOrWhiteSpace(Search));
             if (categories.Value is null)

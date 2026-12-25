@@ -334,6 +334,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             {
                 i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep
             });
+            item.HasIndex(i => new { i.Name, i.Sku }).IncludeProperties(i => new
+            {
+                i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.CategoryId, i.RestrictionGroupId,
+                i.HasLeftRange, i.MarkedAs
+            });
             item.HasOne(i => i.RestrictionGroup).WithMany().HasForeignKey(i => i.RestrictionGroupId)
                 .OnDelete(DeleteBehavior.Restrict);
             item.HasOne(i => i.Profile).WithMany().HasForeignKey(i => i.ProfileId).OnDelete(DeleteBehavior.Restrict);

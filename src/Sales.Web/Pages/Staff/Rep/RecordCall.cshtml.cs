@@ -112,8 +112,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     [BindProperty] public int? ProductCategoryId { get; set; }
 
-    /// <summary>How many pages of the products found are shown.</summary>
-    [BindProperty] public int ProductPages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
+    /// <summary>The last product on the previous page, as an opaque cursor.</summary>
+    [BindProperty] public string? ProductCursor { get; set; }
 
     /// <summary>Shown on the location's page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
@@ -238,13 +238,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
     public Task<IActionResult> OnPostEditAsync(CancellationToken cancellationToken)
     {
-        ProductPages = 1;
+        ProductCursor = null;
         return ShowAsync(cancellationToken);
     }
 
-    public Task<IActionResult> OnPostMoreAsync(CancellationToken cancellationToken)
+    public Task<IActionResult> OnPostPageAsync(string? cursor, CancellationToken cancellationToken)
     {
-        ProductPages++;
+        ProductCursor = string.IsNullOrEmpty(cursor) ? null : cursor;
         return ShowAsync(cancellationToken);
     }
 
@@ -406,7 +406,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!string.IsNullOrWhiteSpace(NoteProductSearch))
         {
             ApiCallResult<RepProductMatchesDto> result = await api.FindRepProductsAsync(
-                NoteProductSearch, null, null, 1, cancellationToken);
+                NoteProductSearch, null, null, null, cancellationToken);
             if (result.Value is null)
                 return StaffAccessFilter.Failure(result.StatusCode);
             found = result.Value;
@@ -574,7 +574,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
         {
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
+                ProductSearch, ProductCategoryId, null, ProductCursor, cancellationToken);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;

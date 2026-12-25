@@ -266,11 +266,11 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     }
 
     [Fact]
-    public async Task Should_ShowMoreProducts_When_ACategoryHasMoreThanOnePage()
+    public async Task Should_PageProductsWithCursors_When_ACategoryHasMoreThanOnePage()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
-        int category = await AddCategoryAsync(
-            "Swabs", await site.AddProductsAsync([.. Enumerable.Range(0, 21).Select(i => $"Swab {i:D2}")]));
+        Guid[] swabs = await site.AddProductsAsync([.. Enumerable.Range(0, 21).Select(i => $"Swab {i:D2}")]);
+        int category = await AddCategoryAsync("Swabs", swabs);
         using HttpClient browser = site.Browser(rep);
         string page = PageFor(location);
         string html = await ReadAsync(browser, page);
@@ -281,14 +281,41 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         ];
 
         string first = await PostPageAsync(browser, $"{page}?handler=Edit", html, browse);
-        Assert.Contains("Showing the first 20 products.", first);
-        Assert.Contains("Show more products", first);
+        Assert.Contains("Showing 20 products", first);
+        Assert.Contains("Next page", first);
+        Assert.DoesNotContain("First page", first);
+        Assert.Contains("Swab 00", first);
         Assert.DoesNotContain("Swab 20", first);
 
-        string all = await PostPageAsync(browser, $"{page}?handler=More", first, [.. browse, ("ProductPages", "1")]);
-        Assert.Contains("21 products", all);
-        Assert.Contains("Swab 20", all);
-        Assert.DoesNotContain("Show more products", all);
+        Match nextLink = Regex.Match(first, @"formaction=""([^""]*cursor=([^""&#]+)[^""]*)""[^>]*>Next page</button>");
+        Assert.True(nextLink.Success);
+        string nextCursor = WebUtility.HtmlDecode(nextLink.Groups[2].Value);
+
+        string second = await PostPageAsync(browser, $"{page}?handler=Page&cursor={Uri.EscapeDataString(nextCursor)}", first, browse);
+        Assert.Contains("Showing 1 products", second);
+        Assert.Contains("Swab 20", second);
+        Assert.DoesNotContain("Swab 00", second);
+        Assert.Contains("First page", second);
+        Assert.DoesNotContain("Next page", second);
+
+        // Adding a product from page 2 preserves the active page cursor without re-fetching page 1.
+        string afterAdd = await PostPageAsync(
+            browser,
+            $"{page}?handler=Add&productId={swabs[20]}&mention=Count",
+            second,
+            [.. browse, ("ProductCursor", nextCursor)]);
+        Assert.Contains("Showing 1 products", afterAdd);
+        Assert.Contains("Swab 20", afterAdd);
+        Assert.DoesNotContain("Swab 00", afterAdd);
+
+        // Navigating to First page or submitting a new search resets to the first page.
+        string backToFirst = await PostPageAsync(browser, $"{page}?handler=Page", second, [.. browse, ("ProductCursor", nextCursor)]);
+        Assert.Contains("Swab 00", backToFirst);
+        Assert.DoesNotContain("Swab 20", backToFirst);
+
+        string newSearch = await PostPageAsync(browser, $"{page}?handler=Edit", second, [.. browse, ("ProductCursor", nextCursor)]);
+        Assert.Contains("Swab 00", newSearch);
+        Assert.DoesNotContain("Swab 20", newSearch);
     }
 
     [Fact]
@@ -378,7 +405,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         // A form sends two characters for each line break, and only one of them counts.
         await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(
             endpoint, Body("Phone", notes: string.Concat(Enumerable.Repeat("a\r\n", 1000)), stock: [line])));
-        foreach (string query in new[] { "pages=0", "search=a&pages=0", "search=a&pages=51" })
+        foreach (string query in new[] { "cursor=", "cursor=not-a-cursor", "search=a&cursor=AAAA" })
             await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"/api/v1/staff/rep/products?{query}"));
 
         object Ordered(int quantity) => new { productId = product, quantity };

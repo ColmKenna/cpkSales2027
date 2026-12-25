@@ -125,7 +125,7 @@
         </form>
         <p role="status">@(found.Items.Length == 0
                 ? string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'"
-            : found.HasMore ? $"Showing the first {found.Items.Length} products."
+            : Model.Cursor is not null || found.Next is not null ? $"Showing {found.Items.Length} products"
             : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
         <ul class="products" role="list">
             @for (int i = 0; i < found.Items.Length; i++)
@@ -148,10 +148,18 @@
                 </li>
             }
         </ul>
-        @if (found.HasMore && Model.Pages < CallLimits.MaxProductPages)
+        @if (Model.Cursor is not null || found.Next is not null)
         {
-            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
-               asp-fragment="found-@found.Items.Length">Show more products</a>
+            <nav class="pagination" aria-label="Product pages">
+                @if (Model.Cursor is not null)
+                {
+                    <a asp-page="./OrderEntry" asp-all-route-data="Model.HereAt(null)">First page</a>
+                }
+                @if (found.Next is not null)
+                {
+                    <a asp-page="./OrderEntry" asp-all-route-data="Model.HereAt(found.Next)">Next page</a>
+                }
+            </nav>
         }
     </section>
 }

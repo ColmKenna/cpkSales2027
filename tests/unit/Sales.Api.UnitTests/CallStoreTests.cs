@@ -255,22 +255,93 @@ public sealed class CallStoreTests : IAsyncLifetime
         Assert.Equal(expected, (await new RepProductStore(_db).SearchAsync(Colm, search)).Items.Count);
 
     [Fact]
-    public async Task Should_SayThatThereAreMore_When_TheSearchIsTooBroad()
+    public async Task Should_ReturnFixedCursorPages_When_TheSearchIsTooBroad()
     {
         for (int i = 0; i <= RepProductStore.PageLimit; i++)
             _db.CatalogItems.Add(CatalogItem.Create(Guid.NewGuid(), $"BAN-{i:D2}", $"Bandage {i:D2}", 1m));
         await _db.SaveChangesAsync();
         var products = new RepProductStore(_db);
 
-        RepProductMatches broad = await products.SearchAsync(Colm, "bandage");
+        RepProductMatches first = await products.SearchAsync(Colm, "bandage");
 
-        Assert.True(broad.HasMore);
+        Assert.NotNull(first.Next);
         Assert.Equal(
             Enumerable.Range(0, RepProductStore.PageLimit).Select(i => $"Bandage {i:D2}"),
-            broad.Items.Select(item => item.Name));
-        Assert.False((await products.SearchAsync(Colm, "bandage 07")).HasMore);
-        RepProductMatches all = await products.SearchAsync(Colm, "bandage", pages: 2);
-        Assert.Equal((RepProductStore.PageLimit + 1, false), (all.Items.Count, all.HasMore));
+            first.Items.Select(item => item.Name));
+        Assert.Null((await products.SearchAsync(Colm, "bandage 07")).Next);
+
+        RepProductMatches second = await products.SearchAsync(Colm, "bandage", cursor: first.Next);
+        Assert.Equal("Bandage 20", Assert.Single(second.Items).Name);
+        Assert.Null(second.Next);
+    }
+
+    [Fact]
+    public async Task Should_TraverseAllPagesWithoutDuplicatesOrSkips_When_NamesRepeatAndItemsAreRestricted()
+    {
+        List<string> expectedSkus = [];
+        for (int i = 0; i < 45; i++)
+        {
+            // Repeat names across page boundaries (groups of 5 share the same Name) to exercise (Name, Sku) tie-breaking.
+            string name = i % 10 == 0 ? $"Crème Gauze {i / 5:D2}" : $"Gauze Pack {i / 5:D2}";
+            string sku = $"GAZ-{i:D3}";
+            CatalogItem item = CatalogItem.Create(Guid.NewGuid(), sku, name, 1m);
+            bool restricted = i is 19 or 20 or 21 or 39 or 40;
+            if (restricted)
+            {
+                _db.CatalogItems.Add(item);
+                await _db.SaveChangesAsync();
+                await _db.CatalogItems.Where(existing => existing.Id == item.Id)
+                    .ExecuteUpdateAsync(existing => existing.SetProperty(c => c.RestrictionGroupId, _group));
+            }
+            else
+            {
+                _db.CatalogItems.Add(item);
+                expectedSkus.Add(sku);
+            }
+        }
+
+        await _db.SaveChangesAsync();
+        expectedSkus = await _db.CatalogItems.AsNoTracking()
+            .Where(item => expectedSkus.Contains(item.Sku))
+            .OrderBy(item => item.Name)
+            .ThenBy(item => item.Sku)
+            .Select(item => item.Sku)
+            .ToListAsync();
+
+        var products = new RepProductStore(_db);
+        List<string> seenSkus = [];
+        string? cursor = null;
+        int pageCount = 0;
+        do
+        {
+            RepProductMatches page = await products.SearchAsync(Colm, "gauze", cursor: cursor);
+            pageCount++;
+            Assert.InRange(page.Items.Count, 1, RepProductStore.PageLimit);
+            seenSkus.AddRange(page.Items.Select(item => item.Sku));
+            cursor = page.Next;
+        }
+        while (cursor is not null);
+
+        Assert.Equal(2, pageCount);
+        Assert.Equal(expectedSkus, seenSkus);
+    }
+
+    [Fact]
+    public async Task Should_RejectMalformedCursors_When_SearchingRepProducts()
+    {
+        var products = new RepProductStore(_db);
+        string wrongVersion = System.Buffers.Text.Base64Url.EncodeToString([2, 1, 0, (byte)'A', (byte)'B']);
+        string zeroNameLen = System.Buffers.Text.Base64Url.EncodeToString([1, 0, 0, (byte)'A', (byte)'B']);
+        string emptySku = System.Buffers.Text.Base64Url.EncodeToString([1, 2, 0, (byte)'A', (byte)'B']);
+        string invalidUtf8 = System.Buffers.Text.Base64Url.EncodeToString([1, 2, 0, 0xFF, 0xFE, (byte)'A']);
+        string blankName = System.Buffers.Text.Base64Url.EncodeToString([1, 1, 0, (byte)' ', (byte)'A']);
+        string oversized = System.Buffers.Text.Base64Url.EncodeToString(new byte[600]);
+
+        foreach (string bad in new[] { "", "not-base64!", "AAAA", wrongVersion, zeroNameLen, emptySku, invalidUtf8, blankName, oversized })
+        {
+            Assert.False(RepProductStore.TryParseCursor(bad, out _));
+            await Assert.ThrowsAsync<ArgumentException>(() => products.SearchAsync(Colm, "plasters", cursor: bad));
+        }
     }
 
     [Fact]

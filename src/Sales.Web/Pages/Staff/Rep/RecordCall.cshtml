@@ -209,7 +209,7 @@ else
                     <p>No products are on the list. Search by name or code, or choose a category, to add some.</p>
                 }
             </div>
-            <input type="hidden" asp-for="ProductPages" />
+            <input type="hidden" asp-for="ProductCursor" />
             <div class="form-row">
                 <div class="field">
                     <label asp-for="ProductSearch">Product name or code</label>
@@ -235,7 +235,7 @@ else
             {
                 <p role="status">@(found.Items.Length == 0
                         ? string.IsNullOrWhiteSpace(Model.ProductSearch) ? "No products in this category" : $"No products match '{Model.ProductSearch}'"
-                    : found.HasMore ? $"Showing the first {found.Items.Length} products."
+                    : Model.ProductCursor is not null || found.Next is not null ? $"Showing {found.Items.Length} products"
                     : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
                 <ul class="products" role="list">
                     @for (int i = 0; i < found.Items.Length; i++)
@@ -279,10 +279,21 @@ else
                         </li>
                     }
                 </ul>
-                @if (found.HasMore && Model.ProductPages < CallLimits.MaxProductPages)
+                @if (Model.ProductCursor is not null || found.Next is not null)
                 {
-                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="More"
-                            asp-route-locationId="@location.Id" asp-fragment="found-@found.Items.Length">Show more products</button>
+                    <nav class="pagination" aria-label="Product pages">
+                        @if (Model.ProductCursor is not null)
+                        {
+                            <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Page"
+                                    asp-route-locationId="@location.Id" asp-fragment="stock">First page</button>
+                        }
+                        @if (found.Next is not null)
+                        {
+                            <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Page"
+                                    asp-route-locationId="@location.Id" asp-route-cursor="@found.Next"
+                                    asp-fragment="stock">Next page</button>
+                        }
+                    </nav>
                 }
             }
             @if (Model.Stock.Count > 0)
@@ -416,8 +427,9 @@ else
                     <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="SetOrder"
                             asp-route-locationId="@location.Id" asp-route-productId="@ordering.Id"
                             asp-fragment="order-@ordering.Id">@(isOnOrder ? "Change quantity" : "Add to order")</button>
-                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit" id="popover-close"
-                            asp-route-locationId="@location.Id" asp-fragment="order-@ordering.Id">Cancel</button>
+                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Page" id="popover-close"
+                            asp-route-locationId="@location.Id" asp-route-cursor="@Model.ProductCursor"
+                            asp-fragment="order-@ordering.Id">Cancel</button>
                 </div>
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
@@ -427,8 +439,9 @@ else
             <dialog open class="popover" id="popover" aria-labelledby="note-products-title">
                 <partial name="_NoteProducts" model="Model" />
                 <div class="actions">
-                    <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="Edit" id="popover-close"
-                            asp-route-locationId="@location.Id" asp-fragment="note-@picker.Note">Done</button>
+                    <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="Page" id="popover-close"
+                            asp-route-locationId="@location.Id" asp-route-cursor="@Model.ProductCursor"
+                            asp-fragment="note-@picker.Note">Done</button>
                 </div>
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>

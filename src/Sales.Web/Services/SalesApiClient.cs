@@ -373,7 +373,7 @@ public sealed record RepProductDto(
     public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
 }
 
-public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
+public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next);
 public sealed record RepCategoryDto(int Id, string[] Path);
 public sealed record RepRangeDto(int Id, string Name);
 
@@ -1405,15 +1405,15 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
             cancellationToken);
 
     /// <summary>
-    ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
-    ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
+    ///     Finds one page of products that the signed-in rep may see, by name or code, by category and by Range together.
+    ///     Without any of them it lists them all.
     /// </summary>
     /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         string? search,
         int? categoryId,
         int? rangeId,
-        int pages,
+        string? cursor,
         CancellationToken cancellationToken,
         bool orderableOnly = false) =>
         _sender.SendForValueAsync<RepProductMatchesDto>(
@@ -1425,7 +1425,7 @@ public sealed class SalesAuthorizedApiClient(HttpClient httpClient, ILogger<Sale
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
                     ["orderableOnly"] = orderableOnly ? "true" : "false",
-                    ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
+                    ["cursor"] = cursor
                 })),
             cancellationToken);
 

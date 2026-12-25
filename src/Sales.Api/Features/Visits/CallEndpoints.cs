@@ -222,16 +222,16 @@ internal static class CallEndpoints
         string? search,
         int? categoryId,
         int? rangeId,
-        int? pages,
+        string? cursor,
         ClaimsPrincipal user,
         RepProductStore store,
         CancellationToken cancellationToken,
         bool orderableOnly = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
-        pages is < 1 or > CallLimits.MaxProductPages
+        (cursor is not null && !RepProductStore.TryParseCursor(cursor, out _))
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, pages ?? 1, orderableOnly, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, cursor, orderableOnly, cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
