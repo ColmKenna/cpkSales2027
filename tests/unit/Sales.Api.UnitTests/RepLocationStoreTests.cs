@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features;
@@ -13,7 +14,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     private const string Aoife = "rep-aoife";
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly Clock _clock = new() { Now = Morning };
+    private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private RepLocationStore _store = null!;
@@ -224,7 +225,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     // Each assignment is a day after the one before.
     private async Task AssignAsync(PlaceKey place, string repId)
     {
-        _clock.Now = _clock.Now.AddDays(1);
+        _clock.Advance(TimeSpan.FromDays(1));
         AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
         Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
             place,
@@ -255,12 +256,5 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
         _db.LocationOrders.Add(order);
         await _db.SaveChangesAsync();
         return order;
-    }
-
-    private sealed class Clock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; }
-
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }
