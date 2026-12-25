@@ -7,7 +7,8 @@ namespace Sales.Api.Features.Visits;
 /// <summary>
 ///     Accepts the pending orders whose cut-off has passed, which releases them to the warehouse. It first takes off the
 ///     lines whose product Head Office has taken off sale since. Products that are temporarily unavailable, and those in
-///     run-out with nothing left, stay on: the first come back, and these orders took the last of the others.
+///     run-out with nothing left, stay on: the first come back, and these orders took the last of the others. An offer
+///     stays when what earned it cannot be supplied, unless its reward is all that is left.
 /// </summary>
 internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cutOff, TimeProvider timeProvider)
 {
@@ -53,6 +54,7 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
             LocationOrder? order = await db.LocationOrders
                 .Include(o => o.Lines).ThenInclude(line => line.Product)
                 .Include(o => o.Replacements)
+                .Include(o => o.Offers).ThenInclude(offer => offer.Promotion)
                 .AsSplitQuery()
                 .SingleOrDefaultAsync(
                     o => o.Id == orderId && o.State == LocationOrderState.Pending, cancellationToken);
@@ -65,26 +67,17 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                 .Select(item => item.Id)
                 .ToHashSetAsync(cancellationToken);
             foreach (LocationOrderLine line in order.Lines.Where(line => !kept.Contains(line.ProductId)).ToArray())
-            {
-                order.Lines.Remove(line);
-                order.NotSuppliedLines.Add(new NotSuppliedLine
-                {
-                    ProductId = line.ProductId,
-                    IsFree = line.IsFree,
-                    Quantity = line.Quantity,
-                    Unit = line.Unit,
+                Remove(line, line.Product.MarkedAs == ProductAvailability.Unavailable
+                    ? NotSuppliedReason.Retired
+                    : NotSuppliedReason.NoActiveRange);
+            if (order.Lines.All(line => line.IsReward))
+                foreach (LocationOrderLine line in order.Lines.ToArray())
+                    Remove(line, NotSuppliedReason.OnlyRewardLeft);
 
-                    // Submitting an order fixes the price of every line.
-                    UnitPrice = line.UnitPrice!.Value,
-                    Reason = line.Product.MarkedAs == ProductAvailability.Unavailable
-                        ? NotSuppliedReason.Retired
-                        : NotSuppliedReason.NoActiveRange,
-                    RemovedAtUtc = now
-                });
-                foreach (OrderReplacement replacement in
-                         order.Replacements.Where(r => r.ReplacementId == line.ProductId).ToArray())
-                    order.Replacements.Remove(replacement);
-            }
+            // An offer whose reward is gone gives nothing, and must take nothing off the total either.
+            foreach (LocationOrderOffer offer in order.Offers
+                         .Where(offer => order.Lines.All(line => line.ProductId != offer.Promotion.RewardProductId)).ToArray())
+                order.Offers.Remove(offer);
 
             bool isAccepted = order.Lines.Count > 0;
             order.State = isAccepted ? LocationOrderState.Accepted : LocationOrderState.Cancelled;
@@ -101,6 +94,27 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                 if (await db.LocationOrders.Where(o => o.Id == orderId).Select(o => o.Revision)
                         .SingleAsync(cancellationToken) == revision)
                     throw;
+            }
+
+            void Remove(LocationOrderLine line, NotSuppliedReason reason)
+            {
+                order.Lines.Remove(line);
+                order.NotSuppliedLines.Add(new NotSuppliedLine
+                {
+                    ProductId = line.ProductId,
+                    IsFree = line.IsFree,
+                    IsReward = line.IsReward,
+                    Quantity = line.Quantity,
+                    Unit = line.Unit,
+
+                    // Submitting an order fixes the price of every line.
+                    UnitPrice = line.UnitPrice!.Value,
+                    Reason = reason,
+                    RemovedAtUtc = now
+                });
+                foreach (OrderReplacement replacement in
+                         order.Replacements.Where(r => r.ReplacementId == line.ProductId).ToArray())
+                    order.Replacements.Remove(replacement);
             }
         }
     }

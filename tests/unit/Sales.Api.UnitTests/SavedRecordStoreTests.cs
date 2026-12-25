@@ -158,6 +158,33 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhichPricesTheRepLowered_When_ASubmittedOrderIsRead()
+    {
+        int order = await AddOrderAsync(LocationOrderState.Accepted, null);
+        _db.LocationOrderLines.Add(new LocationOrderLine
+        {
+            OrderId = order, ProductId = _plasters, Quantity = 1, UnitPrice = 0m, IsFree = true
+        });
+        await _db.SaveChangesAsync();
+        await _db.LocationOrderLines.Where(line => line.OrderId == order && !line.IsFree)
+            .ExecuteUpdateAsync(line => line
+                .SetProperty(l => l.OverridePrice, l => l.UnitPrice)
+                .SetProperty(l => l.OverrideReason, "Match the codeine offer")
+                .SetProperty(l => l.PriceBeforeOverride, 5m));
+
+        SavedOrderRecord saved = (await _store.ReadOrderAsync(_shop, Colm, order))!;
+
+        // The reason can name a product that the reader may not see, so it goes with the name.
+        Assert.Equal(
+            [
+                (_plasters, false, new SavedOverride(5m, "Match the codeine offer")),
+                (_plasters, true, null),
+                (_codeine, false, new SavedOverride(5m, null))
+            ],
+            saved.Lines.Select(line => (line.ProductId, line.IsFree, line.Override)));
+    }
+
+    [Fact]
     public async Task Should_SayWhatWasNotSupplied_When_AnOrderLostProductsAtItsCutOff()
     {
         DateTimeOffset cutOff = Morning.AddHours(7);

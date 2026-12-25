@@ -63,7 +63,7 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
         await SetPriceAsync(products[0], 1.25m);
         string submit = $"{page}/{order.Id}?handler=Submit&tab=review";
         string changed = await PostPageAsync(browser, submit, html, reviewed);
-        Assert.Contains("The Order was not submitted, because it or its prices changed", changed);
+        Assert.Contains("The Order was not submitted, because it, its prices or its offers changed", changed);
         Assert.Contains("15.00", changed);
         reviewed[2] = ("Reviewed[0].UnitPrice", "1.25");
         for (int i = 0; i < 2; i++)

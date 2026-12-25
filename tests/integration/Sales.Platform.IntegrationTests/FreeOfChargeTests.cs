@@ -44,7 +44,7 @@ public sealed class FreeOfChargeTests(StaffSite site) : IClassFixture<StaffSite>
             ("Reviewed[1].ProductId", product.ToString()), ("Reviewed[1].Quantity", "4"), ("Reviewed[1].UnitPrice", "0")));
         string saved = await ReadAsync(browser, $"{order}/details");
         Assert.Contains($"6 at {10m:C} each: <strong>{60m:C}</strong>", saved);
-        Assert.Contains($"4 at {0m:C} each: <strong>{0m:C}</strong>", saved);
+        Assert.Contains($"4 free of charge: <strong>{0m:C}</strong>", saved);
 
         // The page showed a draft, so it can no longer change the order.
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, give, popover, ("OrderQuantity", "2")));

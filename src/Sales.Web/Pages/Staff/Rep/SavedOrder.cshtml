@@ -117,6 +117,10 @@
                 <li>
                     <div>
                         <partial name="_SavedProduct" model="line.Product" />
+                        @if (line.Override?.Reason is { } reason)
+                        {
+                            <div class="source override-reason">Reason for @line.UnitPrice.ToString("C"): @reason</div>
+                        }
                         @if (order.State == "Accepted")
                         {
                             <div class="source"><partial name="_DespatchProgress" model="line" /></div>
@@ -126,6 +130,7 @@
                 </li>
             }
         </ul>
+        <partial name="_OrderOffers" model="order.Offers" />
         <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
     </section>
 }

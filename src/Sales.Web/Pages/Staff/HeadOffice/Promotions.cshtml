@@ -1,0 +1,56 @@
+@page "/head-office/promotions"
+@model Sales.Web.Pages.Staff.HeadOffice.PromotionsModel
+@{
+    ViewData["Title"] = "Promotions";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Promotions</span>
+</nav>
+<h1>Promotions</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<p>A promotion counts for every Customer from the moment you create it until you end it. Reps see it on the
+    Orders that earn it.</p>
+<section class="card">
+    <h2>Live promotions</h2>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./CreatePromotion">Create a Buy X Get Y promotion</a>
+    </div>
+    @if (Model.Promotions.Length == 0)
+    {
+        <p>No promotions are live.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @foreach (PromotionDto promotion in Model.Promotions)
+            {
+                <li>
+                    <div>
+                        <strong>@promotion.Terms.Name</strong>
+                        <div class="source">@promotion.Terms.Text</div>
+                        <div class="source">@promotion.Terms.RepeatText</div>
+                    </div>
+                    @if (Model.End == promotion.Id)
+                    {
+                        <form method="post" asp-page-handler="End" class="actions">
+                            <input type="hidden" name="End" value="@promotion.Id" />
+                            <span>Draft Orders lose it at once. Submitted Orders keep it. You can't undo this.</span>
+                            <button class="btn btn-primary" type="submit" aria-label="End @promotion.Terms.Name now">End it now</button>
+                            <a class="btn btn-secondary" asp-page="./Promotions">Keep it</a>
+                        </form>
+                    }
+                    else
+                    {
+                        <a class="btn btn-secondary" asp-page="./Promotions" asp-route-end="@promotion.Id"
+                           aria-label="End @promotion.Terms.Name">End</a>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>

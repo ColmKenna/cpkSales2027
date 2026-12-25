@@ -1,0 +1,22 @@
+@model OrderOfferDto[]
+@if (Model.Length == 0)
+{
+    return;
+}
+<h3>Offers</h3>
+<ul class="products" role="list">
+    @foreach (OrderOfferDto offer in Model)
+    {
+        <li>
+            <div>
+                <strong>@offer.Name</strong>
+                @if (offer.Terms is { } terms)
+                {
+                    <div class="source">@terms.Text</div>
+                }
+            </div>
+            <span>@offer.GetsText@if (offer.Discount > 0m)
+                {<text>@(offer.GetsText is null ? null : ": ")<strong>@offer.Discount.ToString("C") off</strong></text>}</span>
+        </li>
+    }
+</ul>
