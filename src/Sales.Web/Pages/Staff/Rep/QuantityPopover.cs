@@ -5,8 +5,13 @@ namespace Sales.Web.Pages.Staff.Rep;
 /// <summary>What the popover that asks for an order quantity shows. The page around it has the form and buttons.</summary>
 /// <param name="Stock">What was recorded about the product's stock, or null when nothing was.</param>
 /// <param name="Quantity">The text in the box, which is empty for a product that is not on the order.</param>
-public sealed record QuantityPopover(RepProductDto Product, string? Stock, string? Quantity)
+/// <param name="Replaces">The product that the rep orders this one instead of, if any.</param>
+public sealed record QuantityPopover(
+    RepProductDto Product, string? Stock, string? Quantity, RepProductDto? Replaces = null)
 {
+    /// <summary>The id of the box.</summary>
+    public string FieldId { get; init; } = $"order-{Product.Id}";
+
     /// <summary>The name of the box, and of the page property that receives it.</summary>
     public const string FieldName = "OrderQuantity";
 

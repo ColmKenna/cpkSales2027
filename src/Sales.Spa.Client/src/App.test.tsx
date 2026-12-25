@@ -81,8 +81,8 @@ const anonymousUser: BffUser = {
 const each: Measure = { unit: 'Each', minimum: 1, step: 1 };
 
 const sampleCatalog: CatalogItem[] = [
-  { id: 'item-1', sku: 'SKU-100', name: 'Widget Pro', unitPrice: 29.99, measure: each, availability: 'Active', runOutRemaining: null },
-  { id: 'item-2', sku: 'SKU-200', name: 'Gadget Plus', unitPrice: 49.5, measure: each, availability: 'Active', runOutRemaining: null }
+  { id: 'item-1', sku: 'SKU-100', name: 'Widget Pro', unitPrice: 29.99, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] },
+  { id: 'item-2', sku: 'SKU-200', name: 'Gadget Plus', unitPrice: 49.5, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
 ];
 
 const sampleOrders: OrderSummary[] = [
@@ -347,7 +347,7 @@ describe('App startup loading', () => {
 
   it('renders bounded initial catalog page and loads next page on demand via X-Next-Cursor', async () => {
     const page2Catalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
     ];
 
     fetchMock.mockImplementation(async (input) => {
@@ -923,7 +923,9 @@ describe('Order form validation and alerts', () => {
         unitPrice: 29.99,
         measure: each,
         availability: 'Active',
-        runOutRemaining: null
+        runOutRemaining: null,
+      expectedBack: null,
+      replacedBy: []
       },
       {
         id: 'item-kg',
@@ -932,7 +934,9 @@ describe('Order form validation and alerts', () => {
         unitPrice: 4.8,
         measure: { unit: 'Kilogram', minimum: 1, step: 0.5 },
         availability: 'Active',
-        runOutRemaining: null
+        runOutRemaining: null,
+      expectedBack: null,
+      replacedBy: []
       },
       {
         id: 'item-litre',
@@ -941,7 +945,9 @@ describe('Order form validation and alerts', () => {
         unitPrice: 12.5,
         measure: { unit: 'Litre', minimum: 0.5, step: 0.25 },
         availability: 'Active',
-        runOutRemaining: null
+        runOutRemaining: null,
+      expectedBack: null,
+      replacedBy: []
       },
       {
         id: 'item-metre',
@@ -950,7 +956,9 @@ describe('Order form validation and alerts', () => {
         unitPrice: 9.0,
         measure: { unit: 'Metre', minimum: 2, step: 1 },
         availability: 'Active',
-        runOutRemaining: null
+        runOutRemaining: null,
+      expectedBack: null,
+      replacedBy: []
       }
     ];
 
@@ -1225,7 +1233,7 @@ describe('AsyncActionButton keyboard focus management', () => {
   it('keeps focus on Load more catalog items across intermediate pages and blocks duplicate clicks', async () => {
     const page2Deferred = createDeferred<Response>();
     const page2Catalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
     ];
 
     fetchMock.mockImplementation((input) => {
@@ -1274,7 +1282,7 @@ describe('AsyncActionButton keyboard focus management', () => {
   it('keeps focus on OrderForm Load more items across intermediate pages', async () => {
     const page2Deferred = createDeferred<Response>();
     const page2Catalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
     ];
 
     fetchMock.mockImplementation((input) => {
@@ -1313,8 +1321,8 @@ describe('AsyncActionButton keyboard focus management', () => {
 
   it('hands off focus to the first newly appended catalog row when Load more catalog items unmounts on final page', async () => {
     const finalPageCatalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null },
-      { id: 'item-4', sku: 'SKU-400', name: 'Starter Kit', unitPrice: 19.0, measure: each, availability: 'Active', runOutRemaining: null }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] },
+      { id: 'item-4', sku: 'SKU-400', name: 'Starter Kit', unitPrice: 19.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
     ];
 
     fetchMock.mockImplementation(async (input) => {
@@ -1381,7 +1389,7 @@ describe('AsyncActionButton keyboard focus management', () => {
 
   it('hands off focus to #catalog-select when OrderForm Load more items unmounts on final page', async () => {
     const finalPageCatalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
     ];
 
     fetchMock.mockImplementation(async (input) => {
@@ -1416,7 +1424,7 @@ describe('AsyncActionButton keyboard focus management', () => {
   it('does not steal focus if the user tabs to another control while a pagination request is pending', async () => {
     const finalPageDeferred = createDeferred<Response>();
     const finalPageCatalog: CatalogItem[] = [
-      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null }
+      { id: 'item-3', sku: 'SKU-300', name: 'Enterprise Pack', unitPrice: 199.0, measure: each, availability: 'Active', runOutRemaining: null, expectedBack: null, replacedBy: [] }
     ];
 
     fetchMock.mockImplementation((input) => {

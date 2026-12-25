@@ -679,14 +679,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }));
         Assert.Equal(5, added.Sum(result => result.Range!.Added));
         var ranges = new ProductRangeStore(db);
-        Assert.Equal([range with { ProductCount = 6 }], await ranges.ListAsync());
+        Assert.Equal([new RangeAvailability(range with { ProductCount = 6 }, 6)], await ranges.ListAsync());
         Assert.Equal(
             [new ProductRangeChoice(range.Id, range.Name, true)], await ranges.ListForProductAsync(products[1]));
 
         CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
         Assert.Equal(6, (await new ProductSearchStore(db).SearchAsync(
             new ProductSearch(InRangeId: range.Id), null, tree)).Matching);
-        var repProducts = new RepProductStore(db);
+        var repProducts = new RepProductStore(db, TimeProvider.System);
         Assert.Equal([new RepRange(range.Id, range.Name)], await repProducts.ReadRangesAsync("rep-a"));
         Assert.Equal(6, (await repProducts.SearchAsync("rep-a", "lotion", rangeId: range.Id)).Items.Count);
 
@@ -697,7 +697,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }));
         Assert.Equal(6, Assert.Single(copied, result => result.Status == ChangeRangeStatus.Done).Range!.ProductCount);
         Assert.Equal(5, copied.Count(result => result.Status == ChangeRangeStatus.DuplicateName));
-        Assert.Equal([6, 6], (await ranges.ListAsync()).Select(r => r.ProductCount));
+        Assert.Equal([6, 6], (await ranges.ListAsync()).Select(r => r.Range.ProductCount));
 
         // An archived range gives its name back.
         await db.ProductRanges.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
@@ -726,7 +726,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         Assert.Equal(3, archived.Count(result => result.Status == ArchiveRangeStatus.Archived));
         Assert.Single(archived, result => result.Status == ArchiveRangeStatus.ImpactChanged);
-        int last = Assert.Single(await ranges.ListAsync()).Id;
+        int last = Assert.Single(await ranges.ListAsync()).Range.Id;
         var store = new RangeArchiveStore(db, TimeProvider.System);
         RangeArchivePreview preview = (await store.PreviewAsync(last)).Preview!;
         Assert.Equal((new RangeArchiveImpact(1, 0), 0), (preview.Impact, preview.OpenOrders));
@@ -761,9 +761,42 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         UnarchivedRange active = Assert.Single(results, result => result.Status == UnarchiveRangeStatus.Active).Range!;
         Assert.Equal(1, active.BackOnSale);
         Assert.Equal(3, results.Count(result => result.Status == UnarchiveRangeStatus.DuplicateName));
-        Assert.Equal(active.Id, Assert.Single(await ranges.ListAsync()).Id);
+        Assert.Equal(active.Id, Assert.Single(await ranges.ListAsync()).Range.Id);
         Assert.Equal(ProductAvailability.Active,
             (await new ProductStore(db, TimeProvider.System).FindAsync(product))!.Availability);
+    }
+
+    [Fact]
+    public async Task Should_LinkOneWayOnly_When_TwoProductsAreLinkedBothWaysAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid old = (await catalog.TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        Guid replacement = (await catalog.TryAddAsync("SUN-300", "SPF30 v2 200ml", 12m)).Item!.Id;
+
+        LinkReplacementStatus[] results = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var store = new ProductReplacementStore(own);
+            return i % 2 == 0 ? await store.LinkAsync(old, replacement) : await store.LinkAsync(replacement, old);
+        }));
+
+        Assert.Equal(3, results.Count(status => status == LinkReplacementStatus.Linked));
+        Assert.Equal(3, results.Count(status => status == LinkReplacementStatus.LinkedTheOtherWay));
+        ProductReplacement link = Assert.Single(await db.ProductReplacements.AsNoTracking().ToListAsync());
+
+        // The queries that name replacements run on SQL Server too.
+        await new ProductStore(db, TimeProvider.System).MarkAsync(link.ProductId, ProductAvailability.Discontinuing);
+        string name = link.ProductId == old ? "SPF30 v2 200ml" : "SPF30";
+        Assert.Equal([name], (await catalog.FindByIdAsync(link.ProductId))!.ReplacedBy);
+        Assert.Equal([name], Assert.Single(await new RepProductStore(db, TimeProvider.System)
+            .ReadAsync("rep-a", [link.ProductId])).Replacements.Select(product => product.Name));
+        Assert.Equal([name], (await new ProductRetirementStore(db, TimeProvider.System).PreviewAsync(link.ProductId))
+            .Preview!.Product.ReplacedBy.Select(product => product.Name));
+        Assert.Single((await new ProductReplacementStore(db).FindAsync(link.ReplacementId)).Replaces);
     }
 
     [Fact]
@@ -790,14 +823,23 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int last = Assert.Single(await db.RangeProducts.ToListAsync()).RangeId;
         var store = new ProductStore(db, TimeProvider.System);
         Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
-        Assert.True(await store.MarkAsync(product, ProductAvailability.Discontinuing));
+        Assert.Equal(MarkProductStatus.Marked, await store.MarkAsync(product, ProductAvailability.Discontinuing));
         Assert.Equal(ProductAvailability.Discontinuing, (await store.FindAsync(product))!.Availability);
+
+        var retirement = new ProductRetirementStore(db, TimeProvider.System);
+        ProductRetirementPreview preview = (await retirement.PreviewAsync(product)).Preview!;
+        Assert.Equal(new UnavailableProduct(product, "SUN-200", "SPF30", 0, 0, 0), preview.Product);
+        Assert.Single(preview.Ranges);
+        Assert.Equal(RetireProductStatus.Retired, await retirement.RetireAsync(product));
+        Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
+        await store.MarkAsync(product, ProductAvailability.Active, bringBack: true);
+        Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
 
         Assert.True((await ranges.RemoveProductAsync(last, product, allowUnavailable: true)).Range!.IsUnavailable);
         Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
-        var repProducts = new RepProductStore(db);
+        var repProducts = new RepProductStore(db, TimeProvider.System);
         Assert.False(Assert.Single((await repProducts.SearchAsync("rep-a", "spf30")).Items).IsOrderable);
-        Assert.Empty((await repProducts.SearchAsync("rep-a", null, orderableOnly: true)).Items);
+        Assert.Empty((await repProducts.SearchAsync("rep-a", null, excludeUnavailable: true)).Items);
         CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
         Assert.Equal(0, (await new ProductSearchStore(db).SearchAsync(new ProductSearch("spf30"), null, tree)).Matching);
     }
@@ -963,7 +1005,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             [new ExpectedMove(null, 1)]));
         await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Fabric Plasters", 2m);
         RepProduct product = Assert.Single(
-            (await new RepProductStore(db).SearchAsync("rep-a", "pla-1 PLASTERS")).Items);
+            (await new RepProductStore(db, TimeProvider.System).SearchAsync("rep-a", "pla-1 PLASTERS")).Items);
         var submission = new CallSubmission(
             Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product.Id, null, true)],
             [new OrderEntry(product.Id, 4)]);
@@ -971,7 +1013,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         SaveCallResult[] results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
             await using OrderingDbContext own = CreateContext();
-            return await new CallStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System)
+            return await new CallStore(own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System)
                 .SaveAsync(location, "rep-a", submission);
         }));
 
@@ -1030,7 +1072,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.NotNull((await StoreOn(db).ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
 
         // What was saved reads back, with the state that each order settled in.
-        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db), TestCutOff.FarAway());
+        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System), TestCutOff.FarAway());
         SavedCallRecord savedCall = (await records.ReadCallAsync(location, "rep-a", call.Id))!;
         Assert.Equal("New range", savedCall.PitchNotes);
         Assert.Equal([new RecordedOrder(draft, settled.State)], savedCall.Orders);
@@ -1060,7 +1102,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.SaveChangesAsync();
         int category = (await new CategoryStore(db).AddAsync("First aid", null)).Category!.Id;
         await db.CatalogItems.ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
-        var products = new RepProductStore(db);
+        var products = new RepProductStore(db, TimeProvider.System);
         SuggestedStock suggested = (await new StockSuggestionStore(db, CoverageOn(db), products)
             .ReadAsync(location, "rep-a"))!;
         Assert.Equal(
@@ -1078,9 +1120,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 new CompetitorNoteEntry("New stand", CompetitorNoteLink.Category, [], category)
             ]
         };
-        var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db), TimeProvider.System);
+        var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System), TimeProvider.System);
         int visited = (await calls.SaveAsync(location, "rep-a", visit)).CallId!.Value;
-        var suggestions = new StockSuggestionStore(db, CoverageOn(db), new RepProductStore(db));
+        var suggestions = new StockSuggestionStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System));
         Assert.Single((await suggestions.ReadFollowUpAsync(location, "rep-a", visited))!.NotChecked);
         int added = (await calls.SaveAsync(location, "rep-a", new CallSubmission(
             Guid.NewGuid(), CallChannel.Phone, null, [new StockEntry(product.Id, 3, true)], [], visited))).CallId!.Value;
@@ -1093,7 +1135,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(["Cheaper", "New stand"], followedUp.CompetitorNotes.Select(note => note.Text));
         Assert.Equal(product.Name, Assert.Single(followedUp.CompetitorNotes[0].Products)!.Name);
         Assert.Equal(["First aid"], followedUp.CompetitorNotes[1].CategoryPath);
-        Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, new RepProductStore(db)).CorrectAsync(
+        Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, new RepProductStore(db, TimeProvider.System)).CorrectAsync(
             location, "rep-a", visited, new CallCorrection(0, CallChannel.InPerson, "Visit", [])
             {
                 CompetitorNotes = [new CompetitorNoteText(2, "Bigger stand")]
@@ -1104,7 +1146,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         CorrectCallStatus[] corrections = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
         {
             await using OrderingDbContext own = CreateContext();
-            return await new CallCorrectionStore(own, new RepProductStore(own)).CorrectAsync(
+            return await new CallCorrectionStore(own, new RepProductStore(own, TimeProvider.System)).CorrectAsync(
                 location,
                 "rep-a",
                 call.Id,
@@ -1118,7 +1160,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(winner % 2 == 0 ? [] : [winner], corrected.StockLines.Select(line => line.Count!.Value));
 
         static DraftOrderStore StoreOn(OrderingDbContext context) =>
-            new(context, CoverageOn(context), new RepProductStore(context), TestCutOff.FarAway(), TimeProvider.System);
+            new(context, CoverageOn(context), new RepProductStore(context, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System);
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
@@ -1194,8 +1236,19 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 "customer-7", includeAll: list == "all orders", OrderStore.MaxPageLimit, cursor)).NextCursor;
         await readPage(await readPage(null));
 
-        Assert.Equal(2, capture.Commands.Count);
-        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
+        // Each catalog page has items in run-out. Two more queries look up the links to what replaces them, and then
+        // the replacements themselves.
+        int perPage = list == "catalog" ? 3 : 1;
+        Assert.Equal(2 * perPage, capture.Commands.Count);
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in
+                 capture.Commands.Where((_, i) => i % perPage != 0))
+        {
+            long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
+            Assert.True(reads is >= 1 and <= 100, $"Read {reads} pages for:\n{sql}");
+        }
+
+        var pages = capture.Commands.Where((_, i) => i % perPage == 0).ToList();
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in pages)
         {
             long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
             XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(_connectionString, sql, parameters);
@@ -1217,6 +1270,40 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
             Assert.True(indexes is [string only] && only == $"[{index}]",
                 $"Expected only {index}, but {string.Join(" and ", indexes)} read {reads} pages for:\n{sql}");
+        }
+    }
+
+    [Fact]
+    public async Task Should_CountAvailableProductsInOneQuery_When_RangesAreLarge()
+    {
+        await MigrateAsync();
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        await using (OrderingDbContext seed = CreateContext())
+            await SeedLargeListsAsync(seed);
+        var ranges = new ProductRangeStore(db);
+
+        IReadOnlyList<RangeAvailability> active = await ranges.ListAsync(), archived = await ranges.ListAsync(archived: true);
+        Assert.Equal(2, capture.Commands.Count);
+
+        // Every range has the same 3,500 products. Of those, 50 are temporarily unavailable, and those in run-out have
+        // some left or none.
+        int available = await db.OrderableItems()
+            .CountAsync(item => db.RangeProducts.Any(link => link.ProductId == item.Id));
+        Assert.InRange(available, 1, 3450);
+        Assert.Equal(["Range 1", "Range 3"], active.Select(listed => listed.Range.Name));
+        Assert.Equal(["Range 2", "Range 4"], archived.Select(listed => listed.Range.Name));
+        Assert.All(active.Concat(archived), listed =>
+            Assert.Equal((3500, available), (listed.Range.ProductCount, listed.Available)));
+
+        // Each product of the two ranges in a list is looked up by itself, in a few pages.
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands.Take(2))
+        {
+            long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
+            Assert.True(reads is >= 1 and <= 5 * 7000, $"Read {reads} pages for:\n{sql}");
         }
     }
 
@@ -1246,6 +1333,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             INSERT INTO RangeProducts (RangeId, ProductId)
             SELECT r.Id, i.Id FROM ProductRanges r CROSS JOIN CatalogItems i WHERE i.Sku LIKE '%[0-6]';
 
+            INSERT INTO ProductReplacements (ProductId, ReplacementId)
+            SELECT old.Id, new.Id FROM CatalogItems old JOIN CatalogItems new
+                ON new.Sku = CONCAT('SKU-', FORMAT(TRY_CAST(RIGHT(old.Sku, 5) AS int) + 1, '00000'))
+            WHERE LEN(old.Sku) = 9;
+
             UPDATE Orders SET CatalogItemId = item.Id
             FROM Orders JOIN CatalogItems item ON item.Sku = CONCAT('SKU-', FORMAT(Orders.Sequence % 5000 + 1, '00000'));
 
@@ -1258,6 +1350,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             FROM LocationOrders o JOIN CatalogItems i ON CAST(RIGHT(i.Sku, 5) AS int) % 500 = o.Id % 500;
 
             UPDATE CatalogItems SET MarkedAs = 3, RunOutQuantity = 1000, RunOutSinceUtc = '2026-01-01' WHERE Sku LIKE '%50';
+
+            UPDATE CatalogItems SET MarkedAs = 4, ExpectedBack = '2099-01-01' WHERE Sku LIKE '%60';
 
             UPDATE STATISTICS CatalogItems WITH FULLSCAN;
             UPDATE STATISTICS RangeProducts WITH FULLSCAN;
@@ -1330,7 +1424,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         static DraftOrderStore StoreOn(OrderingDbContext own) => new(
             own,
             new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),
-            new RepProductStore(own),
+            new RepProductStore(own, TimeProvider.System),
             TestCutOff.FarAway(),
             TimeProvider.System);
 
@@ -1371,7 +1465,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await using OrderingDbContext own = CreateContext();
             var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
             return await new DraftOrderStore(
-                    own, coverage, new RepProductStore(own), TestCutOff.FarAway(), TimeProvider.System)
+                    own, coverage, new RepProductStore(own, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System)
                 .SetLineAsync(location, "rep-a", raced, new OrderEntry(product, 10 + i), LocationOrderState.Pending);
         }));
 

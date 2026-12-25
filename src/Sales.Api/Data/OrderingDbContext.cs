@@ -37,6 +37,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<AlternativeBrand> AlternativeBrands => Set<AlternativeBrand>();
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
+    public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -55,6 +56,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
+    public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
 
@@ -212,6 +214,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.RemovedLines).WithOne().HasForeignKey(l => l.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.Replacements).WithOne().HasForeignKey(r => r.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<LocationOrderLine>(line =>
@@ -230,6 +234,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId });
             line.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrderReplacement>(replacement =>
+        {
+            replacement.HasKey(r => new { r.OrderId, r.ProductId, r.ReplacementId });
+            replacement.HasOne<CatalogItem>().WithMany().HasForeignKey(r => r.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            replacement.HasOne<CatalogItem>().WithMany().HasForeignKey(r => r.ReplacementId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Despatch>(despatch =>
@@ -304,6 +317,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<ProductReplacement>(link =>
+        {
+            link.HasKey(l => new { l.ProductId, l.ReplacementId });
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ReplacementId).OnDelete(DeleteBehavior.Restrict);
+            link.ToTable(table => table.HasCheckConstraint(
+                "CK_ProductReplacements_NotItself", "ProductId <> ReplacementId"));
+        });
+
         modelBuilder.Entity<RestrictionPermission>(permission =>
         {
             permission.HasKey(p => new { p.RepId, p.RestrictionGroupId });
@@ -324,7 +346,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasIndex(i => i.Sku).IsUnique().IncludeProperties(i => new
             {
                 i.Name, i.UnitPrice, i.Unit, i.MinimumQuantity, i.QuantityStep, i.RestrictionGroupId, i.HasLeftRange,
-                i.MarkedAs
+                i.MarkedAs, i.ExpectedBack
             });
             item.Property(i => i.MarkedAs).IsConcurrencyToken();
             item.Property(i => i.RunOutQuantity).HasPrecision(12, Quantities.MaxDecimals);

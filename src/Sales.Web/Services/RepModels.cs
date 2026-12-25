@@ -65,9 +65,12 @@ public sealed record RepLocationDto(
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
 /// <param name="Availability">
-///     Active, Discontinuing, RunOut, or Unavailable for a product that can be counted but not ordered.
+///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
+///     not ordered.
 /// </param>
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
+/// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
+/// <param name="IsRetired">Whether Head Office retired the product, so that it is unavailable whatever its Ranges are.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -75,16 +78,53 @@ public sealed record RepProductDto(
     decimal UnitPrice,
     MeasureDto Measure,
     string Availability,
-    decimal? RunOutRemaining = null)
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null,
+    bool IsRetired = false)
 {
-    /// <summary>Why a product that is Unavailable cannot be ordered.</summary>
-    public string UnavailableReason =>
-        RunOutRemaining <= 0m ? "none left to order, and no restock" : "no longer in an active Range";
+    /// <summary>
+    ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
+    ///     not Active either has its own.
+    /// </summary>
+    public RepProductDto[] Replacements { get; init; } = [];
 
-    public bool IsOrderable => Availability != AvailabilityNames.Unavailable;
+    /// <summary>The names of the products that replace it, without those that are Unavailable.</summary>
+    private string[] ReplacedBy =>
+    [
+        .. Replacements.Where(product => product.Availability != AvailabilityNames.Unavailable)
+            .Select(product => product.Name)
+    ];
+
+    /// <summary>Finds a product that replaces this one, or that replaces one that does.</summary>
+    internal RepProductDto? FindReplacement(Guid id) =>
+        Array.Find(Replacements, product => product.Id == id) ??
+        Replacements.Select(product => product.FindReplacement(id)).FirstOrDefault(product => product is not null);
+
+    /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
+    public string UnavailableReason =>
+        IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
+        : IsRetired ? "retired"
+        : RunOutRemaining <= 0m ? "none left to order, and no restock"
+        : "no longer in an active Range";
+
+    /// <summary><see cref="UnavailableReason" />, and what replaces the product.</summary>
+    public string UnavailableExplanation => UnavailableReason + AvailabilityNames.ReplacedBySentence(ReplacedBy);
+
+    /// <summary>What to say on its own about a product that cannot be ordered.</summary>
+    public string UnavailableNotice => IsComingBack
+        ? BackInStock + AvailabilityNames.ReplacedBySentence(ReplacedBy)
+        : $"{AvailabilityText}: {UnavailableExplanation}";
+
+    public string AvailabilityText => AvailabilityNames.Text(Availability);
+
+    public bool IsOrderable => !IsComingBack && Availability != AvailabilityNames.Unavailable;
+
+    private bool IsComingBack => Availability == AvailabilityNames.TemporarilyUnavailable;
+
+    private string BackInStock => AvailabilityNames.BackInStock(ExpectedBack);
 
     /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
-    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
+    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy);
 }
 
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
@@ -146,7 +186,10 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced);
+
+/// <summary>Says that the rep orders one product instead of another.</summary>
+public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
 
 public sealed record SavedCallDto(int Id, string Channel);
 
@@ -189,7 +232,9 @@ public sealed record DraftOrderLineDto(
 
 /// <param name="Unit">What the count is in.</param>
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
-public sealed record LowProductDto(RepProductDto Product, decimal? Count, string Unit, bool WasRemoved)
+/// <param name="ReplacementIds">The products on this order that the rep ordered instead.</param>
+public sealed record LowProductDto(
+    RepProductDto Product, decimal? Count, string Unit, bool WasRemoved, Guid[] ReplacementIds)
 {
     public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, isLow: true);
 }

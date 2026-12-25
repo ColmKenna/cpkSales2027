@@ -1,0 +1,61 @@
+@model Sales.Web.Pages.Staff.Rep.ReplacementList
+@{
+    RepProductDto[] replacements = Model.Product.Replacements;
+
+    // One is shown at once. Several, and what replaces a Replacement, open when the rep asks.
+    bool isShown = replacements.Length == 1 && !Model.IsNested;
+}
+
+@functions {
+    private async Task WriteListAsync()
+    {
+        <ul class="products" role="list">
+            @foreach (RepProductDto product in Model.Product.Replacements)
+            {
+                <li>
+                    <div>
+                        <strong>@product.Name</strong> @product.Sku
+                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
+                        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
+                    </div>
+                    @if (product.IsOrderable)
+                    {
+                        string? quantity = Model.FindQuantity(product.Id);
+                        string text = quantity is null ? "Add to order" : $"On order ({quantity})";
+                        string label = quantity is null
+                            ? $"Add to order: {product.Name}"
+                            : $"On order ({quantity}): {product.Name}, change quantity";
+                        if (Model.IsInForm)
+                        {
+                            <button class="btn btn-secondary" type="submit" formnovalidate formaction="@Model.OrderUrl(product.Id)"
+                                    aria-label="@label">@text</button>
+                        }
+                        else
+                        {
+                            <a class="btn btn-secondary" href="@Model.OrderUrl(product.Id)" aria-label="@label">@text</a>
+                        }
+                    }
+                    else
+                    {
+                        <partial name="_Replacements" model="Model.Under(product)" />
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+
+@if (isShown)
+{
+    <div class="replacements @Model.CssClass" id="@Model.Id">
+        <div>Replacement</div>
+        @{ await WriteListAsync(); }
+    </div>
+}
+else if (replacements.Length > 0)
+{
+    <details class="replacements @Model.CssClass" id="@Model.Id">
+        <summary>What replaces @Model.Product.Name (@replacements.Length)</summary>
+        @{ await WriteListAsync(); }
+    </details>
+}

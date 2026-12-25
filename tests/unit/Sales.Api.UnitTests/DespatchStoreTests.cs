@@ -80,7 +80,7 @@ public sealed class DespatchStoreTests : IAsyncLifetime
         SavedOrderRecord seenByRep = (await new SavedRecordStore(
             _db,
             new CoverageStore(_db, new GeographyStore(_db), new RepStore(_db), _clock),
-            new RepProductStore(_db),
+            new RepProductStore(_db, TimeProvider.System),
             TestCutOff.At(17, _clock)).ReadOrderAsync(_shop, Colm, order))!;
         Assert.Equal((LocationOrderState.Accepted, DespatchProgress.Part), (seenByRep.State, seenByRep.Despatched));
         Assert.Equal(DespatchesOf(part.Lines, _cream), DespatchesOf(seenByRep.Lines, _cream));

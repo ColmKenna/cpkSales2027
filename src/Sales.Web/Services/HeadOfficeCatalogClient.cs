@@ -74,17 +74,48 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
             cancellationToken);
 
     /// <summary>
-    ///     Marks a product as Active, Discontinuing or RunOut. RunOut needs the quantity that is left and its unit, and
-    ///     answers 412 when the product is sold in another one now.
+    ///     Marks a product as Active, Discontinuing, RunOut or TemporarilyUnavailable. RunOut needs the quantity that is
+    ///     left and its unit, and answers 412 when the product is sold in another one now. TemporarilyUnavailable can have
+    ///     the day it is expected back.
     /// </summary>
+    /// <param name="bringBack">Whether to end the product's retirement. Without it, a retired product answers 409.</param>
     internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
         Guid productId,
         string markedAs,
         decimal? runOutQuantity,
         string unit,
+        DateOnly? expectedBack,
+        bool bringBack,
         CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<MarkedProductDto>(
-            $"{ProductsPath}/{productId}/availability", new { markedAs, runOutQuantity, unit }, cancellationToken);
+            $"{ProductsPath}/{productId}/availability",
+            new { markedAs, runOutQuantity, unit, expectedBack, bringBack },
+            cancellationToken);
+
+    /// <summary>Reads what retiring a product would do. The answer is a conflict when it is retired already.</summary>
+    internal Task<ApiCallResult<ProductRetirementDto>> PreviewRetirementAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProductRetirementDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
+
+    /// <summary>Retires a product. The answer is a conflict when it is retired already.</summary>
+    internal Task<ApiCallResult<RetiredProductDto>> RetireProductAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.PostAsync<RetiredProductDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
+
+    /// <summary>
+    ///     Links a product to one that replaces it. Answers 400 when they are the same product, and 409 when the product
+    ///     replaces the other one already.
+    /// </summary>
+    internal Task<ApiCallResult<ReplacementLinkDto>> LinkReplacementAsync(
+        Guid productId, Guid replacementId, CancellationToken cancellationToken) =>
+        _sender.PutAsync<ReplacementLinkDto>(
+            $"{ProductsPath}/{productId}/replacements/{replacementId}", cancellationToken);
+
+    /// <summary>Removes the link between a product and one that replaces it. It is not found when there is none.</summary>
+    internal Task<ApiCallResult<ReplacementLinkDto>> UnlinkReplacementAsync(
+        Guid productId, Guid replacementId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ReplacementLinkDto>(
+            $"{ProductsPath}/{productId}/replacements/{replacementId}", cancellationToken);
 
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
     internal Task<ApiCallResult<ProductRestrictionDto>> SetRestrictionGroupAsync(

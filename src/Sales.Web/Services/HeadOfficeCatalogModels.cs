@@ -71,14 +71,18 @@ public sealed record ClassificationChoicesDto(
 /// <param name="Quantity">What there was to sell when run-out began.</param>
 /// <param name="Remaining">What has not been ordered since. Below zero when more was ordered than there was.</param>
 public sealed record RunOutDto(decimal Quantity, decimal Remaining, DateTimeOffset Since);
-/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
-/// <param name="MarkedAs">Active, Discontinuing or RunOut, as Head Office chose. It shows only while the product can be ordered.</param>
+/// <param name="HasPassed">Whether the day is over, so that reps and customers no longer see it.</param>
+public sealed record ExpectedBackDto(DateOnly Day, bool HasPassed);
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
+/// <param name="MarkedAs">What Head Office chose, or Unavailable once the product is retired. It shows only while the product is not Unavailable.</param>
 /// <param name="RunOut">Null unless the product is marked as RunOut.</param>
+/// <param name="ExpectedBack">Null unless the product is marked as TemporarilyUnavailable with a day.</param>
 public sealed record ProductDetailsDto(
     CatalogItemDto Item,
     string Availability,
     string MarkedAs,
     RunOutDto? RunOut,
+    ExpectedBackDto? ExpectedBack,
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
@@ -86,14 +90,41 @@ public sealed record ProductDetailsDto(
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,
     ClassificationChoicesDto Choices,
-    ProductRangeChoiceDto[] Ranges)
+    ProductRangeChoiceDto[] Ranges,
+    ProductReplacementsDto Replacements)
 {
     public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
 
+    /// <summary>Whether the product was retired, which makes it unavailable whatever its Ranges are.</summary>
+    public bool IsRetired => MarkedAs == AvailabilityNames.Unavailable;
+
     /// <summary>Whether nothing is left of a product in run-out, which makes it unavailable whatever its Ranges are.</summary>
     public bool IsSoldOut => RunOut is { Remaining: <= 0m };
+
+    /// <summary>What reps and customers read about the product while it is temporarily unavailable.</summary>
+    public string BackInStockText =>
+        AvailabilityNames.BackInStock(ExpectedBack is { HasPassed: false } expected ? expected.Day : null);
 }
+
+/// <summary>A product that replaces another one, or is replaced by it.</summary>
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
+public sealed record LinkedProductDto(Guid Id, string Sku, string Name, string Availability)
+{
+    /// <summary>The state to show beside the name, or null when the product is Active.</summary>
+    public string? StateText =>
+        Availability == AvailabilityNames.Active ? null : AvailabilityNames.Text(Availability);
+}
+
+/// <param name="ReplacedBy">The products that replace it.</param>
+/// <param name="Replaces">The products that it replaces.</param>
+public sealed record ProductReplacementsDto(LinkedProductDto[] ReplacedBy, LinkedProductDto[] Replaces);
+public sealed record ReplacementLinkDto(Guid ProductId, Guid ReplacementId);
 public sealed record MarkedProductDto(string MarkedAs);
+
+/// <summary>What retiring a product would do.</summary>
+/// <param name="Ranges">The names of the active Ranges that it is in, and stays in.</param>
+public sealed record ProductRetirementDto(UnavailableProductDto Product, string[] Ranges);
+public sealed record RetiredProductDto(Guid Id);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 
@@ -105,7 +136,7 @@ internal sealed record ProductSearchDto(
     string? Text, int? BrandId, int? SupplierId, int? CategoryId, bool IncludeUnavailable = false, int? NotInRangeId = null);
 
 /// <param name="CategoryPath">Names from the top of the tree. Empty for a product without a category.</param>
-/// <param name="Availability">Active, Discontinuing, RunOut or Unavailable.</param>
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
 public sealed record ProductMatchDto(
     CatalogItemDto Item, string[] CategoryPath, string? PrimaryBrand, string Availability)
 {

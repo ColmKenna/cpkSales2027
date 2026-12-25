@@ -43,7 +43,7 @@ public sealed class RangeDetailsModel(HeadOfficeRangeClient api) : StaffDataPage
         StatusMessage = range switch
         {
             { WasArchived: false } => $"{range.Name} is Active already, so nothing changed.",
-            { BackOnSale: 0 } => $"Un-archived {range.Name}. No product was off sale.",
+            { BackOnSale: 0 } => $"Un-archived {range.Name}. No product came back on sale.",
             { BackOnSale: 1 } => $"Un-archived {range.Name}. 1 product is Active again.",
             _ => $"Un-archived {range.Name}. {range.BackOnSale} products are Active again."
         };
