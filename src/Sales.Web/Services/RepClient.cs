@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 {
     private const string RepHomePath = "/api/v1/staff/rep/home";
+    private const string RepPlannerPath = "/api/v1/staff/rep/planner";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
@@ -14,6 +15,15 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <summary>Reads what the signed-in rep has recorded today, and which orders of theirs lost products.</summary>
     internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
+
+    /// <summary>Reads a week of the signed-in rep's planner.</summary>
+    /// <param name="week">Any day of the week, or null for this week.</param>
+    internal Task<ApiCallResult<PlannerDto>> GetPlannerAsync(DateOnly? week, CancellationToken cancellationToken) =>
+        _sender.GetAsync<PlannerDto>(
+            QueryHelpers.AddQueryString(
+                RepPlannerPath,
+                new Dictionary<string, string?> { ["week"] = week?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+            cancellationToken);
 
     /// <summary>
     ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it

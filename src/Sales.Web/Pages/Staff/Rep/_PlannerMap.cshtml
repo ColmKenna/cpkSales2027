@@ -1,0 +1,70 @@
+@model Sales.Web.Pages.Staff.Rep.PlannerModel
+@{
+    PlannerDto planner = Model.Planner;
+    PlannedLocationDto[] pinned = [.. planner.Locations.Where(location => location.Position is not null)];
+    PlannedLocationDto[] missing = [.. planner.Locations.Where(location => location.Position is null)];
+}
+@if (planner.Locations.Length == 0)
+{
+    <p>No visits to show on the map this week.</p>
+}
+@if (pinned.Length > 0)
+{
+    PlannedLocationDto[] towns =
+        [.. pinned.Where(location => location.TownPosition is not null).DistinctBy(location => location.Location.Town.Id)];
+    var map = new PlannerMap(
+        [.. pinned.Select(location => location.Position!), .. towns.Select(town => town.TownPosition!)]);
+
+    <p>Pins show the day of the visit. <span class="day-mark day-none" aria-hidden="true"></span> has no day yet. The map has no roads. Zoom in where pins overlap.</p>
+    @* The script shows the buttons, because they do nothing without it. *@
+    <div class="actions" id="map-zoom" hidden>
+        <button class="btn btn-secondary" type="button" data-zoom="2">Zoom in</button>
+        <button class="btn btn-secondary" type="button" data-zoom="0.5" disabled>Zoom out</button>
+    </div>
+    <div class="map-frame" id="map" tabindex="0" role="region" aria-label="Map">
+        <div class="map">
+            @foreach (PlannedLocationDto town in towns)
+            {
+                <span class="map-town" style="@map.Place(town.TownPosition!)" aria-hidden="true">@town.Location.Town.Name</span>
+            }
+            @foreach (PlannedLocationDto location in pinned)
+            {
+                DateOnly[] days = [.. location.Days];
+                string when = days.Length == 0 ? "no day yet" : string.Join(" and ", days.Select(PlannerDto.Name));
+                <a class="day-mark pin @(days.Length == 0 ? "day-none" : PlannerDto.Style(days[0]))"
+                   style="@map.Place(location.Position!)" href="@Model.Link(selected: location.Location.Id)"
+                   data-location="@location.Location.Id" aria-current="@Model.Current(location)"
+                   title="@location.Location.Name"
+                   aria-label="@location.Location.Name, @location.Location.Town.Name: @when">@(days.Length == 0 ? null : PlannerDto.Mark(days[0]))</a>
+            }
+            <span class="map-scale" style="@map.ScaleStyle">@map.ScaleText</span>
+        </div>
+    </div>
+    <ul class="visits pin-details" role="list">
+        @foreach (PlannedLocationDto location in pinned)
+        {
+            <li data-location="@location.Location.Id" aria-current="@Model.Current(location)">
+                <strong>@location.Location.Name</strong>
+                <div>@location.Location.Town.Name, @location.Location.Town.County</div>
+                <partial name="_PlannedLocation" model="new PlannedLocationDetails(location, planner.Today)" />
+            </li>
+        }
+    </ul>
+    <p class="pin-help">Choose a pin to see its Location.</p>
+}
+@if (missing.Length > 0)
+{
+    <h3>Not on the map</h3>
+    <p>These Locations have no position yet. Set it from GPS on the Location's page while you are there.</p>
+    <ul class="visits" role="list">
+        @foreach (PlannedLocationDto location in missing)
+        {
+            <li>
+                <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
+                   aria-current="@Model.Current(location)">@location.Location.Name</a>
+                <div>@location.Location.Town.Name, @location.Location.Town.County</div>
+                <partial name="_PlannedLocation" model="new PlannedLocationDetails(location, planner.Today)" />
+            </li>
+        }
+    </ul>
+}

@@ -3,7 +3,16 @@ using System.Globalization;
 namespace Sales.Web.Services;
 
 /// <summary>The first and the last day on which a location is closed.</summary>
-public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn);
+public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn)
+{
+    /// <summary>Such as "Closed until 14 Oct 2026", or "Will be closed on 14 Oct 2026" before it begins.</summary>
+    public string Describe(DateOnly today) =>
+        StartsOn <= today ? $"Closed until {Format(EndsOn)}"
+        : StartsOn == EndsOn ? $"Will be closed on {Format(StartsOn)}"
+        : $"Will be closed from {Format(StartsOn)} until {Format(EndsOn)}";
+
+    private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+}
 
 /// <param name="IsByRep">Whether a rep recorded or last changed it, and not Head Office.</param>
 /// <param name="RepName">
@@ -24,15 +33,7 @@ public sealed record ClosureStateDto(DateOnly Today, ClosureDetailsDto? Closure)
     public bool HasBegun => Closure is not null && Closure.Days.StartsOn <= Today;
 
     /// <summary>Such as "Closed until 14 Oct 2026", or null when no closure is recorded.</summary>
-    public string? Text => Closure?.Days switch
-    {
-        null => null,
-        var days when HasBegun => $"Closed until {Format(days.EndsOn)}",
-        var days when days.StartsOn == days.EndsOn => $"Will be closed on {Format(days.StartsOn)}",
-        var days => $"Will be closed from {Format(days.StartsOn)} until {Format(days.EndsOn)}"
-    };
-
-    private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+    public string? Text => Closure?.Days.Describe(Today);
 }
 
 /// <summary>Whether a location is closed for good, and which of its orders that matters to.</summary>

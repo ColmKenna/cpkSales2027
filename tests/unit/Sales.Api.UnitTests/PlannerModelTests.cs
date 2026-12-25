@@ -1,0 +1,112 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Sales.Web.Services;
+
+namespace Sales.Api.UnitTests;
+
+public sealed class PlannerModelTests
+{
+    // Wednesday.
+    private static readonly DateOnly Today = new(2026, 10, 14);
+    private static readonly PositionDto Rathdrum = new(52.9329, -6.2244);
+
+    [Fact]
+    public void Should_PutTheMostUrgentTownFirst_When_LocationsWaitForADay()
+    {
+        var planner = new PlannerDto(Today, Today.AddDays(-2),
+        [
+            At(1, "Arklow", Visit(5, 11)),
+            At(2, "Rathdrum", Visit(1, 8)),
+            At(3, "Arklow", Visit(-40, -3)),
+            At(4, "Gorey", Visit(1, 2, scheduledOn: 1))
+        ]);
+
+        Assert.Equal(
+            ["Arklow: 3, 1", "Rathdrum: 2"],
+            planner.UnscheduledTowns.Select(town =>
+                $"{town.Town.Name}: {string.Join(", ", town.Locations.Select(location => location.Location.Id))}"));
+        Assert.Equal([4], planner.On(Today.AddDays(1)).Select(location => location.Location.Id));
+        Assert.Equal("Mon 12 Oct 2026 to Sun 18 Oct 2026", planner.WeekText);
+        Assert.True(planner.IsThisWeek);
+        Assert.False((planner with { Today = Today.AddDays(5) }).IsThisWeek);
+        Assert.Equal(["M", "Tu", "W", "Th", "F", "Sa", "Su"], planner.Days.Select(PlannerDto.Mark));
+    }
+
+    [Fact]
+    public void Should_DescribeEachDeadlineOnce_When_SeveralVisitsAreWaiting()
+    {
+        PlannedLocationDto location = At(1, "Arklow",
+            Visit(-20, -10), Visit(-9, -3), Visit(-2, 4), Visit(2, 11), Visit(0, 20, scheduledOn: 0));
+
+        Assert.Equal(
+            [
+                "Overdue since Sun 4 Oct 2026 (2 visits)",
+                "By Sun 18 Oct 2026",
+                "From Fri 16 Oct 2026 to Sun 25 Oct 2026"
+            ],
+            location.DescribeDeadlines(Today));
+        Assert.Equal(["Overdue since Sun 11 Oct 2026"], At(1, "Arklow", Visit(-9, -3)).DescribeDeadlines(Today));
+    }
+
+    [Fact]
+    public void Should_SayWhatBecameOfAVisit_When_ItsDayHasCome()
+    {
+        PlannedLocationDto location =
+            At(1, "Arklow", Visit(-9, 9, scheduledOn: -1), Visit(-9, 9, scheduledOn: 0), Visit(-9, 9, 1, "Done"));
+
+        Assert.Equal("Not visited", location.DescribeResult(Today.AddDays(-1), Today));
+        Assert.Null(location.DescribeResult(Today, Today));
+        Assert.Equal("Visited", location.DescribeResult(Today.AddDays(1), Today));
+        Assert.Equal([Today.AddDays(-1), Today, Today.AddDays(1)], location.Days);
+    }
+
+    [Fact]
+    public void Should_KeepShapeAndDistance_When_PositionsArePlaced()
+    {
+        CultureInfo before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            // 0.1 degrees each way is 11.12 km to the north, but only 6.7 km to the east here.
+            var northEast = new PositionDto(Rathdrum.Latitude + 0.1, Rathdrum.Longitude + 0.1);
+            var map = new PlannerMap([Rathdrum, northEast]);
+            (double left, double top) = Read(map.Place(Rathdrum));
+            (double right, double up) = Read(map.Place(northEast));
+            Assert.Equal((90, 10), (Math.Round(top), Math.Round(up)));
+            Assert.Equal(100, left + right, 1);
+
+            // The map is 4 wide to 3 high, so the same share of it is longer from left to right.
+            Assert.Equal(6.7 / 11.12, (right - left) * 4 / 3 / (top - up), 2);
+            Assert.Equal("2 km", map.ScaleText);
+            Assert.Equal(11.12 / 2, (top - up) * 3 / 4 / Read($"left: 0%; top: {map.ScaleStyle[7..]}").Top, 1);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Fact]
+    public void Should_PutItInTheMiddle_When_ThereIsOnePosition()
+    {
+        var map = new PlannerMap([Rathdrum]);
+
+        Assert.Equal("left: 50.00%; top: 50.00%", map.Place(Rathdrum));
+        Assert.Equal("500 m", map.ScaleText);
+    }
+
+    private static (double Left, double Top) Read(string style)
+    {
+        MatchCollection numbers = Regex.Matches(style, @"([\d.]+)%");
+        return (double.Parse(numbers[0].Groups[1].Value, CultureInfo.InvariantCulture),
+            double.Parse(numbers[1].Groups[1].Value, CultureInfo.InvariantCulture));
+    }
+
+    private static PlannedLocationDto At(int id, string town, params PlannedVisitDto[] visits) =>
+        new(new LocationDto(id, $"Shop {id}", new TownDto(town[0], town, "Wicklow", "Leinster")),
+            "Murphy Group", null, null, null, visits);
+
+    private static PlannedVisitDto Visit(int starts, int ends, int? scheduledOn = null, string state = "Open") =>
+        new(Today.AddDays(starts), Today.AddDays(ends), state, state == "Open" && ends < 0,
+            scheduledOn is { } day ? Today.AddDays(day) : null);
+}

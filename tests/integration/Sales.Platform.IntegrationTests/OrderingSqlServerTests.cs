@@ -794,6 +794,19 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(dues.Where(due => due.LocationId == shops[5]), due => Assert.Equal(VisitDueState.Open, due.State));
         Assert.Equal(0, await GenerateAsync());
 
+        // The rep's planner has the visit that is still waiting, and the one that was scheduled and made.
+        await db.VisitDues.Where(due => due.LocationId == shops[0] && due.State == VisitDueState.Done)
+            .ExecuteUpdateAsync(due => due.SetProperty(d => d.ScheduledOn, today));
+        db.LocationPositions.Add(new LocationPosition
+        {
+            LocationId = shops[5], Latitude = 52.9, Longitude = -6.2, RepId = "rep-a", CapturedAtUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+        var planner = new PlannerStore(db, CoverageOn(db), new BusinessCalendar(TimeProvider.System));
+        IReadOnlyList<PlannedLocation> planned = (await planner.ReadAsync("rep-a", today)).Locations;
+        Assert.Equal(today, planned.Single(p => p.Location.Id == shops[0]).Visits.Single(v => v.ScheduledOn != null).ScheduledOn);
+        Assert.Equal(new GeoPosition(52.9, -6.2), planned.Single(p => p.Location.Id == shops[5]).Position);
+
         async Task<int> GenerateAsync()
         {
             await using OrderingDbContext own = CreateRetryingContext();
