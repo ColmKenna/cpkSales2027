@@ -147,6 +147,7 @@ manager.MapBatchEndpoints();
 manager.MapSpecialistEndpoints();
 manager.MapUnassignedLocationEndpoints();
 manager.MapRepCoverageEndpoints();
+manager.MapVisitPlanEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapRepLocationEndpoints();

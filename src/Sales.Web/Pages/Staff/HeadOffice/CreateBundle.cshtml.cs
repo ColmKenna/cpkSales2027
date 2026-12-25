@@ -108,7 +108,8 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
             ModelState.AddModelError(nameof(Price),
                 $"Enter less than {separately:C}, which is what the products cost separately at their Base Prices.");
         else if (ModelState.IsValid)
-            return await SaveAsync(new NewBundleDto(Name!, price, [.. items], Reach.ToDto()), page, cancellationToken);
+            return await SaveAsync(
+                new NewBundleDto(Name!, price, [.. items], Reach.ToDto(), AcceptedOverlaps), page, cancellationToken);
 
         return page;
     }
@@ -116,7 +117,7 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
     private async Task<IActionResult> SaveAsync(
         NewBundleDto bundle, IActionResult page, CancellationToken cancellationToken)
     {
-        ApiCallResult<ChangedPromotionDto> result = await Api.AddBundleAsync(bundle, cancellationToken);
+        ApiCallResult<AddedPromotionDto> result = await Api.AddBundleAsync(bundle, cancellationToken);
         switch (result.StatusCode)
         {
             case HttpStatusCode.Conflict:
@@ -130,7 +131,7 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        return ShowCreated();
+        return ShowResult(result.Value);
     }
 
     private const string UnitChangedMessage =

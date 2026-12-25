@@ -3,6 +3,7 @@ using Duende.IdentityServer.EntityFramework.Options;
 using IdentityServerProject.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -62,6 +63,7 @@ public sealed class DevelopmentMigrationSqlServerTests(Task02SqlServerFactory sq
             builder.UseSetting("Seed:SysAdminEmail", "fresh-host-admin@example.test");
             builder.UseSetting("Seed:SysAdminPassword", "Password123!");
             builder.UseSetting("Seed:TestUserPassword", "Password123!");
+            builder.ConfigureTestServices(services => services.RemoveTokenCleanupHost());
         });
 
         using HttpClient client = factory.CreateClient();

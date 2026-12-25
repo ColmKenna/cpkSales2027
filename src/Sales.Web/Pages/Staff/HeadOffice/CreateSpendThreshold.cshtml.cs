@@ -33,8 +33,8 @@ public sealed class CreateSpendThresholdModel(HeadOfficePromotionClient api) : P
         if (!ModelState.IsValid)
             return page;
 
-        var threshold = new NewSpendThresholdDto(Name!, spend!.Value, discount!.Value, Reach.ToDto());
-        ApiCallResult<ChangedPromotionDto> result = await ReadAccessAsync(
+        var threshold = new NewSpendThresholdDto(Name!, spend!.Value, discount!.Value, Reach.ToDto(), AcceptedOverlaps);
+        ApiCallResult<AddedPromotionDto> result = await ReadAccessAsync(
             Api.AddSpendThresholdAsync(threshold, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
@@ -45,7 +45,7 @@ public sealed class CreateSpendThresholdModel(HeadOfficePromotionClient api) : P
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        return ShowCreated();
+        return ShowResult(result.Value);
     }
 
     private protected override Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken) =>

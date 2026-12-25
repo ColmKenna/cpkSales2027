@@ -3,10 +3,16 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Manager;
 
-/// <summary>Who owns one location, through which assignment, who is a specialist there, and who was assigned before.</summary>
+/// <summary>
+///     How often one location is visited, who owns it, through which assignment, who is a specialist there, and who was
+///     assigned before.
+/// </summary>
 public sealed class LocationCoverageModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int Id { get; set; }
+
+    /// <summary>Set by the page that changes the visits.</summary>
+    [TempData] public string? StatusMessage { get; set; }
 
     public LocationCoverageDto Coverage { get; private set; } = null!;
 

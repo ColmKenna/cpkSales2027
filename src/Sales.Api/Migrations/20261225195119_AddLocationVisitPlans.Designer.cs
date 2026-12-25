@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225170328_CoverLocationHistoryQueries")]
-partial class _20261225170328_CoverLocationHistoryQueries
+[Migration("20261225195119_AddLocationVisitPlans")]
+partial class _20261225195119_AddLocationVisitPlans
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1059,6 +1059,34 @@ partial class _20261225170328_CoverLocationHistoryQueries
                 b.ToTable("LocationTypes");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly?>("CycleStart")
+                    .HasColumnType("date");
+
+                b.Property<int?>("EveryWeeks")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId");
+
+                b.ToTable("LocationVisitPlans");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1527,14 +1555,12 @@ partial class _20261225170328_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1707,6 +1733,8 @@ partial class _20261225170328_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1714,10 +1742,6 @@ partial class _20261225170328_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -2556,6 +2580,15 @@ partial class _20261225170328_CoverLocationHistoryQueries
                 b.Navigation("Product");
 
                 b.Navigation("Profile");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.LocationVisitPlan", "LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>

@@ -16,4 +16,14 @@ public sealed record LinePrice(RepProductDto Product, decimal? Line = null, deci
     ///     every other price.
     /// </summary>
     public string? FixedText { get; init; }
+
+    /// <summary>The order's offers that use the line. They count for the whole order and leave this price as it is.</summary>
+    public LineOfferNote[] Offers { get; init; } = [];
+
+    public bool IsInOffer => Offers.Length > 0;
 }
+
+/// <summary>Says that an offer uses a line.</summary>
+/// <param name="Text">Such as "Offer: Summer, on 10 of 12".</param>
+/// <param name="Terms">What the offer is, or null when the page cannot tell.</param>
+public sealed record LineOfferNote(string Text, PromotionTermsDto? Terms);
