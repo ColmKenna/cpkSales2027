@@ -126,8 +126,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .places div > span + * {
-    flex-shrink: 0;
     align-self: center;
+}
+
+.places div > span + :not(span) {
+    flex-shrink: 0;
 }
 
 /* A short link in a narrow column stays in one piece. */
@@ -510,6 +513,13 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
 
     .places li > div {
         flex-wrap: wrap;
+    }
+
+    .places div > span + *,
+    .places div > span + :not(span) {
+        flex-shrink: 1;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .auth-controls {
