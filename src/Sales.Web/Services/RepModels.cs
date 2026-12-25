@@ -180,6 +180,9 @@ public sealed record RepLocationDto(
 /// <summary>The price of one unit on a line with at least this quantity.</summary>
 public sealed record PriceStepDto(decimal FromQuantity, decimal Price);
 
+/// <summary>What one of a Customer's Price Tiers asks for one unit.</summary>
+public sealed record TierCandidateDto(string TierName, decimal Price);
+
 /// <param name="UnitPrice">What one costs now at the location that it was read for, without tax.</param>
 /// <param name="Availability">
 ///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
@@ -218,14 +221,17 @@ public sealed record RepProductDto(
     public string BreaksText =>
         string.Join(", ", Breaks.Select(step => Units.BreakText(step.FromQuantity, step.Price, Measure.Unit)));
 
-    /// <summary>What one costs on a line with this quantity.</summary>
-    public decimal PriceAt(decimal quantity) => FindBreak(quantity)?.Price ?? UnitPrice;
+    /// <summary>What one costs before the Customer's Price Tiers and any quantity break.</summary>
+    public decimal BasePrice { get; init; }
 
-    /// <summary>Which price <see cref="PriceAt" /> is.</summary>
-    public string PriceKindAt(decimal quantity) => FindBreak(quantity) is null ? PriceKind : "quantity break";
+    /// <summary>What each of the Customer's Price Tiers asks, lowest first, also when that is not below the Base Price.</summary>
+    public TierCandidateDto[] TierPrices { get; init; } = [];
 
-    private PriceStepDto? FindBreak(decimal quantity) =>
-        Array.FindLast(Breaks, step => step.FromQuantity <= quantity);
+    /// <summary>
+    ///     Every quantity break that is in use, smallest quantity first. Unlike <see cref="Breaks" />, it has those that
+    ///     make the product no cheaper.
+    /// </summary>
+    public PriceStepDto[] AllBreaks { get; init; } = [];
 
     /// <summary>
     ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is

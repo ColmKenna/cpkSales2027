@@ -97,7 +97,7 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
         string order = started.Headers.Location!.OriginalString.Split('?')[0], reviewPage = $"{order}?tab=review";
 
         string review = await ReadAsync(browser, reviewPage);
-        Assert.Contains($"12 at {2m:C} each (quantity break): <strong>{24m:C}</strong>", review);
+        Assert.Contains($"12 at {2m:C} each — quantity break 10+ (better than the base price {2.4m:C}): <strong>{24m:C}</strong>", review);
         Assert.Contains(@"name=""Reviewed[0].UnitPrice"" value=""2.0", review);
 
         // The popover says what one costs, because the quantity in it can change.
@@ -138,7 +138,7 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
 
         Assert.Contains($"Quantity breaks: 10+ at {15m:C}</p>",
             await PostPageAsync(browser, $"{page}?handler=Order&productId={product}", html, stock));
-        foreach ((string quantity, string price) in new[] { ("9", $"{20m:C} each (base price)"), ("10", $"{15m:C} each (quantity break)") })
+        foreach ((string quantity, string price) in new[] { ("9", $"{20m:C} each — base price"), ("10", $"{15m:C} each — quantity break 10+ (better than the base price {20m:C})") })
             Assert.Contains($"{quantity} at {price}", await PostPageAsync(
                 browser, $"{page}?handler=SetOrder&productId={product}", html,
                 [.. stock, ("OrderQuantity", quantity), ("OrderUnit", "Each")]));

@@ -88,10 +88,17 @@ public sealed class QuantityBreakStoreTests : IAsyncLifetime
         RepProduct product = await ReadProductAsync();
         Assert.Equal((1.92m, true), (product.UnitPrice, product.IsTierPrice));
         Assert.Equal([new PriceStep(30, 1.75m)], product.Breaks);
+
+        // What does not win is kept as well, so that the rep can explain the price.
+        Assert.Equal(2.40m, product.BasePrice);
+        Assert.Equal([new TierCandidate("Tier A", 1.92m)], product.TierPrices);
+        Assert.Equal([new PriceStep(10, 2m), new PriceStep(30, 1.75m)], product.AllBreaks);
         Assert.Equal([1.92m, 1.75m], new[] { product.PriceAt(10), product.PriceAt(30) });
 
         // Without a location there is no customer, so only the base price is compared.
-        Assert.Equal(2m, Assert.Single(await _products.ReadAsync(Colm, [_spf30])).PriceAt(10));
+        RepProduct atBase = Assert.Single(await _products.ReadAsync(Colm, [_spf30]));
+        Assert.Equal(2m, atBase.PriceAt(10));
+        Assert.Empty(atBase.TierPrices);
     }
 
     [Fact]
