@@ -5,19 +5,20 @@
     bool isInvalid = ViewData.ModelState.GetFieldValidationState(QuantityPopover.FieldName) == ModelValidationState.Invalid;
 }
 <h2 id="quantity-title">@Model.Product.Name</h2>
-@if (Model.Product.Notice is not null)
+@if (Model.Replaces is not null)
 {
-    <p><strong>@Model.Product.Notice</strong></p>
+    <p>Instead of <strong>@Model.Replaces.Name</strong></p>
 }
+<partial name="_AvailabilityNotice" model="AvailabilityNotice.For(Model.Product)" />
 @if (Model.Stock is not null)
 {
     <p>Stock: <strong>@Model.Stock</strong></p>
 }
 <p>Price: <strong>@Model.Product.UnitPrice.ToString("C")</strong>@(measure.IsEach ? " each" : Units.Per(measure.Unit)) (base price, without tax)</p>
 <div class="field">
-    <label for="order-@Model.Product.Id">Quantity@(Units.LabelSuffix(measure.Unit))</label>
+    <label for="@Model.FieldId">Quantity@(Units.LabelSuffix(measure.Unit))</label>
     <input type="hidden" name="@QuantityPopover.UnitFieldName" value="@measure.Unit" />
-    <input name="@QuantityPopover.FieldName" id="order-@Model.Product.Id" value="@Model.Quantity" type="text"
+    <input name="@QuantityPopover.FieldName" id="@Model.FieldId" value="@Model.Quantity" type="text"
            inputmode="@Units.InputMode(measure.Unit)" autocomplete="off" autofocus
            aria-describedby="@(measure.IsEach ? null : "order-quantity-rule ")order-quantity-error"
            aria-invalid="@(isInvalid ? "true" : null)" />

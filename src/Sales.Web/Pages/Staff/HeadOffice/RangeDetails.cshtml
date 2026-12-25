@@ -8,7 +8,7 @@
 
 <nav class="path" aria-label="Breadcrumb">
     <a asp-page="./Worklist">Worklist</a>
-    <a asp-page="./Ranges">Ranges</a>
+    <a asp-page="./Ranges" asp-route-status="@(range.IsArchived ? RangesModel.Archived : null)">Ranges</a>
     <span aria-current="page">@range.Name</span>
 </nav>
 <h1>@range.Name</h1>
