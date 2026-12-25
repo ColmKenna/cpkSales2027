@@ -121,6 +121,24 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ReturnNull_When_ContinuingAfterALocationTheRepDoesNotOwn()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        PlaceKey owned = await AddLocationAsync(customer, "Arklow shop", _arklow);
+        PlaceKey foreign = await AddLocationAsync(customer, "Byrne shop", _rathdrum);
+        PlaceKey unassigned = await AddLocationAsync(customer, "Unassigned shop", _rathdrum);
+        await AssignAsync(owned, Colm);
+        await AssignAsync(foreign, Aoife);
+
+        Assert.NotNull(await _store.SearchAsync(Colm, null, owned.Id));
+        Assert.Null(await _store.SearchAsync(Colm, null, foreign.Id));
+        Assert.Null(await _store.SearchAsync(Colm, null, unassigned.Id));
+
+        await AssignAsync(owned, Aoife);
+        Assert.Null(await _store.SearchAsync(Colm, null, owned.Id));
+    }
+
+    [Fact]
     public async Task Should_ShowWhoItIsAndWhatHappened_When_TheRepOwnsTheLocation()
     {
         int customer = await AddCustomerAsync("Murphy Group");
