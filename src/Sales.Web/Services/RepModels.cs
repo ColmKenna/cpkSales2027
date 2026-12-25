@@ -11,10 +11,10 @@ public sealed record RecordedOrderDto(int Id, string State, string Despatched)
     public bool IsSubmitted => State != "Draft";
 
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
-    /// <param name="isAssigned">Whether the location is the rep's now. A draft elsewhere can only be deleted.</param>
-    public string? DescribeAction(bool isAssigned) => State switch
+    /// <param name="canDraft">Whether the location is the rep's now, and open. A draft elsewhere can only be deleted.</param>
+    public string? DescribeAction(bool canDraft) => State switch
     {
-        "Draft" => isAssigned ? "Continue" : "Delete",
+        "Draft" => canDraft ? "Continue" : "Delete",
         "Pending" => "Edit",
         _ => null
     };
@@ -73,7 +73,8 @@ public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSuppli
     };
 }
 
-public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
+/// <param name="IsClosed">Whether it is closed for good.</param>
+public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town, bool IsClosed);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -144,13 +145,21 @@ public sealed record RevertedPositionDto(int Id);
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
+/// <param name="Closure">Its temporary closure. Null for a former owner.</param>
+/// <param name="ClosedAt">Since when it is closed for good, or null while it is open.</param>
 public sealed record RepLocationDto(
     LocationDto Location,
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
     RepPositionDto[] Positions,
-    LocationActivityDto[] Recent);
+    ClosureStateDto? Closure,
+    DateTimeOffset? ClosedAt,
+    LocationActivityDto[] Recent)
+{
+    /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
+    public bool CanRecord => IsAssigned && !Location.IsClosed;
+}
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
 /// <param name="Availability">
@@ -255,6 +264,10 @@ public sealed record SuggestedProductDto(
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 
+/// <param name="Level">The count at or below which the location is low on the product.</param>
+/// <param name="Unit">What the level is in.</param>
+public sealed record LowStockLevelDto(Guid ProductId, decimal Level, string Unit);
+
 /// <summary>Another call that a call is linked to.</summary>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -337,7 +350,7 @@ public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, 
 
 /// <param name="Id">Null when the order has not been started.</param>
 /// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
-/// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
+/// <param name="CanEdit">False for a draft at a location that is no longer the rep's or is closed for good, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
 public sealed record DraftOrderDto(
     int? Id,
@@ -403,6 +416,9 @@ public sealed record SavedCallRecordDto(
     LinkedCallDto[] FollowUps)
 {
     public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
+
+    /// <summary>Whether the rep can record a follow-up, or continue a draft from this Call.</summary>
+    public bool CanRecord => IsAssigned && !Location.IsClosed;
 
     /// <summary>Only the rep who recorded a Call can correct it.</summary>
     public bool CanEdit => RepName is null;

@@ -166,6 +166,9 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     /// <summary>The products on the call that the rep may see now.</summary>
     public Dictionary<Guid, RepProductDto> Products { get; private set; } = [];
 
+    /// <summary>The low-stock levels that apply here to the products in the stock list.</summary>
+    public Dictionary<Guid, LowStockLevelDto> LowStockLevels { get; private set; } = [];
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
@@ -174,8 +177,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         SubmissionId = Guid.CreateVersion7();
         IActionResult page = await ShowAsync(cancellationToken);
 
-        // The location's own page explains why a former owner cannot record anything.
-        return Hub is { IsAssigned: false } ? RedirectToPage("./LocationHub", new { LocationId }) : page;
+        // The location's own page explains why nothing can be recorded.
+        return Hub is { CanRecord: false } ? RedirectToPage("./LocationHub", new { LocationId }) : page;
     }
 
     /// <summary>Saves the call, or shows the summary first when it was in person and has not been confirmed.</summary>
@@ -224,8 +227,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         {
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest:
                 return StaffAccessFilter.Failure(result.StatusCode);
-            case HttpStatusCode.NotFound:
-                // Showing the page again says that the location is no longer the rep's.
+            case HttpStatusCode.NotFound or HttpStatusCode.Gone:
+                // Showing the page again says that the location is no longer the rep's, or closed.
                 break;
             case HttpStatusCode.Conflict:
                 IsSavedAlready = true;
@@ -595,6 +598,14 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
+        }
+
+        if (!IsReview && Stock.Count > 0)
+        {
+            // The hint is only a help, so the rep can carry on without it.
+            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
+                LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);
+            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
         }
 
         Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(Products.Keys)];

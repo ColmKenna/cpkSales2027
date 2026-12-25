@@ -41,12 +41,7 @@ internal sealed class Location
     public int? MasterLocationId { get; set; }
 
     public Location? MasterLocation { get; init; }
-}
 
-/// <summary>What kind of shop a location is, such as "Pharmacy". Unlike a profile, it sets no defaults.</summary>
-internal sealed class LocationType
-{
-    public int Id { get; init; }
-    public required string Name { get; init; }
-    public required string NormalizedName { get; init; }
+    /// <summary>The times that it was closed for good. It is closed now when one of them was not reopened.</summary>
+    public ICollection<PermanentClosure> PermanentClosures { get; init; } = [];
 }
