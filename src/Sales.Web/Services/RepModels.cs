@@ -74,7 +74,9 @@ public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSuppli
 }
 
 /// <param name="IsClosed">Whether it is closed for good.</param>
-public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town, bool IsClosed);
+/// <param name="IsSpecialist">Whether the rep is only a Specialist there, and not its Primary Rep.</param>
+public sealed record RepLocationMatchDto(
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -141,7 +143,20 @@ public sealed record CapturedPositionDto(FarReadingDto? Far);
 
 public sealed record RevertedPositionDto(int Id);
 
-/// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+public sealed record RepBrandDto(int Id, string Name);
+
+/// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
+/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
+/// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>
+public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep, bool IsPrimaryRep)
+{
+    public string Text => Brands.Length == 0
+        ? "You are a Specialist here"
+        : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
+}
+
+/// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
+/// <param name="Specialist">Null unless the rep is a Specialist there.</param>
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
@@ -152,6 +167,7 @@ public sealed record RepLocationDto(
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
+    SpecialistRoleDto? Specialist,
     RepPositionDto[] Positions,
     ClosureStateDto? Closure,
     DateTimeOffset? ClosedAt,
@@ -161,7 +177,10 @@ public sealed record RepLocationDto(
     public bool CanRecord => IsAssigned && !Location.IsClosed;
 }
 
-/// <param name="UnitPrice">The base price now, without tax.</param>
+/// <summary>The price of one unit on a line with at least this quantity.</summary>
+public sealed record PriceStepDto(decimal FromQuantity, decimal Price);
+
+/// <param name="UnitPrice">What one costs now at the location that it was read for, without tax.</param>
 /// <param name="Availability">
 ///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
 ///     not ordered.
@@ -172,6 +191,7 @@ public sealed record RepLocationDto(
 /// <param name="IsRemovedAtCutOff">
 ///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
 /// </param>
+/// <param name="IsTierPrice">Whether one of the Customer's Price Tiers gives the price, because it is below the Base Price.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -182,8 +202,39 @@ public sealed record RepProductDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false)
+    bool IsRemovedAtCutOff = false,
+    bool IsTierPrice = false)
 {
+    /// <summary>Which price <see cref="UnitPrice" /> is.</summary>
+    public string PriceKind => IsTierPrice ? "tier price" : "base price";
+
+    /// <summary>
+    ///     The quantity breaks that make it cheaper than <see cref="UnitPrice" /> here, smallest quantity first. Each has
+    ///     a lower price than the ones before it.
+    /// </summary>
+    public PriceStepDto[] Breaks { get; init; } = [];
+
+    /// <summary>What the quantity breaks are, such as "10+ at €2.00, 30+ at €1.75".</summary>
+    public string BreaksText =>
+        string.Join(", ", Breaks.Select(step => Units.BreakText(step.FromQuantity, step.Price, Measure.Unit)));
+
+    /// <summary>What one costs before the Customer's Price Tiers and any quantity break.</summary>
+    public decimal BasePrice { get; init; }
+
+    /// <summary>What each of the Customer's Price Tiers asks, lowest first, also when that is not below the Base Price.</summary>
+    public TierCandidateDto[] TierPrices { get; init; } = [];
+
+    /// <summary>
+    ///     Every quantity break that is in use, smallest quantity first. Unlike <see cref="Breaks" />, it has those that
+    ///     make the product no cheaper.
+    /// </summary>
+    public PriceStepDto[] AllBreaks { get; init; } = [];
+
+    /// <summary>The product with a rep's lower price for one, and only the quantity breaks that beat that.</summary>
+    public RepProductDto WithOverride(decimal price) => price < UnitPrice
+        ? this with { UnitPrice = price, Breaks = [.. Breaks.Where(step => step.Price < price)] }
+        : this;
+
     /// <summary>
     ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
     ///     not Active either has its own.
@@ -218,6 +269,8 @@ public sealed record RepProductDto(
         : $"{AvailabilityText}: {UnavailableExplanation}";
 
     public string AvailabilityText => AvailabilityNames.Text(Availability);
+
+    public bool IsDiscontinuing => Availability == AvailabilityNames.Discontinuing;
 
     public bool IsOrderable => !IsComingBack && Availability != AvailabilityNames.Unavailable;
 
@@ -313,7 +366,7 @@ public sealed record CorrectCallDto(
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
 /// </param>
 /// <param name="Unit">What the quantity is in.</param>
-/// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
+/// <param name="UnitPrice">Fixed on a submitted order. Today's for the quantity on a draft, or null there without a product.</param>
 /// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
 /// <param name="NeedsNewQuantity">Whether how the product is sold changed, so that a draft cannot be submitted as it is.</param>
 public sealed record DraftOrderLineDto(
@@ -325,6 +378,50 @@ public sealed record DraftOrderLineDto(
     decimal? UsualQuantity,
     bool NeedsNewQuantity)
 {
+    /// <summary>
+    ///     The lower price that the rep gave, or null. The line has it, unless it costs no more without it.
+    /// </summary>
+    public PriceOverrideDto? Override { get; init; }
+
+    /// <summary>What one costs without the override: fixed on a submitted order, and today's on a draft.</summary>
+    public decimal? ResolvedPrice { get; init; }
+
+    /// <summary>The lowest price that the rep's discount allowance reaches now.</summary>
+    public decimal? FloorPrice { get; init; }
+
+    /// <summary>Whether the override is below the floor by now, so that a draft cannot be submitted as it is.</summary>
+    public bool NeedsNewPrice { get; init; }
+
+    /// <summary>
+    ///     Whether the rep gives it free of charge. The product can have another line, which the customer pays for.
+    /// </summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>The most that a free line can have now. Null on a line that is paid for.</summary>
+    public decimal? MostFree { get; init; }
+
+    /// <summary>Whether the rep's allowance leaves room for a lower price.</summary>
+    public bool CanLowerPrice => FloorPrice < ResolvedPrice;
+
+    /// <summary>
+    ///     Whether the rep can open the override. A line in another unit than the product has now needs a new quantity
+    ///     first.
+    /// </summary>
+    public bool CanOverride =>
+        Product is not null && Product.Measure.Unit == Unit && (CanLowerPrice || Override is not null);
+
+    /// <summary>Says why the rep cannot give a price, or returns null when they can.</summary>
+    internal string? FindPriceProblem(decimal? price)
+    {
+        if (price is not { } entered || !CatalogLimits.IsPrice(entered))
+            return "Enter a price above zero, such as 9.25, with at most two decimal places.";
+        if (entered >= ResolvedPrice)
+            return $"Enter less than {ResolvedPrice:C}, which is the price without a Price Override. It can only lower the price.";
+        return entered < FloorPrice
+            ? $"Enter {FloorPrice:C} or more. Your discount allowance doesn't go lower."
+            : null;
+    }
+
     public string QuantityText => Units.Describe(Quantity, Unit);
 
     /// <summary>
@@ -335,6 +432,9 @@ public sealed record DraftOrderLineDto(
         ? Quantities.Cost(Quantity, price)
         : null;
 }
+
+/// <summary>A lower price that a rep gave a customer for one line, and why.</summary>
+public sealed record PriceOverrideDto(decimal Price, string Reason);
 
 /// <param name="Unit">What the count is in.</param>
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
@@ -352,6 +452,7 @@ public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, 
 /// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
 /// <param name="CanEdit">False for a draft at a location that is no longer the rep's or is closed for good, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
+/// <param name="SpecialistBrands">The brands that the rep is a Specialist for at the location.</param>
 public sealed record DraftOrderDto(
     int? Id,
     string State,
@@ -359,9 +460,19 @@ public sealed record DraftOrderDto(
     LocationDto Location,
     DraftOrderLineDto[] Lines,
     LowProductsDto? Low,
-    DateTimeOffset CutOffAt)
+    DateTimeOffset CutOffAt,
+    RepBrandDto[] SpecialistBrands)
 {
     public bool IsPending => State == "Pending";
+
+    /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
+    public decimal DiscountPercent { get; init; }
+
+    /// <summary>How much the rep may give free of charge in a month. It is 0 when they cannot give any.</summary>
+    public int FreePerMonth { get; init; }
+
+    /// <summary>How much of <see cref="FreePerMonth" /> is left in this month.</summary>
+    public decimal FreeRemaining { get; init; }
 
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);

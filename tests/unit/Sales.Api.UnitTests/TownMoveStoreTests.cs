@@ -121,6 +121,43 @@ public sealed class TownMoveStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_CountACountyOnlyWhileTheTownWasInIt_When_ReadingTheHistory()
+    {
+        DateTimeOffset start = _clock.GetUtcNow();
+        PlaceKey shop = (await AddLocationsAsync(1))[0];
+        await AssignAsync(new PlaceKey(CoverageLevel.Region, _leinster), Aoife);
+        await AssignAsync(_wicklow, Colm);
+        await AssignAsync(_wexford, Brian);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await MoveAsync(_wexford);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await AssignAsync(_wicklow, Aoife);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await AssignAsync(_wicklow, Colm);
+        _clock.Advance(TimeSpan.FromDays(1));
+        await MoveAsync(_wicklow);
+
+        LocationHistory history = (await _coverage.FindLocationCoverageAsync(shop.Id))!.History;
+
+        // Aoife had Wicklow only while the town was away. Both counties are in Leinster, so her time there is whole.
+        Assert.Equal(
+            [
+                ("Colm", "Wicklow", start.AddDays(4), null, AssignmentEffect.OwnerNow),
+                ("Brian", "Wexford", start.AddDays(1), start.AddDays(4), AssignmentEffect.OwnerBefore),
+                ("Colm", "Wicklow", start, start.AddDays(1), AssignmentEffect.OwnerBefore),
+                ("Aoife", "Leinster", start, (DateTimeOffset?)null, AssignmentEffect.NeverOwner)
+            ],
+            history.Assignments.Select(period =>
+                (period.RepName, period.Place, period.From, period.Until, period.Effect)));
+        Assert.Equal(
+            [
+                new CountyChange("Wexford", "Wicklow", start.AddDays(4)),
+                new CountyChange("Wicklow", "Wexford", start.AddDays(1))
+            ],
+            history.TownMoves);
+    }
+
+    [Fact]
     public async Task Should_RememberTheRegionsRep_When_TheTownMovesToAnotherRegion()
     {
         PlaceKey shop = (await AddLocationsAsync(1))[0];

@@ -10,6 +10,7 @@
     <p>See which rep owns each Region, County, Town and Location, and assign them.</p>
     <div class="actions">
         <a class="btn btn-primary" asp-page="./Territories">Manage territories</a>
+        <a class="btn btn-secondary" asp-page="./UnassignedLocations">Find Locations without a rep</a>
     </div>
 </section>
 <section class="card">
@@ -21,5 +22,12 @@
     <p>Choose which reps have permission for restricted products, such as pharmacy-only medicines.</p>
     <div class="actions">
         <a class="btn btn-primary" asp-page="./RepPermissions">Manage rep permissions</a>
+    </div>
+</section>
+<section class="card">
+    <h2>Rep allowances</h2>
+    <p>Choose how far each rep may lower a price on an Order, and how much they may give free of charge, by themselves.</p>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./RepAllowances">Manage rep allowances</a>
     </div>
 </section>

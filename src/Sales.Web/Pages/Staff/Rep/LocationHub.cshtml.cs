@@ -5,7 +5,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
 
-/// <summary>One location, for the rep who owns it or used to.</summary>
+/// <summary>One location, for a rep that it is or was assigned to.</summary>
 public sealed class LocationHubModel(RepClient api) : ClosurePageModel
 {
     private const string ClosedMeanwhile =

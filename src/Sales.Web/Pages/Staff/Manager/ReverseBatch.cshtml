@@ -1,0 +1,103 @@
+@page "/manager/territories/batches/{id:int}/reverse"
+@model Sales.Web.Pages.Staff.Manager.ReverseBatchModel
+@{
+    BatchSummaryDto batch = Model.Returns.Batch;
+    ViewData["Title"] = $"Reverse {batch.Name}";
+    BatchReturnDto[] unchanged = [.. Model.Returns.Locations.Where(item => item.IsUnchanged)];
+    BatchReturnDto[] changed = [.. Model.Returns.Locations.Where(item => !item.IsUnchanged && item.Key is not null)];
+    BatchReturnDto[] settled = [.. Model.Returns.Locations.Where(item => item.Key is null)];
+    bool noneTicked = ViewData.ModelState[nameof(Model.Keys)]?.Errors.Count > 0;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./Batches">Batches</a>
+    <a asp-page="./BatchDetails" asp-route-id="@batch.Id">@batch.Name</a>
+    <span aria-current="page">Reverse</span>
+</nav>
+<h1>Reverse @batch.Name</h1>
+<p>This batch moved @TransferAreasModel.CountLocations(batch.Locations) from @batch.FromRep to @batch.ToRep. Returning one
+    restores how it was assigned before: directly, or through its Town, County or Region. Nothing changes until you
+    confirm.</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>Choose the Locations to return</h2>
+    @if (unchanged.Length + changed.Length == 0)
+    {
+        <p>There is nothing to return.</p>
+    }
+    else
+    {
+        <form method="post" asp-page="./ReverseBatch" asp-route-id="@batch.Id">
+            <span id="keys-error" asp-validation-for="Keys" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>
+            @if (unchanged.Length > 0)
+            {
+                <fieldset class="choices" aria-describedby="keys-error">
+                    <legend>Unchanged since the batch (@unchanged.Length)</legend>
+                    <div class="options review">
+                        @foreach (BatchReturnDto item in unchanged)
+                        {
+                            <label><input type="checkbox" name="Keys" value="@item.Key" checked="@Model.Keys.Contains(item.Key!)" /> <span>@item.Item.Location.FullName (@item.Item.Customer.Name)<br /><small>Returns to @item.ReturnsToText</small></span></label>
+                        }
+                    </div>
+                </fieldset>
+            }
+            @if (changed.Length > 0)
+            {
+                <fieldset class="choices" aria-describedby="keys-error changed-hint">
+                    <legend>Changed since the batch (@changed.Length)</legend>
+                    <p id="changed-hint">Tick one only if it should move anyway.</p>
+                    <div class="options review">
+                        @foreach (BatchReturnDto item in changed)
+                        {
+                            <label><input type="checkbox" name="Keys" value="@item.Key" checked="@Model.Keys.Contains(item.Key!)" /> <span>@item.Item.Location.FullName (@item.Item.Customer.Name)<br />
+                                <small>
+                                    @if (item.State == "ChangedSince")
+                                    {
+                                        <strong>Reassigned since.</strong>
+                                        @:Now with @item.OwnerText. Would go to @item.ReturnsToText.
+                                    }
+                                    else
+                                    {
+                                        <strong>The area around it changed hands.</strong>
+                                        @:Would go to @item.ReturnsToText, not back to @batch.FromRep.
+                                    }
+                                </small></span></label>
+                        }
+                    </div>
+                </fieldset>
+            }
+            <p>Calls and Orders already recorded stay with the rep who recorded them.</p>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Return ticked Locations</button>
+                <a class="btn btn-secondary" asp-page="./BatchDetails" asp-route-id="@batch.Id">Cancel</a>
+            </div>
+        </form>
+    }
+</section>
+@if (settled.Length > 0)
+{
+    <section class="card">
+        <h2>Not offered (@settled.Length)</h2>
+        <ul class="impact">
+            @foreach (BatchReturnDto item in settled)
+            {
+                <li>
+                    @item.Item.Location.FullName (@item.Item.Customer.Name):
+                    @if (item.State == "NotARep")
+                    {
+                        @:would go to @item.ReturnsToText, who is no longer a rep. <a asp-page="./AssignTerritory" asp-route-level="location" asp-route-id="@item.Item.Location.Id">Assign it to someone else</a>
+                    }
+                    else
+                    {
+                        @:already with @item.OwnerText
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}

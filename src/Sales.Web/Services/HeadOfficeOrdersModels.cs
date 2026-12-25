@@ -19,8 +19,11 @@ public sealed record RecordedDespatchDto(string Despatched);
 public sealed record NotSuppliedLineDto(
     Guid ProductId, SavedProductDto? Product, decimal Quantity, string Unit, string Reason)
 {
+    /// <summary>Whether it was free of charge.</summary>
+    public bool IsFree { get; init; }
+
     /// <summary>Such as "3 not supplied: retired".</summary>
-    public string Text => $"{Units.Describe(Quantity, Unit)} not supplied: " +
+    public string Text => $"{Units.Describe(Quantity, Unit)}{(IsFree ? " free of charge" : null)} not supplied: " +
         (Reason == "Retired" ? "retired" : "no longer in an active Range");
 }
 

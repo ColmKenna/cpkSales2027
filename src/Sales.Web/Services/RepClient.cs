@@ -117,8 +117,16 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             new { submissionId, line.ProductId, line.Quantity, line.Unit, replaces },
             cancellationToken);
 
+    /// <summary>Starts an order as <see cref="StartOrderAsync" /> does, with a product that is free of charge.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> StartFreeOrderAsync(
+        int locationId, Guid submissionId, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedOrderDto>(
+            RepOrdersPath(locationId),
+            new { submissionId, line.ProductId, line.Quantity, line.Unit, isFree = true },
+            cancellationToken);
+
     /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
-    /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
+    /// <param name="seenPrice">The price that the rep was shown for the quantity, which a product new to a pending order needs.</param>
     /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
         SeenOrder order,
@@ -135,6 +143,42 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
         _sender.DeleteAsync<ChangedOrderDto>(
             $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}?state={order.State}",
+            cancellationToken);
+
+    /// <summary>
+    ///     Gives a product on an order a lower price, for one. It is a bad request when the price is not lower, or is lower
+    ///     than the rep's discount allowance reaches.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> OverridePriceAsync(
+        SeenOrder order, Guid productId, decimal price, string reason, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override",
+            new { price, reason, state = order.State },
+            cancellationToken);
+
+    /// <summary>Takes back <see cref="OverridePriceAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveOverrideAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override?state={order.State}",
+            cancellationToken);
+
+    /// <summary>
+    ///     Gives a product free of charge on an order, or changes how much. It is a bad request when the product is not
+    ///     being discontinued, or when it is more than the rep may still give this month.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SetFreeLineAsync(
+        SeenOrder order, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{line.ProductId}/free",
+            new { line.Quantity, line.Unit, state = order.State },
+            cancellationToken);
+
+    /// <summary>Takes back <see cref="SetFreeLineAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveFreeLineAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/free?state={order.State}",
             cancellationToken);
 
     /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
@@ -180,25 +224,30 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>
-    ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
+    ///     Finds the products that the signed-in rep may see, by name or code, by category, by Range and by brand together.
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
+    /// <param name="locationId">The location whose prices the products have.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
+        int locationId,
         string? search,
         int? categoryId,
         int? rangeId,
         int pages,
         CancellationToken cancellationToken,
-        bool excludeUnavailable = false) =>
+        bool excludeUnavailable = false,
+        int? brandId = null) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
                 new Dictionary<string, string?>
                 {
+                    ["locationId"] = locationId.ToString(CultureInfo.InvariantCulture),
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
+                    ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),
@@ -213,11 +262,12 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
+    /// <param name="locationId">The location whose prices the products have.</param>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
-        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepProductDto[]>(
             QueryHelpers.AddQueryString(
-                $"{RepProductsPath}/named",
+                string.Create(CultureInfo.InvariantCulture, $"{RepProductsPath}/named?locationId={locationId}"),
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
 

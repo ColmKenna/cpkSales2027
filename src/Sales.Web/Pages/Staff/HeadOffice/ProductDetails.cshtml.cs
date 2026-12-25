@@ -8,7 +8,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
+///     One product, with the forms that change or schedule its base price, set its quantity breaks, say how it is sold, choose its brands,
 ///     supplier, profile, attributes and restriction group, mark it as Discontinuing, Run-out or Temporarily
 ///     Unavailable, bring it back once it is retired, add it to Ranges and link its Replacements, and every price it
 ///     has had.
@@ -26,6 +26,15 @@ public sealed class ProductDetailsModel(
 
     /// <summary>The price that the form showed as current.</summary>
     [BindProperty] public decimal? ReplacesPrice { get; set; }
+
+    /// <summary>The quantity that a new quantity break starts at, as text with a decimal point.</summary>
+    [BindProperty] public string? BreakFrom { get; set; }
+
+    /// <summary>The price of a new quantity break.</summary>
+    [BindProperty] public decimal? BreakPrice { get; set; }
+
+    /// <summary>The unit that the form showed for a quantity break.</summary>
+    [BindProperty] public string? BreakUnit { get; set; }
 
     /// <summary>How the product is sold.</summary>
     [BindProperty] public MeasureForm Measure { get; set; } = new();
@@ -96,6 +105,67 @@ public sealed class ProductDetailsModel(
             ErrorMessage = $"The price from {FormatDay(startsOn)} has already started or been cancelled.";
         else
             return StaffAccessFilter.Failure(result.StatusCode);
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostAddBreakAsync(CancellationToken cancellationToken)
+    {
+        if (!Array.Exists(Units.All, option => option.Unit == BreakUnit))
+            return BadRequest();
+
+        // This form sends no base price, so the page must not ask for one.
+        ModelState.Clear();
+        bool isEach = BreakUnit == Units.Each;
+        decimal? from = Units.Read(BreakFrom);
+        if (from is not { } entered || !Quantities.IsBreak(entered, isWhole: isEach))
+            ModelState.AddModelError(nameof(BreakFrom), isEach
+                ? $"Enter a whole number from 2 to {CallLimits.MaxOrderQuantity}."
+                : $"Enter a number up to {CallLimits.MaxOrderQuantity}, such as 12.5.");
+        if (BreakPrice is not { } price || !CatalogLimits.IsPrice(price))
+            ModelState.AddModelError(nameof(BreakPrice), new PriceAttribute().FormatErrorMessage(nameof(BreakPrice)));
+        if (!ModelState.IsValid)
+            return await ShowPageAsync(cancellationToken);
+
+        ApiCallResult<QuantityBreakDto> result = await ReadAccessAsync(
+            Catalog.AddQuantityBreakAsync(ProductId, from!.Value, BreakPrice!.Value, BreakUnit!, cancellationToken));
+        string? problem = result.StatusCode switch
+        {
+            HttpStatusCode.Conflict =>
+                $"There is already a break at {Units.BreakQuantityText(from.Value, BreakUnit!)}, so yours was not saved. " +
+                "Remove that one below first, or enter another quantity.",
+            HttpStatusCode.PreconditionFailed =>
+                "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
+                "Enter the quantity and price for the unit shown now.",
+            HttpStatusCode.BadRequest =>
+                "Enter more than the least that can be ordered. To change the price of every quantity, change the base price.",
+            _ => null
+        };
+        if (problem is not null)
+        {
+            ModelState.AddModelError(nameof(BreakFrom), problem);
+            return await ShowPageAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } added)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Saved the quantity break {added.Text}. {added.Warning ?? "It applies from now on."}";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostRemoveBreakAsync(CancellationToken cancellationToken)
+    {
+        if (Units.Read(BreakFrom) is not { } from || !Array.Exists(Units.All, option => option.Unit == BreakUnit))
+            return BadRequest();
+
+        ApiCallResult<RemovedQuantityBreakDto> result = await ReadAccessAsync(
+            Catalog.RemoveQuantityBreakAsync(ProductId, from, BreakUnit!, cancellationToken));
+
+        // One that is gone already is what was asked for.
+        if (result.Value is null && result.StatusCode != HttpStatusCode.NotFound)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"The quantity break at {Units.BreakQuantityText(from, BreakUnit!)} is removed.";
         return RedirectToPage(new { ProductId });
     }
 

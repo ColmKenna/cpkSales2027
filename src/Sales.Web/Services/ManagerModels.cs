@@ -5,6 +5,10 @@ namespace Sales.Web.Services;
 public sealed record RepPermissionsDto(string Id, string Name, string? Email, string[] ActiveGroups);
 public sealed record PermissionChangeDto(string Rep, string Group);
 
+/// <param name="Percent">How many % the rep may take off a price. It is 0 when they cannot lower any.</param>
+/// <param name="FreePerMonth">How much the rep may give free of charge in a month. It is 0 when they cannot give any.</param>
+public sealed record RepAllowanceDto(string Id, string Name, string? Email, decimal Percent, int FreePerMonth);
+
 /// <param name="IsActive">Null when the rep has no permission for the group.</param>
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
@@ -35,6 +39,47 @@ public sealed record AssignmentImpactDto(OwnedLocationsDto[] Moving, int Unchang
 public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, RepDto? Rep, AssignmentImpactDto? Impact);
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
+
+public sealed record BatchLinkDto(int Id, string Name);
+
+/// <summary>The time in which one assignment reached a location, in Irish time.</summary>
+/// <param name="Level">What the rep was assigned to: Region, County, Town or Location.</param>
+/// <param name="Until">When it stopped reaching the location, or null while it still does.</param>
+/// <param name="Effect">OwnerNow, OwnerBefore or NeverOwner.</param>
+/// <param name="Batch">The batch that made the assignment, if any.</param>
+public sealed record AssignmentPeriodDto(
+    string RepName,
+    string Level,
+    string Place,
+    DateTimeOffset From,
+    DateTimeOffset? Until,
+    string Effect,
+    BatchLinkDto? Batch)
+{
+    public string PlaceText => Level == "Location" ? "This Location" : $"{Place} ({Level})";
+
+    public string EffectText => Effect switch
+    {
+        "OwnerNow" => "Owner now",
+        "OwnerBefore" => "Owner before",
+        _ => "Never the owner"
+    };
+}
+
+public sealed record CountyChangeDto(string FromCounty, string ToCounty, DateTimeOffset At);
+
+/// <param name="Brands">The brands that they are there for. Empty when the scope names none.</param>
+public sealed record LocationSpecialistDto(int AssignmentId, string RepName, string[] Brands)
+{
+    public string Text => Brands.Length == 0 ? "Specialist" : $"Specialist for {string.Join(", ", Brands)}";
+}
+
+/// <param name="Specialists">Who is attached to the location besides its owner.</param>
+public sealed record LocationCoverageDto(
+    CoveredPlaceDto[] Path,
+    LocationSpecialistDto[] Specialists,
+    AssignmentPeriodDto[] Assignments,
+    CountyChangeDto[] TownMoves);
 
 /// <summary>Any region, county, town or location.</summary>
 public sealed record PlaceKeyDto(string Level, int Id)

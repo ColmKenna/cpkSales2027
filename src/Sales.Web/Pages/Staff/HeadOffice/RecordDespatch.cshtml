@@ -3,7 +3,6 @@
 @{
     HeadOfficeOrderDetailsDto order = Model.Order;
     ViewData["Title"] = $"Record Despatch for Order {order.Id}";
-    int finished = order.Lines.Length - Model.Outstanding.Length;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -53,9 +52,9 @@
             </li>
         }
     </ul>
-    @if (finished > 0)
+    @if (Model.Finished > 0)
     {
-        <p>@(finished == 1 ? "1 other product has" : $"{finished} other products have") been despatched in full.</p>
+        <p>@(Model.Finished == 1 ? "1 other product has" : $"{Model.Finished} other products have") been despatched in full.</p>
     }
     <div class="actions">
         <button class="btn btn-primary" type="submit">Confirm Despatch</button>

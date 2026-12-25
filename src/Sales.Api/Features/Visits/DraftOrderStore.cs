@@ -3,16 +3,18 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     A line on an order. Product is null when the rep may no longer see it, and the line must then go before a
-///     draft can be submitted. UnitPrice is the fixed price on a submitted order and today's on a draft, where it is
-///     null without a product. UsualQuantity is what the location usually orders, given only when this is a lot more.
+///     draft can be submitted. UnitPrice is the fixed price on a submitted order. On a draft it is today's for
+///     the line's quantity, or null without a product. UsualQuantity is what the location usually orders, given only when this is a lot more.
 ///     Unit is what the quantity is in. NeedsNewQuantity says that how the product is sold has changed since, so that
 ///     the rep must enter the quantity again before a draft can be submitted. On a submitted order, the product's
-///     measure is the one that the line's quantity follows, which keeps its unit.
+///     measure is the one that the line's quantity follows, which keeps its unit. A product has another line for what
+///     the rep gives of it free of charge, which costs nothing.
 /// </summary>
 internal sealed record DraftOrderLine(
     Guid ProductId,
@@ -21,7 +23,35 @@ internal sealed record DraftOrderLine(
     UnitOfMeasure Unit,
     decimal? UnitPrice,
     decimal? UsualQuantity,
-    bool NeedsNewQuantity);
+    bool NeedsNewQuantity)
+{
+    /// <summary>The lower price that the rep gave, or null. UnitPrice is this one, unless the line costs no more without it.</summary>
+    public PriceOverride? Override { get; init; }
+
+    /// <summary>What one costs without the override: fixed on a submitted order, and today's on a draft.</summary>
+    public decimal? ResolvedPrice { get; init; }
+
+    /// <summary>The lowest price that the rep's discount allowance reaches now. It is ResolvedPrice without an allowance.</summary>
+    public decimal? FloorPrice { get; init; }
+
+    /// <summary>
+    ///     Says that the override on a draft is below FloorPrice, because prices, the quantity or the allowance changed. The
+    ///     rep must change or remove it before the draft can be submitted.
+    /// </summary>
+    public bool NeedsNewPrice { get; init; }
+
+    /// <summary>Whether the rep gives it free of charge.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>
+    ///     The most that a free line can have now. It is no more than the line has when the product is not being
+    ///     discontinued any more, or when the rep's allowance for this month is used up. Null on a line that is paid for.
+    /// </summary>
+    public decimal? MostFree { get; init; }
+}
+
+/// <summary>A lower price that a rep gave a customer for one line, and why.</summary>
+internal sealed record PriceOverride(decimal Price, string Reason);
 
 /// <summary>
 ///     A product that was marked low. Unit is what the count is in. WasRemoved says that the rep took it off this
@@ -42,7 +72,8 @@ internal sealed record LowProducts(DateTimeOffset CalledAt, bool HasFollowUps, I
 ///     delete.
 ///     Low comes from the call that the order was taken on, or else from the location's latest call with the calls
 ///     that it is linked to, and is null when there is none. CutOffAt is when a pending order is accepted, or the
-///     next cut-off for one that is not submitted, in the reps' local time.
+///     next cut-off for one that is not submitted, in the reps' local time. SpecialistBrands are those that the rep is a
+///     specialist for at the location.
 /// </summary>
 internal sealed record DraftOrder(
     int? Id,
@@ -51,7 +82,18 @@ internal sealed record DraftOrder(
     LocationSummary Location,
     IReadOnlyList<DraftOrderLine> Lines,
     LowProducts? Low,
-    DateTimeOffset CutOffAt);
+    DateTimeOffset CutOffAt,
+    IReadOnlyList<RepBrand> SpecialistBrands)
+{
+    /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
+    public decimal DiscountPercent { get; init; }
+
+    /// <summary>How much the rep may give free of charge in a month. It is 0 when they cannot give any.</summary>
+    public int FreePerMonth { get; init; }
+
+    /// <summary>How much of <see cref="FreePerMonth" /> is left in this month, never below 0.</summary>
+    public decimal FreeRemaining { get; init; }
+}
 
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
 internal sealed record ReviewedLine(Guid ProductId, decimal Quantity, decimal UnitPrice);
@@ -85,7 +127,19 @@ internal enum DraftOrderStatus
     Changed,
 
     /// <summary>A submitted order cannot be left without lines. The rep can cancel it instead.</summary>
-    LastLine
+    LastLine,
+
+    /// <summary>The price that the rep entered is not below what the line costs without it.</summary>
+    PriceNotLower,
+
+    /// <summary>The price that the rep entered is lower than their discount allowance reaches.</summary>
+    BelowFloor,
+
+    /// <summary>Only a product that is being discontinued can be given free of charge, and this one is not now.</summary>
+    NotDiscontinuing,
+
+    /// <summary>It is more than the rep may still give free of charge this month.</summary>
+    OverFreeAllowance
 }
 
 internal readonly record struct DraftOrderResult(DraftOrderStatus Status, int? OrderId = null);
@@ -126,14 +180,13 @@ internal sealed class DraftOrderStore(
         }
 
         LocationOrderState state = order?.State ?? LocationOrderState.Draft;
-        bool isAssigned =
-            await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current;
+        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         bool canDraft = isAssigned && !await db.IsClosedForGoodAsync(locationId, cancellationToken);
         if (order is null && !canDraft)
             return (DraftOrderStatus.Closed, null);
 
-        // An order taken without a call carries on from whatever the location's latest call found. A rep who does
-        // not own the location now sees only their own calls there.
+        // An order taken without a call carries on from whatever the location's latest call found. A rep who
+        // no longer has the location sees only their own calls there.
         int? callId = order?.CallId;
         var call = await db.Calls.AsNoTracking()
             .Where(c => callId != null
@@ -168,16 +221,23 @@ internal sealed class DraftOrderStore(
                 .ToListAsync(cancellationToken);
         StockEntry[] lowStock =
             [.. StockReadings.Combine(lowCalls.SelectMany(c => c.Stock)).Values.Where(line => line.IsLow)];
-        LocationOrderLine[] lines = [.. order?.Lines ?? []];
+        LocationOrderLine[] lines = [.. (order?.Lines ?? []).OrderBy(line => line.IsFree)];
         Guid[] productIds = [.. lines.Select(line => line.ProductId).Union(lowStock.Select(line => line.ProductId))];
-        Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
+        Dictionary<Guid, RepProduct> visible = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);
         Dictionary<(Guid, UnitOfMeasure), decimal> usual = isAssigned
             ? await ReadUsualQuantitiesAsync(
-                locationId, orderId, [.. lines.Select(line => line.ProductId)], cancellationToken)
+                locationId, orderId, [.. lines.Where(line => !line.IsFree).Select(line => line.ProductId)], cancellationToken)
             : [];
         ILookup<Guid, Guid> replacements = (order?.Replacements ?? []).ToLookup(r => r.ProductId, r => r.ReplacementId);
         HashSet<Guid> removed = [.. (order?.RemovedLines ?? []).Select(line => line.ProductId)];
+
+        Allowances allowances = await db.Reps.Where(rep => rep.Id == repId)
+            .Select(rep => new Allowances(rep.DiscountPercent, rep.FreePerMonth))
+            .SingleOrDefaultAsync(cancellationToken);
+        decimal discountPercent = allowances.DiscountPercent;
+        decimal freeRemaining =
+            Math.Max(0m, allowances.FreePerMonth - await FreeThisMonth(repId).SumAsync(line => line.Quantity, cancellationToken));
 
         LocationSummary location = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
@@ -215,28 +275,58 @@ internal sealed class DraftOrderStore(
                             .OrderBy(low => low.Product.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
                     ]),
-            BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow()))));
+            BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow())),
+            await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
+        {
+            DiscountPercent = discountPercent,
+            FreePerMonth = allowances.FreePerMonth,
+            FreeRemaining = freeRemaining
+        });
 
-        DraftOrderLine Describe(LocationOrderLine line, RepProduct? product) => new(
-            line.ProductId,
-            state == LocationOrderState.Draft || product is null
-                ? product
-                : product with
-                {
-                    Measure = MeasureOf(line, product),
+        DraftOrderLine Describe(LocationOrderLine line, RepProduct? product)
+        {
+            bool isDraft = state == LocationOrderState.Draft;
+            decimal? resolved = line.IsFree
+                ? 0m
+                : line.PriceBeforeOverride ?? line.UnitPrice ?? product?.PriceAt(line.Quantity);
+            decimal? floor = !line.IsFree && resolved is { } price ? DiscountAllowance.FloorFor(price, discountPercent) : null;
+            return new DraftOrderLine(
+                line.ProductId,
+                isDraft || product is null
+                    ? product
+                    : product with
+                    {
+                        Measure = MeasureOf(line, product),
 
-                    // What is left is in the product's unit now, which would be wrong beside a line in an older one.
-                    RunOutRemaining = product.RunOutRemaining > 0m && line.Unit != product.Measure.Unit
-                        ? null
-                        : product.RunOutRemaining
-                },
-            line.Quantity,
-            line.Unit,
-            line.UnitPrice ?? product?.UnitPrice,
-            usual.TryGetValue((line.ProductId, line.Unit), out decimal quantity) && line.Quantity > 2 * quantity
-                ? quantity
-                : null,
-            state == LocationOrderState.Draft && product is not null && !IsSoldLike(line, product));
+                        // What is left is in the product's unit now, which would be wrong beside a line in an older one.
+                        RunOutRemaining = product.RunOutRemaining > 0m && line.Unit != product.Measure.Unit
+                            ? null
+                            : product.RunOutRemaining
+                    },
+                line.Quantity,
+                line.Unit,
+                line.UnitPrice ?? LowerOf(line.OverridePrice, resolved),
+                !line.IsFree && usual.TryGetValue((line.ProductId, line.Unit), out decimal quantity) && line.Quantity > 2 * quantity
+                    ? quantity
+                    : null,
+                isDraft && product is not null && !IsSoldLike(line, product))
+            {
+                Override = line.OverridePrice is { } overridden
+                    ? new PriceOverride(overridden, line.OverrideReason!)
+                    : null,
+                ResolvedPrice = resolved,
+                FloorPrice = floor,
+                NeedsNewPrice = isDraft && line.Unit == product?.Measure.Unit && line.OverridePrice < floor,
+                IsFree = line.IsFree,
+                MostFree = line.IsFree ? MostFreeOf(line, product) : null
+            };
+        }
+
+        // What the line has counts as free for it to use again, provided that it comes out of this month.
+        decimal MostFreeOf(LocationOrderLine line, RepProduct? product) =>
+            product?.Availability != ProductAvailability.Discontinuing
+                ? line.Quantity
+                : Math.Max(line.Quantity, freeRemaining + (line.GivenOn >= FirstOfMonth ? line.Quantity : 0m));
     }
 
     /// <summary>
@@ -257,13 +347,13 @@ internal sealed class DraftOrderStore(
                 locationId, repId, started, line, replaces: replaces, cancellationToken: cancellationToken);
         if (!await CanDraftAsync(locationId, repId, cancellationToken))
             return new DraftOrderResult(DraftOrderStatus.Closed);
-        RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
+        RepProduct? product = await FindVisibleAsync(locationId, repId, line.ProductId, cancellationToken);
         if (product is not { IsOrderable: true })
             return new DraftOrderResult(DraftOrderStatus.ProductUnavailable);
         if (CheckQuantity(line, product.Measure) is { } refusal)
             return new DraftOrderResult(refusal);
 
-        // Owning the location means that the rep is saved already, because the assignment refers to them.
+        // The location is assigned to the rep, so they are saved already, because the assignment refers to them.
         var order = new LocationOrder
         {
             LocationId = locationId,
@@ -289,19 +379,106 @@ internal sealed class DraftOrderStore(
             : await SetLineAsync(
                 locationId, repId, other!.Value, line, replaces: replaces, cancellationToken: cancellationToken);
 
-        Task<int?> FindStartedAsync() => db.LocationOrders
-            .Where(o => o.RepId == repId && o.SubmissionId == submissionId)
-            .Select(o => (int?)o.Id)
-            .SingleOrDefaultAsync(cancellationToken);
+        Task<int?> FindStartedAsync() => FindStartedOrderAsync(repId, submissionId, cancellationToken);
     }
 
     /// <summary>
+    ///     Starts an order without a call, with a product that the rep gives free of charge. Starting it again with the
+    ///     same submission id changes that line on the first one instead.
+    /// </summary>
+    public async Task<DraftOrderResult> StartFreeAsync(
+        int locationId,
+        string repId,
+        Guid submissionId,
+        OrderEntry entry,
+        CancellationToken cancellationToken = default)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            if (await FindStartedOrderAsync(repId, submissionId, cancellationToken) is { } started)
+                return await SetFreeLineAsync(
+                    locationId, repId, started, entry, cancellationToken: cancellationToken);
+            if (!await CanDraftAsync(locationId, repId, cancellationToken))
+                return new DraftOrderResult(DraftOrderStatus.Closed);
+
+            var order = new LocationOrder
+            {
+                LocationId = locationId,
+                RepId = repId,
+                State = LocationOrderState.Draft,
+                CapturedAtUtc = timeProvider.GetUtcNow(),
+                SubmissionId = submissionId
+            };
+            DraftOrderStatus status = await GiveAsync(order, entry, cancellationToken);
+
+            // A copy of this request can have started the order since, and used up the allowance with it.
+            if (status == DraftOrderStatus.OverFreeAllowance && attempt < MaxAttempts &&
+                await FindStartedOrderAsync(repId, submissionId, cancellationToken) is not null)
+                continue;
+            if (status != DraftOrderStatus.Done)
+                return new DraftOrderResult(status);
+
+            db.Add(order);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return new DraftOrderResult(DraftOrderStatus.Done, order.Id);
+            }
+            catch (DbUpdateException) when (attempt < MaxAttempts)
+            {
+                // Another order of the rep's took from the allowance first, or it was a copy of this request.
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Gives a product free of charge on an order, or changes how much. That applies at once, without approval, as a
+    ///     line beside the one that the customer pays for, if there is one. Only a product that is being discontinued can
+    ///     be given, within what the rep may give in a month. What is there can always go down.
+    /// </summary>
+    /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
+    public Task<DraftOrderResult> SetFreeLineAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        OrderEntry entry,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(
+            locationId, repId, orderId, state, order => GiveAsync(order, entry, cancellationToken), cancellationToken);
+
+    /// <summary>
+    ///     Takes back what the rep gives of a product free of charge, which they can give again at once. Doing it again
+    ///     changes nothing. A submitted order keeps its last line.
+    /// </summary>
+    /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
+    public Task<DraftOrderResult> RemoveFreeLineAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        Guid productId,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, repId, orderId, state, order =>
+        {
+            if (FindLine(order, productId, isFree: true) is { } line)
+            {
+                if (state == LocationOrderState.Pending && order.Lines.Count == 1)
+                    return Task.FromResult(DraftOrderStatus.LastLine);
+                order.Lines.Remove(line);
+            }
+
+            return Task.FromResult(DraftOrderStatus.Done);
+        }, cancellationToken);
+
+    /// <summary>
     ///     Puts a product on an order, or changes how much of it is ordered. On a submitted order, a product that is
-    ///     there already keeps its price and its unit, and a new one gets today's. A product that can no longer be ordered
+    ///     there already keeps its price and its unit whatever the new quantity is, and a new one gets today's. A product that can no longer be ordered
     ///     keeps the line that it has, which can only go down.
     /// </summary>
     /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
-    /// <param name="seenPrice">The price that the rep saw. A submitted order takes a new product only at that price.</param>
+    /// <param name="seenPrice">The price that the rep saw for the quantity. A submitted order takes a new product only at that price.</param>
     /// <param name="replaces">
     ///     The product that the rep orders this one instead of, if any. It need not be linked to this one still, because
     ///     the rep has chosen already.
@@ -317,12 +494,12 @@ internal sealed class DraftOrderStore(
         CancellationToken cancellationToken = default) =>
         ChangeAsync(locationId, repId, orderId, state, async order =>
         {
-            RepProduct? product = await FindVisibleAsync(repId, entry.ProductId, cancellationToken);
+            RepProduct? product = await FindVisibleAsync(locationId, repId, entry.ProductId, cancellationToken);
             if (product is null)
                 return DraftOrderStatus.ProductUnavailable;
 
             bool isSubmitted = state == LocationOrderState.Pending;
-            LocationOrderLine? line = order.Lines.SingleOrDefault(l => l.ProductId == entry.ProductId);
+            LocationOrderLine? line = FindLine(order, entry.ProductId);
             if (!product.IsOrderable &&
                 (line is null || entry.Unit != line.Unit || entry.Quantity > line.Quantity))
                 return DraftOrderStatus.ProductUnavailable;
@@ -332,10 +509,16 @@ internal sealed class DraftOrderStore(
                 return refusal;
 
             if (line is not null)
+            {
+                // A price for another unit says nothing about this one.
+                if (line.Unit != entry.Unit)
+                    ClearOverride(line);
                 (line.Quantity, line.Unit) = (entry.Quantity, entry.Unit);
+            }
             else if (order.Lines.Count >= CallLimits.MaxOrderLines)
                 return DraftOrderStatus.Full;
-            else if (isSubmitted && seenPrice != product.UnitPrice)
+            else if (isSubmitted &&
+                     (seenPrice != product.PriceAt(entry.Quantity) || HasOtherUnit(order, entry)))
                 return DraftOrderStatus.Changed;
             else
                 order.Lines.Add(new LocationOrderLine
@@ -343,7 +526,7 @@ internal sealed class DraftOrderStore(
                     ProductId = entry.ProductId,
                     Quantity = entry.Quantity,
                     Unit = entry.Unit,
-                    UnitPrice = isSubmitted ? product.UnitPrice : null
+                    UnitPrice = isSubmitted ? product.PriceAt(entry.Quantity) : null
                 });
 
             if (order.RemovedLines.SingleOrDefault(removed => removed.ProductId == entry.ProductId) is { } earlier)
@@ -368,7 +551,7 @@ internal sealed class DraftOrderStore(
         CancellationToken cancellationToken = default) =>
         ChangeAsync(locationId, repId, orderId, state, order =>
         {
-            if (order.Lines.SingleOrDefault(line => line.ProductId == productId) is { } line)
+            if (FindLine(order, productId) is { } line)
             {
                 if (state == LocationOrderState.Pending && order.Lines.Count == 1)
                     return Task.FromResult(DraftOrderStatus.LastLine);
@@ -376,6 +559,64 @@ internal sealed class DraftOrderStore(
                 order.RemovedLines.Add(new RemovedOrderLine { ProductId = productId });
                 foreach (OrderReplacement replacement in order.Replacements.Where(r => r.ReplacementId == productId).ToArray())
                     order.Replacements.Remove(replacement);
+            }
+
+            return Task.FromResult(DraftOrderStatus.Done);
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Gives a line a lower price than it has, for one of its unit, within the rep's discount allowance. It applies at
+    ///     once, and replaces an earlier one. A submitted line goes down from its fixed price.
+    /// </summary>
+    /// <param name="price">Already checked with <see cref="CatalogLimits.IsPrice" />.</param>
+    /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
+    public Task<DraftOrderResult> OverridePriceAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        Guid productId,
+        decimal price,
+        string reason,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, repId, orderId, state, async order =>
+        {
+            if (FindLine(order, productId) is not { } line)
+                return DraftOrderStatus.Changed;
+            if (await FindVisibleAsync(locationId, repId, productId, cancellationToken) is not { } product)
+                return DraftOrderStatus.ProductUnavailable;
+            if (state == LocationOrderState.Draft && line.Unit != product.Measure.Unit)
+                return DraftOrderStatus.Changed;
+
+            decimal resolved = line.PriceBeforeOverride ?? line.UnitPrice ?? product.PriceAt(line.Quantity);
+            if (price >= resolved)
+                return DraftOrderStatus.PriceNotLower;
+            if (price < DiscountAllowance.FloorFor(resolved, await ReadDiscountPercentAsync(repId, cancellationToken)))
+                return DraftOrderStatus.BelowFloor;
+
+            (line.OverridePrice, line.OverrideReason) = (price, reason);
+            if (state == LocationOrderState.Pending)
+                (line.UnitPrice, line.PriceBeforeOverride) = (price, resolved);
+            return DraftOrderStatus.Done;
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Gives a line back the price that it has without the rep's lower one. Doing it again changes nothing.
+    /// </summary>
+    /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
+    public Task<DraftOrderResult> RemoveOverrideAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        Guid productId,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, repId, orderId, state, order =>
+        {
+            if (FindLine(order, productId) is { } line)
+            {
+                line.UnitPrice = line.PriceBeforeOverride ?? line.UnitPrice;
+                ClearOverride(line);
             }
 
             return Task.FromResult(DraftOrderStatus.Done);
@@ -394,22 +635,40 @@ internal sealed class DraftOrderStore(
         CancellationToken cancellationToken = default) =>
         ChangeAsync(locationId, repId, orderId, LocationOrderState.Draft, async order =>
         {
-            Guid[] productIds = [.. order.Lines.Select(line => line.ProductId)];
-            Dictionary<Guid, RepProduct> sold = (await products.ReadAsync(repId, productIds, cancellationToken))
+            Guid[] productIds = [.. order.Lines.Select(line => line.ProductId).Distinct()];
+            Dictionary<Guid, RepProduct> sold = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
                 .ToDictionary(product => product.Id);
             if (sold.Count != productIds.Length)
                 return DraftOrderStatus.ProductUnavailable;
             if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
                 return DraftOrderStatus.Changed;
-            if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line =>
-                    new ReviewedLine(line.ProductId, line.Quantity, sold[line.ProductId].UnitPrice))))
+
+            decimal discountPercent = await ReadDiscountPercentAsync(repId, cancellationToken);
+            if (order.Lines.Any(line =>
+                    line.OverridePrice < DiscountAllowance.FloorFor(Resolve(line), discountPercent)))
+                return DraftOrderStatus.Changed;
+            if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line => new ReviewedLine(
+                    line.ProductId, line.Quantity, LowerOf(line.OverridePrice, Resolve(line))!.Value))))
                 return DraftOrderStatus.Changed;
 
             foreach (LocationOrderLine line in order.Lines)
-                line.UnitPrice = sold[line.ProductId].UnitPrice;
+            {
+                decimal price = Resolve(line);
+                if (line.OverridePrice < price)
+                    (line.UnitPrice, line.PriceBeforeOverride) = (line.OverridePrice, price);
+                else
+                {
+                    line.UnitPrice = price;
+                    ClearOverride(line);
+                }
+            }
+
             order.State = LocationOrderState.Pending;
             order.SubmittedAtUtc = timeProvider.GetUtcNow();
             return DraftOrderStatus.Done;
+
+            decimal Resolve(LocationOrderLine line) =>
+                line.IsFree ? 0m : sold[line.ProductId].PriceAt(line.Quantity);
         }, cancellationToken, order => order.State != LocationOrderState.Cancelled && reviewed.ToHashSet().SetEquals(order.Lines
             .Where(line => line.UnitPrice is not null)
             .Select(line => new ReviewedLine(line.ProductId, line.Quantity, line.UnitPrice!.Value))));
@@ -435,9 +694,18 @@ internal sealed class DraftOrderStore(
             return Task.FromResult(DraftOrderStatus.Done);
         }, cancellationToken, needsLocation: false);
 
+    /// <summary>
+    ///     Whether a rep may see what products cost at a location: it is theirs now, or they have an order there, which
+    ///     they can still change after the location is assigned to someone else.
+    /// </summary>
+    public async Task<bool> CanSeePricesAsync(
+        int locationId, string repId, CancellationToken cancellationToken = default) =>
+        await coverage.IsAssignedAsync(locationId, repId, cancellationToken) ||
+        await db.LocationOrders.AnyAsync(o => o.LocationId == locationId && o.RepId == repId, cancellationToken);
+
     /// <summary>Whether a rep can start, change and submit drafts at a location: it is theirs now, and open.</summary>
     private async Task<bool> CanDraftAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current &&
+        await coverage.IsAssignedAsync(locationId, repId, cancellationToken) &&
         !await db.IsClosedForGoodAsync(locationId, cancellationToken);
 
     // An order stops being open at its cut-off, even if it takes a moment longer to be marked as accepted.
@@ -499,9 +767,104 @@ internal sealed class DraftOrderStore(
         }
     }
 
+    /// <summary>
+    ///     Gives a product free of charge on an order that is being changed, or changes how much. Giving more takes the
+    ///     whole line out of this month's allowance, and giving less leaves it in the month that it was given in.
+    /// </summary>
+    private async Task<DraftOrderStatus> GiveAsync(
+        LocationOrder order, OrderEntry entry, CancellationToken cancellationToken)
+    {
+        if (await FindVisibleAsync(order.LocationId, order.RepId, entry.ProductId, cancellationToken) is not { } product)
+            return DraftOrderStatus.ProductUnavailable;
+
+        bool isSubmitted = order.State == LocationOrderState.Pending;
+        LocationOrderLine? line = FindLine(order, entry.ProductId, isFree: true);
+        bool givesMore = line is null || entry.Unit != line.Unit || entry.Quantity > line.Quantity;
+        if (givesMore && product.Availability != ProductAvailability.Discontinuing)
+            return DraftOrderStatus.NotDiscontinuing;
+
+        ProductMeasure measure = isSubmitted && line is not null ? MeasureOf(line, product) : product.Measure;
+        if (CheckQuantity(entry, measure) is { } refusal)
+            return refusal;
+        if (line is null && order.Lines.Count >= CallLimits.MaxOrderLines)
+            return DraftOrderStatus.Full;
+        if (line is null && isSubmitted && HasOtherUnit(order, entry))
+            return DraftOrderStatus.Changed;
+
+        DateOnly? givenOn = line?.GivenOn;
+        if (givesMore)
+        {
+            // Loading the rep before adding up makes saving fail when another order takes from the allowance meanwhile.
+            Rep rep = await db.Reps.SingleAsync(r => r.Id == order.RepId, cancellationToken);
+            decimal onOthers = await FreeThisMonth(order.RepId)
+                .Where(l => l.OrderId != order.Id || l.ProductId != entry.ProductId)
+                .SumAsync(l => l.Quantity, cancellationToken);
+            if (entry.Quantity > rep.FreePerMonth - onOthers)
+                return DraftOrderStatus.OverFreeAllowance;
+            rep.FreeRevision++;
+            givenOn = Today;
+        }
+
+        if (line is not null)
+            (line.Quantity, line.Unit, line.GivenOn) = (entry.Quantity, entry.Unit, givenOn);
+        else
+            order.Lines.Add(new LocationOrderLine
+            {
+                ProductId = entry.ProductId,
+                IsFree = true,
+                GivenOn = givenOn,
+                Quantity = entry.Quantity,
+                Unit = entry.Unit,
+                UnitPrice = isSubmitted ? 0m : null
+            });
+        return DraftOrderStatus.Done;
+    }
+
+    private DateOnly Today => new BusinessCalendar(timeProvider).Today;
+
+    private DateOnly FirstOfMonth => new(Today.Year, Today.Month, 1);
+
+    /// <summary>
+    ///     What a rep gave free of charge this month, on drafts too. It is worked out each time, so whatever leaves an
+    ///     order, or is on one that is cancelled, can be given again at once.
+    /// </summary>
+    private IQueryable<LocationOrderLine> FreeThisMonth(string repId)
+    {
+        DateOnly from = FirstOfMonth;
+        return db.LocationOrderLines.Where(line => line.IsFree && line.GivenOn >= from &&
+            db.LocationOrders.Any(order => order.Id == line.OrderId && order.RepId == repId &&
+                order.State != LocationOrderState.Cancelled));
+    }
+
+    /// <summary>Finds the line that the customer pays for, or the one that is free of charge.</summary>
+    private static LocationOrderLine? FindLine(LocationOrder order, Guid productId, bool isFree = false) =>
+        order.Lines.SingleOrDefault(line => line.ProductId == productId && line.IsFree == isFree);
+
+    /// <summary>
+    ///     Whether a submitted order has a product in another unit than a new line of it would be. The two could not be
+    ///     despatched together.
+    /// </summary>
+    private static bool HasOtherUnit(LocationOrder order, OrderEntry entry) =>
+        order.Lines.Any(line => line.ProductId == entry.ProductId && line.Unit != entry.Unit);
+
+    private Task<int?> FindStartedOrderAsync(string repId, Guid submissionId, CancellationToken cancellationToken) =>
+        db.LocationOrders
+            .Where(o => o.RepId == repId && o.SubmissionId == submissionId)
+            .Select(o => (int?)o.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+
     private async Task<RepProduct?> FindVisibleAsync(
-        string repId, Guid productId, CancellationToken cancellationToken) =>
-        (await products.ReadAsync(repId, [productId], cancellationToken)).SingleOrDefault();
+        int locationId, string repId, Guid productId, CancellationToken cancellationToken) =>
+        (await products.ReadAtAsync(locationId, repId, [productId], cancellationToken)).SingleOrDefault();
+
+    private Task<decimal> ReadDiscountPercentAsync(string repId, CancellationToken cancellationToken) =>
+        db.Reps.Where(rep => rep.Id == repId).Select(rep => rep.DiscountPercent).SingleOrDefaultAsync(cancellationToken);
+
+    private static decimal? LowerOf(decimal? overridePrice, decimal? resolved) =>
+        overridePrice < resolved ? overridePrice : resolved;
+
+    private static void ClearOverride(LocationOrderLine line) =>
+        (line.OverridePrice, line.OverrideReason, line.PriceBeforeOverride) = (null, null, null);
 
     /// <summary>
     ///     Describes what a product is ordered instead of. Returns null when that is nothing, or a product that the rep
@@ -548,7 +911,7 @@ internal sealed class DraftOrderStore(
             .ThenByDescending(order => order.Id)
             .Take(UsualOrders)
             .SelectMany(order => order.Lines)
-            .Where(line => productIds.Contains(line.ProductId))
+            .Where(line => !line.IsFree && productIds.Contains(line.ProductId))
             .Select(line => new { line.ProductId, line.Unit, line.Quantity })
             .ToListAsync(cancellationToken);
         return ordered.GroupBy(line => (line.ProductId, line.Unit), line => line.Quantity)

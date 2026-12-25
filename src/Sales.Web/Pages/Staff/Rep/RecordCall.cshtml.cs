@@ -439,7 +439,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         if (!string.IsNullOrWhiteSpace(NoteProductSearch))
         {
             ApiCallResult<RepProductMatchesDto> result = await api.FindRepProductsAsync(
-                NoteProductSearch, null, null, 1, cancellationToken);
+                LocationId, NoteProductSearch, null, null, 1, cancellationToken);
             if (result.Value is null)
                 return StaffAccessFilter.Failure(result.StatusCode);
             found = result.Value;
@@ -591,7 +591,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
         if (ProductIds.Any())
         {
-            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(ProductIds, cancellationToken);
+            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(LocationId, ProductIds, cancellationToken);
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
@@ -608,7 +608,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(Products.Keys)];
         if (linkedIds.Length > 0)
         {
-            ApiCallResult<RepProductDto[]> linked = await api.GetRepProductsAsync(linkedIds, cancellationToken);
+            ApiCallResult<RepProductDto[]> linked = await api.GetRepProductsAsync(LocationId, linkedIds, cancellationToken);
             if (linked.Value is null)
                 return StaffAccessFilter.Failure(linked.StatusCode);
             foreach (RepProductDto product in linked.Value)
@@ -655,7 +655,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
         {
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
+                LocationId, ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;

@@ -74,11 +74,15 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
+form + #impact {
+    margin-top: 1.5rem;
+}
+
 h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), .card p a, .table a, .places div a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -146,6 +150,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 /* A short link in a narrow column stays in one piece. */
 .table .cell-action a {
     overflow-wrap: normal;
+}
+
+/* A date and time stay in one piece while the table scrolls. */
+.table time {
+    white-space: nowrap;
 }
 
 .impact {
@@ -319,6 +328,22 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+/* A price-list tier has no % off. */
+.tier-form:has([value="PriceList"]:checked) .percentage-only {
+    display: none;
+}
+
+/* Keeps the price boxes of every product in one column, beside names of any length. */
+.products .tier-product {
+    flex: 1 1 16rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.products + .actions {
+    margin-top: 1.25rem;
+}
+
 /* The quantity is only for a product that is marked as Run-out, and the day for one that is Temporarily Unavailable. */
 form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out,
 form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:checked)) .for-temporarily-unavailable {
@@ -354,6 +379,14 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 .popover h2 {
     margin: 0;
     font-size: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.popover .field + .field {
+    margin-top: 1rem;
+}
+
+.override-reason {
     overflow-wrap: anywhere;
 }
 
@@ -432,6 +465,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     padding-left: .5rem;
 }
 
+/* Keeps a row short where the table scrolls sideways on a phone. */
+.table .notice {
+    min-width: 14rem;
+}
+
 .notice .icon {
     flex: none;
     width: 1.25rem;
@@ -503,6 +541,48 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .products li > .field-validation-error {
     flex-basis: 100%;
+}
+
+/* A price that opens the ones that it was chosen from. */
+.line-price > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.break-prompt {
+    margin: .25rem 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.line-price table {
+    border-collapse: collapse;
+    margin-bottom: .5rem;
+}
+
+.line-price :is(th, td) {
+    border-top: 1px solid var(--border);
+    padding: .375rem .75rem .375rem 0;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+}
+
+/* Only a long tier name is split. A price stays in one piece. */
+.line-price td {
+    overflow-wrap: normal;
+}
+
+.line-price thead th {
+    border-top: 0;
+    color: var(--muted);
+}
+
+.line-price .winner :is(th, td) {
+    font-weight: 700;
 }
 
 /* What replaces a product, on a line of its own beneath it. */
@@ -739,4 +819,23 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .transfer-offer {
     margin-bottom: 1.25rem;
+}
+
+/* A town with its unassigned locations beneath it. */
+.town-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem 1rem;
+}
+
+.town-heading h2 {
+    overflow-wrap: anywhere;
+}
+
+.town-heading + .fix {
+    border-left: .25rem solid var(--accent);
+    margin-top: 1rem;
+    padding: .25rem 0 .25rem 1rem;
 }

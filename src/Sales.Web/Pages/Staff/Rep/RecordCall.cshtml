@@ -390,7 +390,9 @@ else
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
-                                    <div class="source">@line.QuantityText at @Units.RateText(product.UnitPrice, line.Unit) (base price)</div>
+                                    var price = new LinePrice(product, line.Amount);
+                                    <partial name="_LinePrice" model="price" />
+                                    <partial name="_BreakPrompt" model="price" />
                                 }
                                 else
                                 {

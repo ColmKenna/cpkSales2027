@@ -99,7 +99,7 @@ internal sealed record SavedOrderRecord(
 
 /// <summary>
 ///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
-///     other reps while they own the location, which is what the location's page lists.
+///     other reps while the location is assigned to them, which is what the location's page lists.
 /// </summary>
 internal sealed class SavedRecordStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, OrderCutOff cutOff)
@@ -108,7 +108,7 @@ internal sealed class SavedRecordStore(
     public async Task<SavedCallRecord?> ReadCallAsync(
         int locationId, string repId, int callId, CancellationToken cancellationToken = default)
     {
-        bool isAssigned = await IsAssignedAsync(locationId, repId, cancellationToken);
+        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         var call = await db.Calls.AsNoTracking()
             .Where(c => c.Id == callId && c.LocationId == locationId && (isAssigned || c.RepId == repId))
             .Select(c => new
@@ -195,7 +195,7 @@ internal sealed class SavedRecordStore(
     public async Task<SavedOrderRecord?> ReadOrderAsync(
         int locationId, string repId, int orderId, CancellationToken cancellationToken = default)
     {
-        bool isAssigned = await IsAssignedAsync(locationId, repId, cancellationToken);
+        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         var order = await db.LocationOrders.AsNoTracking()
             .Where(o => o.Id == orderId && o.LocationId == locationId && o.State != LocationOrderState.Draft &&
                 (isAssigned || o.RepId == repId))
@@ -211,9 +211,12 @@ internal sealed class SavedRecordStore(
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
                 {
-                    line.ProductId, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                    line.ProductId, line.IsFree, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
                 }).ToList(),
-                Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.Unit, line.UnitPrice }).ToList()
+                Lines = o.Lines
+                    .Select(line => new OrderedLine(
+                        line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice))
+                    .ToList()
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
@@ -237,12 +240,12 @@ internal sealed class SavedRecordStore(
                 settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
                 [
                     .. InNameOrder(
-                        order.NotSupplied.Select(line => new RepNotSuppliedLine(
+                        order.NotSupplied.OrderBy(line => line.IsFree).Select(line => new RepNotSuppliedLine(
                             line.ProductId,
                             visible.GetValueOrDefault(line.ProductId),
                             line.Quantity,
                             line.Unit,
-                            line.Reason)),
+                            line.Reason) { IsFree = line.IsFree }),
                         line => line.Product)
                 ]);
         }
@@ -265,19 +268,16 @@ internal sealed class SavedRecordStore(
             [
                 // Submitting an order fixes the price of every line.
                 .. InNameOrder(
-                    order.Lines.Select(line => new SavedOrderLine(
+                    order.Lines.OrderBy(line => line.IsFree).Select(line => new SavedOrderLine(
                         line.ProductId,
                         visible.GetValueOrDefault(line.ProductId),
                         line.Quantity,
                         line.Unit,
                         line.UnitPrice!.Value,
-                        [.. despatches[line.ProductId]])),
+                        DespatchStore.ShareOf(line, order.Lines, despatches))),
                     line => line.Product)
             ]);
     }
-
-    private async Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current;
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
         db.Locations.AsNoTracking()
