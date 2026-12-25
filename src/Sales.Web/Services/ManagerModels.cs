@@ -36,12 +36,21 @@ public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, Re
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
 
+public sealed record BatchLinkDto(int Id, string Name);
+
 /// <summary>The time in which one assignment reached a location, in Irish time.</summary>
 /// <param name="Level">What the rep was assigned to: Region, County, Town or Location.</param>
 /// <param name="Until">When it stopped reaching the location, or null while it still does.</param>
 /// <param name="Effect">OwnerNow, OwnerBefore or NeverOwner.</param>
+/// <param name="Batch">The batch that made the assignment, if any.</param>
 public sealed record AssignmentPeriodDto(
-    string RepName, string Level, string Place, DateTimeOffset From, DateTimeOffset? Until, string Effect)
+    string RepName,
+    string Level,
+    string Place,
+    DateTimeOffset From,
+    DateTimeOffset? Until,
+    string Effect,
+    BatchLinkDto? Batch)
 {
     public string PlaceText => Level == "Location" ? "This Location" : $"{Place} ({Level})";
 
