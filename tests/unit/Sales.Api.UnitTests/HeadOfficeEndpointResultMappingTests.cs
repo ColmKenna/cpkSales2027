@@ -40,6 +40,36 @@ public sealed class HeadOfficeEndpointResultMappingTests
     }
 
     [Fact]
+    public void Should_MapDeleteTownStatus_When_KnownStatus()
+    {
+        var town = new TownDetails(
+            new TownSummary(2, "Ennis", "Clare", "Munster"),
+            1,
+            2,
+            null,
+            false,
+            0,
+            true);
+
+        Ok<TownDetails> ok = Assert.IsType<Ok<TownDetails>>(
+            GeographyEndpoints.ToResult(new DeleteTownResult(DeleteTownStatus.Deleted, town)));
+        Assert.Equal(town, ok.Value);
+
+        Assert.IsType<NotFound>(
+            GeographyEndpoints.ToResult(new DeleteTownResult(DeleteTownStatus.NotFound)));
+        Assert.IsType<Conflict>(
+            GeographyEndpoints.ToResult(new DeleteTownResult(DeleteTownStatus.InUse)));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_DeleteTownStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            GeographyEndpoints.ToResult(new DeleteTownResult((DeleteTownStatus)999)));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
     public void Should_MapAddLocationStatus_When_KnownStatus()
     {
         var location = new LocationSummary(
@@ -85,6 +115,12 @@ public sealed class HeadOfficeEndpointResultMappingTests
             ContactEndpoints.ToResult(new AddContactResult(AddContactStatus.LocationNotFound)));
         Assert.IsType<Conflict>(
             ContactEndpoints.ToResult(new AddContactResult(AddContactStatus.DuplicateName)));
+
+        ProblemHttpResult validation = Assert.IsType<ProblemHttpResult>(
+            ContactEndpoints.ToResult(new AddContactResult(AddContactStatus.TypeNotAvailable)));
+        Assert.Equal(StatusCodes.Status400BadRequest, validation.StatusCode);
+        HttpValidationProblemDetails details = Assert.IsType<HttpValidationProblemDetails>(validation.ProblemDetails);
+        Assert.Equal(["Choose another Contact Type."], details.Errors["TypeId"]);
     }
 
     [Fact]
@@ -92,6 +128,29 @@ public sealed class HeadOfficeEndpointResultMappingTests
     {
         UnreachableException ex = Assert.Throws<UnreachableException>(() =>
             ContactEndpoints.ToResult(new AddContactResult((AddContactStatus)999)));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapSetContactTypeStatus_When_KnownStatus()
+    {
+        var contact = new ContactWithType(5, "Aoife Murphy", new TypeChoice(7, "Buyer", false));
+
+        Ok<ContactWithType> ok = Assert.IsType<Ok<ContactWithType>>(
+            ContactEndpoints.ToResult(new SetContactTypeResult(SetContactTypeStatus.Saved, contact)));
+        Assert.Equal(contact, ok.Value);
+
+        Assert.IsType<NotFound>(
+            ContactEndpoints.ToResult(new SetContactTypeResult(SetContactTypeStatus.NotFound)));
+        Assert.IsType<Conflict>(
+            ContactEndpoints.ToResult(new SetContactTypeResult(SetContactTypeStatus.TypeNotAvailable)));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_SetContactTypeStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ContactEndpoints.ToResult(new SetContactTypeResult((SetContactTypeStatus)999)));
         Assert.Contains("999", ex.Message);
     }
 
