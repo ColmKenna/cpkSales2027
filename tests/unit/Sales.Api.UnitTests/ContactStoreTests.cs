@@ -56,8 +56,8 @@ public sealed class ContactStoreTests : IAsyncLifetime
         ContactSummary john = await AddContactAsync(arklowId, "John Byrne");
         Assert.Equal([mary], (await FindAsync(arklowId)).OtherContacts);
 
-        Assert.Equal(mary, await _store.LinkAsync(_murphyId, arklowId, mary.Id));
-        Assert.Equal(mary, await _store.LinkAsync(_murphyId, wicklowId, mary.Id));
+        Assert.Equal(Linked(mary), await _store.LinkAsync(_murphyId, arklowId, mary.Id));
+        Assert.Equal(Linked(mary), await _store.LinkAsync(_murphyId, wicklowId, mary.Id));
 
         foreach (int locationId in new[] { _rathdrumId, arklowId, wicklowId })
             Assert.Contains(mary, (await FindAsync(locationId)).Contacts);
@@ -72,7 +72,7 @@ public sealed class ContactStoreTests : IAsyncLifetime
         ContactSummary mary = await AddContactAsync(_rathdrumId, "Mary Walsh");
         await using OrderingDbContext db = _database.CreateContext();
 
-        Assert.Equal(mary, await new ContactStore(db).LinkAsync(_murphyId, _rathdrumId, mary.Id));
+        Assert.Equal(Linked(mary), await new ContactStore(db).LinkAsync(_murphyId, _rathdrumId, mary.Id));
 
         Assert.False(db.ChangeTracker.HasChanges());
         Assert.Equal([mary], (await FindAsync(_rathdrumId)).Contacts);
@@ -159,8 +159,19 @@ public sealed class ContactStoreTests : IAsyncLifetime
         Assert.Null(await _store.FindLocationAsync(byrneId, _rathdrumId));
         Assert.Equal(
             AddContactStatus.LocationNotFound, (await _store.AddAsync(byrneId, _rathdrumId, "Someone")).Status);
-        Assert.Null(await _store.LinkAsync(_murphyId, _rathdrumId, stranger.Id));
-        Assert.Null(await _store.LinkAsync(byrneId, _rathdrumId, stranger.Id));
+        foreach (int customerId in new[] { _murphyId, byrneId })
+        {
+            Assert.Equal(
+                LinkContactStatus.NotFound,
+                (await _store.LinkAsync(customerId, _rathdrumId, stranger.Id)).Status);
+            Assert.Equal(
+                SetContactActiveStatus.NotFound,
+                (await _store.SetActiveAsync(customerId, _rathdrumId, stranger.Id, false)).Status);
+        }
+
+        Assert.Equal(
+            SetContactActiveStatus.NotFound,
+            (await _store.SetActiveAsync(_murphyId, _rathdrumId, unlinked.Id, false)).Status);
         foreach (int contactId in new[] { stranger.Id, unlinked.Id })
             Assert.Equal(
                 ReplaceMainContactStatus.NotFound, (await ReplaceMainAsync(_rathdrumId, contactId, mary.Id)).Status);
@@ -173,6 +184,76 @@ public sealed class ContactStoreTests : IAsyncLifetime
         Assert.Equal(mary.Id, rathdrum.MainContactId);
         Assert.Equal([unlinked], rathdrum.OtherContacts);
     }
+
+    [Fact]
+    public async Task Should_ListInactiveContactsApart_When_TwoAreActiveAndThreeAreNot()
+    {
+        ContactSummary mary = await AddContactAsync(_rathdrumId, "Mary Walsh");
+        ContactSummary john = await AddContactAsync(_rathdrumId, "John Byrne");
+        ContactSummary cara = await AddContactAsync(_rathdrumId, "Cara Doyle");
+        ContactSummary brian = await AddContactAsync(_rathdrumId, "Brian Kelly");
+        ContactSummary aoife = await AddContactAsync(_rathdrumId, "Aoife Nolan");
+        foreach (ContactSummary contact in new[] { cara, brian, aoife })
+            Assert.Equal(
+                new SetContactActiveResult(SetContactActiveStatus.Saved, contact),
+                await SetActiveAsync(contact, false));
+
+        LocationDetails location = await FindAsync(_rathdrumId);
+        Assert.Equal([john, mary], location.Contacts);
+        Assert.Equal([aoife, brian, cara], location.InactiveContacts);
+        Assert.Empty(location.OtherContacts);
+
+        await SetActiveAsync(cara, true);
+        location = await FindAsync(_rathdrumId);
+        Assert.Equal([cara, john, mary], location.Contacts);
+        Assert.Equal([aoife, brian], location.InactiveContacts);
+    }
+
+    [Fact]
+    public async Task Should_ApplyAtEveryLocationAndOfferNowhere_When_ContactIsInactive()
+    {
+        int arklowId = await AddLocationAsync(_murphyId, "Murphy's Arklow");
+        int wicklowId = await AddLocationAsync(_murphyId, "Murphy's Wicklow");
+        ContactSummary mary = await AddContactAsync(_rathdrumId, "Mary Walsh");
+        ContactSummary john = await AddContactAsync(_rathdrumId, "John Byrne");
+        await _store.LinkAsync(_murphyId, arklowId, mary.Id);
+        await _store.LinkAsync(_murphyId, arklowId, john.Id);
+
+        await SetActiveAsync(john, false);
+
+        Assert.Equal([john], (await FindAsync(arklowId)).InactiveContacts);
+        Assert.Equal([mary], (await FindAsync(wicklowId)).OtherContacts);
+        Assert.Equal(
+            new LinkContactResult(LinkContactStatus.ContactInactive),
+            await _store.LinkAsync(_murphyId, wicklowId, john.Id));
+        Assert.Equal(
+            new ReplaceMainContactResult(ReplaceMainContactStatus.ContactInactive),
+            await ReplaceMainAsync(_rathdrumId, john.Id, mary.Id));
+        Assert.Null((await FindAsync(wicklowId)).MainContactId);
+        Assert.Equal(mary.Id, (await FindAsync(_rathdrumId)).MainContactId);
+    }
+
+    [Fact]
+    public async Task Should_KeepContactActive_When_TheyAreMainContactAtAnyLocation()
+    {
+        int arklowId = await AddLocationAsync(_murphyId, "Murphy's Arklow");
+        await AddContactAsync(_rathdrumId, "Mary Walsh");
+        ContactSummary john = await AddContactAsync(arklowId, "John Byrne");
+        await _store.LinkAsync(_murphyId, _rathdrumId, john.Id);
+
+        Assert.Equal(
+            new SetContactActiveResult(SetContactActiveStatus.IsMainContact), await SetActiveAsync(john, false));
+
+        LocationDetails rathdrum = await FindAsync(_rathdrumId);
+        Assert.Contains(john, rathdrum.Contacts);
+        Assert.Empty(rathdrum.InactiveContacts);
+    }
+
+    private static LinkContactResult Linked(ContactSummary contact) => new(LinkContactStatus.Linked, contact);
+
+    /// <summary>Marks a contact of the Rathdrum location active or inactive.</summary>
+    private Task<SetContactActiveResult> SetActiveAsync(ContactSummary contact, bool isActive) =>
+        _store.SetActiveAsync(_murphyId, _rathdrumId, contact.Id, isActive);
 
     private async Task<LocationDetails> FindAsync(int locationId)
     {

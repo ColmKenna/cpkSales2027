@@ -133,6 +133,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     flex-shrink: 0;
 }
 
+/* A name and a link line up with the taller button beside them. */
+.places div:has(> .actions), .places .actions {
+    align-items: center;
+}
+
 /* Hidden words in a link scroll with the table instead of widening the page. */
 .table .cell-action {
     position: relative;
@@ -520,7 +525,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary {
+.not-supplied > summary, .inactive > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);

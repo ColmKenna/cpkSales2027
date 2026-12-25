@@ -36,12 +36,23 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         _sender.PostJsonAsync<ContactDto>(
             $"{LocationPath(customerId, locationId)}/contacts", new { name }, cancellationToken);
 
+    /// <summary>Answers 409 when the contact is inactive.</summary>
     public Task<ApiCallResult<ContactDto>> LinkContactAsync(
         int customerId, int locationId, int contactId, CancellationToken cancellationToken) =>
         _sender.PutAsync<ContactDto>(
             string.Create(CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}"),
             cancellationToken);
 
+    /// <summary>Answers 409 when a contact to mark inactive is the main contact of a location.</summary>
+    public Task<ApiCallResult<ContactDto>> SetContactActiveAsync(
+        int customerId, int locationId, int contactId, bool isActive, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ContactDto>(
+            string.Create(
+                CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}/active"),
+            new { isActive },
+            cancellationToken);
+
+    /// <summary>Answers 409 when someone else is the main contact by now, or the new one is inactive.</summary>
     public Task<ApiCallResult<ContactDto>> ReplaceMainContactAsync(
         int customerId, int locationId, int contactId, int replacesContactId, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ContactDto>(
