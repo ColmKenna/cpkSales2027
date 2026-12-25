@@ -328,6 +328,22 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+/* A price-list tier has no % off. */
+.tier-form:has([value="PriceList"]:checked) .percentage-only {
+    display: none;
+}
+
+/* Keeps the price boxes of every product in one column, beside names of any length. */
+.products .tier-product {
+    flex: 1 1 16rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.products + .actions {
+    margin-top: 1.25rem;
+}
+
 /* The quantity is only for a product that is marked as Run-out, and the day for one that is Temporarily Unavailable. */
 form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out,
 form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:checked)) .for-temporarily-unavailable {
@@ -439,6 +455,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-left: .25rem solid #e8ad41;
     margin-top: .25rem;
     padding-left: .5rem;
+}
+
+/* Keeps a row short where the table scrolls sideways on a phone. */
+.table .notice {
+    min-width: 14rem;
 }
 
 .notice .icon {
