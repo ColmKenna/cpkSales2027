@@ -4,33 +4,35 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Shows who would notice that a product goes off sale, and retires it once the reader confirms.</summary>
-public sealed class RetireProductModel(HeadOfficeCatalogClient api) : StaffDataPageModel
+/// <summary>
+///     Shows who would notice that a product goes off sale, links what replaces it, and retires it once the reader
+///     confirms.
+/// </summary>
+public sealed class RetireProductModel(HeadOfficeCatalogClient catalog) : ReplacementPageModel(catalog)
 {
     [FromRoute] public Guid ProductId { get; set; }
 
-    /// <summary>Shown by the product's own page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public ProductRetirementDto Retirement { get; private set; } = null!;
 
-    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
+    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowPageAsync(cancellationToken);
+
+    protected override async Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<ProductRetirementDto> result = await ReadAccessAsync(
-            api.PreviewRetirementAsync(ProductId, cancellationToken));
+            Catalog.PreviewRetirementAsync(ProductId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
             return ShowAlreadyRetired();
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Retirement = result.Value;
-        return Page();
+        return await ShowWithPickerAsync(cancellationToken);
     }
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RetiredProductDto> result = await ReadAccessAsync(
-            api.RetireProductAsync(ProductId, cancellationToken));
+            Catalog.RetireProductAsync(ProductId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
             return ShowAlreadyRetired();
         if (result.Value is null)

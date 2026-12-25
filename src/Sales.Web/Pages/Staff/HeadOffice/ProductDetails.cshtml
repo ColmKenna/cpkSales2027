@@ -1,6 +1,7 @@
 @page "/head-office/products/{productId:guid}"
 @using System.Globalization
 @using Microsoft.AspNetCore.Mvc.ModelBinding
+@using Sales.Web.Pages.Staff.HeadOffice
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
 @{
     CatalogItemDto product = Model.Product.Item;
@@ -178,6 +179,22 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
         </div>
     }
 </section>
+<section class="card">
+    <h2>Replacements</h2>
+    <p>A link shows on both products. Reps and customers see what replaces a product once it is Discontinuing or in Run-out, and never while it is Active.</p>
+    <h3 id="replaced-by">Replaced by</h3>
+    @if (Model.Product.Replacements.ReplacedBy.Length == 0)
+    {
+        <p>Nothing replaces this product.</p>
+    }
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, false, Model.Product.Replacements.ReplacedBy)" />
+    <h3 id="replaces">Replaces</h3>
+    @if (Model.Product.Replacements.Replaces.Length == 0)
+    {
+        <p>This product replaces nothing.</p>
+    }
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, true, Model.Product.Replacements.Replaces)" />
+</section>
 <partial name="_ProductRanges" model="Model" />
 <section class="card">
     <h2>Restriction group</h2>
@@ -218,3 +235,4 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
             .ToArray(),
         AriaLabelledBy: "prices-heading")' />
 </section>
+<partial name="_ReplacementPicker" model="Model" />

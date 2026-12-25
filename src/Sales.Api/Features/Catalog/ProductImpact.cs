@@ -8,7 +8,11 @@ namespace Sales.Api.Features.Catalog;
 /// <param name="RecentOrders">How many orders with the product were accepted lately.</param>
 /// <param name="OpenOrders">How many draft and pending orders have the product.</param>
 internal sealed record UnavailableProduct(
-    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders);
+    Guid Id, string Sku, string Name, int Locations, int RecentOrders, int OpenOrders)
+{
+    /// <summary>The products that replace it, whatever state those are in.</summary>
+    public IReadOnlyList<LinkedProduct> ReplacedBy { get; init; } = [];
+}
 
 /// <summary>Reads who would notice that products go off sale.</summary>
 internal static class ProductImpactQueries
@@ -44,7 +48,7 @@ internal static class ProductImpactQueries
 
         IQueryable<LocationOrder> open = db.OpenOrders();
         DateTimeOffset since = now.AddDays(-RecentDays);
-        return await products
+        List<UnavailableProduct> impact = await products
             .Select(item => new
             {
                 item.Id,
@@ -63,5 +67,13 @@ internal static class ProductImpactQueries
             .Select(item => new UnavailableProduct(
                 item.Id, item.Sku, item.Name, item.Locations, item.RecentOrders, item.OpenOrders))
             .ToListAsync(cancellationToken);
+
+        ILookup<Guid, LinkedProduct> replacements = await db.ReadReplacementsAsync(
+            [.. impact.Select(item => item.Id)], db.CatalogItems, cancellationToken);
+        return
+        [
+            .. impact.Select(item =>
+                replacements.Contains(item.Id) ? item with { ReplacedBy = [.. replacements[item.Id]] } : item)
+        ];
     }
 }

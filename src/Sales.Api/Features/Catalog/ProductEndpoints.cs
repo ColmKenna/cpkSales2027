@@ -5,7 +5,7 @@ namespace Sales.Api.Features.Catalog;
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
 ///     a price, mark a product as discontinuing, in run-out or temporarily unavailable,
-///     retire it, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
+///     retire it, link it to its replacements, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
 {
@@ -27,7 +27,8 @@ internal static class ProductEndpoints
         IReadOnlyList<RestrictionGroupSummary> RestrictionGroups,
         ProductClassification Classification,
         ClassificationChoices Choices,
-        IReadOnlyList<ProductRangeChoice> Ranges);
+        IReadOnlyList<ProductRangeChoice> Ranges,
+        ProductReplacements Replacements);
 
     private sealed record ClassificationChoices(
         IReadOnlyList<ProductListItem> Profiles,
@@ -51,6 +52,8 @@ internal static class ProductEndpoints
 
     private sealed record RetiredProduct(Guid Id);
 
+    private sealed record ReplacementLink(Guid ProductId, Guid ReplacementId);
+
     private sealed record CancelledPrice(DateOnly StartsOn);
 
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
@@ -72,6 +75,7 @@ internal static class ProductEndpoints
         services.AddScoped<ProductStore>();
         services.AddScoped<ProductSearchStore>();
         services.AddScoped<ProductRetirementStore>();
+        services.AddScoped<ProductReplacementStore>();
         services.AddScoped<ProductClassificationStore>();
         services.AddHostedService<ScheduledPriceService>();
         return services;
@@ -89,6 +93,8 @@ internal static class ProductEndpoints
         product.MapPut("/availability", MarkAsync);
         product.MapGet("/retirement", PreviewRetirementAsync);
         product.MapPost("/retirement", RetireAsync);
+        product.MapPut("/replacements/{replacementId:guid}", LinkReplacementAsync);
+        product.MapDelete("/replacements/{replacementId:guid}", UnlinkReplacementAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
         product.MapPut("/classification", SetClassificationAsync);
     }
@@ -129,6 +135,7 @@ internal static class ProductEndpoints
         ProductClassificationStore classifications,
         ProductListStore lists,
         ProductRangeStore ranges,
+        ProductReplacementStore replacements,
         CancellationToken cancellationToken)
     {
         if (await products.FindAsync(productId, cancellationToken) is not { } product ||
@@ -157,7 +164,8 @@ internal static class ProductEndpoints
                 await ChoicesAsync(
                     ProductListKind.Brands, [classification.PrimaryBrandId, .. classification.AlternativeBrandIds]),
                 await ChoicesAsync(ProductListKind.Suppliers, [classification.SupplierId])),
-            await ranges.ListForProductAsync(productId, cancellationToken)));
+            await ranges.ListForProductAsync(productId, cancellationToken),
+            await replacements.FindAsync(productId, cancellationToken)));
 
         async Task<IReadOnlyList<ProductListItem>> ChoicesAsync(ProductListKind kind, int?[] own) =>
         [
@@ -273,6 +281,23 @@ internal static class ProductEndpoints
             RetireProductStatus.AlreadyRetired => Results.Conflict(),
             _ => Results.Ok(new RetiredProduct(productId))
         };
+
+    /// <summary>Answers 409 when the product replaces the other one already.</summary>
+    private static async Task<IResult> LinkReplacementAsync(
+        Guid productId, Guid replacementId, ProductReplacementStore store, CancellationToken cancellationToken) =>
+        await store.LinkAsync(productId, replacementId, cancellationToken) switch
+        {
+            LinkReplacementStatus.NotFound => Results.NotFound(),
+            LinkReplacementStatus.SameProduct => Problem(nameof(replacementId), "A product can't replace itself."),
+            LinkReplacementStatus.LinkedTheOtherWay => Results.Conflict(),
+            _ => Results.Ok(new ReplacementLink(productId, replacementId))
+        };
+
+    private static async Task<IResult> UnlinkReplacementAsync(
+        Guid productId, Guid replacementId, ProductReplacementStore store, CancellationToken cancellationToken) =>
+        await store.UnlinkAsync(productId, replacementId, cancellationToken)
+            ? Results.Ok(new ReplacementLink(productId, replacementId))
+            : Results.NotFound();
 
     private static async Task<IResult> SetRestrictionGroupAsync(
         Guid productId, SetRestrictionGroup request, ProductStore products, CancellationToken cancellationToken) =>

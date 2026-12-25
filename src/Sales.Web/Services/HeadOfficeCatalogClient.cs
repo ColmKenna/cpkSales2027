@@ -102,6 +102,21 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
         Guid productId, CancellationToken cancellationToken) =>
         _sender.PostAsync<RetiredProductDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
 
+    /// <summary>
+    ///     Links a product to one that replaces it. Answers 400 when they are the same product, and 409 when the product
+    ///     replaces the other one already.
+    /// </summary>
+    internal Task<ApiCallResult<ReplacementLinkDto>> LinkReplacementAsync(
+        Guid productId, Guid replacementId, CancellationToken cancellationToken) =>
+        _sender.PutAsync<ReplacementLinkDto>(
+            $"{ProductsPath}/{productId}/replacements/{replacementId}", cancellationToken);
+
+    /// <summary>Removes the link between a product and one that replaces it. It is not found when there is none.</summary>
+    internal Task<ApiCallResult<ReplacementLinkDto>> UnlinkReplacementAsync(
+        Guid productId, Guid replacementId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ReplacementLinkDto>(
+            $"{ProductsPath}/{productId}/replacements/{replacementId}", cancellationToken);
+
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
     internal Task<ApiCallResult<ProductRestrictionDto>> SetRestrictionGroupAsync(
         Guid productId, int? restrictionGroupId, CancellationToken cancellationToken) =>
