@@ -135,14 +135,7 @@
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
                         <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
-                        @if (!product.IsOrderable)
-                        {
-                            <div class="notice">@product.UnavailableNotice</div>
-                        }
-                        else if (product.Notice is not null)
-                        {
-                            <div class="notice">@product.Notice</div>
-                        }
+                        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
                 </li>
@@ -174,17 +167,18 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                 @foreach (LowProductDto item in low.Items)
                 {
                     string? quantity = Model.FindLine(item.Product.Id)?.QuantityText;
+                    bool cannotAdd = quantity is null && !item.Product.IsOrderable;
                     <li id="product-@item.Product.Id">
                         <div>
                             <strong>@item.Product.Name</strong> @item.Product.Sku
                             <div class="source">Stock: @item.StockText</div>
-                            @if (item.Product.Notice is not null)
+                            <partial name="_AvailabilityNotice" model="@(cannotAdd
+                                ? new AvailabilityNotice(item.Product.Availability, $"Can't add: {item.Product.UnavailableExplanation}")
+                                : AvailabilityNotice.For(item.Product))" />
+                            @if (!cannotAdd)
                             {
-                                <div class="notice">@item.Product.Notice</div>
+                                <div>@(quantity is not null ? $"Added ({quantity})" : item.WasRemoved ? "Removed" : "Not added")</div>
                             }
-                            <div>@(quantity is not null ? $"Added ({quantity})"
-                                : !item.Product.IsOrderable ? $"Can't add: {item.Product.UnavailableReason}"
-                                : item.WasRemoved ? "Removed" : "Not added")</div>
                         </div>
                         @{ await WriteQuantityButtonAsync(item.Product); }
                     </li>
@@ -226,17 +220,17 @@ else if (!isEmpty || !isConfirming)
                             }
                             @if (line.Product is { IsOrderable: false } gone)
                             {
-                                <div class="notice">@gone.AvailabilityText since you added it: @gone.UnavailableReason. @(line.NeedsNewQuantity
+                                <partial name="_AvailabilityNotice" model="@AvailabilityNotice.SinceAdded(gone, line.NeedsNewQuantity
                                     ? "It is also sold differently now, so remove it."
-                                    : "It stays on the Order, but you can only lower its quantity or remove it.")</div>
+                                    : "It stays on the Order, but you can only lower its quantity or remove it.")" />
                             }
                             else if (line is { NeedsNewQuantity: true, Product: { } changed })
                             {
                                 <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.</div>
                             }
-                            @if (line.Product?.Notice is { } notice)
+                            @if (line.Product is { IsOrderable: true } onSale)
                             {
-                                <div class="notice">@notice</div>
+                                <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(onSale)" />
                             }
                             @if (line.UsualQuantity is { } usual)
                             {

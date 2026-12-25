@@ -245,14 +245,7 @@ else
                         <li id="found-@i">
                             <div>
                                 <strong>@product.Name</strong> @product.Sku
-                                @if (!product.IsOrderable)
-                                {
-                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
-                                }
-                                else if (product.Notice is not null)
-                                {
-                                    <div class="notice">@product.Notice</div>
-                                }
+                                <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product, canCount: true)" />
                             </div>
                             @if (onCall is not null)
                             {
@@ -308,13 +301,9 @@ else
                                 {
                                     <div class="source in-person-only">@suggested.SourceText</div>
                                 }
-                                @if (product is { IsOrderable: false })
+                                @if (product is not null)
                                 {
-                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
-                                }
-                                else if (product?.Notice is { } notice)
-                                {
-                                    <div class="notice">@notice</div>
+                                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product, canCount: true)" />
                                 }
                             </div>
                             <div class="stock-line">
@@ -369,7 +358,8 @@ else
                                 }
                                 else if (!product.IsOrderable)
                                 {
-                                    <div class="field-validation-error">@line.QuantityText. @product.AvailabilityText since you added it: @product.UnavailableReason. Remove it before you save the Call.</div>
+                                    <div class="source">Quantity: @line.QuantityText</div>
+                                    <partial name="_AvailabilityNotice" model="@AvailabilityNotice.SinceAdded(product, "Remove it before you save the Call.", isProblem: true)" />
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
@@ -379,9 +369,9 @@ else
                                 {
                                     <div class="source">Quantity: @line.QuantityText. This product is now sold @product.Measure.RuleText.</div>
                                 }
-                                @if (product?.Notice is { } notice)
+                                @if (product is { IsOrderable: true })
                                 {
-                                    <div class="notice">@notice</div>
+                                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                                 }
                             </div>
                             <div class="actions">
