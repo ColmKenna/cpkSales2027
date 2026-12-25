@@ -65,22 +65,25 @@
         </dd>
     </dl>
 </section>
-<section class="card">
-    <h2>Products</h2>
-    <ul class="products" role="list">
-        @foreach (SavedOrderLineDto line in order.Lines)
-        {
-            <li>
-                <div>
-                    <partial name="_SavedProduct" model="line.Product" />
-                    @if (order.State == "Accepted")
-                    {
-                        <div class="source"><partial name="_DespatchProgress" model="line" /></div>
-                    }
-                </div>
-                <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
-            </li>
-        }
-    </ul>
-    <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
-</section>
+@if (order.Lines.Length > 0)
+{
+    <section class="card">
+        <h2>Products</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOrderLineDto line in order.Lines)
+            {
+                <li>
+                    <div>
+                        <partial name="_SavedProduct" model="line.Product" />
+                        @if (order.State == "Accepted")
+                        {
+                            <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                        }
+                    </div>
+                    <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
+                </li>
+            }
+        </ul>
+        <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+    </section>
+}

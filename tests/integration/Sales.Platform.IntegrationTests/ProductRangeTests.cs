@@ -353,7 +353,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         string page = await ReadAsync(browser, archive);
         Assert.Contains("2 products become Unavailable", page);
         Assert.Contains("1 product stays on sale via other Ranges", page);
-        Assert.Contains("1 open Order will still be processed", page);
+        Assert.Contains("1 open Order will still be processed, without the products that are Unavailable", page);
         Assert.Contains($@"action=""{archive}""", page);
 
         // The one on an open order has the same rank as the other, so they are listed by code.
