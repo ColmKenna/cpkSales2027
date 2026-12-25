@@ -156,21 +156,7 @@ internal sealed class CoverageStore(
         List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
             .Where(a => a.LocationId == locationId || a.TownId == location.TownId ||
                 counties.Contains(a.CountyId) || regions.Contains(a.RegionId))
-            .Select(a => new AssignmentRow(
-                a.LocationId != null ? CoverageLevel.Location
-                    : a.TownId != null ? CoverageLevel.Town
-                    : a.CountyId != null ? CoverageLevel.County
-                    : CoverageLevel.Region,
-                (a.LocationId ?? a.TownId ?? a.CountyId ?? a.RegionId)!.Value,
-                a.LocationId != null ? a.Location!.Name
-                    : a.TownId != null ? a.Town!.Name
-                    : a.CountyId != null ? a.County!.Name
-                    : a.Region!.Name,
-                a.RepId,
-                a.Rep.Name,
-                a.AssignedAtUtc,
-                a.EndedAtUtc,
-                a.Batch == null ? null : new BatchLink(a.Batch.Id, a.Batch.Name)))
+            .ToRows()
             .ToListAsync(cancellationToken);
         return LocationHistory.Create(location.Area, [.. moves.Select(m => (m.From, m.MovedAtUtc))], rows);
     }

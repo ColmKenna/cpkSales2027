@@ -45,6 +45,9 @@ internal sealed record SpecialistSummary(
 internal sealed record SpecialistDetails(
     SpecialistSummary Assignment, int Matching, IReadOnlyList<BatchLocation> Locations);
 
+/// <param name="Matching">How many locations it matches now. None once it has ended.</param>
+internal sealed record RepSpecialist(SpecialistSummary Assignment, int Matching);
+
 /// <summary>A specialist of one location, with the brands that they are there for. Those can be none.</summary>
 internal sealed record LocationSpecialist(int AssignmentId, string RepName, IReadOnlyList<string> Brands);
 
@@ -202,6 +205,27 @@ internal sealed class SpecialistStore(
             .OrderBy(a => a.RepName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(a => a.Id)
     ];
+
+    /// <summary>Lists a rep's assignments: the current ones, then those that have ended, each with the latest first.</summary>
+    public async Task<IReadOnlyList<RepSpecialist>> ListForRepAsync(
+        string repId, CancellationToken cancellationToken = default)
+    {
+        Dictionary<int, int> matching = await db.SpecialistMatchesNow()
+            .Where(match => match.RepId == repId)
+            .Select(match => new { match.AssignmentId, match.LocationId })
+            .Distinct()
+            .GroupBy(match => match.AssignmentId)
+            .Select(matches => new { matches.Key, Count = matches.Count() })
+            .ToDictionaryAsync(matches => matches.Key, matches => matches.Count, cancellationToken);
+        return
+        [
+            .. (await ReadAsync(db.SpecialistAssignments.Where(a => a.RepId == repId), cancellationToken))
+                .OrderBy(a => a.EndedAt.HasValue)
+                .ThenByDescending(a => a.EndedAt ?? a.At)
+                .ThenByDescending(a => a.Id)
+                .Select(a => new RepSpecialist(a, matching.GetValueOrDefault(a.Id)))
+        ];
+    }
 
     public async Task<SpecialistDetails?> FindAsync(int id, CancellationToken cancellationToken = default)
     {
