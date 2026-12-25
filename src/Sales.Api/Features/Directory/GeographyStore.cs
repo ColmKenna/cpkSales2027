@@ -82,7 +82,7 @@ internal sealed class GeographyStore(OrderingDbContext db)
             .ThenBy(t => t.County.NormalizedName)
             .ThenBy(t => t.Id)
             .Take(limit + 1)
-            .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
+            .Select(DirectoryProjections.ToTownSummary)
             .ToListAsync(cancellationToken);
 
         bool hasMore = CursorPagination.TrimLookahead(towns, limit);

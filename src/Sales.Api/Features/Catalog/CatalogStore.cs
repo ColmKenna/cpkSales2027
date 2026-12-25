@@ -85,8 +85,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
             cancellationToken);
 
         return added
-            ? CatalogCreateResult.Created(new CatalogItemSummary(
-                item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            ? CatalogCreateResult.Created(CatalogProjections.MapToSummary(item))
             : CatalogCreateResult.DuplicateSku(normalizedSku);
     }
 

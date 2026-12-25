@@ -57,22 +57,12 @@ internal sealed class CustomerStore(OrderingDbContext db)
         if (customer is null)
             return null;
 
-        IQueryable<Location> locations = db.Locations.AsNoTracking().Where(l => l.CustomerId == customerId);
-        if (afterLocationId.HasValue)
+        IQueryable<Location>? locations = db.Locations.AsNoTracking().Where(l => l.CustomerId == customerId);
+        if (afterLocationId is { } cursorId)
         {
-            var last = await locations
-                .Where(l => l.Id == afterLocationId)
-                .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
-                .SingleOrDefaultAsync(cancellationToken);
-            if (last is null)
+            locations = await ApplyLocationCursorAsync(locations, cursorId, cancellationToken);
+            if (locations is null)
                 return null;
-
-            // Branches often share one name, so the town and then the id decide their order.
-            locations = locations.Where(l =>
-                string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
-                (l.NormalizedName == last.NormalizedName &&
-                 (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
-                  (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
         }
 
         List<LocationSummary> rows = await locations
@@ -80,10 +70,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
             .ThenBy(l => l.Town.NormalizedName)
             .ThenBy(l => l.Id)
             .Take(PageLimit + 1)
-            .Select(l => new LocationSummary(
-                l.Id,
-                l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+            .Select(DirectoryProjections.ToLocationSummary)
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -110,7 +97,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
 
         TownSummary? town = await db.Towns.AsNoTracking()
             .Where(t => t.Id == townId)
-            .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
+            .Select(DirectoryProjections.ToTownSummary)
             .SingleOrDefaultAsync(cancellationToken);
         if (town is null)
             return new AddLocationResult(AddLocationStatus.TownNotFound);
@@ -132,5 +119,23 @@ internal sealed class CustomerStore(OrderingDbContext db)
         return added
             ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town))
             : new AddLocationResult(AddLocationStatus.DuplicateName);
+    }
+
+    private static async Task<IQueryable<Location>?> ApplyLocationCursorAsync(
+        IQueryable<Location> locations, int afterLocationId, CancellationToken cancellationToken)
+    {
+        var last = await locations
+            .Where(l => l.Id == afterLocationId)
+            .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (last is null)
+            return null;
+
+        // Branches often share one name, so the town and then the id decide their order.
+        return locations.Where(l =>
+            string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
+            (l.NormalizedName == last.NormalizedName &&
+             (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
+              (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
     }
 }

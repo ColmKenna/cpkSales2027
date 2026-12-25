@@ -149,12 +149,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         if (item is null)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.NotFound);
 
-        var changed = new ChangeBasePriceResult(
-            ChangeBasePriceStatus.Changed,
-            new CatalogItemSummary(
-                item.Id, item.Sku, item.Name, price, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)));
         if (item.UnitPrice == price)
-            return changed;
+            return new ChangeBasePriceResult(ChangeBasePriceStatus.Changed, CatalogProjections.MapToSummary(item));
         if (item.UnitPrice != replacesPrice)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
 
@@ -166,7 +162,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            return changed;
+            return new ChangeBasePriceResult(ChangeBasePriceStatus.Changed, CatalogProjections.MapToSummary(item));
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -278,8 +274,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
-                return new SetMeasureResult(
-                    SetMeasureStatus.Set, new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice, measure));
+                return new SetMeasureResult(SetMeasureStatus.Set, CatalogProjections.MapToSummary(item));
             }
             catch (DbUpdateConcurrencyException)
             {
