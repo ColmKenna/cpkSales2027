@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225124801_CoverRepProductSearch")]
-partial class _20261225124801_CoverRepProductSearch
+[Migration("20261225132446_AddPriceOverrides")]
+partial class _20261225132446_AddPriceOverrides
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261225124801_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -553,6 +549,10 @@ partial class _20261225124801_CoverRepProductSearch
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal>("DiscountPercent")
+                    .HasPrecision(4, 2)
+                    .HasColumnType("decimal(4,2)");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1591,6 +1591,18 @@ partial class _20261225124801_CoverRepProductSearch
 
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal?>("OverridePrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("OverrideReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<decimal?>("PriceBeforeOverride")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
 
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)

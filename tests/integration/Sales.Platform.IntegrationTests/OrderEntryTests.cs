@@ -56,7 +56,7 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
 
         string review = $"{page}/{order.Id}?tab=review";
         string html = await ReadAsync(browser, review);
-        Assert.Matches(@"12 at .1\.00 each \(base price\): <strong>.12\.00</strong>", html);
+        Assert.Matches(@"12 at .1\.00 each — base price: <strong>.12\.00</strong>", html);
         Assert.Matches(@"Total without tax: <strong>.12\.00</strong>", html);
         (string, string)[] reviewed = Reviewed(products[0], 12);
 

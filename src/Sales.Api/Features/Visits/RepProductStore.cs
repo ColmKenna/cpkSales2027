@@ -43,6 +43,21 @@ internal sealed record RepProduct(
     /// </summary>
     public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
 
+    /// <summary>What one costs before the customer's tiers and any quantity break.</summary>
+    public decimal BasePrice { get; init; } = UnitPrice;
+
+    /// <summary>
+    ///     What each of the customer's tiers asks, lowest first, also when that is not below the base price. Empty when
+    ///     the product was not read for a location.
+    /// </summary>
+    public IReadOnlyList<TierCandidate> TierPrices { get; init; } = [];
+
+    /// <summary>
+    ///     Every quantity break for the unit that it is sold by, smallest quantity first. Unlike <see cref="Breaks" />,
+    ///     it has those that make it no cheaper.
+    /// </summary>
+    public IReadOnlyList<PriceStep> AllBreaks { get; init; } = [];
+
     /// <summary>What one costs on a line with this quantity: the lowest price that the quantity reaches.</summary>
     internal decimal PriceAt(decimal quantity) =>
         Breaks.LastOrDefault(step => step.FromQuantity <= quantity)?.Price ?? UnitPrice;
@@ -387,19 +402,27 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 cancellationToken);
             rows = rows.ConvertAll(row => row with
             {
-                UnitPrice = prices[row.Id].Price, IsTierPrice = prices[row.Id].TierName is not null
+                UnitPrice = prices[row.Id].Price,
+                IsTierPrice = prices[row.Id].TierName is not null,
+                TierPrices = prices[row.Id].Candidates
             });
         }
 
         Guid[] ids = [.. rows.Select(row => row.Id)];
         ILookup<(Guid, UnitOfMeasure), PriceStep> breaks = (await db.QuantityBreaks.AsNoTracking()
                 .Where(b => ids.Contains(b.ProductId))
+                .OrderBy(b => b.FromQuantity)
                 .ToListAsync(cancellationToken))
             .ToLookup(b => (b.ProductId, b.Unit), b => new PriceStep(b.FromQuantity, b.Price));
-        return rows.ConvertAll(row => row with
-        {
-            Breaks = PriceStep.Below(row.UnitPrice, breaks[(row.Id, row.Measure.Unit)])
-        });
+
+        // A product without breaks keeps its empty lists, so that it stays equal when it is read again.
+        return rows.ConvertAll(row => breaks.Contains((row.Id, row.Measure.Unit))
+            ? row with
+            {
+                AllBreaks = [.. breaks[(row.Id, row.Measure.Unit)]],
+                Breaks = PriceStep.Below(row.UnitPrice, breaks[(row.Id, row.Measure.Unit)])
+            }
+            : row);
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

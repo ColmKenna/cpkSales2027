@@ -137,6 +137,24 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}?state={order.State}",
             cancellationToken);
 
+    /// <summary>
+    ///     Gives a product on an order a lower price, for one. It is a bad request when the price is not lower, or is lower
+    ///     than the rep's discount allowance reaches.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> OverridePriceAsync(
+        SeenOrder order, Guid productId, decimal price, string reason, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override",
+            new { price, reason, state = order.State },
+            cancellationToken);
+
+    /// <summary>Takes back <see cref="OverridePriceAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveOverrideAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override?state={order.State}",
+            cancellationToken);
+
     /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> CancelOrderAsync(
         int locationId, int orderId, CancellationToken cancellationToken) =>
