@@ -15,13 +15,14 @@ internal sealed record LocationSetup(int? TypeId, IReadOnlyList<int> ProfileIds,
 internal sealed record NamedChoice(int Id, string Name);
 
 /// <summary>A location's setup with everything it can be changed to.</summary>
+/// <param name="Types">The active types, and the one that the location has even if it is archived.</param>
 /// <param name="Masters">The customer's locations that can be the Master Location: all but itself and branches.</param>
 /// <param name="BranchCount">How many locations it is the Master Location of. With any, it cannot have one itself.</param>
 internal sealed record LocationSetupChoices(
     CustomerSummary Customer,
     LocationSummary Location,
     LocationSetup Saved,
-    IReadOnlyList<NamedChoice> Types,
+    IReadOnlyList<TypeChoice> Types,
     IReadOnlyList<NamedChoice> Profiles,
     IReadOnlyList<LocationSummary> Masters,
     int BranchCount);
@@ -45,7 +46,10 @@ internal enum SetLocationSetupStatus
 {
     Saved,
     LocationNotFound,
-    UnknownType,
+
+    /// <summary>The Location Type does not exist, or is archived and not the one that the location has.</summary>
+    TypeNotAvailable,
+
     UnknownProfile,
 
     /// <summary>The Master Location is the location itself, or not one of the same customer's.</summary>
@@ -77,9 +81,10 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         CustomerSummary customer = await own
             .Select(l => new CustomerSummary(l.CustomerId, l.Customer.Name))
             .SingleAsync(cancellationToken);
-        List<NamedChoice> types = await db.LocationTypes.AsNoTracking()
+        List<TypeChoice> types = await db.LocationTypes.AsNoTracking()
+            .Where(type => !type.IsArchived || type.Id == saved.TypeId)
             .OrderBy(type => type.NormalizedName)
-            .Select(type => new NamedChoice(type.Id, type.Name))
+            .Select(type => new TypeChoice(type.Id, type.Name, type.IsArchived))
             .ToListAsync(cancellationToken);
         List<NamedChoice> profiles = await db.LocationProfiles.AsNoTracking()
             .OrderBy(profile => profile.NormalizedName)
@@ -156,7 +161,7 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
                 return SetLocationSetupStatus.Saved;
             if (!saved.IsSameAs(replaces))
                 return SetLocationSetupStatus.SetupChanged;
-            if (await FindProblemAsync(customerId, locationId, setup, cancellation) is { } problem)
+            if (await FindProblemAsync(customerId, locationId, setup, saved, cancellation) is { } problem)
                 return problem;
 
             Location location = await db.Locations.SingleAsync(l => l.Id == locationId, cancellation);
@@ -171,10 +176,15 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         }, cancellationToken);
 
     private async Task<SetLocationSetupStatus?> FindProblemAsync(
-        int customerId, int locationId, LocationSetup setup, CancellationToken cancellationToken)
+        int customerId,
+        int locationId,
+        LocationSetup setup,
+        LocationSetup saved,
+        CancellationToken cancellationToken)
     {
-        if (setup.TypeId is { } typeId && !await db.LocationTypes.AnyAsync(t => t.Id == typeId, cancellationToken))
-            return SetLocationSetupStatus.UnknownType;
+        if (setup.TypeId is { } typeId && typeId != saved.TypeId &&
+            !await db.LocationTypes.AnyAsync(t => t.Id == typeId && !t.IsArchived, cancellationToken))
+            return SetLocationSetupStatus.TypeNotAvailable;
 
         // Compared here and not in the query, so that the size of a request does not matter to the database.
         List<int> profiles = await db.LocationProfiles.Select(p => p.Id).ToListAsync(cancellationToken);

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225070306_AddEnteredPositions";
+    public override string LastMigrationId => "20261225072057_AddContactTypes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -559,7 +559,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(100)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int?>("TypeId")
+                    .HasColumnType("int");
+
                 b.HasKey("Id");
+
+                b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName")
                     .IsUnique();
@@ -567,6 +572,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
                 b.ToTable("Contacts");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.ContactType", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("ContactTypes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>
@@ -775,6 +810,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int");
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1518,7 +1556,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.ContactType", "Type")
+                    .WithMany()
+                    .HasForeignKey("TypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Customer");
+
+                b.Navigation("Type");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.County", b =>

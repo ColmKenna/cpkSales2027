@@ -84,7 +84,7 @@ public sealed class GapListsModel(HeadOfficeCustomerClient api, ManagerClient ma
 
         // A new main contact must be linked to the location first. Linking someone again changes nothing.
         ApiCallResult<ContactDto> linked = await ReadAccessAsync(isNew
-            ? api.AddContactAsync(CustomerId, locationId, Name!, cancellationToken)
+            ? api.AddContactAsync(CustomerId, locationId, Name!, null, cancellationToken)
             : api.LinkContactAsync(CustomerId, locationId, ContactId!.Value, cancellationToken));
         if (linked.StatusCode == HttpStatusCode.Conflict)
             return await RefuseAsync(
