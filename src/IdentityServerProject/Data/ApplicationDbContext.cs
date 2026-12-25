@@ -6,12 +6,9 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace IdentityServerProject.Data;
 
-public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IDataProtectionKeyContext
+public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+    : IdentityDbContext<ApplicationUser>(options), IDataProtectionKeyContext
 {
-    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
-    {
-    }
-
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<SecretRevealRecord> SecretRevealRecords => Set<SecretRevealRecord>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
