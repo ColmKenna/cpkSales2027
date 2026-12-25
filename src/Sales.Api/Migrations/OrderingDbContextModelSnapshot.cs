@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225114502_AddBasePriceWhenSet";
+    public override string LastMigrationId => "20261225120518_AddCustomerPriceTiers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1248,6 +1248,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Orders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TierId")
+                    .HasColumnType("int");
+
+                b.HasKey("CustomerId", "TierId");
+
+                b.HasIndex("TierId");
+
+                b.ToTable("CustomerPriceTiers");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTier", b =>
             {
                 var id = b.Property<int>("Id")
@@ -2199,6 +2214,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("FromCounty");
 
                 b.Navigation("Town");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.PriceTier", "Tier")
+                    .WithMany()
+                    .HasForeignKey("TierId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+
+                b.Navigation("Tier");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTierProduct", b =>

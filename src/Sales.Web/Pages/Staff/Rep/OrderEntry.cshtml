@@ -149,7 +149,7 @@
                 <li id="product-@product.Id">
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
+                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (@product.PriceKind)</div>
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
@@ -216,7 +216,6 @@ else if (!isEmpty || !isConfirming)
         else
         {
             bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity);
-            string priceKind = isPending ? "fixed price" : "base price";
             <ul class="products" role="list">
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
                 {
@@ -226,7 +225,7 @@ else if (!isEmpty || !isConfirming)
                             <strong>@name</strong> @line.Product?.Sku
                             @if (line is { UnitPrice: { } price, Total: { } total })
                             {
-                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@priceKind): <strong>@total.ToString("C")</strong></div>
+                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(isPending ? OrderEntryModel.FixedPriceKind : line.Product?.PriceKind)): <strong>@total.ToString("C")</strong></div>
                             }
                             else
                             {

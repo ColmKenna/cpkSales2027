@@ -766,6 +766,42 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_ReplaceNoCustomerTiersUnseen_When_TwoChangesRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Guid spf30 = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var tiers = new PriceTierStore(db);
+        int ten = (await tiers.AddAsync("Tier A", 10m))!.Id, twenty = (await tiers.AddAsync("Tier B", 20m))!.Id;
+
+        // Both saw no tiers, so the second one is refused whichever that is.
+        SetCustomerPriceTiersStatus[] results = await Task.WhenAll(SetAsync(ten), SetAsync(twenty));
+
+        Assert.Equal([SetCustomerPriceTiersStatus.Saved, SetCustomerPriceTiersStatus.TiersChanged], results.Order());
+        bool isFirst = results[0] == SetCustomerPriceTiersStatus.Saved;
+        CustomerPriceTiers saved = (await new CustomerPriceTierStore(db, tiers).FindAsync(customer))!;
+        Assert.Equal([isFirst ? ten : twenty], saved.AssignedIds);
+        Assert.Equal(isFirst ? 10.80m : 9.60m, Assert.Single(saved.Sample).Customer.Price);
+        Assert.Equal(saved.Sample[0].Customer.Price, Assert.Single(
+            await new RepProductStore(db, TimeProvider.System).ReadAtAsync(shop, "colm", [spf30])).UnitPrice);
+
+        async Task<SetCustomerPriceTiersStatus> SetAsync(int tier)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new CustomerPriceTierStore(own, new PriceTierStore(own)).SetAsync(customer, [tier], []);
+        }
+    }
+
+    [Fact]
     public async Task Should_SaveAndRevertAPositionOnce_When_TheSameRequestsRace()
     {
         await MigrateAsync();

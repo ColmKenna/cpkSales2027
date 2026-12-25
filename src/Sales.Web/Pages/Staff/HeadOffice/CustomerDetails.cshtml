@@ -18,6 +18,13 @@
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
 <section class="card">
+    <h2>Price Tiers</h2>
+    <p>@(Model.Details.PriceTiers.Length == 0
+            ? "None, so every Location pays the Base Price."
+            : $"{string.Join(", ", Model.Details.PriceTiers)}. They count for every Location.")</p>
+    <a class="btn btn-secondary" asp-page="./CustomerPriceTiers" asp-route-customerId="@Model.CustomerId">Choose Price Tiers</a>
+</section>
+<section class="card">
     <h2>Add a location</h2>
     <p>Find the town first. The location takes its county and region from the town.</p>
     <form method="get" class="form-row" asp-route-customerId="@Model.CustomerId">
