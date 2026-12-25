@@ -25,7 +25,7 @@
 }
 <p class="call-help">
     Correct or remove what you recorded. You cannot add to a saved Call.
-    @if (call.IsAssigned)
+    @if (call.CanRecord)
     {
         <text>If you forgot something, <a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@call.Id">record a follow-up Call</a>.</text>
     }

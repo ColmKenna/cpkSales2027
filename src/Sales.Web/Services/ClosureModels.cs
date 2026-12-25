@@ -35,5 +35,32 @@ public sealed record ClosureStateDto(DateOnly Today, ClosureDetailsDto? Closure)
     private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 }
 
+/// <summary>Whether a location is closed for good, and which of its orders that matters to.</summary>
+/// <param name="ClosedAt">Since when it is closed, or null while it is open.</param>
+/// <param name="DraftOrders">How many drafts can't be submitted while it is closed.</param>
+/// <param name="PendingOrders">How many submitted orders wait for the cut-off, which carry on either way.</param>
+public sealed record PermanentClosureDto(DateTimeOffset? ClosedAt, int DraftOrders, int PendingOrders)
+{
+    /// <summary>Such as "Closed for good since 14 Oct 2026".</summary>
+    public static string Describe(DateTimeOffset closedAt) =>
+        $"Closed for good since {closedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}";
+
+    /// <summary>What closing it does to the drafts that it has, or null when there are none.</summary>
+    public string? DraftText => DraftOrders switch
+    {
+        0 => null,
+        1 => "1 Draft Order can't be submitted. It stays, and its rep can delete it.",
+        _ => $"{DraftOrders} Draft Orders can't be submitted. They stay, and their reps can delete them."
+    };
+
+    /// <summary>What closing it does to the submitted orders that it has, or null when there are none.</summary>
+    public string? PendingText => PendingOrders switch
+    {
+        0 => null,
+        1 => "1 Pending Order continues normally.",
+        _ => $"{PendingOrders} Pending Orders continue normally."
+    };
+}
+
 /// <summary>What Sales.Api saved as a location's closure. Null means none.</summary>
 public sealed record SavedClosureDto(ClosedDaysDto? Closure);

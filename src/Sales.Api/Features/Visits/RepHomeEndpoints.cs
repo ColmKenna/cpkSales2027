@@ -19,6 +19,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
+        services.AddScoped<PermanentClosureStore>();
         services.AddScoped<LocationGapStore>();
         services.AddScoped<RepProductStore>();
         services.AddScoped<StockSuggestionStore>();

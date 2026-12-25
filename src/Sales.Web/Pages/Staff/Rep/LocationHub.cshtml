@@ -21,21 +21,32 @@
 {
     <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
 }
-@if (Model.Hub.Closure is { Text: { } closed })
+@if (Model.Hub.ClosedAt is { } closedAt)
+{
+    if (Model.ClosureProblem is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
+    }
+    <div class="alert alert-warning">
+        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
+    </div>
+}
+else if (Model.Hub.Closure is { Text: { } closed })
 {
     <div class="alert alert-warning">
         <strong>@closed</strong><br />
         You can still record Calls and take Orders. <a href="#@ClosureCard.Fragment">See the closure</a>
     </div>
 }
-@if (Model.Hub.IsAssigned)
+@if (Model.Hub.CanRecord)
 {
     <p class="actions">
         <a class="btn btn-primary" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
         <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
     </p>
 }
-else
+else if (!Model.Hub.IsAssigned)
 {
     <div class="alert alert-warning">
         <strong>No longer assigned to you</strong><br />
@@ -122,7 +133,7 @@ else
         }
     </section>
 }
-@if (Model.Hub.Closure is { } closure)
+@if (!Model.Hub.Location.IsClosed && Model.Hub.Closure is { } closure)
 {
     <partial name="_ClosureCard"
              model='new ClosureCard(closure, "you", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
@@ -148,7 +159,7 @@ else
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
                             <partial name="_RecordedOrder"
-                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.IsAssigned) : null)" />
+                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.CanRecord) : null)" />
                         }
                         <p>
                             Recorded by @(activity.RepName ?? "you")

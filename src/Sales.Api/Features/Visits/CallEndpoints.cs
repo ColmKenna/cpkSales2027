@@ -59,6 +59,7 @@ internal static class CallEndpoints
         return result.Status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
+            SaveCallStatus.LocationClosed => Results.StatusCode(StatusCodes.Status410Gone),
             SaveCallStatus.OriginalNotFound => Refuse(
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),

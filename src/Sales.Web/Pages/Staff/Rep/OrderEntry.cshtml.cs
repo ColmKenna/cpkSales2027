@@ -323,7 +323,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     // The location's own page says whose it is now and what state its orders are in.
     private RedirectToPageResult Close(string whatFailed)
     {
-        ProblemMessage = $"{whatFailed} It was submitted, accepted or cancelled after the page opened, or this Location is no longer assigned to you.";
+        ProblemMessage = $"{whatFailed} It was submitted, accepted or cancelled after the page opened, or this Location was closed for good or is no longer assigned to you.";
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
@@ -344,7 +344,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         if (order.StatusCode == HttpStatusCode.Conflict)
         {
-            ProblemMessage = "You can take a new Order only at a Location that is assigned to you.";
+            ProblemMessage = "You can take a new Order only at an open Location that is assigned to you.";
             return RedirectToPage("./LocationHub", new { LocationId });
         }
 

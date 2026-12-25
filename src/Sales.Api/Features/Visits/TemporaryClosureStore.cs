@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -28,7 +29,10 @@ internal enum SetClosureStatus
     NotAllowed,
 
     /// <summary>The location no longer has the closure that this one was to replace.</summary>
-    ClosureChanged
+    ClosureChanged,
+
+    /// <summary>The location is closed for good, which leaves its temporary closure as it is.</summary>
+    LocationClosed
 }
 
 /// <param name="Problem">Why the days can't be saved, when that is so.</param>
@@ -112,6 +116,9 @@ internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore 
         string? repId,
         CancellationToken cancellationToken)
     {
+        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
+            return new SetClosureResult(SetClosureStatus.LocationClosed);
+
         DateOnly today = _calendar.Today;
         TemporaryClosure? closure = await NotEnded(locationId, today).SingleOrDefaultAsync(cancellationToken);
         ClosedDays? saved = closure is null ? null : new ClosedDays(closure.StartsOn, closure.EndsOn);

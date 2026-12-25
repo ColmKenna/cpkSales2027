@@ -31,6 +31,8 @@ public sealed class LocationHubModel(RepClient api) : ClosurePageModel
 
     public override ClosureStateDto? Closure => Hub?.Closure;
 
+    private protected override bool IsClosedForGood => Hub.Location.IsClosed;
+
     private protected override object LocationRoute => new { LocationId };
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);

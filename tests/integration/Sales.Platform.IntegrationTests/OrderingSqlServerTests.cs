@@ -827,6 +827,69 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_CloseOnceAndSubmitNothingAfter_When_ADraftIsSubmittedAtTheSameTime()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await CoverageOn(db).AssignAsync(
+            new PlaceKey(CoverageLevel.Location, shop),
+            new StaffMember("rep-a", "Rep", null),
+            "manager",
+            [new ExpectedMove(null, 1)]));
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Plasters", 2m)).Item!.Id;
+        List<int> drafts = [];
+        for (int i = 0; i < 6; i++)
+            drafts.Add((await OrdersOn(db).StartAsync(shop, "rep-a", Guid.NewGuid(), new OrderEntry(product, 4))).OrderId!.Value);
+
+        Task<PermanentClosureState?>[] closing = [.. Enumerable.Range(0, 3).Select(CloseAsync)];
+        DraftOrderResult[] submitted = await Task.WhenAll(drafts.Select(SubmitAsync));
+        PermanentClosureState?[] closed = await Task.WhenAll(closing);
+
+        PermanentClosure closure = Assert.Single(await db.PermanentClosures.AsNoTracking().ToListAsync());
+        Assert.All(closed, state => Assert.NotNull(state!.ClosedAt));
+        Assert.Null(closure.ReopenedAtUtc);
+        Assert.All(submitted, result => Assert.Contains(result.Status, new[] { DraftOrderStatus.Done, DraftOrderStatus.Closed }));
+        Assert.Equal(
+            submitted.Count(result => result.Status == DraftOrderStatus.Done),
+            await db.LocationOrders.CountAsync(order => order.State == LocationOrderState.Pending));
+        foreach (int draft in drafts.Where((_, i) => submitted[i].Status == DraftOrderStatus.Closed))
+            Assert.Equal(DraftOrderStatus.Closed, (await SubmitAsync(draft)).Status);
+
+        async Task<PermanentClosureState?> CloseAsync(int by)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new PermanentClosureStore(own, TimeProvider.System).SetAsync(customer, shop, true, $"office-{by}");
+        }
+
+        async Task<DraftOrderResult> SubmitAsync(int draft)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await OrdersOn(own).SubmitAsync(shop, "rep-a", draft, [new ReviewedLine(product, 4, 2m)]);
+        }
+
+        static DraftOrderStore OrdersOn(OrderingDbContext context) => new(
+            context,
+            CoverageOn(context),
+            new RepProductStore(context, TimeProvider.System),
+            TestCutOff.FarAway(),
+            TimeProvider.System);
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    [Fact]
     public async Task Should_KeepOneMove_When_TheTownIsMovedToTwoCountiesAtOnce()
     {
         await MigrateAsync();

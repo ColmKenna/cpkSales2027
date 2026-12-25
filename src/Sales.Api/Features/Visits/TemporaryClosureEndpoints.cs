@@ -50,7 +50,7 @@ internal static class TemporaryClosureEndpoints
             request.Replaces,
             cancellationToken));
 
-    /// <summary>Answers 409 when the location has another closure than the caller saw.</summary>
+    /// <summary>Answers 409 when the location has another closure than the caller saw, or is closed for good.</summary>
     private static IResult Describe(SetClosure request, SetClosureResult result) => result.Status switch
     {
         SetClosureStatus.Saved => Results.Ok(request),

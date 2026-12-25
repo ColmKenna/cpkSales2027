@@ -5,7 +5,8 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
-internal sealed record RepLocationMatch(int Id, string Name, string Customer, string Town);
+/// <param name="IsClosed">Whether it is closed for good.</param>
+internal sealed record RepLocationMatch(int Id, string Name, string Customer, string Town, bool IsClosed);
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -28,7 +29,8 @@ internal sealed record RepMainContact(string Name, bool IsActive);
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
 ///     was theirs before but is not now. Positions has the location's position and then the one before it, as far as
-///     there are any, and nothing for a former owner. Closure is null for a former owner too.
+///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
+///     location is closed for good, in the reps' local time, or null while it is open.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
@@ -37,6 +39,7 @@ internal sealed record RepLocation(
     bool IsAssigned,
     IReadOnlyList<RepPosition> Positions,
     ClosureState? Closure,
+    DateTimeOffset? ClosedAt,
     IReadOnlyList<LocationActivity> Recent);
 
 /// <summary>Finds and opens locations for the rep who owns them.</summary>
@@ -68,7 +71,8 @@ internal sealed class RepLocationStore(
         List<RepLocationMatch> rows = await following
             .InListOrder()
             .Take(PageLimit + 1)
-            .Select(l => new RepLocationMatch(l.Id, l.Name, l.Customer.Name, l.Town.Name))
+            .Select(l => new RepLocationMatch(
+                l.Id, l.Name, l.Customer.Name, l.Town.Name, l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -93,18 +97,25 @@ internal sealed class RepLocationStore(
             isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
         ClosureState? closure =
             isAssigned ? await closures.ReadAsync(locationId, repId, cancellationToken) : null;
+        DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
+            .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
+            .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
+            .SingleOrDefaultAsync(cancellationToken);
+        closedAt = closedAt is { } utc ? BusinessCalendar.ToLocal(utc) : null;
         return await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new RepLocation(
                 new LocationSummary(
                     l.Id,
                     l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
+                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                    closedAt != null),
                 l.Customer.Name,
                 l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
                 taken,
                 closure,
+                closedAt,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }
