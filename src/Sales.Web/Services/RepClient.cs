@@ -11,9 +11,22 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
-    /// <summary>Reads what the signed-in rep has recorded today.</summary>
-    internal Task<ApiCallResult<RepDayDto>> GetRepDayAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<RepDayDto>(RepHomePath, cancellationToken);
+    /// <summary>Reads what the signed-in rep has recorded today, and which orders of theirs lost products.</summary>
+    internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
+
+    /// <summary>
+    ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it
+    ///     again is safe.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> TellNotSuppliedAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.PutAsync<ChangedOrderDto>($"{RepOrderPath(locationId, orderId)}/told", cancellationToken);
+
+    /// <summary>Takes back <see cref="TellNotSuppliedAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> UndoToldAsync(
+        int locationId, int orderId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>($"{RepOrderPath(locationId, orderId)}/told", cancellationToken);
 
     /// <summary>Searches the locations that the signed-in rep owns, or lists them all when there is no search.</summary>
     internal Task<ApiCallResult<RepLocationMatchesDto>> FindRepLocationsAsync(
@@ -33,6 +46,24 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         int locationId, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepLocationDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}"), cancellationToken);
+
+    /// <summary>
+    ///     Saves what the signed-in rep's device read as the position of a location of theirs, or says why they must
+    ///     confirm it first. Sending the same reading again is safe.
+    /// </summary>
+    internal Task<ApiCallResult<CapturedPositionDto>> CapturePositionAsync(
+        int locationId, PositionReadingDto reading, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<CapturedPositionDto>(PositionsPath(locationId), reading, cancellationToken);
+
+    /// <summary>
+    ///     Goes back to the position before the one that the rep saw. Sending it again is safe. It is a conflict when
+    ///     someone has taken another position since.
+    /// </summary>
+    internal Task<ApiCallResult<RevertedPositionDto>> RevertPositionAsync(
+        int locationId, int positionId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<RevertedPositionDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{PositionsPath(locationId)}/{positionId}"),
+            cancellationToken);
 
     /// <summary>
     ///     Records a call at a location that the signed-in rep owns. Sending the same call again is safe: it is
@@ -176,6 +207,9 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 $"{RepProductsPath}/named",
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
+
+    private static string PositionsPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");
 
     private static string RepOrdersPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/orders");

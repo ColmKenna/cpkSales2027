@@ -8,6 +8,12 @@ internal sealed class Contact
     public Customer Customer { get; init; } = null!;
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
+
+    /// <summary>
+    ///     False once they no longer deal with orders. It applies at every location they are linked to, and those
+    ///     links stay. A location whose main contact is inactive needs a replacement.
+    /// </summary>
+    public bool IsActive { get; set; } = true;
 }
 
 /// <summary>Links a contact to one of the locations of the contact's own customer.</summary>

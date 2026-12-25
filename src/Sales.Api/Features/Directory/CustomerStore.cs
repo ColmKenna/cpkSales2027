@@ -102,6 +102,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
         return added ? new CustomerSummary(customer.Id, customer.Name) : null;
     }
 
+    /// <summary>Adds a location. An archived town counts as not found, because it takes no new ones.</summary>
     public async Task<AddLocationResult> AddLocationAsync(
         int customerId, string name, int townId, CancellationToken cancellationToken = default)
     {
@@ -109,7 +110,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
             return new AddLocationResult(AddLocationStatus.CustomerNotFound);
 
         TownSummary? town = await db.Towns.AsNoTracking()
-            .Where(t => t.Id == townId)
+            .Where(t => t.Id == townId && !t.IsArchived)
             .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
             .SingleOrDefaultAsync(cancellationToken);
         if (town is null)

@@ -74,11 +74,11 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
-h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .places + .form-row {
+h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a {
+.path, .path a, .pagination a, .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -131,6 +131,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .places div > span + :not(span) {
     flex-shrink: 0;
+}
+
+/* A name and a link line up with the taller button beside them. */
+.places div:has(> .actions), .places .actions {
+    align-items: center;
 }
 
 /* Hidden words in a link scroll with the table instead of widening the page. */
@@ -190,6 +195,10 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .alert-error a {
     color: inherit;
+}
+
+.card h2 + .alert {
+    margin-top: 1rem;
 }
 
 .alert-warning {
@@ -519,6 +528,48 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-top: 0;
 }
 
+/* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
+.not-supplied > summary, .inactive > summary, .revert > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.not-supplied h3, .not-supplied li p {
+    margin: 0;
+}
+
+.not-supplied h3 {
+    font-size: 1rem;
+}
+
+.not-supplied h3 a {
+    color: var(--accent);
+}
+
+.not-supplied .counts li {
+    display: list-item;
+    border: 0;
+    padding: .25rem 0;
+}
+
+.not-supplied form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+
+.not-supplied .told {
+    background: var(--bg);
+}
+
+.not-supplied .told, .not-supplied .told a {
+    color: var(--muted);
+}
+
 .stock-line {
     display: flex;
     flex-wrap: wrap;
@@ -540,6 +591,15 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .summary a, .call-help a {
     color: var(--accent);
+}
+
+/* A location's position. */
+#set-position p {
+    margin: .5rem 0;
+}
+
+.revert p {
+    margin-top: 0;
 }
 
 /* Keeps the line breaks that the rep typed. */

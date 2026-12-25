@@ -34,10 +34,10 @@
         {
             <li>@ProductCount.Describe(retired) @(retired == 1 ? "is" : "are") retired, and Unavailable already</li>
         }
-        <li>@(preview.OpenOrders == 1 ? "1 open Order" : $"{preview.OpenOrders} open Orders") will still be processed</li>
+        <li>@(preview.OpenOrders == 1 ? "1 open Order" : $"{preview.OpenOrders} open Orders") will still be processed, without the products that are Unavailable at the order cut-off</li>
     </ul>
     <p>This applies at once. Reps can no longer choose @name on the Order Pad@(unavailable > 0
-        ? ", and nobody can add an Unavailable product to an Order. Draft and Pending Orders that already have one keep it, and reps can still count it in a Stock Check."
+        ? ", and nobody can add an Unavailable product to an Order. Draft and Pending Orders that already have one keep it until the order cut-off, and reps can still count it in a Stock Check."
         : ".")</p>
     <form method="post" class="actions" asp-page="./ArchiveRange" asp-route-rangeId="@Model.RangeId">
         <input type="hidden" name="Unavailable" value="@unavailable" />

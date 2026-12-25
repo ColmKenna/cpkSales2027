@@ -292,11 +292,11 @@ public sealed class CoverageStoreTests : IAsyncLifetime
         // Overridden-former owner (had region assignment, but town was always assigned to Aoife).
         Assert.Equal(RepOwnership.Never, await observedStore.ReadOwnershipAsync(shop.Id, Brian.Id));
 
-        // Unrelated rep short-circuits after the current check + RepId check without loading full place history.
+        // Unrelated rep short-circuits after the current check, location/town-move lookups, and RepId check without loading full place history.
         capture.Commands.Clear();
         Assert.Equal(RepOwnership.Never, await observedStore.ReadOwnershipAsync(shop.Id, "rep-never"));
-        Assert.Equal(2, capture.Commands.Count);
-        Assert.Contains("RepId", capture.Commands[1], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(4, capture.Commands.Count);
+        Assert.Contains("RepId", capture.Commands[^1], StringComparison.OrdinalIgnoreCase);
 
         // Missing location returns Never.
         Assert.Equal(RepOwnership.Never, await observedStore.ReadOwnershipAsync(int.MaxValue, Aoife.Id));

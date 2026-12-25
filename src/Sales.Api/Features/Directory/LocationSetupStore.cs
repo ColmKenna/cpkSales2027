@@ -1,0 +1,270 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+
+namespace Sales.Api.Features.Directory;
+
+/// <summary>What Head Office chooses about a location. Every part is optional.</summary>
+internal sealed record LocationSetup(int? TypeId, IReadOnlyList<int> ProfileIds, int? MasterLocationId)
+{
+    public bool IsSameAs(LocationSetup other) =>
+        TypeId == other.TypeId && MasterLocationId == other.MasterLocationId &&
+        ProfileIds.ToHashSet().SetEquals(other.ProfileIds);
+}
+
+internal sealed record NamedChoice(int Id, string Name);
+
+/// <summary>A location's setup with everything it can be changed to.</summary>
+/// <param name="Masters">The customer's locations that can be the Master Location: all but itself and branches.</param>
+/// <param name="BranchCount">How many locations it is the Master Location of. With any, it cannot have one itself.</param>
+internal sealed record LocationSetupChoices(
+    CustomerSummary Customer,
+    LocationSummary Location,
+    LocationSetup Saved,
+    IReadOnlyList<NamedChoice> Types,
+    IReadOnlyList<NamedChoice> Profiles,
+    IReadOnlyList<LocationSummary> Masters,
+    int BranchCount);
+
+internal sealed record ResolvedThreshold(CatalogItemSummary Product, ResolvedDefault<decimal> Threshold);
+
+/// <summary>A location's setup in words, with the defaults that its profiles settle on together.</summary>
+/// <param name="Thresholds">One page of the products that have a threshold here.</param>
+/// <param name="Next">The SKU of the last product shown, or null on the last page.</param>
+internal sealed record LocationOverview(
+    string? Type,
+    IReadOnlyList<NamedChoice> Profiles,
+    LocationSummary? MasterLocation,
+    IReadOnlyList<LocationSummary> Branches,
+    ResolvedDefault<int>? VisitEveryWeeks,
+    ResolvedDefault<int>? VisitMinutes,
+    IReadOnlyList<ResolvedThreshold> Thresholds,
+    string? Next);
+
+internal enum SetLocationSetupStatus
+{
+    Saved,
+    LocationNotFound,
+    UnknownType,
+    UnknownProfile,
+
+    /// <summary>The Master Location is the location itself, or not one of the same customer's.</summary>
+    MasterNotAllowed,
+
+    /// <summary>The Master Location is a branch, or the location has branches, so there would be two levels.</summary>
+    MasterIsBranch,
+
+    /// <summary>The location no longer has the setup that this one was to replace.</summary>
+    SetupChanged
+}
+
+/// <summary>
+///     Reads and replaces a location's type, profiles and Master Location, and resolves the defaults that follow from
+///     its profiles. A Master Location belongs to the same customer and is not a branch itself.
+/// </summary>
+internal sealed class LocationSetupStore(OrderingDbContext db)
+{
+    /// <summary>Returns null when the customer has no such location.</summary>
+    public async Task<LocationSetupChoices?> FindAsync(
+        int customerId, int locationId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<Location> own = db.Locations.AsNoTracking()
+            .Where(l => l.Id == locationId && l.CustomerId == customerId);
+        if (await Summaries(own).SingleOrDefaultAsync(cancellationToken) is not { } location ||
+            await ReadSetupAsync(customerId, locationId, cancellationToken) is not { } saved)
+            return null;
+
+        CustomerSummary customer = await own
+            .Select(l => new CustomerSummary(l.CustomerId, l.Customer.Name))
+            .SingleAsync(cancellationToken);
+        List<NamedChoice> types = await db.LocationTypes.AsNoTracking()
+            .OrderBy(type => type.NormalizedName)
+            .Select(type => new NamedChoice(type.Id, type.Name))
+            .ToListAsync(cancellationToken);
+        List<NamedChoice> profiles = await db.LocationProfiles.AsNoTracking()
+            .OrderBy(profile => profile.NormalizedName)
+            .Select(profile => new NamedChoice(profile.Id, profile.Name))
+            .ToListAsync(cancellationToken);
+        int branchCount = await db.Locations.CountAsync(l => l.MasterLocationId == locationId, cancellationToken);
+
+        // Read in full, not in pages: these are one customer's shops, to choose from by name.
+        List<LocationSummary> masters = branchCount > 0
+            ? []
+            : await Summaries(db.Locations.AsNoTracking()
+                    .Where(l => l.CustomerId == customerId && l.Id != locationId && l.MasterLocationId == null))
+                .ToListAsync(cancellationToken);
+        return new LocationSetupChoices(customer, location, saved, types, profiles, masters, branchCount);
+    }
+
+    /// <summary>Returns null when the customer has no such location.</summary>
+    /// <param name="afterSku">The SKU to list the thresholds after.</param>
+    public async Task<LocationOverview?> FindOverviewAsync(
+        int customerId, int locationId, string? afterSku, CancellationToken cancellationToken = default)
+    {
+        var location = await db.Locations.AsNoTracking()
+            .Where(l => l.Id == locationId && l.CustomerId == customerId)
+            .Select(l => new { Type = l.Type!.Name, l.MasterLocationId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (location is null)
+            return null;
+
+        var profiles = await db.LocationProfileLinks.AsNoTracking()
+            .Where(link => link.LocationId == locationId)
+            .OrderBy(link => link.Profile.NormalizedName)
+            .Select(link => new
+            {
+                link.ProfileId, link.Profile.Name, link.Profile.VisitEveryWeeks, link.Profile.VisitMinutes
+            })
+            .ToListAsync(cancellationToken);
+        LocationSummary? master = await Summaries(
+                db.Locations.AsNoTracking().Where(l => l.Id == location.MasterLocationId))
+            .SingleOrDefaultAsync(cancellationToken);
+        List<LocationSummary> branches = await Summaries(
+                db.Locations.AsNoTracking().Where(l => l.MasterLocationId == locationId))
+            .ToListAsync(cancellationToken);
+        (IReadOnlyList<ResolvedThreshold> thresholds, string? next) =
+            await ResolveThresholdsAsync(locationId, afterSku, cancellationToken);
+
+        return new LocationOverview(
+            location.Type,
+            profiles.ConvertAll(profile => new NamedChoice(profile.ProfileId, profile.Name)),
+            master,
+            branches,
+            MostDemanding.Resolve(
+                profiles.ConvertAll(profile => (profile.Name, profile.VisitEveryWeeks)), MostDemanding.VisitEveryWeeks),
+            MostDemanding.Resolve(
+                profiles.ConvertAll(profile => (profile.Name, profile.VisitMinutes)), MostDemanding.VisitMinutes),
+            thresholds,
+            next);
+    }
+
+    /// <summary>
+    ///     Replaces all of it at once. Nothing is saved unless the location still has the setup that the caller saw,
+    ///     so nobody's change is undone unseen. Saving what is there already always works.
+    /// </summary>
+    public Task<SetLocationSetupStatus> SetAsync(
+        int customerId,
+        int locationId,
+        LocationSetup setup,
+        LocationSetup replaces,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            if (await ReadSetupAsync(customerId, locationId, cancellation) is not { } saved)
+                return SetLocationSetupStatus.LocationNotFound;
+            if (saved.IsSameAs(setup))
+                return SetLocationSetupStatus.Saved;
+            if (!saved.IsSameAs(replaces))
+                return SetLocationSetupStatus.SetupChanged;
+            if (await FindProblemAsync(customerId, locationId, setup, cancellation) is { } problem)
+                return problem;
+
+            Location location = await db.Locations.SingleAsync(l => l.Id == locationId, cancellation);
+            location.TypeId = setup.TypeId;
+            location.MasterLocationId = setup.MasterLocationId;
+            db.LocationProfileLinks.RemoveRange(saved.ProfileIds.Except(setup.ProfileIds).Select(Link));
+            db.LocationProfileLinks.AddRange(setup.ProfileIds.Except(saved.ProfileIds).Select(Link));
+            await db.SaveChangesAsync(cancellation);
+            return SetLocationSetupStatus.Saved;
+
+            LocationProfileLink Link(int profileId) => new() { LocationId = locationId, ProfileId = profileId };
+        }, cancellationToken);
+
+    private async Task<SetLocationSetupStatus?> FindProblemAsync(
+        int customerId, int locationId, LocationSetup setup, CancellationToken cancellationToken)
+    {
+        if (setup.TypeId is { } typeId && !await db.LocationTypes.AnyAsync(t => t.Id == typeId, cancellationToken))
+            return SetLocationSetupStatus.UnknownType;
+
+        // Compared here and not in the query, so that the size of a request does not matter to the database.
+        List<int> profiles = await db.LocationProfiles.Select(p => p.Id).ToListAsync(cancellationToken);
+        if (setup.ProfileIds.Except(profiles).Any())
+            return SetLocationSetupStatus.UnknownProfile;
+
+        if (setup.MasterLocationId is not { } masterId)
+            return null;
+
+        var master = await db.Locations
+            .Where(l => l.Id == masterId && l.Id != locationId && l.CustomerId == customerId)
+            .Select(l => new { l.MasterLocationId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (master is null)
+            return SetLocationSetupStatus.MasterNotAllowed;
+
+        return master.MasterLocationId is not null ||
+               await db.Locations.AnyAsync(l => l.MasterLocationId == locationId, cancellationToken)
+            ? SetLocationSetupStatus.MasterIsBranch
+            : null;
+    }
+
+    private async Task<LocationSetup?> ReadSetupAsync(
+        int customerId, int locationId, CancellationToken cancellationToken)
+    {
+        var location = await db.Locations.AsNoTracking()
+            .Where(l => l.Id == locationId && l.CustomerId == customerId)
+            .Select(l => new { l.TypeId, l.MasterLocationId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (location is null)
+            return null;
+
+        List<int> profiles = await db.LocationProfileLinks.AsNoTracking()
+            .Where(link => link.LocationId == locationId)
+            .OrderBy(link => link.ProfileId)
+            .Select(link => link.ProfileId)
+            .ToListAsync(cancellationToken);
+        return new LocationSetup(location.TypeId, profiles, location.MasterLocationId);
+    }
+
+    private async Task<(IReadOnlyList<ResolvedThreshold> Thresholds, string? Next)> ResolveThresholdsAsync(
+        int locationId, string? afterSku, CancellationToken cancellationToken)
+    {
+        // A threshold in a unit that the product no longer has does not apply.
+        IQueryable<LocationProfileThreshold> applying = db.LocationProfileThresholds.AsNoTracking()
+            .Where(threshold => threshold.Unit == threshold.Product.Unit)
+            .Where(threshold => db.LocationProfileLinks.Any(
+                link => link.LocationId == locationId && link.ProfileId == threshold.ProfileId));
+
+        IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking()
+            .Where(item => applying.Any(threshold => threshold.ProductId == item.Id));
+        if (!string.IsNullOrEmpty(afterSku))
+            products = products.Where(item => string.Compare(item.Sku, afterSku) > 0);
+
+        const int limit = CursorPagination.DefaultPageLimit;
+        List<CatalogItemSummary> page = await products
+            .OrderBy(item => item.Sku)
+            .Take(limit + 1)
+            .Select(item => new CatalogItemSummary(
+                item.Id, item.Sku, item.Name, item.UnitPrice,
+                new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)))
+            .ToListAsync(cancellationToken);
+        string? next = CursorPagination.TrimLookahead(page, limit) ? page[^1].Sku : null;
+
+        List<Guid> shown = page.ConvertAll(product => product.Id);
+        var asked = await applying
+            .Where(threshold => shown.Contains(threshold.ProductId))
+            .OrderBy(threshold => threshold.Profile.NormalizedName)
+            .Select(threshold => new { threshold.ProductId, Profile = threshold.Profile.Name, threshold.Threshold })
+            .ToListAsync(cancellationToken);
+        ILookup<Guid, (string, decimal?)> byProduct =
+            asked.ToLookup(row => row.ProductId, row => (row.Profile, (decimal?)row.Threshold));
+
+        // Only a threshold that was taken away between the two reads leaves a product without one.
+        return ([.. page
+            .Select(product => (
+                Product: product,
+                Threshold: MostDemanding.Resolve([.. byProduct[product.Id]], MostDemanding.Threshold)))
+            .Where(row => row.Threshold is not null)
+            .Select(row => new ResolvedThreshold(row.Product, row.Threshold!))], next);
+    }
+
+    // Branches often share one name, so the town and then the id decide their order.
+    private static IQueryable<LocationSummary> Summaries(IQueryable<Location> locations) =>
+        locations
+            .OrderBy(l => l.NormalizedName)
+            .ThenBy(l => l.Town.NormalizedName)
+            .ThenBy(l => l.Id)
+            .Select(l => new LocationSummary(
+                l.Id,
+                l.Name,
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)));
+}

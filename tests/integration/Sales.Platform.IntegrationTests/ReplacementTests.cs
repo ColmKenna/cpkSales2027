@@ -196,7 +196,9 @@ public sealed class ReplacementTests(StaffSite site) : IClassFixture<StaffSite>
         string low = await ReadAsync(browser, $"{order}?tab=low");
         AssertNotice(notice, low);
         Assert.Contains("<div>Added (4)</div>", low);
-        AssertNotice($"{text} since you added it: {explained}. It stays on the Order, but you can only lower its quantity or remove it.",
+        AssertNotice($"{text} since you added it: {explained}. " + (availability == "Unavailable"
+                ? "It comes off the Order at the order cut-off, unless it is back on sale by then. Until then, you can only lower its quantity or remove it."
+                : "It stays on the Order, but you can only lower its quantity or remove it."),
             await ReadAsync(browser, $"{order}?tab=review"));
         string popover = await ReadAsync(browser, $"{order}?tab=review&productId={products[0]}");
         AssertNotice(notice, popover[popover.IndexOf("<dialog", StringComparison.Ordinal)..]);
