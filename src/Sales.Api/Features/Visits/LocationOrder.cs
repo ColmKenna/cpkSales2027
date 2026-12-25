@@ -161,7 +161,7 @@ internal sealed class LocationOrderLine
 /// <summary>
 ///     A promotion that applies to a submitted order. A free reward is on the order as a line. A reward at a lower price
 ///     and the products of a bundle or a mix and match stay on the lines that the customer pays for, whose own prices do
-///     not change.
+///     not change. A spend threshold is about the whole order, and changes no line either.
 /// </summary>
 internal sealed class LocationOrderOffer
 {
@@ -169,7 +169,9 @@ internal sealed class LocationOrderOffer
     public required int PromotionId { get; init; }
     public Promotion Promotion { get; init; } = null!;
 
-    /// <summary>How much of the reward the order gets, in the promotion's unit, or how many sets.</summary>
+    /// <summary>
+    ///     How much of the reward the order gets, in the promotion's unit, or how many sets. It is 1 for a spend threshold.
+    /// </summary>
     public required decimal Quantity { get; set; }
 
     /// <summary>What the offer takes off the order's total. Zero for a free reward.</summary>

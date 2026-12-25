@@ -1,11 +1,12 @@
 using System.Text.Json.Serialization;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Pricing;
 
 /// <summary>
-///     An offer on the products of an order. Its terms never change, because submitted orders refer to them. It counts for
-///     every customer from when it is created until Head Office ends it.
+///     An offer on the products of an order. Its terms never change, because submitted orders refer to them. It counts
+///     for its audience from the start of its first day to the end of its last one, unless Head Office ends it early.
 /// </summary>
 internal abstract class Promotion
 {
@@ -17,11 +18,45 @@ internal abstract class Promotion
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
 
-    /// <summary>When Head Office ended it, or null while it runs.</summary>
+    /// <summary>The first day on which it counts, in Ireland.</summary>
+    public DateOnly StartsOn { get; set; }
+
+    /// <summary>The last day on which it counts, or null when it runs until Head Office ends it.</summary>
+    public DateOnly? EndsOn { get; set; }
+
+    /// <summary>
+    ///     When Head Office ended it, which can be before it started. Null does not mean that it runs, because
+    ///     <see cref="EndsOn" /> can have passed. See <see cref="PromotionQueries.LiveFor" />.
+    /// </summary>
     public DateTimeOffset? EndedAtUtc { get; init; }
+
+    /// <summary>
+    ///     The tiers whose customers it is for. It is for every customer when this and <see cref="Customers" /> are both
+    ///     empty, and never has both.
+    /// </summary>
+    public ICollection<PromotionPriceTier> PriceTiers { get; set; } = [];
+
+    /// <summary>The customers that it is for, with all of their locations.</summary>
+    public ICollection<PromotionCustomer> Customers { get; set; } = [];
 
     /// <summary>The products that it names. Whoever may not see one of them may not see its terms either.</summary>
     public abstract IEnumerable<Guid> NamedProductIds { get; }
+}
+
+/// <summary>A tier whose customers a promotion is for. Customers that get or lose the tier later follow it.</summary>
+internal sealed class PromotionPriceTier
+{
+    public int PromotionId { get; init; }
+    public required int TierId { get; init; }
+    public PriceTier Tier { get; init; } = null!;
+}
+
+/// <summary>A customer that a promotion is for.</summary>
+internal sealed class PromotionCustomer
+{
+    public int PromotionId { get; init; }
+    public required int CustomerId { get; init; }
+    public Customer Customer { get; init; } = null!;
 }
 
 /// <summary>
@@ -131,10 +166,28 @@ internal sealed class MixAndMatchProduct
     public CatalogItem Product { get; init; } = null!;
 }
 
+/// <summary>
+///     Takes an amount off an order that comes to enough. It uses none of the order's lines, so it goes together with other
+///     offers and with prices that the rep lowers. An order gets one of these promotions at most, once.
+/// </summary>
+internal sealed class SpendThresholdPromotion : Promotion
+{
+    /// <summary>
+    ///     What the order must come to, without tax. It counts what other offers take off, but not what the rep does.
+    /// </summary>
+    public required decimal MinimumSpend { get; init; }
+
+    /// <summary>What it takes off the order, without tax. It is always less than <see cref="MinimumSpend" />.</summary>
+    public required decimal OrderDiscount { get; init; }
+
+    public override IEnumerable<Guid> NamedProductIds => [];
+}
+
 /// <summary>What a promotion offers, for people to read.</summary>
 [JsonDerivedType(typeof(BuyXGetYTerms), "BuyXGetY")]
 [JsonDerivedType(typeof(BundleTerms), "Bundle")]
 [JsonDerivedType(typeof(MixAndMatchTerms), "MixAndMatch")]
+[JsonDerivedType(typeof(SpendThresholdTerms), "SpendThreshold")]
 internal abstract record PromotionTerms(string Name)
 {
     /// <summary>Describes a promotion that was loaded <see cref="PromotionQueries.WithNames">with names</see>.</summary>
@@ -176,6 +229,7 @@ internal abstract record PromotionTerms(string Name)
                     .ThenBy(product => product.Product.Sku, StringComparer.Ordinal)
                     .Select(product => product.Product.Name)
             ]),
+        SpendThresholdPromotion spend => new SpendThresholdTerms(spend.Name, spend.MinimumSpend, spend.OrderDiscount),
         _ => throw new NotSupportedException($"{promotion.GetType().Name} has no terms.")
     };
 }
@@ -206,3 +260,6 @@ internal sealed record BundleItemTerms(string ProductName, decimal Quantity, Uni
 internal sealed record MixAndMatchTerms(
     string Name, int Quantity, decimal Price, string? SourceName, IReadOnlyList<string> ProductNames)
     : PromotionTerms(Name);
+
+/// <summary>Discount comes off an order of MinimumSpend or more.</summary>
+internal sealed record SpendThresholdTerms(string Name, decimal MinimumSpend, decimal Discount) : PromotionTerms(Name);

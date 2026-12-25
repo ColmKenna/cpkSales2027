@@ -119,7 +119,8 @@
                 <span id="max-repeats-help" class="source">Without a limit, twice the quantity to buy gets twice the reward, and so on.</span>
                 <span id="max-repeats-error" asp-validation-for="MaxRepeats"></span>
             </div>
-            <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
+            <partial name="_PromotionReach" model="Model.ReachFields" />
+            <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
             <button class="btn btn-primary" type="submit">Create promotion</button>
         </form>
     </section>

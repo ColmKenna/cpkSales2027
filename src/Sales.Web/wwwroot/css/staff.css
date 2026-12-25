@@ -351,7 +351,9 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     font-weight: 600;
 }
 
-.promotion-form:has([value="Free"]:checked) .discounted-only {
+.promotion-form:has([value="Free"]:checked) .discounted-only,
+.promotion-form:not(:has([value="PriceTiers"]:checked)) .tiers-only,
+.promotion-form:not(:has([value="Customers"]:checked)) .customers-only {
     display: none;
 }
 

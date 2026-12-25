@@ -190,6 +190,33 @@ public sealed class OrderOffersTests
     }
 
     /// <summary>Any of the four products.</summary>
+    [Theory]
+    [InlineData(499.99, 400, null, 0)]
+    [InlineData(500, 400, 1, 25)]
+    [InlineData(1000, 900, 2, 60)]
+    [InlineData(5000, 4000, 2, 60)]
+    [InlineData(500, 20, 1, 20)] // No more comes off than the customer would pay.
+    [InlineData(500, 0, null, 0)]
+    public void Should_TakeTheLargestDiscountOffOnce_When_TheSpendIsReached(
+        double spend, double payable, int? expected, int discount)
+    {
+        OrderOffer? offer = OrderOffers.FindSpendThreshold((decimal)spend, (decimal)payable,
+            [Threshold(3, 800m, 10m), Threshold(2, 1000m, 60m), Threshold(1, 500m, 25m)]);
+
+        Assert.Equal((expected, discount), (offer?.Promotion.Id, offer?.Discount ?? 0m));
+        if (offer is not null)
+        {
+            Assert.Equal((1m, 1m), (offer.Earned, offer.Quantity));
+            Assert.Empty(offer.ProductIds);
+        }
+    }
+
+    private static SpendThresholdPromotion Threshold(int id, decimal spend, decimal discount) => new()
+    {
+        Id = id, Name = $"Spend {id}", NormalizedName = $"SPEND {id}", MinimumSpend = spend, OrderDiscount = discount,
+        CreatedAtUtc = default
+    };
+
     private static MixAndMatchCandidate Mix(int id, int quantity, decimal price) =>
         new(new MixAndMatchPromotion
         {

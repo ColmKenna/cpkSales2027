@@ -1,7 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
@@ -11,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     enough of them.
 /// </summary>
 public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog)
-    : PageModel
+    : PromotionFormModel(api)
 {
     private const int MaxFound = 20;
 
@@ -32,16 +30,10 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
 
     [BindProperty(SupportsGet = true)] public string? Find { get; set; }
 
-    [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(PromotionRules.MaxNameLength)]
-    public string? Name { get; set; }
-
     [BindProperty] public List<BundleItem> Items { get; set; } = [];
 
     /// <summary>What one set costs, as text with a decimal point.</summary>
     [BindProperty] public string? Price { get; set; }
-
-    /// <summary>Shown by the list of promotions.</summary>
-    [TempData] public string? StatusMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
 
@@ -73,8 +65,6 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
             ? typed.Quantity
             : Units.Format(product.Measure.Minimum);
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
-
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         // What was typed is checked against how the products are sold now.
@@ -83,6 +73,9 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
             return page;
         if (!HasEnough || !Items.Select(item => item.ProductId).SequenceEqual(Chosen.Select(product => product.Id)))
             return BadRequest();
+
+        if (IsOnlySearching())
+            return page;
 
         // Numbers for another unit than the form asked for would mean something else.
         if (Items.Zip(Chosen).Any(pair => pair.First.Unit != pair.Second.Measure.Unit))
@@ -115,7 +108,7 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
             ModelState.AddModelError(nameof(Price),
                 $"Enter less than {separately:C}, which is what the products cost separately at their Base Prices.");
         else if (ModelState.IsValid)
-            return await SaveAsync(new NewBundleDto(Name!, price, [.. items]), page, cancellationToken);
+            return await SaveAsync(new NewBundleDto(Name!, price, [.. items], Reach.ToDto()), page, cancellationToken);
 
         return page;
     }
@@ -123,11 +116,11 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
     private async Task<IActionResult> SaveAsync(
         NewBundleDto bundle, IActionResult page, CancellationToken cancellationToken)
     {
-        ApiCallResult<ChangedPromotionDto> result = await api.AddBundleAsync(bundle, cancellationToken);
+        ApiCallResult<ChangedPromotionDto> result = await Api.AddBundleAsync(bundle, cancellationToken);
         switch (result.StatusCode)
         {
             case HttpStatusCode.Conflict:
-                ModelState.AddModelError(nameof(Name), "A live promotion already has this name.");
+                AddDuplicateNameError();
                 return page;
             case HttpStatusCode.PreconditionFailed:
                 ErrorMessage = UnitChangedMessage;
@@ -137,8 +130,7 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"{bundle.Name.Trim()} is live.";
-        return RedirectToPage("./Promotions");
+        return ShowCreated();
     }
 
     private const string UnitChangedMessage =
@@ -148,7 +140,7 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
     private static Dictionary<string, string> RouteWith(Guid[] productIds) =>
         productIds.Length == 0 ? [] : new() { [nameof(Products)] = string.Join(',', productIds) };
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)
     {
         List<Guid> productIds = [];
         foreach (string text in (Products ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
