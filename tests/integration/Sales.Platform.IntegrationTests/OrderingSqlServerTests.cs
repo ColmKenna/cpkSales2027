@@ -333,6 +333,26 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepTheFirstPrice_When_AnotherIsSavedAtTheSameInstant()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext other = CreateContext();
+        Guid product = (await new CatalogStore(other, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow.AddMinutes(1));
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(new BeforeSaveInterceptor(
+                () => new ProductStore(other, clock).ChangeBasePriceAsync(product, 13m, replacesPrice: 12m)))
+            .Options);
+
+        ChangeBasePriceResult late = await new ProductStore(db, clock).ChangeBasePriceAsync(product, 14m, replacesPrice: 12m);
+
+        Assert.Equal(ChangeBasePriceStatus.CurrentPriceChanged, late.Status);
+        ProductRecord saved = (await new ProductStore(other, clock).FindAsync(product))!;
+        Assert.Equal([13m, 12m], saved.Prices.Select(entry => entry.Price));
+    }
+
+    [Fact]
     public async Task Should_KeepWholeQuantitiesAsEach_When_ProductsGetMeasures()
     {
         await using OrderingDbContext db = CreateContext();
