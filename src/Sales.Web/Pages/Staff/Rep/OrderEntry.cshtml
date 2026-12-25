@@ -45,7 +45,9 @@
 <p>@(Model.OrderId is null
         ? "The first product that you add starts a Draft."
         : !Model.Order.CanEdit
-        ? "This Order is a Draft. The Location is no longer assigned to you, so you can only delete the Order."
+        ? location.IsClosed
+            ? "This Order is a Draft. The Location is closed for good, so you can't submit the Order. Delete it, or keep it in case the Location reopens."
+            : "This Order is a Draft. The Location is no longer assigned to you, so you can only delete the Order."
         : isPending
         ? $"This Order is Pending. You can change or cancel it until the order cut-off on {Model.Order.CutOffText}. Every change is saved at once, and the Order stays submitted."
         : "This Order is a Draft. Every change is saved at once, and nothing is sent until you submit it.")</p>
@@ -121,6 +123,19 @@
                     </select>
                 </div>
             }
+            @if (Model.Order.SpecialistBrands.Length > 0)
+            {
+                <div class="field">
+                    <label asp-for="BrandId">Your Specialist brands</label>
+                    <select asp-for="BrandId" name="brandId">
+                        <option value="">All products</option>
+                        @foreach (RepBrandDto brand in Model.Order.SpecialistBrands)
+                        {
+                            <option value="@brand.Id">@brand.Name</option>
+                        }
+                    </select>
+                </div>
+            }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
         <p role="status">@(found.Items.Length == 0
@@ -134,7 +149,7 @@
                 <li id="product-@product.Id">
                     <div id="found-@i">
                         <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
+                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (@product.PriceKind)</div>
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @{ await WriteQuantityButtonAsync(product); }
@@ -201,7 +216,6 @@ else if (!isEmpty || !isConfirming)
         else
         {
             bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity);
-            string priceKind = isPending ? "fixed price" : "base price";
             <ul class="products" role="list">
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
                 {
@@ -211,7 +225,7 @@ else if (!isEmpty || !isConfirming)
                             <strong>@name</strong> @line.Product?.Sku
                             @if (line is { UnitPrice: { } price, Total: { } total })
                             {
-                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@priceKind): <strong>@total.ToString("C")</strong></div>
+                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(isPending ? OrderEntryModel.FixedPriceKind : line.Product?.PriceKindAt(line.Quantity))): <strong>@total.ToString("C")</strong></div>
                             }
                             else
                             {
@@ -285,7 +299,7 @@ else if (!isEmpty || !isConfirming)
                         DraftOrderLineDto line = Model.Order.Lines[i];
                         <input type="hidden" name="Reviewed[@i].ProductId" value="@line.ProductId" />
                         <input type="hidden" name="Reviewed[@i].Quantity" value="@Units.Format(line.Quantity)" />
-                        <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.Product!.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
+                        <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.UnitPrice!.Value.ToString(CultureInfo.InvariantCulture)" />
                     }
                     <button class="btn btn-primary" type="submit">Submit Order</button>
                 </form>
@@ -306,6 +320,12 @@ else if (!isEmpty || !isConfirming)
             <input type="hidden" asp-for="SubmissionId" />
             <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
             <input type="hidden" name="SeenPrice" value="@popover.Product.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
+            @for (int i = 0; i < popover.Product.Breaks.Length; i++)
+            {
+                PriceStepDto step = popover.Product.Breaks[i];
+                <input type="hidden" name="SeenBreaks[@i].FromQuantity" value="@Units.Format(step.FromQuantity)" />
+                <input type="hidden" name="SeenBreaks[@i].Price" value="@step.Price.ToString(CultureInfo.InvariantCulture)" />
+            }
             <partial name="_QuantityPopover" model="popover" />
             <div class="actions">
                 <button class="btn btn-primary" type="submit">@(Model.FindLine(popover.Product.Id) is null ? "Add to order" : "Change quantity")</button>

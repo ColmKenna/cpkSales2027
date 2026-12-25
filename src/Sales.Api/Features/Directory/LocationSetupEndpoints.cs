@@ -47,7 +47,7 @@ internal static class LocationSetupEndpoints
 
     /// <summary>
     ///     Answers 409 when the location has another setup than the caller saw, when the Location Type can't be chosen
-    ///     any more, or when the Master Location would be a branch itself. Another request can cause each of them.
+    ///     any more, or when the Master Location would be a branch itself or was closed for good. Another request can cause each of them.
     /// </summary>
     private static async Task<IResult> SetAsync(
         int customerId,

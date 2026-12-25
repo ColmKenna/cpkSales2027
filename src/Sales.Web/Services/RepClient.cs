@@ -49,7 +49,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>
     ///     Saves what the signed-in rep's device read as the position of a location of theirs, or says why they must
-    ///     confirm it first. Sending the same reading again is safe.
+    ///     confirm it first. Sending the same reading again is safe. It is a conflict when the location is closed for
+    ///     good.
     /// </summary>
     internal Task<ApiCallResult<CapturedPositionDto>> CapturePositionAsync(
         int locationId, PositionReadingDto reading, CancellationToken cancellationToken) =>
@@ -57,7 +58,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>
     ///     Goes back to the position before the one that the rep saw. Sending it again is safe. It is a conflict when
-    ///     someone has taken another position since.
+    ///     someone has taken another position since, or the location is closed for good.
     /// </summary>
     internal Task<ApiCallResult<RevertedPositionDto>> RevertPositionAsync(
         int locationId, int positionId, CancellationToken cancellationToken) =>
@@ -117,7 +118,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
-    /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
+    /// <param name="seenPrice">The price that the rep was shown for the quantity, which a product new to a pending order needs.</param>
     /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
         SeenOrder order,
@@ -159,6 +160,18 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/suggested-stock"),
             cancellationToken);
 
+    /// <summary>
+    ///     Reads the counts at or below which these products are low at a location that the signed-in rep owns or has
+    ///     owned. Products without one are missing from the answer.
+    /// </summary>
+    internal Task<ApiCallResult<LowStockLevelDto[]>> GetLowStockLevelsAsync(
+        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LowStockLevelDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/low-stock-levels"),
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+            cancellationToken);
+
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
         int locationId, int callId, CancellationToken cancellationToken) =>
@@ -167,25 +180,30 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             cancellationToken);
 
     /// <summary>
-    ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
+    ///     Finds the products that the signed-in rep may see, by name or code, by category, by Range and by brand together.
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
+    /// <param name="locationId">The location whose prices the products have.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
+        int locationId,
         string? search,
         int? categoryId,
         int? rangeId,
         int pages,
         CancellationToken cancellationToken,
-        bool excludeUnavailable = false) =>
+        bool excludeUnavailable = false,
+        int? brandId = null) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
                 new Dictionary<string, string?>
                 {
+                    ["locationId"] = locationId.ToString(CultureInfo.InvariantCulture),
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
+                    ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),
@@ -200,12 +218,26 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
+    /// <param name="locationId">The location whose prices the products have.</param>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
-        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepProductDto[]>(
             QueryHelpers.AddQueryString(
-                $"{RepProductsPath}/named",
+                string.Create(CultureInfo.InvariantCulture, $"{RepProductsPath}/named?locationId={locationId}"),
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+            cancellationToken);
+
+    /// <summary>
+    ///     Records, changes or ends the temporary closure of a location of the signed-in rep. Sending it again is safe.
+    ///     It is a conflict when the location no longer has the closure to replace.
+    /// </summary>
+    /// <param name="closure">Null to end the one that there is.</param>
+    /// <param name="replaces">The closure that the rep saw, or null for none.</param>
+    internal Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
+        int locationId, ClosedDaysDto? closure, ClosedDaysDto? replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedClosureDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/closure"),
+            new { closure, replaces },
             cancellationToken);
 
     private static string PositionsPath(int locationId) =>

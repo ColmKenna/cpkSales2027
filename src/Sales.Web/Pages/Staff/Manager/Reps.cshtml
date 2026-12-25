@@ -1,0 +1,36 @@
+@page "/manager/territories/reps"
+@model Sales.Web.Pages.Staff.Manager.RepsModel
+@{
+    ViewData["Title"] = "Reps and their coverage";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <span aria-current="page">Reps</span>
+</nav>
+<h1>Reps and their coverage</h1>
+<p>Open a rep to see what they cover now, and which Locations they gained and lost.</p>
+<section class="card">
+    <h2 id="reps-heading">Reps</h2>
+    @if (Model.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator adds one by giving a user the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Reps and how many Locations they own",
+            ["Rep", "Email", "Owns now"],
+            Model.Reps
+                .Select(item => (IReadOnlyList<string>)[
+                    item.IsCurrent ? item.Rep.Name : $"{item.Rep.Name} (no longer a rep)",
+                    item.Rep.Email ?? string.Empty,
+                    TransferAreasModel.CountLocations(item.Locations)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "reps-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1 },
+            RowLinks: Model.Reps.Select(item => Url.Page("./RepCoverage", new { repId = item.Rep.Id })).ToArray())' />
+    }
+</section>

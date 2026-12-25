@@ -1,12 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable, for
-///     good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
+///     A product as a rep sees it. UnitPrice is what one costs now, without tax: the best price for the customer when it
+///     was read for a location, and otherwise its base price. IsTierPrice says that one of the customer's Price Tiers
+///     gives that price. One that is unavailable, for good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
 ///     has passed. IsRetired tells an unavailable one that Head Office retired from one that left its ranges or ran out.
 ///     IsRemovedAtCutOff says that the order cut-off would take it off a pending order now, which is so when Head Office
@@ -22,7 +25,8 @@ internal sealed record RepProduct(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false)
+    bool IsRemovedAtCutOff = false,
+    bool IsTierPrice = false)
 {
     /// <summary>
     ///     The products that replace this one, without those that the rep may not see. Empty while this one is active.
@@ -30,6 +34,16 @@ internal sealed record RepProduct(
     ///     beneath itself.
     /// </summary>
     public IReadOnlyList<RepProduct> Replacements { get; init; } = [];
+
+    /// <summary>
+    ///     The quantity breaks that make it cheaper than UnitPrice here, smallest quantity first. Each has a lower price
+    ///     than the ones before it.
+    /// </summary>
+    public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
+
+    /// <summary>What one costs on a line with this quantity: the lowest price that the quantity reaches.</summary>
+    internal decimal PriceAt(decimal quantity) =>
+        Breaks.LastOrDefault(step => step.FromQuantity <= quantity)?.Price ?? UnitPrice;
 
     internal bool IsOrderable =>
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
@@ -40,6 +54,9 @@ internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool H
 
 /// <summary>An active range that a rep can look at on the order pad.</summary>
 internal sealed record RepRange(int Id, string Name);
+
+/// <summary>A brand that a rep is a specialist for.</summary>
+internal sealed record RepBrand(int Id, string Name);
 
 /// <summary>Finds products for a rep. Restricted products that the rep has no permission for are never included.</summary>
 internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timeProvider)
@@ -57,16 +74,20 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Lists products by name: those whose name and code together contain every word of the search, that are
-    ///     in the category or beneath it when one is given, and that are in the active range when one is given. The answer has every page up to the last one asked for.
+    ///     in the category or beneath it when one is given, that are
+    ///     in the active range when one is given, and that have the brand when one is given. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out unavailable products. Those that are coming back stay in.</param>
+    /// <param name="locationId">The location to read prices for, or null for base prices.</param>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
         string? search,
         int? categoryId = null,
         int? rangeId = null,
+        int? brandId = null,
         int pages = 1,
         bool excludeUnavailable = false,
+        int? locationId = null,
         CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> products = VisibleTo(repId);
@@ -83,6 +104,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             products = products.Where(item => db.ProductRanges.Any(r =>
                 r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
 
+        if (brandId is { } brand)
+            products = products.WithAnyBrand(db, [brand]);
+
         if (excludeUnavailable)
         {
             IQueryable<CatalogItem> listed = db.ListedItems();
@@ -96,16 +120,28 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 .OrderBy(item => item.Name)
                 .ThenBy(item => item.Sku)
                 .Take(pages * PageLimit + 1),
+            locationId,
             cancellationToken);
         bool hasMore = CursorPagination.TrimLookahead(rows, pages * PageLimit);
         return new RepProductMatches(rows, hasMore);
     }
 
-    /// <summary>Reads the products with these ids. It leaves out any that the rep may not see now.</summary>
-    public async Task<IReadOnlyList<RepProduct>> ReadAsync(
+    /// <summary>
+    ///     Reads the products with these ids, at their base prices. It leaves out any that the rep may not see now.
+    /// </summary>
+    public Task<IReadOnlyList<RepProduct>> ReadAsync(
         string repId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
+        ReadAtAsync(null, repId, productIds, cancellationToken);
+
+    /// <summary>Reads products as <see cref="ReadAsync" /> does, at the prices for a location.</summary>
+    /// <param name="locationId">The location to read prices for, or null for base prices.</param>
+    public async Task<IReadOnlyList<RepProduct>> ReadAtAsync(
+        int? locationId,
+        string repId,
+        IReadOnlyCollection<Guid> productIds,
+        CancellationToken cancellationToken = default) =>
         await DescribeAsync(
-            repId, VisibleTo(repId).Where(item => productIds.Contains(item.Id)), cancellationToken);
+            repId, VisibleTo(repId).Where(item => productIds.Contains(item.Id)), locationId, cancellationToken);
 
     /// <summary>
     ///     Lists the categories with at least one product that the rep may see, in the category or beneath it. One
@@ -140,6 +176,32 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     }
 
     /// <summary>
+    ///     Lists the brands that the rep is a specialist for at a location now. One that has only restricted products is
+    ///     left out, like a range.
+    /// </summary>
+    public async Task<IReadOnlyList<RepBrand>> ReadSpecialistBrandsAsync(
+        string repId, int locationId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<SpecialistMatch> matches =
+            db.SpecialistMatchesNow().Where(match => match.RepId == repId && match.LocationId == locationId);
+        List<RepBrand> brands = await db.Brands.AsNoTracking()
+            .Where(brand => matches.Any(match => match.BrandId == brand.Id))
+            .OrderBy(brand => brand.NormalizedName)
+            .Select(brand => new RepBrand(brand.Id, brand.Name))
+            .ToListAsync(cancellationToken);
+
+        // A specialist is there for a few brands at most.
+        List<RepBrand> visible = [];
+        foreach (RepBrand brand in brands)
+        {
+            if (await VisibleTo(repId).WithAnyBrand(db, [brand.Id]).AnyAsync(cancellationToken))
+                visible.Add(brand);
+        }
+
+        return visible;
+    }
+
+    /// <summary>
     ///     Reads the paths of categories that a record is linked to already. Unlike <see cref="ReadCategoriesAsync" />,
     ///     it includes ones that are empty or archived now. It leaves out any whose path has a category that holds
     ///     only products that the rep may not see.
@@ -160,9 +222,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     }
 
     private async Task<List<RepProduct>> DescribeAsync(
-        string repId, IQueryable<CatalogItem> products, CancellationToken cancellationToken)
+        string repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
-        List<RepProduct> rows = await ReadRowsAsync(products, cancellationToken);
+        List<RepProduct> rows = await ReadRowsAsync(products, locationId, cancellationToken);
 
         // Each step of the chains is read at once: first the links, then the products that are not known yet.
         Dictionary<Guid, RepProduct> known = rows.ToDictionary(row => row.Id);
@@ -182,7 +244,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             if (unread.Length > 0)
             {
                 foreach (RepProduct row in await ReadRowsAsync(
-                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), cancellationToken))
+                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
                     known[row.Id] = row;
             }
 
@@ -217,14 +279,14 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     }
 
     /// <summary>Reads products without their replacements.</summary>
-    private Task<List<RepProduct>> ReadRowsAsync(
-        IQueryable<CatalogItem> products, CancellationToken cancellationToken)
+    private async Task<List<RepProduct>> ReadRowsAsync(
+        IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<CatalogItem> kept = db.KeptItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
-        return products.Select(item => new RepProduct(
+        List<RepProduct> rows = await products.Select(item => new RepProduct(
             item.Id,
             item.Sku,
             item.Name,
@@ -238,7 +300,32 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 : null,
             item.ExpectedBack >= today ? item.ExpectedBack : null,
             item.MarkedAs == ProductAvailability.Unavailable,
-            !kept.Any(other => other.Id == item.Id))).ToListAsync(cancellationToken);
+            !kept.Any(other => other.Id == item.Id),
+            false)).ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+            return rows;
+
+        if (locationId is not null)
+        {
+            IReadOnlyDictionary<Guid, CustomerPrice> prices = await db.PriceForCustomerAsync(
+                db.Locations.Where(location => location.Id == locationId).Select(location => location.CustomerId),
+                [.. rows.Select(row => new PricedProduct(row.Id, row.UnitPrice, row.Measure.Unit))],
+                cancellationToken);
+            rows = rows.ConvertAll(row => row with
+            {
+                UnitPrice = prices[row.Id].Price, IsTierPrice = prices[row.Id].TierName is not null
+            });
+        }
+
+        Guid[] ids = [.. rows.Select(row => row.Id)];
+        ILookup<(Guid, UnitOfMeasure), PriceStep> breaks = (await db.QuantityBreaks.AsNoTracking()
+                .Where(b => ids.Contains(b.ProductId))
+                .ToListAsync(cancellationToken))
+            .ToLookup(b => (b.ProductId, b.Unit), b => new PriceStep(b.FromQuantity, b.Price));
+        return rows.ConvertAll(row => row with
+        {
+            Breaks = PriceStep.Below(row.UnitPrice, breaks[(row.Id, row.Measure.Unit)])
+        });
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.UnitTests;
 
@@ -73,7 +74,7 @@ public sealed class HeadOfficeEndpointResultMappingTests
     public void Should_MapAddLocationStatus_When_KnownStatus()
     {
         var location = new LocationSummary(
-            10, "Main Depot", new TownSummary(2, "Ennis", "Clare", "Munster"));
+            10, "Main Depot", new TownSummary(2, "Ennis", "Clare", "Munster"), IsClosed: false);
 
         Created<LocationSummary> created = Assert.IsType<Created<LocationSummary>>(
             CustomerEndpoints.ToResult(new AddLocationResult(AddLocationStatus.Added, location)));
@@ -601,6 +602,42 @@ public sealed class HeadOfficeEndpointResultMappingTests
 
         UnreachableException ex = Assert.Throws<UnreachableException>(() =>
             ProductEndpoints.ToResult((SchedulePriceStatus)999, request));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapAddQuantityBreakStatus_When_KnownStatus()
+    {
+        var entry = new QuantityBreakEntry(10m, 11.25m, UnitOfMeasure.Each, true, null);
+
+        Ok<QuantityBreakEntry> ok = Assert.IsType<Ok<QuantityBreakEntry>>(
+            ProductEndpoints.ToResult(new AddQuantityBreakResult(AddQuantityBreakStatus.Added, entry)));
+        Assert.Equal(entry, ok.Value);
+
+        Assert.IsType<NotFound>(
+            ProductEndpoints.ToResult(new AddQuantityBreakResult(AddQuantityBreakStatus.ProductNotFound)));
+
+        StatusCodeHttpResult preconditionFailed = Assert.IsType<StatusCodeHttpResult>(
+            ProductEndpoints.ToResult(new AddQuantityBreakResult(AddQuantityBreakStatus.UnitChanged)));
+        Assert.Equal(StatusCodes.Status412PreconditionFailed, preconditionFailed.StatusCode);
+
+        ProblemHttpResult validation = Assert.IsType<ProblemHttpResult>(
+            ProductEndpoints.ToResult(new AddQuantityBreakResult(AddQuantityBreakStatus.NotAboveMinimum)));
+        Assert.Equal(StatusCodes.Status400BadRequest, validation.StatusCode);
+        HttpValidationProblemDetails details = Assert.IsType<HttpValidationProblemDetails>(validation.ProblemDetails);
+        Assert.Equal(
+            ["A break must start above the least that can be ordered."],
+            details.Errors["FromQuantity"]);
+
+        Assert.IsType<Conflict>(
+            ProductEndpoints.ToResult(new AddQuantityBreakResult(AddQuantityBreakStatus.DuplicateQuantity)));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_AddQuantityBreakStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ProductEndpoints.ToResult(new AddQuantityBreakResult((AddQuantityBreakStatus)999)));
         Assert.Contains("999", ex.Message);
     }
 }

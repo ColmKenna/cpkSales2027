@@ -5,6 +5,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -38,6 +39,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
+    public DbSet<PriceTier> PriceTiers => Set<PriceTier>();
+    public DbSet<PriceTierProduct> PriceTierProducts => Set<PriceTierProduct>();
+    public DbSet<CustomerPriceTier> CustomerPriceTiers => Set<CustomerPriceTier>();
+    public DbSet<QuantityBreak> QuantityBreaks => Set<QuantityBreak>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -55,7 +60,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
+    public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
+    public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
+    public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
+    public DbSet<BatchReversal> BatchReversals => Set<BatchReversal>();
+    public DbSet<SpecialistAssignment> SpecialistAssignments => Set<SpecialistAssignment>();
+    public DbSet<SpecialistScopeGroup> SpecialistScopeGroups => Set<SpecialistScopeGroup>();
+    public DbSet<SpecialistScopeProfile> SpecialistScopeProfiles => Set<SpecialistScopeProfile>();
+    public DbSet<ManagedArea> ManagedAreas => Set<ManagedArea>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<CompetitorNote> CompetitorNotes => Set<CompetitorNote>();
@@ -192,6 +205,30 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
         });
 
+        modelBuilder.Entity<PermanentClosure>(closure =>
+        {
+            closure.HasOne<Location>().WithMany(l => l.PermanentClosures).HasForeignKey(c => c.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // A location is closed once at a time.
+            closure.HasIndex(c => c.LocationId).IsUnique().HasFilter("ReopenedAtUtc IS NULL");
+            UseCaseSensitiveCollation(closure.Property(c => c.ClosedById).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(closure.Property(c => c.ReopenedById).HasMaxLength(Order.MaxSubjectIdLength));
+            closure.Property(c => c.ClosedAtUtc).HasConversion(UtcDateTime);
+            closure.Property(c => c.ReopenedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<TemporaryClosure>(closure =>
+        {
+            closure.HasOne(c => c.Location).WithMany().HasForeignKey(c => c.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            closure.HasIndex(c => new { c.LocationId, c.EndsOn });
+            closure.HasOne(c => c.Rep).WithMany().HasForeignKey(c => c.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(closure.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(closure.Property(c => c.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
+            closure.Property(c => c.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
         modelBuilder.Entity<TerritoryAssignment>(assignment =>
         {
             assignment.HasOne(a => a.Region).WithMany().HasForeignKey(a => a.RegionId).OnDelete(DeleteBehavior.Restrict);
@@ -217,6 +254,71 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 "CK_TerritoryAssignments_OnePlace",
                 "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +
                 "(CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN LocationId IS NULL THEN 0 ELSE 1 END) = 1"));
+        });
+
+        modelBuilder.Entity<ManagedArea>(area =>
+        {
+            UseCaseSensitiveCollation(area.Property(a => a.ManagerId).HasMaxLength(Order.MaxSubjectIdLength));
+            area.HasOne(a => a.Region).WithMany().HasForeignKey(a => a.RegionId).OnDelete(DeleteBehavior.Restrict);
+            area.HasOne(a => a.County).WithMany().HasForeignKey(a => a.CountyId).OnDelete(DeleteBehavior.Restrict);
+            area.HasIndex(a => new { a.ManagerId, a.RegionId }).IsUnique().HasFilter("RegionId IS NOT NULL");
+            area.HasIndex(a => new { a.ManagerId, a.CountyId }).IsUnique().HasFilter("CountyId IS NOT NULL");
+            area.ToTable(table => table.HasCheckConstraint(
+                "CK_ManagedAreas_OnePlace",
+                "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) = 1"));
+        });
+
+        modelBuilder.Entity<AssignmentBatch>(batch =>
+        {
+            batch.Property(b => b.Name).HasMaxLength(BatchLimits.MaxNameLength);
+            batch.HasOne(b => b.FromRep).WithMany().HasForeignKey(b => b.FromRepId).OnDelete(DeleteBehavior.Restrict);
+            batch.HasOne(b => b.ToRep).WithMany().HasForeignKey(b => b.ToRepId).OnDelete(DeleteBehavior.Restrict);
+            batch.HasMany(b => b.Assignments).WithOne(a => a.Batch).HasForeignKey(a => a.BatchId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(batch.Property(b => b.FromRepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(batch.Property(b => b.ToRepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(batch.Property(b => b.CreatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            batch.Property(b => b.CreatedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<BatchReversal>(reversal =>
+        {
+            reversal.HasOne(r => r.Batch).WithMany(b => b.Reversals).HasForeignKey(r => r.BatchId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(reversal.Property(r => r.ReversedById).HasMaxLength(Order.MaxSubjectIdLength));
+            reversal.Property(r => r.ReversedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<SpecialistAssignment>(assignment =>
+        {
+            assignment.HasOne(a => a.Rep).WithMany().HasForeignKey(a => a.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(assignment.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(assignment.Property(a => a.AssignedById).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(assignment.Property(a => a.EndedById).HasMaxLength(Order.MaxSubjectIdLength));
+            assignment.Property(a => a.AssignedAtUtc).HasConversion(UtcDateTime);
+            assignment.Property(a => a.EndedAtUtc).HasConversion(UtcDateTime);
+            assignment.HasMany(a => a.Groups).WithOne(g => g.Assignment).HasForeignKey(g => g.AssignmentId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SpecialistScopeGroup>(group =>
+        {
+            group.HasOne(g => g.Customer).WithMany().HasForeignKey(g => g.CustomerId).OnDelete(DeleteBehavior.Restrict);
+            group.HasOne(g => g.Region).WithMany().HasForeignKey(g => g.RegionId).OnDelete(DeleteBehavior.Restrict);
+            group.HasOne(g => g.County).WithMany().HasForeignKey(g => g.CountyId).OnDelete(DeleteBehavior.Restrict);
+            group.HasOne(g => g.Town).WithMany().HasForeignKey(g => g.TownId).OnDelete(DeleteBehavior.Restrict);
+            group.HasOne(g => g.Brand).WithMany().HasForeignKey(g => g.BrandId).OnDelete(DeleteBehavior.Restrict);
+            group.HasMany(g => g.Profiles).WithOne().HasForeignKey(p => p.GroupId).OnDelete(DeleteBehavior.Cascade);
+            group.ToTable(table => table.HasCheckConstraint(
+                "CK_SpecialistScopeGroups_OneArea",
+                "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +
+                "(CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) <= 1"));
+        });
+
+        modelBuilder.Entity<SpecialistScopeProfile>(asked =>
+        {
+            asked.HasKey(p => new { p.GroupId, p.ProfileId });
+            asked.HasOne(p => p.Profile).WithMany().HasForeignKey(p => p.ProfileId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Call>(call =>
@@ -450,6 +552,49 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
             // Finds the prices that are due, which are few among every price there has been.
             price.HasIndex(p => p.EffectiveFromUtc).HasFilter("IsScheduled = 1");
+        });
+
+        modelBuilder.Entity<PriceTier>(tier =>
+        {
+            tier.Property(t => t.Name).HasMaxLength(PriceTierRules.MaxNameLength);
+            UseCaseSensitiveCollation(tier.Property(t => t.NormalizedName).HasMaxLength(PriceTierRules.MaxNameLength));
+            tier.HasIndex(t => t.NormalizedName).IsUnique();
+            tier.Property(t => t.PercentOff).HasPrecision(4, 2);
+        });
+
+        modelBuilder.Entity<PriceTierProduct>(own =>
+        {
+            own.HasKey(o => new { o.TierId, o.ProductId });
+            own.HasOne(o => o.Tier).WithMany().HasForeignKey(o => o.TierId).OnDelete(DeleteBehavior.Cascade);
+            own.HasOne(o => o.Product).WithMany().HasForeignKey(o => o.ProductId).OnDelete(DeleteBehavior.Cascade);
+            own.Property(o => o.FixedPrice).HasPrecision(18, 2);
+            own.Property(o => o.PercentOff).HasPrecision(4, 2);
+            own.Property(o => o.BasePriceWhenSet).HasPrecision(18, 2);
+            own.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_PriceTierProducts_OnePrice",
+                    "(FixedPrice IS NULL AND PercentOff IS NOT NULL) OR (FixedPrice IS NOT NULL AND PercentOff IS NULL)");
+                table.HasCheckConstraint(
+                    "CK_PriceTierProducts_BasePriceWhenSet",
+                    "(FixedPrice IS NULL AND BasePriceWhenSet IS NULL) OR (FixedPrice IS NOT NULL AND BasePriceWhenSet IS NOT NULL)");
+            });
+        });
+
+        modelBuilder.Entity<CustomerPriceTier>(link =>
+        {
+            link.HasKey(l => new { l.CustomerId, l.TierId });
+            link.HasOne(l => l.Customer).WithMany().HasForeignKey(l => l.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            link.HasOne(l => l.Tier).WithMany().HasForeignKey(l => l.TierId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<QuantityBreak>(quantityBreak =>
+        {
+            quantityBreak.HasKey(b => new { b.ProductId, b.Unit, b.FromQuantity });
+            quantityBreak.HasOne(b => b.Product).WithMany().HasForeignKey(b => b.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            quantityBreak.Property(b => b.FromQuantity).HasPrecision(9, Quantities.MaxDecimals);
+            quantityBreak.Property(b => b.Price).HasPrecision(18, 2);
         });
 
         modelBuilder.Entity<Order>(order =>

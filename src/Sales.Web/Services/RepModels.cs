@@ -11,10 +11,10 @@ public sealed record RecordedOrderDto(int Id, string State, string Despatched)
     public bool IsSubmitted => State != "Draft";
 
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
-    /// <param name="isAssigned">Whether the location is the rep's now. A draft elsewhere can only be deleted.</param>
-    public string? DescribeAction(bool isAssigned) => State switch
+    /// <param name="canDraft">Whether the location is the rep's now, and open. A draft elsewhere can only be deleted.</param>
+    public string? DescribeAction(bool canDraft) => State switch
     {
-        "Draft" => isAssigned ? "Continue" : "Delete",
+        "Draft" => canDraft ? "Continue" : "Delete",
         "Pending" => "Edit",
         _ => null
     };
@@ -73,7 +73,10 @@ public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSuppli
     };
 }
 
-public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
+/// <param name="IsClosed">Whether it is closed for good.</param>
+/// <param name="IsSpecialist">Whether the rep is only a Specialist there, and not its Primary Rep.</param>
+public sealed record RepLocationMatchDto(
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -140,19 +143,44 @@ public sealed record CapturedPositionDto(FarReadingDto? Far);
 
 public sealed record RevertedPositionDto(int Id);
 
-/// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+public sealed record RepBrandDto(int Id, string Name);
+
+/// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
+/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
+/// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>
+public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep, bool IsPrimaryRep)
+{
+    public string Text => Brands.Length == 0
+        ? "You are a Specialist here"
+        : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
+}
+
+/// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
+/// <param name="Specialist">Null unless the rep is a Specialist there.</param>
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
+/// <param name="Closure">Its temporary closure. Null for a former owner.</param>
+/// <param name="ClosedAt">Since when it is closed for good, or null while it is open.</param>
 public sealed record RepLocationDto(
     LocationDto Location,
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
+    SpecialistRoleDto? Specialist,
     RepPositionDto[] Positions,
-    LocationActivityDto[] Recent);
+    ClosureStateDto? Closure,
+    DateTimeOffset? ClosedAt,
+    LocationActivityDto[] Recent)
+{
+    /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
+    public bool CanRecord => IsAssigned && !Location.IsClosed;
+}
 
-/// <param name="UnitPrice">The base price now, without tax.</param>
+/// <summary>The price of one unit on a line with at least this quantity.</summary>
+public sealed record PriceStepDto(decimal FromQuantity, decimal Price);
+
+/// <param name="UnitPrice">What one costs now at the location that it was read for, without tax.</param>
 /// <param name="Availability">
 ///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
 ///     not ordered.
@@ -163,6 +191,7 @@ public sealed record RepLocationDto(
 /// <param name="IsRemovedAtCutOff">
 ///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
 /// </param>
+/// <param name="IsTierPrice">Whether one of the Customer's Price Tiers gives the price, because it is below the Base Price.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -173,8 +202,31 @@ public sealed record RepProductDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false)
+    bool IsRemovedAtCutOff = false,
+    bool IsTierPrice = false)
 {
+    /// <summary>Which price <see cref="UnitPrice" /> is.</summary>
+    public string PriceKind => IsTierPrice ? "tier price" : "base price";
+
+    /// <summary>
+    ///     The quantity breaks that make it cheaper than <see cref="UnitPrice" /> here, smallest quantity first. Each has
+    ///     a lower price than the ones before it.
+    /// </summary>
+    public PriceStepDto[] Breaks { get; init; } = [];
+
+    /// <summary>What the quantity breaks are, such as "10+ at €2.00, 30+ at €1.75".</summary>
+    public string BreaksText =>
+        string.Join(", ", Breaks.Select(step => Units.BreakText(step.FromQuantity, step.Price, Measure.Unit)));
+
+    /// <summary>What one costs on a line with this quantity.</summary>
+    public decimal PriceAt(decimal quantity) => FindBreak(quantity)?.Price ?? UnitPrice;
+
+    /// <summary>Which price <see cref="PriceAt" /> is.</summary>
+    public string PriceKindAt(decimal quantity) => FindBreak(quantity) is null ? PriceKind : "quantity break";
+
+    private PriceStepDto? FindBreak(decimal quantity) =>
+        Array.FindLast(Breaks, step => step.FromQuantity <= quantity);
+
     /// <summary>
     ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
     ///     not Active either has its own.
@@ -255,6 +307,10 @@ public sealed record SuggestedProductDto(
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 
+/// <param name="Level">The count at or below which the location is low on the product.</param>
+/// <param name="Unit">What the level is in.</param>
+public sealed record LowStockLevelDto(Guid ProductId, decimal Level, string Unit);
+
 /// <summary>Another call that a call is linked to.</summary>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -300,7 +356,7 @@ public sealed record CorrectCallDto(
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
 /// </param>
 /// <param name="Unit">What the quantity is in.</param>
-/// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
+/// <param name="UnitPrice">Fixed on a submitted order. Today's for the quantity on a draft, or null there without a product.</param>
 /// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
 /// <param name="NeedsNewQuantity">Whether how the product is sold changed, so that a draft cannot be submitted as it is.</param>
 public sealed record DraftOrderLineDto(
@@ -337,8 +393,9 @@ public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, 
 
 /// <param name="Id">Null when the order has not been started.</param>
 /// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
-/// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
+/// <param name="CanEdit">False for a draft at a location that is no longer the rep's or is closed for good, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
+/// <param name="SpecialistBrands">The brands that the rep is a Specialist for at the location.</param>
 public sealed record DraftOrderDto(
     int? Id,
     string State,
@@ -346,7 +403,8 @@ public sealed record DraftOrderDto(
     LocationDto Location,
     DraftOrderLineDto[] Lines,
     LowProductsDto? Low,
-    DateTimeOffset CutOffAt)
+    DateTimeOffset CutOffAt,
+    RepBrandDto[] SpecialistBrands)
 {
     public bool IsPending => State == "Pending";
 
@@ -403,6 +461,9 @@ public sealed record SavedCallRecordDto(
     LinkedCallDto[] FollowUps)
 {
     public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
+
+    /// <summary>Whether the rep can record a follow-up, or continue a draft from this Call.</summary>
+    public bool CanRecord => IsAssigned && !Location.IsClosed;
 
     /// <summary>Only the rep who recorded a Call can correct it.</summary>
     public bool CanEdit => RepName is null;

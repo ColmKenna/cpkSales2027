@@ -31,7 +31,7 @@ internal sealed record LocationWithGap(CustomerSummary Customer, LocationSummary
 internal sealed record LocationGapPage(
     IReadOnlyDictionary<LocationGap, int> Counts, IReadOnlyList<LocationWithGap> Items, int? Next);
 
-/// <summary>Finds the locations that miss something. A gap is worked out on each request, so it closes when it is fixed.</summary>
+/// <summary>Finds the open locations that miss something. A gap is worked out on each request, so it closes when it is fixed.</summary>
 internal sealed class LocationGapStore(OrderingDbContext db, CoverageStore coverage)
 {
     private const int PageLimit = CursorPagination.DefaultPageLimit;
@@ -55,7 +55,8 @@ internal sealed class LocationGapStore(OrderingDbContext db, CoverageStore cover
                 new LocationSummary(
                     l.Id,
                     l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
+                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                    false),
                 l.MainContact != null && !l.MainContact.IsActive ? l.MainContact.Name : null))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Location.Id : null;
@@ -68,13 +69,14 @@ internal sealed class LocationGapStore(OrderingDbContext db, CoverageStore cover
 
     private IQueryable<Location> With(LocationGap gap)
     {
-        IQueryable<Location> locations = db.Locations.AsNoTracking();
+        // Nobody visits a location that is closed for good, so it can wait until it is reopened.
+        IQueryable<Location> locations = db.Locations.AsNoTracking().NotClosedForGood();
         return gap switch
         {
             LocationGap.InactiveMainContact => locations.Where(l => l.MainContact != null && !l.MainContact.IsActive),
             LocationGap.NoProfile => locations.Where(
                 l => !db.LocationProfileLinks.Any(link => link.LocationId == l.Id)),
-            LocationGap.NoRep => coverage.Unassigned(),
+            LocationGap.NoRep => coverage.Unassigned().NotClosedForGood(),
             LocationGap.UnconfirmedPosition => locations.Where(
                 l => !db.LocationPositions.Any(p => p.LocationId == l.Id && p.RevertedAtUtc == null)),
             _ => throw new ArgumentOutOfRangeException(nameof(gap), gap, null)

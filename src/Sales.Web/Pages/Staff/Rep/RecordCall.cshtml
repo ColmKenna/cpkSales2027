@@ -33,6 +33,13 @@
         You cannot record a Call here. Nothing on this page has been saved.
     </div>
 }
+else if (location.IsClosed)
+{
+    <div class="alert alert-warning" role="alert">
+        <strong>Closed for good</strong><br />
+        Head Office closed this Location, so you cannot record a Call here. Nothing on this page has been saved.
+    </div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">
@@ -292,6 +299,8 @@ else
                         RecordCallModel.StockLine line = Model.Stock[i];
                         RepProductDto? product = Model.Products.GetValueOrDefault(line.ProductId);
                         string name = product?.Name ?? "Unavailable product";
+                        LowStockHint? hint = LowStockHint.For(
+                            Model.LowStockLevels.GetValueOrDefault(line.ProductId), $"count-{line.ProductId}", line.Count, line.CountUnit);
                         <li class="@(line.IsSuggested ? "suggested" : null)">
                             <input type="hidden" asp-for="Stock[i].ProductId" />
                             <input type="hidden" asp-for="Stock[i].IsSuggested" />
@@ -316,7 +325,7 @@ else
                                 }
                             </div>
                             <div class="stock-line">
-                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
+                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" aria-describedby="@hint?.Id" /> Low</label>
                                 <div class="field">
                                     <label for="count-@line.ProductId">Count@(Units.LabelSuffix(line.CountUnit))</label>
                                     <input asp-for="Stock[i].Count" id="count-@line.ProductId" type="text"
@@ -336,6 +345,7 @@ else
                                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Remove"
                                         asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                         asp-fragment="stock" aria-label="Remove @name">Remove</button>
+                                <partial name="_LowStockHint" model="hint" />
                             </div>
                             <span id="count-error-@i" asp-validation-for="Stock[i].Count"></span>
                             @if (product is not null)
@@ -380,7 +390,7 @@ else
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
-                                    <div class="source">@line.QuantityText at @Units.RateText(product.UnitPrice, line.Unit) (base price)</div>
+                                    <div class="source">@line.QuantityText at @Units.RateText(product.PriceAt(line.Amount), line.Unit) (@product.PriceKindAt(line.Amount))</div>
                                 }
                                 else
                                 {
@@ -450,6 +460,7 @@ else
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
         }
         <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
-        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned || Model.IsSavedAlready)">Save Call</button>
+        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
     </form>
+    <script src="~/js/low-stock.js" asp-append-version="true" defer></script>
 }

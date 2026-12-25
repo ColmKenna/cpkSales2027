@@ -30,7 +30,12 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
         _db = _database.CreateContext();
         var geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
-        _store = new RepLocationStore(_db, _coverage, new LocationPositionStore(_db, _coverage, _clock));
+        _store = new RepLocationStore(
+            _db,
+            _coverage,
+            new LocationPositionStore(_db, _coverage, _clock),
+            new TemporaryClosureStore(_db, _coverage, _clock),
+            new RepProductStore(_db, _clock));
         _leinster = new PlaceKey(CoverageLevel.Region, (await geography.AddAsync("Leinster", null, null)).Place!.Id);
         _wicklow = new PlaceKey(
             CoverageLevel.County, (await geography.AddAsync("Wicklow", _leinster.Id, null)).Place!.Id);

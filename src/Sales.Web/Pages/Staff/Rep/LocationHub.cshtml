@@ -21,14 +21,39 @@
 {
     <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
 }
-@if (Model.Hub.IsAssigned)
+@if (Model.Hub.ClosedAt is { } closedAt)
+{
+    if (Model.ClosureProblem is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
+    }
+    <div class="alert alert-warning">
+        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
+    </div>
+}
+else if (Model.Hub.Closure is { Text: { } closed })
+{
+    <div class="alert alert-warning">
+        <strong>@closed</strong><br />
+        You can still record Calls and take Orders. <a href="#@ClosureCard.Fragment">See the closure</a>
+    </div>
+}
+@if (Model.Hub.Specialist is { } specialist)
+{
+    <p>
+        <strong>@specialist.Text.</strong>
+        @(specialist.IsPrimaryRep ? "You are also its Primary Rep." : $"Primary Rep: {specialist.PrimaryRep ?? "nobody yet"}.")
+    </p>
+}
+@if (Model.Hub.CanRecord)
 {
     <p class="actions">
         <a class="btn btn-primary" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
         <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
     </p>
 }
-else
+else if (!Model.Hub.IsAssigned)
 {
     <div class="alert alert-warning">
         <strong>No longer assigned to you</strong><br />
@@ -42,9 +67,13 @@ else
     {
         <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
     }
+    else if (Model.Hub.MainContact is { } active)
+    {
+        <p>Main contact: <strong>@active.Name</strong> (active)</p>
+    }
     else
     {
-        <p>Main contact: <strong>@(Model.Hub.MainContact?.Name ?? "None yet")</strong></p>
+        <p>Main contact: <strong>None yet</strong></p>
     }
 </section>
 @if (Model.Hub.IsAssigned)
@@ -60,7 +89,7 @@ else
         {
             <div class="alert alert-error" role="alert">@Model.PositionProblem</div>
         }
-        @if (Model is { ToConfirm: { } reading, Far: { } far })
+        @if (!location.IsClosed && Model is { ToConfirm: { } reading, Far: { } far })
         {
             <div class="alert alert-warning" role="alert">
                 <strong>Are you at @location.Name now?</strong><br />
@@ -85,35 +114,43 @@ else
             {
                 <p><strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText</p>
             }
-            <form method="post" id="set-position" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
-                <input type="hidden" name="latitude" />
-                <input type="hidden" name="longitude" />
-                <input type="hidden" name="accuracy" />
-                <button class="btn btn-secondary" type="submit" autocomplete="off">Set location from GPS</button>
-                <p id="position-progress" role="status">Tap this while you are at the Location.</p>
-            </form>
-            @if (position is not null)
+            @if (!location.IsClosed)
             {
-                <details class="revert">
-                    <summary>Is this position wrong?</summary>
-                    <form method="post" asp-page-handler="Revert" asp-route-locationId="@location.Id" asp-fragment="position">
-                        <input type="hidden" name="positionId" value="@position.Id" />
-                        @if (Model.Hub.Positions.ElementAtOrDefault(1) is { } earlier)
-                        {
-                            <p>The one before it was set on @earlier.TakenText: @earlier.PlaceText.</p>
-                            <button class="btn btn-secondary" type="submit">Go back to the earlier position</button>
-                        }
-                        else
-                        {
-                            <p>There is no earlier position to go back to.</p>
-                            <button class="btn btn-secondary" type="submit">Remove this position</button>
-                        }
-                    </form>
-                </details>
+                <form method="post" id="set-position" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
+                    <input type="hidden" name="latitude" />
+                    <input type="hidden" name="longitude" />
+                    <input type="hidden" name="accuracy" />
+                    <button class="btn btn-secondary" type="submit" autocomplete="off">Set location from GPS</button>
+                    <p id="position-progress" role="status">Tap this while you are at the Location.</p>
+                </form>
+                @if (position is not null)
+                {
+                    <details class="revert">
+                        <summary>Is this position wrong?</summary>
+                        <form method="post" asp-page-handler="Revert" asp-route-locationId="@location.Id" asp-fragment="position">
+                            <input type="hidden" name="positionId" value="@position.Id" />
+                            @if (Model.Hub.Positions.ElementAtOrDefault(1) is { } earlier)
+                            {
+                                <p>The one before it was set on @earlier.TakenText: @earlier.PlaceText.</p>
+                                <button class="btn btn-secondary" type="submit">Go back to the earlier position</button>
+                            }
+                            else
+                            {
+                                <p>There is no earlier position to go back to.</p>
+                                <button class="btn btn-secondary" type="submit">Remove this position</button>
+                            }
+                        </form>
+                    </details>
+                }
+                <script src="~/js/set-position.js" asp-append-version="true" defer></script>
             }
-            <script src="~/js/set-position.js" asp-append-version="true" defer></script>
         }
     </section>
+}
+@if (!Model.Hub.Location.IsClosed && Model.Hub.Closure is { } closure)
+{
+    <partial name="_ClosureCard"
+             model='new ClosureCard(closure, "you", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
 }
 <section class="card">
     <h2>Recent Calls and Orders</h2>
@@ -136,7 +173,7 @@ else
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
                             <partial name="_RecordedOrder"
-                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.IsAssigned) : null)" />
+                                     model="new RecordedOrderRow(location.Id, order, activity.RepName is null ? order.DescribeAction(Model.Hub.CanRecord) : null)" />
                         }
                         <p>
                             Recorded by @(activity.RepName ?? "you")

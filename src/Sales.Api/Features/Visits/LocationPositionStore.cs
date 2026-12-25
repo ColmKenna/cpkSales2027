@@ -20,7 +20,8 @@ internal sealed record PositionReading(GeoPosition Position, double AccuracyMetr
 internal sealed record FarReading(double DistanceKm, string? Town);
 
 /// <param name="Far">Why the rep must confirm the reading before it is saved, or null when it was saved.</param>
-internal sealed record CapturePositionResult(FarReading? Far);
+/// <param name="IsClosed">Whether nothing was saved because the location is closed for good.</param>
+internal sealed record CapturePositionResult(FarReading? Far, bool IsClosed = false);
 
 internal enum RevertPositionStatus
 {
@@ -30,7 +31,10 @@ internal enum RevertPositionStatus
     NotFound,
 
     /// <summary>Someone has taken another position since.</summary>
-    PositionChanged
+    PositionChanged,
+
+    /// <summary>The location is closed for good, so its position stays as it is.</summary>
+    LocationClosed
 }
 
 internal enum EnterPositionStatus
@@ -77,8 +81,8 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
 
     /// <summary>
     ///     Saves a reading as the location's position, unless it is far from where the location should be and the rep has
-    ///     not confirmed it. Sending the same reading again saves it once. Returns null when the location is not the
-    ///     rep's now.
+    ///     not confirmed it, or the location is closed for good. Sending the same reading again saves it once. Returns
+    ///     null when the location is not the rep's now.
     /// </summary>
     public Task<CapturePositionResult?> CaptureAsync(
         int locationId,
@@ -88,13 +92,15 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
         CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync<CapturePositionResult?>(async cancellation =>
         {
-            if (await coverage.ReadOwnershipAsync(locationId, repId, cancellation) != RepOwnership.Current)
+            if (!await coverage.IsAssignedAsync(locationId, repId, cancellation))
                 return null;
 
             LocationPosition? current = await Standing(locationId).FirstOrDefaultAsync(cancellation);
             GeoPosition? saved = current is null ? null : new GeoPosition(current.Latitude, current.Longitude);
             if (saved == reading.Position && current!.RepId == repId)
                 return new CapturePositionResult(Far: null);
+            if (await db.IsClosedForGoodAsync(locationId, cancellation))
+                return new CapturePositionResult(Far: null, IsClosed: true);
 
             if (!isConfirmed && await FindFarAsync(locationId, reading.Position, saved, cancellation) is { } far)
                 return new CapturePositionResult(far);
@@ -120,7 +126,7 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
         int locationId, string repId, int positionId, CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(async cancellation =>
         {
-            if (await coverage.ReadOwnershipAsync(locationId, repId, cancellation) != RepOwnership.Current)
+            if (!await coverage.IsAssignedAsync(locationId, repId, cancellation))
                 return RevertPositionStatus.NotFound;
 
             LocationPosition? position = await db.LocationPositions
@@ -129,6 +135,8 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
                 return RevertPositionStatus.NotFound;
             if (position.RevertedAtUtc is not null)
                 return RevertPositionStatus.Reverted;
+            if (await db.IsClosedForGoodAsync(locationId, cancellation))
+                return RevertPositionStatus.LocationClosed;
             if (await Standing(locationId).Select(p => p.Id).FirstAsync(cancellation) != positionId)
                 return RevertPositionStatus.PositionChanged;
 

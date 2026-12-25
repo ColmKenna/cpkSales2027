@@ -23,6 +23,7 @@ internal static class CallEndpoints
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
+        rep.MapGet("/locations/{locationId:int}/low-stock-levels", ReadLowStockLevelsAsync);
         rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
         rep.MapGet("/products", SearchProductsAsync);
         rep.MapGet("/products/categories", ReadCategoriesAsync);
@@ -59,6 +60,7 @@ internal static class CallEndpoints
         return result.Status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
+            SaveCallStatus.LocationClosed => Results.StatusCode(StatusCodes.Status410Gone),
             SaveCallStatus.OriginalNotFound => Refuse(
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
@@ -215,6 +217,20 @@ internal static class CallEndpoints
             ? Results.Ok(suggested)
             : Results.NotFound();
 
+    private static async Task<IResult> ReadLowStockLevelsAsync(
+        int locationId,
+        Guid[] id,
+        ClaimsPrincipal user,
+        LowStockLevelStore store,
+        CancellationToken cancellationToken)
+    {
+        if (id.Length > CallLimits.MaxProducts)
+            return Results.BadRequest();
+        return await store.ReadAsync(locationId, user.FindFirstValue("sub")!, id, cancellationToken) is { } levels
+            ? Results.Ok(levels)
+            : Results.NotFound();
+    }
+
     private static async Task<IResult> StartFollowUpAsync(
         int locationId,
         int callId,
@@ -225,20 +241,25 @@ internal static class CallEndpoints
             ? Results.Ok(start)
             : Results.NotFound();
 
+    /// <param name="locationId">The location to show prices for. The answer has base prices without one.</param>
     private static async Task<IResult> SearchProductsAsync(
+        int? locationId,
         string? search,
         int? categoryId,
         int? rangeId,
+        int? brandId,
         int? pages,
         ClaimsPrincipal user,
         RepProductStore store,
+        DraftOrderStore orders,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
         pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, pages ?? 1, excludeUnavailable, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, pages ?? 1, excludeUnavailable,
+                await FindPricedLocationAsync(locationId, user, orders, cancellationToken), cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
@@ -248,9 +269,29 @@ internal static class CallEndpoints
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
         Results.Ok(await store.ReadRangesAsync(user.FindFirstValue("sub")!, cancellationToken));
 
+    /// <param name="locationId">The location to show prices for. The answer has base prices without one.</param>
     private static async Task<IResult> ReadProductsAsync(
-        Guid[] id, ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>
+        int? locationId,
+        Guid[] id,
+        ClaimsPrincipal user,
+        RepProductStore store,
+        DraftOrderStore orders,
+        CancellationToken cancellationToken) =>
         id.Length > CallLimits.MaxProducts
             ? Results.BadRequest()
-            : Results.Ok(await store.ReadAsync(user.FindFirstValue("sub")!, id, cancellationToken));
+            : Results.Ok(await store.ReadAtAsync(
+                await FindPricedLocationAsync(locationId, user, orders, cancellationToken),
+                user.FindFirstValue("sub")!,
+                id,
+                cancellationToken));
+
+    /// <summary>
+    ///     Returns null when the caller may not see the prices there. They then get base prices, so that a page that was
+    ///     open when the location was assigned to someone else still works.
+    /// </summary>
+    private static async Task<int?> FindPricedLocationAsync(
+        int? locationId, ClaimsPrincipal user, DraftOrderStore orders, CancellationToken cancellationToken) =>
+        locationId is { } id && await orders.CanSeePricesAsync(id, user.FindFirstValue("sub")!, cancellationToken)
+            ? id
+            : null;
 }

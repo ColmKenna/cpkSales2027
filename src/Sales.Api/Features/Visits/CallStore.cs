@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -54,6 +55,9 @@ internal enum SaveCallStatus
     /// <summary>The rep does not own the location now, or it does not exist.</summary>
     NotAssigned,
 
+    /// <summary>The location is closed for good.</summary>
+    LocationClosed,
+
     /// <summary>The call to follow up was not made at the location.</summary>
     OriginalNotFound,
 
@@ -74,15 +78,15 @@ internal sealed class CallStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
 {
     /// <summary>
-    ///     Records a call at a location that the rep owns now, with a draft of what it ordered. Submitting the same call again returns the first
-    ///     one, even if the location or a product has been taken from the rep since. A product's unit, minimum or
+    ///     Records a call at an open location that is assigned to the rep now, with a draft of what it ordered. Submitting the same call again returns the first
+    ///     one, even if the location was closed, or it or a product was taken from the rep, since. A product's unit, minimum or
     ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
     ///     no longer fits cannot be submitted.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
     {
-        // Whoever owns the location sees every call there, so they can follow up another rep's.
+        // Whoever the location is assigned to sees every call there, so they can follow up another rep's.
         int? originalId = submission.FollowUpOf is { } followUpOf
             ? await db.Calls.Where(c => c.Id == followUpOf && c.LocationId == locationId)
                 .Select(c => (int?)(c.FollowUpOfId ?? c.Id))
@@ -90,8 +94,10 @@ internal sealed class CallStore(
             : null;
         if (await FindSavedAsync(locationId, repId, submission, originalId, cancellationToken) is { } saved)
             return saved;
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return new SaveCallResult(SaveCallStatus.NotAssigned);
+        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
+            return new SaveCallResult(SaveCallStatus.LocationClosed);
         if (submission.FollowUpOf is not null && originalId is null)
             return new SaveCallResult(SaveCallStatus.OriginalNotFound);
 

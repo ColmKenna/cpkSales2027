@@ -88,6 +88,36 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         _sender.GetAfterAsync<LocationOverviewDto>(
             $"{LocationPath(customerId, locationId)}/overview", afterSku, cancellationToken);
 
+    public Task<ApiCallResult<ClosureStateDto>> GetClosureAsync(
+        int customerId, int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ClosureStateDto>($"{LocationPath(customerId, locationId)}/closure", cancellationToken);
+
+    /// <summary>
+    ///     Records, changes or ends a location's temporary closure. Answers 409 when the location no longer has the
+    ///     closure to replace, or is closed for good.
+    /// </summary>
+    /// <param name="closure">Null to end the one that there is.</param>
+    /// <param name="replaces">The closure that the caller saw, or null for none.</param>
+    public Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
+        int customerId,
+        int locationId,
+        ClosedDaysDto? closure,
+        ClosedDaysDto? replaces,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedClosureDto>(
+            $"{LocationPath(customerId, locationId)}/closure", new { closure, replaces }, cancellationToken);
+
+    public Task<ApiCallResult<PermanentClosureDto>> GetPermanentClosureAsync(
+        int customerId, int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<PermanentClosureDto>(
+            $"{LocationPath(customerId, locationId)}/permanent-closure", cancellationToken);
+
+    /// <summary>Closes a location for good, or reopens it.</summary>
+    public Task<ApiCallResult<PermanentClosureDto>> SetPermanentlyClosedAsync(
+        int customerId, int locationId, bool isClosed, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<PermanentClosureDto>(
+            $"{LocationPath(customerId, locationId)}/permanent-closure", new { isClosed }, cancellationToken);
+
     public Task<ApiCallResult<LocationSetupChoicesDto>> GetLocationSetupAsync(
         int customerId, int locationId, CancellationToken cancellationToken) =>
         _sender.GetAsync<LocationSetupChoicesDto>($"{LocationPath(customerId, locationId)}/setup", cancellationToken);

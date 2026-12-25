@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Product service registration and the endpoints Head Office uses to find and open products, change or schedule
-///     a price, mark a product as discontinuing, in run-out or temporarily unavailable,
+///     a price, set quantity breaks, mark a product as discontinuing, in run-out or temporarily unavailable,
 ///     retire it, link it to its replacements, and choose how it is sold and its restriction group, brands, supplier, profile and attributes.
 /// </summary>
 internal static class ProductEndpoints
@@ -24,6 +25,7 @@ internal static class ProductEndpoints
         IReadOnlyList<CategoryLink> CategoryPath,
         IReadOnlyList<BasePriceEntry> Prices,
         IReadOnlyList<ScheduledPrice> ScheduledPrices,
+        IReadOnlyList<QuantityBreakEntry> QuantityBreaks,
         int? RestrictionGroupId,
         IReadOnlyList<RestrictionGroupSummary> RestrictionGroups,
         ProductClassification Classification,
@@ -57,6 +59,11 @@ internal static class ProductEndpoints
 
     private sealed record CancelledPrice(DateOnly StartsOn);
 
+    /// <summary>Unit is the one that the caller saw. The quantity is in it, and the price is for one of it.</summary>
+    private sealed record AddQuantityBreak(decimal FromQuantity, decimal Price, UnitOfMeasure Unit);
+
+    private sealed record RemovedQuantityBreak(decimal FromQuantity, UnitOfMeasure Unit);
+
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
 
     /// <summary>
@@ -78,6 +85,7 @@ internal static class ProductEndpoints
         services.AddScoped<ProductRetirementStore>();
         services.AddScoped<ProductReplacementStore>();
         services.AddScoped<ProductClassificationStore>();
+        services.AddScoped<QuantityBreakStore>();
         services.AddHostedService<ScheduledPriceService>();
         return services;
     }
@@ -90,6 +98,8 @@ internal static class ProductEndpoints
         product.MapPut("/base-price", ChangeBasePriceAsync);
         product.MapPost("/scheduled-prices", SchedulePriceAsync);
         product.MapDelete("/scheduled-prices/{startsOn}", CancelScheduledPriceAsync);
+        product.MapPost("/quantity-breaks", AddQuantityBreakAsync);
+        product.MapDelete("/quantity-breaks/{fromQuantity:decimal}", RemoveQuantityBreakAsync);
         product.MapPut("/measure", SetMeasureAsync);
         product.MapPut("/availability", MarkAsync);
         product.MapGet("/retirement", PreviewRetirementAsync);
@@ -137,6 +147,7 @@ internal static class ProductEndpoints
         ProductListStore lists,
         ProductRangeStore ranges,
         ProductReplacementStore replacements,
+        QuantityBreakStore quantityBreaks,
         CancellationToken cancellationToken)
     {
         if (await products.FindAsync(productId, cancellationToken) is not { } product ||
@@ -156,6 +167,7 @@ internal static class ProductEndpoints
             path,
             product.Prices,
             product.ScheduledPrices,
+            await quantityBreaks.ListAsync(productId, cancellationToken),
             product.RestrictionGroupId,
             [.. groups.Where(group => !group.IsArchived || group.Id == product.RestrictionGroupId)],
             classification,
@@ -298,6 +310,36 @@ internal static class ProductEndpoints
             ? Results.Ok(new CancelledPrice(startsOn))
             : Results.NotFound();
 
+    /// <summary>
+    ///     Answers 412 when the product is sold by another unit now, and 409 when it has a break from this quantity
+    ///     already. A break that may never apply is added all the same, and the answer says why.
+    /// </summary>
+    private static async Task<IResult> AddQuantityBreakAsync(
+        Guid productId, AddQuantityBreak request, QuantityBreakStore store, CancellationToken cancellationToken)
+    {
+        if (CheckPrice(request.Price) is { } invalid)
+            return invalid;
+        if (!Enum.IsDefined(request.Unit) ||
+            !Quantities.IsBreak(request.FromQuantity, isWhole: request.Unit == UnitOfMeasure.Each))
+            return Problem(
+                nameof(request.FromQuantity),
+                $"Send a quantity above zero and up to {CallLimits.MaxOrderQuantity} that is whole for Each, and its unit.");
+
+        AddQuantityBreakResult result = await store.AddAsync(
+            productId, request.FromQuantity, request.Price, request.Unit, cancellationToken);
+        return ToResult(result);
+    }
+
+    private static async Task<IResult> RemoveQuantityBreakAsync(
+        Guid productId,
+        decimal fromQuantity,
+        UnitOfMeasure unit,
+        QuantityBreakStore store,
+        CancellationToken cancellationToken) =>
+        await store.RemoveAsync(productId, fromQuantity, unit, cancellationToken)
+            ? Results.Ok(new RemovedQuantityBreak(fromQuantity, unit))
+            : Results.NotFound();
+
     private static IResult? CheckPrice(decimal price) =>
         CatalogLimits.IsPrice(price)
             ? null
@@ -400,5 +442,17 @@ internal static class ProductEndpoints
                 nameof(request.StartsOn), "A scheduled price must start on a day after today, in Ireland."),
             SchedulePriceStatus.DuplicateDate => Results.Conflict(),
             _ => throw new UnreachableException($"Unexpected {nameof(SchedulePriceStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(AddQuantityBreakResult result) =>
+        result.Status switch
+        {
+            AddQuantityBreakStatus.Added => Results.Ok(result.Break),
+            AddQuantityBreakStatus.ProductNotFound => Results.NotFound(),
+            AddQuantityBreakStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            AddQuantityBreakStatus.NotAboveMinimum => Problem(
+                nameof(AddQuantityBreak.FromQuantity), "A break must start above the least that can be ordered."),
+            AddQuantityBreakStatus.DuplicateQuantity => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(AddQuantityBreakStatus)}: {result.Status}.")
         };
 }

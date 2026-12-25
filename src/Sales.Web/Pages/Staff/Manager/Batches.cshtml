@@ -1,0 +1,65 @@
+@page "/manager/territories/batches"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.BatchesModel
+@{
+    ViewData["Title"] = "Batches";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <span aria-current="page">Batches</span>
+</nav>
+<h1>Batches</h1>
+<p>A batch reassigns some of a rep's Locations at once, under a name such as "Paternity cover".</p>
+<section class="card">
+    <h2 id="batches-heading">Earlier batches</h2>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./ReassignLocations">Reassign Locations</a>
+    </div>
+    @if (Model.Listed.Items.Length == 0)
+    {
+        <p>There are no batches @(Model.After is null ? "yet" : "before these").</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="batches-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Batch</th>
+                        <th scope="col">From</th>
+                        <th scope="col">To</th>
+                        <th scope="col">Locations</th>
+                        <th scope="col">Reassigned</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (BatchSummaryDto batch in Model.Listed.Items)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./BatchDetails" asp-route-id="@batch.Id">@batch.Name</a></td>
+                            <td class="cell-wrap">@batch.FromRep</td>
+                            <td class="cell-wrap">@batch.ToRep</td>
+                            <td>@batch.Locations</td>
+                            <td><time datetime="@batch.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@batch.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Model.After is not null || Model.Listed.Next is not null)
+    {
+        <nav class="pagination" aria-label="Batch pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Batches">First page</a>
+            }
+            @if (Model.Listed.Next is not null)
+            {
+                <a asp-page="./Batches" asp-route-after="@Model.Listed.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>
