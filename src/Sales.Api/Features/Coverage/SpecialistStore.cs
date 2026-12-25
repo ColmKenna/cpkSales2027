@@ -18,9 +18,6 @@ internal sealed record ScopeGroupEntry(
 /// <param name="Group">The group's place among those entered, from 0.</param>
 internal sealed record ScopeProblem(int Group, string Field, string Message);
 
-/// <summary>A region, county or town by name. Within is what it is in, or null for a region.</summary>
-internal sealed record ScopeArea(CoverageLevel Level, int Id, string Name, string? Within);
-
 /// <summary>A group of conditions by name. Each one that is null, and an empty Profiles, lets every location through.</summary>
 internal sealed record ScopeGroup(
     CustomerSummary? Customer, ScopeArea? Area, FilterChoice? Brand, IReadOnlyList<FilterChoice> Profiles)
@@ -48,6 +45,9 @@ internal sealed record SpecialistSummary(
 internal sealed record SpecialistDetails(
     SpecialistSummary Assignment, int Matching, IReadOnlyList<BatchLocation> Locations);
 
+/// <param name="Matching">How many locations it matches now. None once it has ended.</param>
+internal sealed record RepSpecialist(SpecialistSummary Assignment, int Matching);
+
 /// <summary>A specialist of one location, with the brands that they are there for. Those can be none.</summary>
 internal sealed record LocationSpecialist(int AssignmentId, string RepName, IReadOnlyList<string> Brands);
 
@@ -60,23 +60,9 @@ internal sealed class SpecialistStore(
 
     private const int Suggestions = 5;
 
-    public async Task<ScopeChoices> ReadChoicesAsync(CancellationToken cancellationToken = default)
-    {
-        List<ScopeArea> regions = await db.Regions.AsNoTracking()
-            .OrderBy(region => region.NormalizedName)
-            .Select(region => new ScopeArea(CoverageLevel.Region, region.Id, region.Name, null))
-            .ToListAsync(cancellationToken);
-        ILookup<int, ScopeArea> counties = (await db.Counties.AsNoTracking()
-                .OrderBy(county => county.NormalizedName)
-                .Select(county => new
-                {
-                    county.RegionId,
-                    Area = new ScopeArea(CoverageLevel.County, county.Id, county.Name, county.Region.Name)
-                })
-                .ToListAsync(cancellationToken))
-            .ToLookup(county => county.RegionId, county => county.Area);
-        return new ScopeChoices(
-            [.. regions.SelectMany(region => counties[region.Id].Prepend(region))],
+    public async Task<ScopeChoices> ReadChoicesAsync(CancellationToken cancellationToken = default) =>
+        new(
+            await db.ReadScopeAreasAsync(cancellationToken),
             await db.Brands.AsNoTracking()
                 .Where(brand => !brand.IsArchived)
                 .OrderBy(brand => brand.NormalizedName)
@@ -86,7 +72,6 @@ internal sealed class SpecialistStore(
                 .OrderBy(profile => profile.NormalizedName)
                 .Select(profile => new FilterChoice(profile.Id, profile.Name))
                 .ToListAsync(cancellationToken));
-    }
 
     /// <summary>Finds what the entered groups name. When there are any problems, the groups are not complete.</summary>
     public async Task<(IReadOnlyList<ScopeGroup> Groups, IReadOnlyList<ScopeProblem> Problems)> ResolveAsync(
@@ -220,6 +205,27 @@ internal sealed class SpecialistStore(
             .OrderBy(a => a.RepName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(a => a.Id)
     ];
+
+    /// <summary>Lists a rep's assignments: the current ones, then those that have ended, each with the latest first.</summary>
+    public async Task<IReadOnlyList<RepSpecialist>> ListForRepAsync(
+        string repId, CancellationToken cancellationToken = default)
+    {
+        Dictionary<int, int> matching = await db.SpecialistMatchesNow()
+            .Where(match => match.RepId == repId)
+            .Select(match => new { match.AssignmentId, match.LocationId })
+            .Distinct()
+            .GroupBy(match => match.AssignmentId)
+            .Select(matches => new { matches.Key, Count = matches.Count() })
+            .ToDictionaryAsync(matches => matches.Key, matches => matches.Count, cancellationToken);
+        return
+        [
+            .. (await ReadAsync(db.SpecialistAssignments.Where(a => a.RepId == repId), cancellationToken))
+                .OrderBy(a => a.EndedAt.HasValue)
+                .ThenByDescending(a => a.EndedAt ?? a.At)
+                .ThenByDescending(a => a.Id)
+                .Select(a => new RepSpecialist(a, matching.GetValueOrDefault(a.Id)))
+        ];
+    }
 
     public async Task<SpecialistDetails?> FindAsync(int id, CancellationToken cancellationToken = default)
     {
