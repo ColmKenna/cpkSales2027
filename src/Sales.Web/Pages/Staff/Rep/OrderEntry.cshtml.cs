@@ -362,6 +362,27 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ? new LinePrice(ApplyOverride(product, line), line.Quantity)
             : new LinePrice(product);
 
+    /// <summary>
+    ///     What a product costs on the order, for how much of it is there. It is for the product alone when it is not on
+    ///     the order, or was added in another unit.
+    /// </summary>
+    internal LinePrice PriceOnOrder(RepProductDto product) => FindLine(product.Id) switch
+    {
+        { Total: { } total } line when Order.IsPending =>
+            new LinePrice(product, line.Quantity, total) { FixedText = DescribeFixedPrice(line) },
+        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.Override?.Price),
+        _ => new LinePrice(product)
+    };
+
+    /// <summary>Says what a line on a submitted order costs for one, such as "12 at €2.00 each (fixed price)".</summary>
+    internal static string DescribeFixedPrice(DraftOrderLineDto line)
+    {
+        string source = line is { Override: not null, ResolvedPrice: { } before }
+            ? $"your Price Override, instead of {before:C}"
+            : FixedPriceKind;
+        return $"{line.QuantityText} at {Units.RateText(line.UnitPrice!.Value, line.Unit)} ({source})";
+    }
+
     private static RepProductDto ApplyOverride(RepProductDto product, DraftOrderLineDto line) =>
         line.Override is { } lower && line.Unit == product.Measure.Unit ? product.WithOverride(lower.Price) : product;
 
@@ -369,7 +390,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     internal ReplacementList ListReplacements(RepProductDto product) => new(
         product,
         id => FindLine(id)?.QuantityText,
-        id => Url.Page("./OrderEntry", Here(id, replaces: product.Id)));
+        id => Url.Page("./OrderEntry", Here(id, replaces: product.Id)))
+    {
+        FindPrice = PriceOnOrder
+    };
 
     /// <summary>
     ///     What is on the order instead of a low product, such as "Suncream 200ml, 6", or null when nothing is. A

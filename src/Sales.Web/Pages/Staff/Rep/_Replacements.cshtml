@@ -15,7 +15,7 @@
                 <li>
                     <div>
                         <strong>@product.Name</strong> @product.Sku
-                        <partial name="_LinePrice" model="new LinePrice(product)" />
+                        <partial name="_LinePrice" model="Model.FindPrice(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @if (product.IsOrderable)
