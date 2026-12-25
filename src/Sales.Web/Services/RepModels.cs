@@ -144,12 +144,14 @@ public sealed record RevertedPositionDto(int Id);
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
+/// <param name="Closure">Null for a former owner.</param>
 public sealed record RepLocationDto(
     LocationDto Location,
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
     RepPositionDto[] Positions,
+    ClosureStateDto? Closure,
     LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>

@@ -21,6 +21,13 @@
 {
     <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
 }
+@if (Model.Hub.Closure is { Text: { } closed })
+{
+    <div class="alert alert-warning">
+        <strong>@closed</strong><br />
+        You can still record Calls and take Orders. <a href="#@ClosureCard.Fragment">See the closure</a>
+    </div>
+}
 @if (Model.Hub.IsAssigned)
 {
     <p class="actions">
@@ -114,6 +121,11 @@ else
             <script src="~/js/set-position.js" asp-append-version="true" defer></script>
         }
     </section>
+}
+@if (Model.Hub.Closure is { } closure)
+{
+    <partial name="_ClosureCard"
+             model='new ClosureCard(closure, "you", Model.ClosureMessage, Model.ClosureProblem, Model.EnteredClosure)' />
 }
 <section class="card">
     <h2>Recent Calls and Orders</h2>

@@ -208,6 +208,19 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
 
+    /// <summary>
+    ///     Records, changes or ends the temporary closure of a location of the signed-in rep. Sending it again is safe.
+    ///     It is a conflict when the location no longer has the closure to replace.
+    /// </summary>
+    /// <param name="closure">Null to end the one that there is.</param>
+    /// <param name="replaces">The closure that the rep saw, or null for none.</param>
+    internal Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
+        int locationId, ClosedDaysDto? closure, ClosedDaysDto? replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedClosureDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/closure"),
+            new { closure, replaces },
+            cancellationToken);
+
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");
 

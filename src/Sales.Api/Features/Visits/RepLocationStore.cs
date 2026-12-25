@@ -28,7 +28,7 @@ internal sealed record RepMainContact(string Name, bool IsActive);
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
 ///     was theirs before but is not now. Positions has the location's position and then the one before it, as far as
-///     there are any, and nothing for a former owner.
+///     there are any, and nothing for a former owner. Closure is null for a former owner too.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
@@ -36,10 +36,12 @@ internal sealed record RepLocation(
     RepMainContact? MainContact,
     bool IsAssigned,
     IReadOnlyList<RepPosition> Positions,
+    ClosureState? Closure,
     IReadOnlyList<LocationActivity> Recent);
 
 /// <summary>Finds and opens locations for the rep who owns them.</summary>
-internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage, LocationPositionStore positions)
+internal sealed class RepLocationStore(
+    OrderingDbContext db, CoverageStore coverage, LocationPositionStore positions, TemporaryClosureStore closures)
 {
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
@@ -89,6 +91,8 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
 
         IReadOnlyList<RepPosition> taken =
             isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
+        ClosureState? closure =
+            isAssigned ? await closures.ReadAsync(locationId, repId, cancellationToken) : null;
         return await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new RepLocation(
@@ -100,6 +104,7 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                 l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
                 taken,
+                closure,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }

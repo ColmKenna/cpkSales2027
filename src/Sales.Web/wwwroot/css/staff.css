@@ -78,7 +78,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -529,7 +529,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary, .inactive > summary, .revert > summary {
+.not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);
@@ -600,6 +600,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .revert p {
     margin-top: 0;
+}
+
+/* A location's temporary closure. */
+.closure {
+    margin-bottom: 1rem;
 }
 
 /* The form that fixes a gap opens beneath its location. */
