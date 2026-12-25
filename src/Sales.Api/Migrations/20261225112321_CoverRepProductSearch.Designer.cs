@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225104603_CoverRepProductSearch")]
-partial class _20261225104603_CoverRepProductSearch
+[Migration("20261225112321_CoverRepProductSearch")]
+partial class _20261225112321_CoverRepProductSearch
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -505,6 +505,46 @@ partial class _20261225104603_CoverRepProductSearch
                 b.HasIndex("BatchId");
 
                 b.ToTable("BatchReversals");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.ManagedArea", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("CountyId")
+                    .HasColumnType("int");
+
+                b.Property<string>("ManagerId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("RegionId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CountyId");
+
+                b.HasIndex("RegionId");
+
+                b.HasIndex("ManagerId", "CountyId")
+                    .IsUnique()
+                    .HasFilter("CountyId IS NOT NULL");
+
+                b.HasIndex("ManagerId", "RegionId")
+                    .IsUnique()
+                    .HasFilter("RegionId IS NOT NULL");
+
+                b.ToTable("ManagedAreas", t =>
+                    {
+                        t.HasCheckConstraint("CK_ManagedAreas_OnePlace", "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) = 1");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.Rep", b =>
@@ -1774,6 +1814,23 @@ partial class _20261225104603_CoverRepProductSearch
                     .IsRequired();
 
                 b.Navigation("Batch");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.ManagedArea", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.County", "County")
+                    .WithMany()
+                    .HasForeignKey("CountyId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Region", "Region")
+                    .WithMany()
+                    .HasForeignKey("RegionId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("County");
+
+                b.Navigation("Region");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>

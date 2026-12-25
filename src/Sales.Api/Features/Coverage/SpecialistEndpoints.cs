@@ -122,7 +122,7 @@ internal static class SpecialistEndpoints
     }
 
     // Managers read the times as they were in Ireland.
-    private static SpecialistSummary ToLocal(SpecialistSummary assignment) => assignment with
+    internal static SpecialistSummary ToLocal(SpecialistSummary assignment) => assignment with
     {
         At = BusinessCalendar.ToLocal(assignment.At),
         EndedAt = assignment.EndedAt is { } ended ? BusinessCalendar.ToLocal(ended) : null

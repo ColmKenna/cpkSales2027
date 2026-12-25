@@ -796,6 +796,98 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneAreaAndPageByTown_When_AManagerSavesTheirAreaTwiceAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int dublin = (await geography.AddAsync("Dublin", region, null)).Place!.Id;
+        int rathdrum = (await geography.AddAsync("Rathdrum", region, wicklow)).Place!.Id;
+        int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        int swords = (await geography.AddAsync("Swords", region, dublin)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int first = (await customers.AddLocationAsync(customer, "Shop", rathdrum)).Location!.Id;
+        await customers.AddLocationAsync(customer, "Shop", arklow);
+        await customers.AddLocationAsync(customer, "Shop", swords);
+
+        // One county and one region at a time, so that a mix of two saves would show.
+        PlaceKey county = new(CoverageLevel.County, wicklow), all = new(CoverageLevel.Region, region);
+        bool[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new ManagedAreaStore(own).SetAsync("manager", [i % 2 == 0 ? county : all]);
+        }));
+        Assert.All(saved, Assert.True);
+        Assert.Single(await db.ManagedAreas.ToListAsync());
+
+        var areas = new ManagedAreaStore(db);
+        await areas.SetAsync("manager", [county]);
+        var store = new UnassignedLocationStore(
+            db, new CoverageStore(db, geography, new RepStore(db), TimeProvider.System), areas);
+        UnassignedLocationPage page = (await store.ListAsync("manager", false, null))!;
+        Assert.Equal((2, 3), (page.InArea, page.Everywhere));
+        Assert.Equal(["Arklow", "Rathdrum"], page.Towns.Select(town => town.Town.Name));
+        Assert.Empty((await store.ListAsync("manager", false, first))!.Towns);
+        Assert.Equal("Swords", Assert.Single((await store.ListAsync("manager", true, first))!.Towns).Town.Name);
+        Assert.Empty((await store.ListAsync("MANAGER", false, null))!.Area);
+    }
+
+    [Fact]
+    public async Task Should_ReadARepsCoverageAndHistory_When_ABatchAndATownMoveChangedIt()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        var reps = new RepStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int wexford = (await geography.AddAsync("Wexford", region, null)).Place!.Id;
+        int rathdrum = (await geography.AddAsync("Rathdrum", region, wicklow)).Place!.Id;
+        int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", rathdrum)).Location!.Id;
+        await customers.AddLocationAsync(customer, "Other shop", rathdrum);
+        await customers.AddLocationAsync(customer, "Shop", arklow);
+        StaffMember colm = new("colm", "Colm", null), aoife = new("aoife", "Aoife", null);
+        var coverage = new CoverageStore(db, geography, reps, TimeProvider.System);
+        await coverage.AssignAsync(new PlaceKey(CoverageLevel.County, wicklow), colm, "manager", [new ExpectedMove(null, 3)]);
+        await new BatchStore(db, coverage, reps, TimeProvider.System)
+            .ReassignAsync("Paternity cover", colm.Id, aoife, [shop], "manager");
+        await new TownMoveStore(db, geography, coverage, TimeProvider.System)
+            .MoveAsync(arklow, wexford, new AgreedTownMove(wicklow, 1, 1, colm.Id, null), "office");
+        var specialists = new SpecialistStore(
+            db, reps, new RepProductStore(db, TimeProvider.System), TimeProvider.System);
+        await specialists.AssignAsync(
+            colm, [new ScopeGroup(new CustomerSummary(customer, "Murphy Group"), null, null, [])], "manager");
+        var store = new RepCoverageStore(db, specialists);
+
+        RepCoverage read = await store.ReadAsync(colm.Id, allChanges: false);
+
+        Assert.Equal(1, read.Owned);
+        HeldTerritory held = Assert.Single(read.Territories);
+        Assert.Equal(("Wicklow", "Leinster", 2), (held.Name, held.Within, held.Locations));
+        Assert.Equal(new OwnedLocations(aoife.Id, "Aoife", 1), Assert.Single(held.CarvedOut));
+        Assert.Equal(3, Assert.Single(read.Specialists).Matching);
+        Assert.Equal(
+            [
+                (CoverageChangeKind.Lost, 1, null, "Arklow", null),
+                (CoverageChangeKind.Lost, 1, "Aoife", null, "Paternity cover"),
+                (CoverageChangeKind.Gained, 3, null, "Wicklow", null)
+            ],
+            read.Changes.Select(change =>
+                (change.Kind, change.Locations, change.Other, change.Place, change.Batch?.Name)));
+        Assert.Equal(1, (await store.ReadAsync(aoife.Id, allChanges: true)).Assigned);
+        Assert.Equal([new(aoife, false, 1), new RepListItem(colm, true, 1)], await store.ListAsync([colm]));
+        Assert.Equal(aoife, await store.FindFormerAsync(aoife.Id));
+    }
+
+    [Fact]
     public async Task Should_KeepOneClosure_When_TwoPeopleRecordOneAtOnce()
     {
         await MigrateAsync();
