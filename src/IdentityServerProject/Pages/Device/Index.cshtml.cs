@@ -45,6 +45,7 @@ public sealed class IndexModel(
         if (approved && selectedScopes.Length == 0)
         {
             ErrorMessage = "Choose at least one permission, or deny the request.";
+            ModelState.AddModelError("scopes", ErrorMessage);
             return;
         }
 
@@ -105,5 +106,6 @@ public sealed class IndexModel(
     {
         ClientName = null;
         ErrorMessage = "That code did not work. Check it, or get a new one from the device.";
+        ModelState.AddModelError("userCode", ErrorMessage);
     }
 }

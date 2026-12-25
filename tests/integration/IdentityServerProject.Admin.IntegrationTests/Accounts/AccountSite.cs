@@ -85,6 +85,14 @@ public sealed class AccountSite : IDisposable
         await configuration.SaveChangesAsync();
     }
 
+    public async Task AddApiScopesAsync(params ApiScope[] apiScopes)
+    {
+        await using AsyncServiceScope scope = _factory.Services.CreateAsyncScope();
+        ConfigurationDbContext configuration = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+        configuration.ApiScopes.AddRange(apiScopes.Select(apiScope => apiScope.ToEntity()));
+        await configuration.SaveChangesAsync();
+    }
+
     public async Task<T> WithUsersAsync<T>(Func<UserManager<ApplicationUser>, Task<T>> action)
     {
         await using AsyncServiceScope scope = _factory.Services.CreateAsyncScope();
