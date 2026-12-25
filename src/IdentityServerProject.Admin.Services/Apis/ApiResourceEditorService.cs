@@ -7,24 +7,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IdentityServerProject.Services.Apis;
 
-public sealed partial class ApiResourceEditorService : IApiResourceEditorService
+public sealed partial class ApiResourceEditorService(
+    ConfigurationDbContext configurationDbContext,
+    IAuditWriter auditWriter,
+    TimeProvider timeProvider,
+    IConfigurationStoreCacheInvalidator cacheInvalidator) : IApiResourceEditorService
 {
-    private readonly CategoryAuditHelper _audit;
-    private readonly IConfigurationStoreCacheInvalidator _cacheInvalidator;
-    private readonly ConfigurationDbContext _configurationDbContext;
-    private readonly TimeProvider _timeProvider;
-
-    public ApiResourceEditorService(
-        ConfigurationDbContext configurationDbContext,
-        IAuditWriter auditWriter,
-        TimeProvider timeProvider,
-        IConfigurationStoreCacheInvalidator cacheInvalidator)
-    {
-        _configurationDbContext = configurationDbContext;
-        _audit = new CategoryAuditHelper(auditWriter, AuditCategory.ApiResource);
-        _timeProvider = timeProvider;
-        _cacheInvalidator = cacheInvalidator;
-    }
+    private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.ApiResource);
+    private readonly IConfigurationStoreCacheInvalidator _cacheInvalidator = cacheInvalidator;
+    private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
+    private readonly TimeProvider _timeProvider = timeProvider;
 
     public Task<List<string>> GetAllApiScopeNamesAsync(CancellationToken cancellationToken = default) =>
         _configurationDbContext.ApiScopes

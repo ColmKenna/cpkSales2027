@@ -44,14 +44,6 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
         return mock.Object;
     }
 
-    private static ListResult<AuditLogListItem> EmptyResult() => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = 1,
-        PageSize = 10
-    };
-
     private static AuditLogListItem MakeItem(int id, string actor, string action, string target, string details,
         DateTime timestamp) => new()
     {
@@ -124,7 +116,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
     [Fact]
     public async Task Should_RenderEmptyState_When_GetIndexWithNoItems()
     {
-        IAuditLogListService service = MockService(EmptyResult());
+        IAuditLogListService service = MockService(ListResultTestHelpers.EmptyListResult<AuditLogListItem>());
         using HttpClient client = CreateClientWithMockedService(service);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/AuditLogs");
@@ -140,7 +132,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
     [Fact]
     public async Task Should_RenderStructuredFilterInputs_When_GetIndex()
     {
-        IAuditLogListService service = MockService(EmptyResult());
+        IAuditLogListService service = MockService(ListResultTestHelpers.EmptyListResult<AuditLogListItem>());
         using HttpClient client = CreateClientWithMockedService(service);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/AuditLogs");

@@ -137,7 +137,7 @@
                         <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (base price)</div>
                         @if (!product.IsOrderable)
                         {
-                            <div class="notice">Unavailable: @product.UnavailableReason</div>
+                            <div class="notice">@product.UnavailableNotice</div>
                         }
                         else if (product.Notice is not null)
                         {
@@ -226,7 +226,7 @@ else if (!isEmpty || !isConfirming)
                             }
                             @if (line.Product is { IsOrderable: false } gone)
                             {
-                                <div class="notice">Unavailable since you added it: @gone.UnavailableReason. @(line.NeedsNewQuantity
+                                <div class="notice">@gone.AvailabilityText since you added it: @gone.UnavailableReason. @(line.NeedsNewQuantity
                                     ? "It is also sold differently now, so remove it."
                                     : "It stays on the Order, but you can only lower its quantity or remove it.")</div>
                             }

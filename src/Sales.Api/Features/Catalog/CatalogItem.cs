@@ -37,8 +37,9 @@ internal sealed class CatalogItem
     public bool HasLeftRange { get; init; }
 
     /// <summary>
-    ///     What Head Office has marked the product as: Active, Discontinuing or RunOut. A product that cannot be ordered is
-    ///     Unavailable whatever this says, so read it together with <see cref="ProductAvailabilityQueries.OrderableItems" />.
+    ///     What Head Office has marked the product as: Active, Discontinuing, RunOut or TemporarilyUnavailable. A
+    ///     product that is not listed is Unavailable whatever this says, so read it together with
+    ///     <see cref="ProductAvailabilityQueries.ListedItems" />.
     /// </summary>
     public ProductAvailability MarkedAs { get; init; }
 
@@ -47,6 +48,12 @@ internal sealed class CatalogItem
 
     /// <summary>When run-out began. Null unless the product is in run-out.</summary>
     public DateTimeOffset? RunOutSinceUtc { get; init; }
+
+    /// <summary>
+    ///     The day in Ireland around which a temporarily unavailable product should be back, if Head Office knows it.
+    ///     Null for any other product. Nothing changes by itself on that day.
+    /// </summary>
+    public DateOnly? ExpectedBack { get; init; }
 
     public int? ProfileId { get; init; }
     public ProductProfile? Profile { get; init; }

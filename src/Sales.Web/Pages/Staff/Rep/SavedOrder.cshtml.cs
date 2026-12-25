@@ -7,7 +7,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     A submitted order and its state now. The rep who took it can open it, and so can the location's rep now. A
 ///     draft opens in <see cref="OrderEntryModel" /> instead.
 /// </summary>
-public sealed class SavedOrderModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class SavedOrderModel(RepClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
     [BindProperty(SupportsGet = true)] public int OrderId { get; set; }
