@@ -109,6 +109,10 @@ public static class OrdersEndpoints
             return ValidationProblems.SingleField(
                 nameof(request.CatalogItemId), $"Catalog item '{request.CatalogItemId}' was not found.");
 
+        if (item.Availability == ProductAvailability.TemporarilyUnavailable)
+            return ValidationProblems.SingleField(
+                nameof(request.CatalogItemId), $"{item.Name} is temporarily out of stock.");
+
         if (!item.Measure.Allows(request.Quantity))
             return ValidationProblems.SingleField(
                 nameof(CreateOrderRequest.Quantity),

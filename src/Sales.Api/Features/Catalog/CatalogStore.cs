@@ -1,12 +1,13 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
 ///     Reads and adds the public catalog's items. Nobody needs permission to read it, so a restricted item is never
-///     in it, and neither is one that cannot be ordered now. Reps find those through <see cref="Visits.RepProductStore" />. Sibling features read them through <see cref="ICatalogItemLookup" />.
+///     in it, and neither is one that is unavailable. One that is only temporarily unavailable is. Reps find those through <see cref="RepProductStore" />. Sibling features read them through <see cref="ICatalogItemLookup" />.
 /// </summary>
 internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvider) : ICatalogItemLookup
 {
@@ -18,7 +19,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private IQueryable<CatalogItem> PublicItems =>
-        db.OrderableItems().AsNoTracking().Where(item => item.RestrictionGroupId == null);
+        db.ListedItems().AsNoTracking().Where(item => item.RestrictionGroupId == null);
 
     public async Task<CatalogPage> ListAsync(
         int? limit,
@@ -37,6 +38,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
         }
 
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
 
         // One extra row shows whether another page follows, without a separate count.
         List<PublicCatalogItem> items = await query
@@ -47,7 +49,8 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
                 new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs,
                 item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
-                    : null))
+                    : null,
+                item.ExpectedBack >= today ? item.ExpectedBack : null))
             .ToListAsync(cancellationToken);
 
         bool hasMore = CursorPagination.TrimLookahead(items, effectiveLimit);
@@ -57,6 +60,7 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
     public Task<PublicCatalogItem?> FindByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
         return PublicItems
             .Where(item => item.Id == id)
             .Select(item => new PublicCatalogItem(
@@ -64,7 +68,8 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
                 new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep), item.MarkedAs,
                 item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
-                    : null))
+                    : null,
+                item.ExpectedBack >= today ? item.ExpectedBack : null))
             .FirstOrDefaultAsync(cancellationToken);
     }
 

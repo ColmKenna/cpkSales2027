@@ -14,7 +14,7 @@ public sealed record ProductList(string Path, string Title, string Singular, str
 ///     product has can be deleted, and one in use can only be archived. Both take two steps: choosing an entry opens
 ///     this page with a question about it, and only the answer changes anything.
 /// </summary>
-public sealed class ProductListsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ProductListsModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     public static IReadOnlyList<ProductList> All { get; } =
     [

@@ -6,6 +6,11 @@ const unitNames: Record<Exclude<UnitOfMeasure, 'Each'>, { one: string; many: str
   Metre: { one: 'metre', many: 'metres' }
 };
 
+/** A unit label for field labels, such as "kg" or "litres", or null for an item sold as Each. */
+export function formatUnitLabel(unit: UnitOfMeasure): string | null {
+  return unit === 'Each' ? null : unitNames[unit].many;
+}
+
 /** A price with what it is for, such as "$4.80 per kg", or "$12.00" for an item sold as Each. */
 export function formatUnitPrice(price: number, unit: UnitOfMeasure): string {
   const amount = `$${price.toFixed(2)}`;

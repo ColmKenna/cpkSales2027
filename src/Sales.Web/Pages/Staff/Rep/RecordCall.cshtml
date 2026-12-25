@@ -247,7 +247,7 @@ else
                                 <strong>@product.Name</strong> @product.Sku
                                 @if (!product.IsOrderable)
                                 {
-                                    <div class="notice">Unavailable: @product.UnavailableReason. You can still count it.</div>
+                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
                                 }
                                 else if (product.Notice is not null)
                                 {
@@ -310,7 +310,7 @@ else
                                 }
                                 @if (product is { IsOrderable: false })
                                 {
-                                    <div class="notice">Unavailable: @product.UnavailableReason. You can still count it.</div>
+                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
                                 }
                                 else if (product?.Notice is { } notice)
                                 {
@@ -369,7 +369,7 @@ else
                                 }
                                 else if (!product.IsOrderable)
                                 {
-                                    <div class="field-validation-error">@line.QuantityText. Unavailable since you added it: @product.UnavailableReason. Remove it before you save the Call.</div>
+                                    <div class="field-validation-error">@line.QuantityText. @product.AvailabilityText since you added it: @product.UnavailableReason. Remove it before you save the Call.</div>
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
