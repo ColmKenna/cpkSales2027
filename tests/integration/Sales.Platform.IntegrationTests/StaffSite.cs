@@ -66,10 +66,22 @@ public sealed class StaffSite : IAsyncLifetime
                         TokenEndpoint = Issuer + "/connect/token",
                         EndSessionEndpoint = Issuer + "/connect/endsession"
                     });
-                services.AddHttpClient<SalesAuthorizedApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => new InterceptingHandler(this, _api.Server.CreateHandler()));
-                services.AddHttpClient<SalesPublicApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+                void AddTestApiClient<TClient>(bool intercept = true) where TClient : class =>
+                    services.AddHttpClient<TClient>(client => client.BaseAddress = new Uri("https://localhost"))
+                        .ConfigurePrimaryHttpMessageHandler(() => intercept
+                            ? new InterceptingHandler(this, _api.Server.CreateHandler())
+                            : _api.Server.CreateHandler());
+
+                AddTestApiClient<SalesAuthorizedApiClient>();
+                AddTestApiClient<HeadOfficeGeographyClient>();
+                AddTestApiClient<HeadOfficeCustomerClient>();
+                AddTestApiClient<HeadOfficeCatalogClient>();
+                AddTestApiClient<HeadOfficeRangeClient>();
+                AddTestApiClient<HeadOfficeRestrictionGroupClient>();
+                AddTestApiClient<HeadOfficeOrdersClient>();
+                AddTestApiClient<ManagerClient>();
+                AddTestApiClient<RepClient>();
+                AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });
     }
@@ -77,7 +89,7 @@ public sealed class StaffSite : IAsyncLifetime
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     internal IServiceProvider ApiServices => _api.Services;
 
-    /// <summary>Optional hook to observe, synchronize, or fault Sales.Api requests sent by SalesAuthorizedApiClient.</summary>
+    /// <summary>Optional hook to observe, synchronize, or fault Sales.Api requests sent by authorized staff API clients.</summary>
     internal Func<HttpRequestMessage, CancellationToken, Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? ApiInterceptor { get; set; }
 
     public async ValueTask DisposeAsync()

@@ -50,7 +50,7 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
         await _db.SaveChangesAsync();
         await _db.CatalogItems.Where(item => item.Id == _codeine)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group.Id));
-        _store = new SavedRecordStore(_db, _coverage, new RepProductStore(_db), TestCutOff.At(17, Morning));
+        _store = new SavedRecordStore(_db, _coverage, new RepProductStore(_db, TimeProvider.System), TestCutOff.At(17, Morning));
     }
 
     public async ValueTask DisposeAsync()

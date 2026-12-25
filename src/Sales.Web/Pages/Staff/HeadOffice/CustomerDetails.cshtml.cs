@@ -9,7 +9,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     A customer's locations. Adding one takes two steps, because a town's name can be in several counties:
 ///     search for the town, then choose it and name the location.
 /// </summary>
-public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CustomerDetailsModel(
+    HeadOfficeCustomerClient customers, HeadOfficeGeographyClient geography) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 
@@ -41,7 +42,7 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
             return await LoadAsync(cancellationToken);
 
         ApiCallResult<LocationDto> result = await ReadAccessAsync(
-            api.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken));
+            customers.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name), "This customer already has a location with this name in the town.");
@@ -58,10 +59,10 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         Task<ApiCallResult<CustomerDetailsDto>> customerTask =
-            api.GetCustomerAsync(CustomerId, After, cancellationToken);
+            customers.GetCustomerAsync(CustomerId, After, cancellationToken);
         Task<ApiCallResult<TownMatchesDto>>? townsTask = string.IsNullOrWhiteSpace(Town)
             ? null
-            : api.FindTownsAsync(Town, cancellationToken);
+            : geography.FindTownsAsync(Town, cancellationToken);
 
         if (townsTask is not null)
             await Task.WhenAll(customerTask, townsTask);
