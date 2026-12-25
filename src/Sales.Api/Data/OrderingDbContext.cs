@@ -59,10 +59,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
     public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
+    public DbSet<LocationVisitPlan> LocationVisitPlans => Set<LocationVisitPlan>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
     public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
+    public DbSet<PlannedAbsence> PlannedAbsences => Set<PlannedAbsence>();
+    public DbSet<AbsenceVisit> AbsenceVisits => Set<AbsenceVisit>();
+    public DbSet<VisitDue> VisitDues => Set<VisitDue>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
     public DbSet<BatchReversal> BatchReversals => Set<BatchReversal>();
@@ -190,6 +194,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasOne(l => l.Profile).WithMany().HasForeignKey(l => l.ProfileId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<LocationVisitPlan>(plan =>
+        {
+            plan.HasKey(p => p.LocationId);
+            plan.HasOne<Location>().WithOne().HasForeignKey<LocationVisitPlan>(p => p.LocationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            UseCaseSensitiveCollation(plan.Property(p => p.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
+            plan.Property(p => p.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
         modelBuilder.Entity<Rep>(rep =>
         {
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
@@ -231,6 +244,43 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(closure.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(closure.Property(c => c.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
             closure.Property(c => c.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<PlannedAbsence>(absence =>
+        {
+            absence.HasOne(a => a.Rep).WithMany().HasForeignKey(a => a.RepId).OnDelete(DeleteBehavior.Restrict);
+            absence.HasIndex(a => new { a.RepId, a.EndsOn });
+            UseCaseSensitiveCollation(absence.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(absence.Property(a => a.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
+            absence.Property(a => a.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<AbsenceVisit>(visit =>
+        {
+            // Both go when the absence is removed, or when the visit due is not in the location's plan any more.
+            visit.HasOne(v => v.Absence).WithMany().HasForeignKey(v => v.AbsenceId).OnDelete(DeleteBehavior.Cascade);
+            visit.HasOne<VisitDue>().WithMany().HasForeignKey(v => v.VisitDueId).OnDelete(DeleteBehavior.Cascade);
+            visit.HasOne(v => v.CoveringRep).WithMany().HasForeignKey(v => v.CoveringRepId)
+                .OnDelete(DeleteBehavior.Restrict);
+            visit.HasIndex(v => new { v.AbsenceId, v.VisitDueId }).IsUnique();
+            UseCaseSensitiveCollation(visit.Property(v => v.CoveringRepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(visit.Property(v => v.DecidedById).HasMaxLength(Order.MaxSubjectIdLength));
+            visit.Property(v => v.DecidedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<VisitDue>(due =>
+        {
+            due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
+            due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
+            due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique();
+            due.HasOne(d => d.LeftWith).WithMany().HasForeignKey(d => d.LeftWithId).OnDelete(DeleteBehavior.Restrict);
+            due.HasOne(d => d.InheritedFrom).WithMany().HasForeignKey(d => d.InheritedFromId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(due.Property(d => d.LeftWithId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(due.Property(d => d.InheritedFromId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(due.Property(d => d.SettledById).HasMaxLength(Order.MaxSubjectIdLength));
+            due.Property(d => d.SettledAtUtc).HasConversion(UtcDateTime);
+            due.Property(d => d.MissedReason).HasMaxLength(CycleEndRules.MaxReasonLength);
         });
 
         modelBuilder.Entity<TerritoryAssignment>(assignment =>

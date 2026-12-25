@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sales.Api.Auth;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
@@ -64,7 +65,12 @@ internal static class CoverageEndpoints
             : Results.NotFound();
 
     private static async Task<IResult> FindLocationCoverageAsync(
-        int locationId, CoverageStore store, SpecialistStore specialists, CancellationToken cancellationToken)
+        int locationId,
+        CoverageStore store,
+        SpecialistStore specialists,
+        LocationSetupStore setups,
+        VisitDueStore visitDues,
+        CancellationToken cancellationToken)
     {
         if (await store.FindLocationCoverageAsync(locationId, cancellationToken) is not { } coverage)
             return Results.NotFound();
@@ -73,6 +79,8 @@ internal static class CoverageEndpoints
         return Results.Ok(new
         {
             coverage.Path,
+            Visits = await setups.ReadVisitsAsync(locationId, cancellationToken),
+            VisitsDue = await visitDues.ListAsync(locationId, cancellationToken),
             Specialists = await specialists.ListAtAsync(locationId, cancellationToken),
             Assignments = coverage.History.Assignments.Select(period => period with
             {

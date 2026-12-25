@@ -15,7 +15,11 @@ internal static class BatchEndpoints
         StaffMember? From,
         ReassignableLocations? Found);
 
-    private sealed record NewBatch(string? Name, string? FromRepId, string? ToRepId, int[]? LocationIds);
+    /// <param name="LeaveVisitsAt">
+    ///     The locations whose open visits stay with the first rep. Null or empty when they all move.
+    /// </param>
+    private sealed record NewBatch(
+        string? Name, string? FromRepId, string? ToRepId, int[]? LocationIds, int[]? LeaveVisitsAt);
 
     private sealed record SavedBatch(int Id, StaffMember To);
 
@@ -94,8 +98,16 @@ internal static class BatchEndpoints
                 [nameof(request.ToRepId)] = ["Choose a current rep."]
             });
 
+        // Someone who is no longer a rep can't make a visit any more.
+        HashSet<int> leaveVisitsAt = [.. request.LeaveVisitsAt ?? []];
+        if (leaveVisitsAt.Count > 0 && TransferEndpoints.Find(reps, fromRepId) is null)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.LeaveVisitsAt)] = ["Visits can only stay with a current rep."]
+            });
+
         return await store.ReassignAsync(
-            name, fromRepId, to, locationIds, context.User.FindFirstValue("sub")!, cancellationToken) is { } id
+            name, fromRepId, to, locationIds, context.User.FindFirstValue("sub")!, leaveVisitsAt, cancellationToken) is { } id
             ? Results.Ok(new SavedBatch(id, to))
             : Results.Conflict();
     }

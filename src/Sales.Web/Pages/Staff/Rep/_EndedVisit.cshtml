@@ -1,0 +1,21 @@
+@model Sales.Web.Pages.Staff.Rep.EndedVisitRow
+@{
+    EndedVisitDto visit = Model.Visit;
+}
+<div class="tier-product">
+    <a asp-page="./LocationHub" asp-route-locationId="@visit.Location.Id"><strong>@visit.Location.FullName</strong></a>
+    <div>@visit.Customer</div>
+    <div>@visit.Describe(Model.Today)</div>
+    @if (visit.CoveringFor is { } owner)
+    {
+        <div><strong>@RepCoverDto.Describe(owner)</strong></div>
+    }
+    @if (visit.IsLeft)
+    {
+        <div><strong>@RepHandoverDto.FinishVisit</strong></div>
+    }
+    @if (visit.Decision is not null)
+    {
+        <div><strong>@(visit.IsMissed ? "Missed" : "Kept overdue")</strong>@(visit.Reason is null ? null : $": {visit.Reason}")</div>
+    }
+</div>

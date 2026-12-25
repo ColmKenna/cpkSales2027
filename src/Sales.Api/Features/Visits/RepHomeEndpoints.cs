@@ -1,8 +1,9 @@
 using System.Security.Claims;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>Visits service registration and the endpoints behind a rep's Home page.</summary>
+/// <summary>Visits service registration and the endpoints behind a rep's Home page and planner.</summary>
 internal static class RepHomeEndpoints
 {
     public static IServiceCollection AddVisitsFeature(this IServiceCollection services)
@@ -16,11 +17,19 @@ internal static class RepHomeEndpoints
         services.AddScoped<DespatchStore>();
         services.AddScoped<RepHomeStore>();
         services.AddScoped<NotSuppliedStore>();
+        services.AddScoped<PlannerStore>();
+        services.AddScoped<CycleEndStore>();
+        services.AddScoped<VisitScheduleStore>();
+        services.AddScoped<PlannedAbsenceStore>();
+        services.AddScoped<AbsenceVisitStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
         services.AddScoped<PermanentClosureStore>();
         services.AddScoped<LocationGapStore>();
+        services.AddScoped<VisitPlanStore>();
+        services.AddScoped<VisitDueStore>();
+        services.AddHostedService<VisitDueService>();
         services.AddScoped<RepProductStore>();
         services.AddScoped<StockSuggestionStore>();
         services.AddScoped<LowStockLevelStore>();
@@ -31,13 +40,34 @@ internal static class RepHomeEndpoints
         return services;
     }
 
-    private sealed record RepHome(RepDay Today, IReadOnlyList<NotSuppliedOrder> NotSupplied);
+    /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
+    private sealed record RepHome(
+        RepDay Today,
+        IReadOnlyList<NotSuppliedOrder> NotSupplied,
+        IReadOnlyList<CoveredVisit> Covering,
+        IReadOnlyList<LeftVisit> Left,
+        int CycleDecisions);
 
     private sealed record ChangedOrder(int Id);
+
+    /// <param name="From">The day that the visit is moved from, or null when it still needs a day.</param>
+    /// <param name="Day">The day to visit on, or null to only take the visit off its day.</param>
+    /// <param name="IsLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
+    private sealed record SetVisitDay(DateOnly? From, DateOnly? Day, bool IsLateConfirmed);
+
+    /// <param name="Day">The day that the visit is on.</param>
+    /// <param name="Minutes">Null for the location's Visit Duration.</param>
+    private sealed record SetVisitDuration(DateOnly? Day, int? Minutes);
+
+    /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
+    private sealed record ScheduledVisit(string Location, DateOnly? DueBy);
 
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapGet("/home", ReadAsync);
+        rep.MapGet("/planner", ReadPlannerAsync);
+        rep.MapPut("/planner/locations/{locationId:int}/day", ScheduleAsync);
+        rep.MapPut("/planner/locations/{locationId:int}/duration", SetDurationAsync);
         RouteGroupBuilder told = rep.MapGroup("/locations/{locationId:int}/orders/{orderId:int}/told");
         told.MapPut("/", TellAsync);
         told.MapDelete("/", UndoAsync);
@@ -45,13 +75,69 @@ internal static class RepHomeEndpoints
 
     // The caller is the only rep whose home can be asked for.
     private static async Task<IResult> ReadAsync(
-        ClaimsPrincipal user, RepHomeStore home, NotSuppliedStore notSupplied, CancellationToken cancellationToken)
+        ClaimsPrincipal user,
+        RepHomeStore home,
+        NotSuppliedStore notSupplied,
+        CycleEndStore cycleEnd,
+        CancellationToken cancellationToken)
     {
         string repId = user.FindFirstValue("sub")!;
         return Results.Ok(new RepHome(
             await home.ReadTodayAsync(repId, cancellationToken),
-            await notSupplied.ReadAsync(repId, cancellationToken)));
+            await notSupplied.ReadAsync(repId, cancellationToken),
+            await home.ReadCoveringAsync(repId, cancellationToken),
+            await home.ReadLeftAsync(repId, cancellationToken),
+            await cycleEnd.CountWaitingAsync(repId, cancellationToken)));
     }
+
+    /// <param name="week">Any day of the week to read, or null for this week.</param>
+    private static async Task<IResult> ReadPlannerAsync(
+        DateOnly? week, ClaimsPrincipal user, PlannerStore planner, CancellationToken cancellationToken) =>
+        Results.Ok(await planner.ReadAsync(user.FindFirstValue("sub")!, week, cancellationToken));
+
+    /// <summary>Answers 409 when the visit is not on the day that the caller saw, or is not theirs to make any more.</summary>
+    private static async Task<IResult> ScheduleAsync(
+        int locationId,
+        SetVisitDay request,
+        ClaimsPrincipal user,
+        VisitScheduleStore store,
+        CancellationToken cancellationToken) =>
+        Describe(await store.SetDayAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            request.From,
+            request.Day,
+            request.IsLateConfirmed,
+            cancellationToken));
+
+    /// <summary>Answers 409 when no visit is on that day any more.</summary>
+    private static async Task<IResult> SetDurationAsync(
+        int locationId,
+        SetVisitDuration request,
+        ClaimsPrincipal user,
+        VisitScheduleStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Day is not { } day)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.Day)] = ["Give the day that the visit is on."]
+            });
+        return LocationProfileEndpoints.CheckVisits(everyWeeks: null, request.Minutes) ??
+            Describe(await store.SetDurationAsync(
+                locationId, user.FindFirstValue("sub")!, day, request.Minutes, cancellationToken));
+    }
+
+    private static IResult Describe(ScheduleVisitResult result) =>
+        result.Status switch
+        {
+            ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
+                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy)),
+            ScheduleVisitStatus.NotFound => Results.NotFound(),
+            ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
+                new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
+            _ => Results.Conflict()
+        };
 
     private static async Task<IResult> TellAsync(
         int locationId,

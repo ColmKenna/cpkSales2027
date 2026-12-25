@@ -87,6 +87,21 @@ public sealed class OrderOffersTests
     }
 
     [Fact]
+    public void Should_SayHowMuchOfEachLineAnOfferUses_When_ItApplies()
+    {
+        BuyXGetYCandidate range = Offer(1) with { TriggerIds = new HashSet<Guid> { Spf30, Spf50 } };
+        Assert.Equal([new(Spf30, 6m), new(Spf50, 4m)],
+            Assert.Single(OrderOffers.Find([Line(Spf30, 6), Line(Spf50, 5)], [range])).Used);
+
+        Assert.Equal([new(Spf30, 4m), new(Spf50, 2m)], Assert.Single(OrderOffers.Find(
+            [Line(Spf30, 5), Line(Spf50, 2, 8m)], [Bundle(1, 20m, (Spf30, 2m), (Spf50, 1m))])).Used);
+
+        // Ten are bought at the full price, and two of the same product at the lower one.
+        BuyXGetYCandidate same = Offer(1, price: 5m) with { TriggerIds = new HashSet<Guid> { Aftersun } };
+        Assert.Equal([new(Aftersun, 12m)], Assert.Single(OrderOffers.Find([Line(Aftersun, 13, 8m)], [same])).Used);
+    }
+
+    [Fact]
     public void Should_DoNothing_When_TheLineAlreadyCostsNoMore() =>
         Assert.Empty(OrderOffers.Find([Line(Spf30, 10), Line(Aftersun, 2, 5m)], [Offer(1, price: 5m)]));
 

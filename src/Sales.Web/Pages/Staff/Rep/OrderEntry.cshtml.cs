@@ -390,7 +390,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// </summary>
     internal LinePrice PriceDraftLine(RepProductDto product) =>
         !Order.IsPending && FindLine(product.Id) is { } line && line.Unit == product.Measure.Unit
-            ? new LinePrice(ApplyOverride(product, line), line.Quantity)
+            ? new LinePrice(ApplyOverride(product, line), line.Quantity) { Offers = DescribeOffers(line) }
             : new LinePrice(product);
 
     /// <summary>
@@ -400,10 +400,33 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     internal LinePrice PriceOnOrder(RepProductDto product) => FindLine(product.Id) switch
     {
         { Total: { } total } line when Order.IsPending =>
-            new LinePrice(product, line.Quantity, total) { FixedText = DescribeFixedPrice(line) },
-        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.ActiveOverride?.Price),
+            new LinePrice(product, line.Quantity, total)
+            {
+                FixedText = DescribeFixedPrice(line), Offers = DescribeOffers(line)
+            },
+        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.ActiveOverride?.Price)
+        {
+            Offers = DescribeOffers(line)
+        },
         _ => new LinePrice(product)
     };
+
+    /// <summary>Says which offers use a line, and how much of it when that is not everything.</summary>
+    internal LineOfferNote[] DescribeOffers(DraftOrderLineDto line)
+    {
+        const string unnamed = "Part of an offer on this Order";
+        if (line is { IsInOffer: true, Offers.Length: 0 })
+            return [new LineOfferNote(unnamed, null)];
+
+        return Array.ConvertAll(line.Offers, used =>
+        {
+            PromotionTermsDto? terms = Array.Find(Order.Offers, offer => offer.PromotionId == used.PromotionId)?.Terms;
+            string text = terms is null ? unnamed : $"Offer: {terms.Name}";
+            return new LineOfferNote(
+                used.Quantity < line.Quantity ? $"{text}, on {Units.Format(used.Quantity)} of {line.QuantityText}" : text,
+                terms);
+        });
+    }
 
     /// <summary>Says what a line on a submitted order costs for one, such as "12 at €2.00 each (fixed price)".</summary>
     internal static string DescribeFixedPrice(DraftOrderLineDto line)
@@ -696,7 +719,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
                     original,
                     !Order.IsPending && priced.UnitPrice < product.UnitPrice ? priced.UnitPrice : null,
-                    Order.IsPending && line is not null);
+                    Order.IsPending && line is not null)
+                {
+                    IsInOffer = line is { IsInOffer: true }
+                };
             }
         }
         else if (PriceFor is { } priceFor && Tab == ReviewTab && FindLine(priceFor) is { CanOverride: true } priceLine)

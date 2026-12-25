@@ -70,7 +70,16 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
             if (await FindRefusalAsync(correction, call, repId, cancellationToken) is { } refusal)
                 return refusal;
 
+            bool wasVisit = call.Channel == CallChannel.InPerson;
             Apply(correction, call);
+            if (!wasVisit && call.Channel == CallChannel.InPerson)
+            {
+                // It was a visit after all. The other way round, a visit due that it completed stays done.
+                var day = DateOnly.FromDateTime(BusinessCalendar.ToLocal(call.CapturedAtUtc).DateTime);
+                foreach (VisitDue due in await db.VisitDuesMadeOn(locationId, day).ToListAsync(cancellationToken))
+                    (due.State, due.CallId, due.MissedReason) = (VisitDueState.Done, call.Id, null);
+            }
+
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
@@ -78,7 +87,8 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
             }
             catch (DbUpdateConcurrencyException)
             {
-                // Another correction was saved first. The next look finds that it is the same one, or refuses.
+                // Another correction was saved first, or a visit due is gone. The next look finds that it is the same
+                // correction, refuses, or tries again.
             }
         }
     }

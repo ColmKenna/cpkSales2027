@@ -134,7 +134,8 @@ internal static class LocationProfileEndpoints
         _ => Results.Conflict()
     };
 
-    private static IResult? CheckVisits(int? everyWeeks, int? minutes)
+    /// <summary>Refuses a Visit Frequency or Visit Duration that is out of range. A null is fine.</summary>
+    internal static IResult? CheckVisits(int? everyWeeks, int? minutes)
     {
         var errors = new Dictionary<string, string[]>();
         if (everyWeeks is { } weeks && !LocationProfileRules.IsVisitEveryWeeks(weeks))

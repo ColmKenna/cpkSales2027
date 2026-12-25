@@ -6,6 +6,7 @@
 @if (Model.FixedText is not null)
 {
     <div class="source">@Model.FixedText: <strong>@Model.Total?.ToString("C")</strong></div>
+    <partial name="_LineOffers" model="Model.Offers" />
     return;
 }
 <details class="line-price">
@@ -27,4 +28,9 @@
             }
         </tbody>
     </table>
+    @foreach (LineOfferNote offer in Model.Offers.Where(offer => offer.Terms is not null))
+    {
+        <p class="source">@offer.Terms!.Name: @offer.Terms.Text. This offer counts for the whole Order, so it doesn't change the price of one.</p>
+    }
 </details>
+<partial name="_LineOffers" model="Model.Offers" />

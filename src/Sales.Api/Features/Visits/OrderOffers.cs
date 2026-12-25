@@ -26,7 +26,7 @@ internal sealed record MixAndMatchCandidate(MixAndMatchPromotion Terms, IReadOnl
 
 internal sealed record SpendThresholdCandidate(SpendThresholdPromotion Terms) : OfferCandidate(Terms);
 
-/// <summary>How much of a line a mix and match uses.</summary>
+/// <summary>How much of a line an offer uses.</summary>
 internal sealed record MatchedLine(Guid ProductId, decimal Quantity);
 
 /// <summary>What a promotion does for an order.</summary>
@@ -40,8 +40,9 @@ internal sealed record MatchedLine(Guid ProductId, decimal Quantity);
 /// </param>
 /// <param name="Discount">What it takes off the order. Zero for a free reward, which has its own line.</param>
 /// <param name="Worth">What the customer saves, for choosing between offers.</param>
-/// <param name="ProductIds">
-///     The products whose lines it uses, when it applies. Those take no other discount. Empty for a spend threshold.
+/// <param name="Used">
+///     What it uses of each line, as what was bought or as the reward, when it applies. Those lines take no other
+///     discount. Empty for a spend threshold.
 /// </param>
 internal sealed record OrderOffer(
     OfferCandidate Candidate,
@@ -49,10 +50,13 @@ internal sealed record OrderOffer(
     decimal Quantity,
     decimal Discount,
     decimal Worth,
-    IReadOnlyList<Guid> ProductIds)
+    IReadOnlyList<MatchedLine> Used)
 {
     public Promotion Promotion => Candidate.Promotion;
     public bool Applies => Quantity > 0m;
+
+    /// <summary>The products of <see cref="Used" />.</summary>
+    public IEnumerable<Guid> ProductIds => Used.Select(line => line.ProductId);
 
     /// <summary>What a mix and match uses, dearest first. Empty for other promotions, whose terms say what they use.</summary>
     public IReadOnlyList<MatchedLine> Matched { get; init; } = [];
@@ -102,7 +106,7 @@ internal static class OrderOffers
             if (possible.Where(offer => offer.Applies).MaxBy(offer => offer.Worth) is not { } best)
                 return ([.. offers, .. possible], left);
 
-            offers.Add(best with { ProductIds = Use(best, lines, left) });
+            offers.Add(best with { Used = Use(best, lines, left) });
             waiting.Remove(best.Candidate);
         }
     }
@@ -395,8 +399,8 @@ internal static class OrderOffers
         }
     }
 
-    /// <summary>Takes what an offer uses out of what is left for others. Returns the products that it took from.</summary>
-    private static IReadOnlyList<Guid> Use(
+    /// <summary>Takes what an offer uses out of what is left for others, and returns it.</summary>
+    private static IReadOnlyList<MatchedLine> Use(
         OrderOffer offer, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
     {
         switch (offer.Candidate)
@@ -404,27 +408,29 @@ internal static class OrderOffers
             case BuyXGetYCandidate reward:
                 return UseReward(reward, offer.Quantity, lines, left);
             case BundleCandidate { Terms.Items: var items }:
-                foreach (BundleItem item in items)
-                    left[item.ProductId] -= offer.Quantity * item.Quantity;
-                return [.. items.Select(item => item.ProductId)];
+                MatchedLine[] sets =
+                    [.. items.Select(item => new MatchedLine(item.ProductId, offer.Quantity * item.Quantity))];
+                foreach (MatchedLine line in sets)
+                    left[line.ProductId] -= line.Quantity;
+                return sets;
             case MixAndMatchCandidate:
                 foreach (MatchedLine line in offer.Matched)
                     left[line.ProductId] -= line.Quantity;
-                return [.. offer.Matched.Select(line => line.ProductId)];
+                return offer.Matched;
             default:
                 throw NotSupported(offer.Candidate);
         }
     }
 
-    private static IReadOnlyList<Guid> UseReward(
+    private static IReadOnlyList<MatchedLine> UseReward(
         BuyXGetYCandidate candidate, decimal quantity, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
     {
         BuyXGetYPromotion terms = candidate.Terms;
-        HashSet<Guid> used = [];
+        List<MatchedLine> used = [];
         if (!terms.IsFree)
         {
             left[terms.RewardProductId] -= quantity;
-            used.Add(terms.RewardProductId);
+            used.Add(new MatchedLine(terms.RewardProductId, quantity));
         }
 
         decimal needed = Math.Ceiling(quantity / terms.RewardQuantity) * terms.TriggerQuantity;
@@ -435,10 +441,15 @@ internal static class OrderOffers
                 continue;
             left[line.ProductId] -= taken;
             needed -= taken;
-            used.Add(line.ProductId);
+            used.Add(new MatchedLine(line.ProductId, taken));
         }
 
-        return [.. used];
+        // A product can earn its own reward, and is then in both parts.
+        return
+        [
+            .. used.GroupBy(line => line.ProductId, line => line.Quantity)
+                .Select(line => new MatchedLine(line.Key, line.Sum()))
+        ];
     }
 
     private static IEnumerable<OfferLine> Triggers(BuyXGetYCandidate candidate, IReadOnlyList<OfferLine> lines) =>

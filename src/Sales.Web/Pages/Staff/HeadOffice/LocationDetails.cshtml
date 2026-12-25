@@ -91,6 +91,7 @@ else if (Model.Closure!.Text is { } closed)
         <h2 id="close-heading">Close @location.Name for good?</h2>
         <ul>
             <li>Reps can't record new Calls or take new Orders here.</li>
+            <li>@Model.PermanentClosure.VisitText</li>
             @if (Model.PermanentClosure.DraftText is { } drafts)
             {
                 <li>@drafts</li>
@@ -190,18 +191,24 @@ else if (Model.Closure!.Text is { } closed)
 </section>
 <section class="card">
     <h2>Defaults here</h2>
-    @if (overview.Profiles.Length == 0)
+    @if (overview.Profiles.Length == 0 && overview.Visits.Own.IsEmpty)
     {
         <p>None yet. They come from the Location Profiles of this location.</p>
     }
     else
     {
-        <p>Each one is the most demanding that the Location Profiles ask for.</p>
+        <p>Each one is the most demanding that the Location Profiles ask for. A Sales Manager can set other visits for
+            this Location.</p>
         <dl class="summary">
             <dt>Visit Frequency</dt>
-            <dd>@overview.FrequencyText</dd>
+            <dd>@overview.Visits.FrequencyText</dd>
             <dt>Visit Duration</dt>
-            <dd>@overview.DurationText</dd>
+            <dd>@overview.Visits.DurationText</dd>
+            @if (overview.Visits.Own.CycleStart is not null)
+            {
+                <dt>Cycle Start</dt>
+                <dd>@overview.Visits.CycleStartText</dd>
+            }
             @if (overview.Thresholds.Length == 0 && Model.After is null)
             {
                 <dt>Low Stock Thresholds</dt>

@@ -70,8 +70,8 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
 
         Assert.Equal("Pharmacy", overview.Type);
         Assert.Equal(["Large pharmacy", "Rural"], overview.Profiles.Select(profile => profile.Name));
-        AssertDefault(2, ["Large pharmacy"], overview.VisitEveryWeeks);
-        AssertDefault(45, ["Rural"], overview.VisitMinutes);
+        AssertDefault(2, ["Large pharmacy"], overview.Visits.ProfileEveryWeeks);
+        AssertDefault(45, ["Rural"], overview.Visits.ProfileMinutes);
         ResolvedThreshold threshold = Assert.Single(overview.Thresholds);
         Assert.Equal(product, threshold.Product.Id);
         AssertDefault(6m, ["Large pharmacy"], threshold.Threshold);
@@ -87,8 +87,8 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
 
         LocationOverview overview = await OverviewAsync(_rathdrum);
 
-        AssertDefault(2, ["Large pharmacy", "Rural"], overview.VisitEveryWeeks);
-        Assert.Null(overview.VisitMinutes);
+        AssertDefault(2, ["Large pharmacy", "Rural"], overview.Visits.ProfileEveryWeeks);
+        Assert.Null(overview.Visits.ProfileMinutes);
         Assert.Empty(overview.Thresholds);
     }
 

@@ -267,6 +267,7 @@ else if (!isEmpty || !isConfirming)
                             else if (line.Total is { } total)
                             {
                                 <div class="source">@OrderEntryModel.DescribeFixedPrice(line): <strong>@total.ToString("C")</strong></div>
+                                <partial name="_LineOffers" model="Model.DescribeOffers(line)" />
                             }
                             else
                             {

@@ -24,6 +24,49 @@
 </nav>
 <h1>@location.Name</h1>
 <p>@location.Customer · @string.Join(", ", path[..^1].Reverse().Select(place => place.Name))</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Visits</h2>
+    <dl class="summary">
+        <dt>Visit Frequency</dt>
+        <dd>@Model.Coverage.Visits.FrequencyText</dd>
+        <dt>Visit Duration</dt>
+        <dd>@Model.Coverage.Visits.DurationText</dd>
+        <dt>Cycle Start</dt>
+        <dd>@Model.Coverage.Visits.CycleStartText</dd>
+    </dl>
+    <h3 id="visits-due-heading">Visits due</h3>
+    @if (Model.Coverage.VisitsDue.Length == 0)
+    {
+        <p>No visits are due here.</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="visits-due-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Cycle Period</th>
+                        <th scope="col">State</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (VisitDueDto due in Model.Coverage.VisitsDue)
+                    {
+                        <tr>
+                            <td>@due.PeriodText</td>
+                            <td class="@(due.HandoverText is null ? null : "cell-wrap")">@due.StateText@(due.HandoverText is { } handover ? $" · {handover}" : null)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <p><a class="btn btn-secondary" asp-page="./VisitPlan" asp-route-id="@location.Id">Change visits</a></p>
+</section>
 <section class="card">
     <h2>Location Coverage</h2>
     <p>Effective owner: <strong>@location.OwnerText</strong></p>

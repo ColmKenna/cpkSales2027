@@ -59,10 +59,49 @@ public sealed record NotSuppliedOrderDto(
     DateTimeOffset? ToldAt,
     NotSuppliedLineDto[] Lines);
 
+/// <summary>A visit that the rep covers for its owner, who is off.</summary>
+/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
+/// <param name="CoverEndsOn">The last day on which the rep can work at the location.</param>
+public sealed record CoveredVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    string ForRepName,
+    VisitDueDto Due,
+    DateOnly? ScheduledOn,
+    DateOnly CoverEndsOn)
+{
+    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
+}
+
+/// <summary>A visit that the rep has to finish at a location that went to somebody else.</summary>
+/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
+/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
+public sealed record LeftVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    string? OwnerName,
+    VisitDueDto Due,
+    DateOnly? ScheduledOn)
+{
+    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
+}
+
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
 /// </param>
-public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSupplied)
+/// <param name="Covering">The visits that the rep covers for others and has still to make, first due date first.</param>
+/// <param name="Left">The visits that the rep has to finish at locations that went to others, first due date first.</param>
+/// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
+public sealed record RepHomeDto(
+    RepDayDto Today,
+    NotSuppliedOrderDto[] NotSupplied,
+    CoveredVisitDto[] Covering,
+    LeftVisitDto[] Left,
+    int CycleDecisions)
 {
     /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
     public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
@@ -75,8 +114,11 @@ public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSuppli
 
 /// <param name="IsClosed">Whether it is closed for good.</param>
 /// <param name="IsSpecialist">Whether the rep is only a Specialist there, and not its Primary Rep.</param>
+/// <param name="CoveringFor">The Primary Rep that the rep covers a visit for, or null.</param>
+/// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 public sealed record RepLocationMatchDto(
-    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist);
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
+    bool IsFinishing);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -157,20 +199,26 @@ public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep,
 
 /// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
 /// <param name="Specialist">Null unless the rep is a Specialist there.</param>
+/// <param name="Cover">Null unless the rep covers a visit there.</param>
+/// <param name="Handover">Null unless the location went to somebody else and a visit was left with the rep.</param>
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
 /// <param name="Closure">Its temporary closure. Null for a former owner.</param>
 /// <param name="ClosedAt">Since when it is closed for good, or null while it is open.</param>
+/// <param name="VisitsDue">The visits that it is waiting for now, first deadline first. Empty for a former owner.</param>
 public sealed record RepLocationDto(
     LocationDto Location,
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
     SpecialistRoleDto? Specialist,
+    RepCoverDto? Cover,
+    RepHandoverDto? Handover,
     RepPositionDto[] Positions,
     ClosureStateDto? Closure,
     DateTimeOffset? ClosedAt,
+    VisitDueDto[] VisitsDue,
     LocationActivityDto[] Recent)
 {
     /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
@@ -398,6 +446,9 @@ public sealed record DraftOrderLineDto(
     /// <summary>Whether an offer uses the line, so that it takes no other discount and an override has no effect.</summary>
     public bool IsInOffer { get; init; }
 
+    /// <summary>The offers that use the line. Can be empty on a submitted order even if IsInOffer is true.</summary>
+    public LineOfferDto[] Offers { get; init; } = [];
+
     /// <summary>The override that the line has the price of, unless it costs no more without it.</summary>
     internal PriceOverrideDto? ActiveOverride => IsInOffer ? null : Override;
 
@@ -442,6 +493,9 @@ public sealed record DraftOrderLineDto(
         ? Quantities.Cost(Quantity, price)
         : null;
 }
+
+/// <summary>One of the order's offers that uses a line, and how much of the line it uses.</summary>
+public sealed record LineOfferDto(int PromotionId, decimal Quantity);
 
 /// <summary>A lower price that a rep gave a customer for one line, and why.</summary>
 public sealed record PriceOverrideDto(decimal Price, string Reason);

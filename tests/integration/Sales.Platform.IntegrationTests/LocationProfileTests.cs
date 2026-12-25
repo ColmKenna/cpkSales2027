@@ -57,7 +57,7 @@ public sealed class LocationProfileTests(StaffSite site) : IClassFixture<StaffSi
         Assert.Contains("2 Locations are affected", question);
         Assert.Contains(
             "3 Locations have Large pharmacy. The other 1 keeps its current default, because another Location " +
-            "Profile asks for at least as much.", question);
+            "Profile asks for at least as much or a Sales Manager set the visits there.", question);
         Assert.Contains(@"name=""EveryWeeks"" value=""6""", await ReadAsync(browser, large));
 
         // Another Location gets the profile before the answer, so the page asks again with the new numbers.
