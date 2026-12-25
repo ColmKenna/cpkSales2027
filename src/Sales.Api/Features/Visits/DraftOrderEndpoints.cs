@@ -10,13 +10,14 @@ namespace Sales.Api.Features.Visits;
 internal static class DraftOrderEndpoints
 {
     // Unit is the one that the rep saw, so that a quantity never ends up in another unit than they meant.
-    // Replaces is the product that this one is ordered instead of.
+    // Replaces is the product that this one is ordered instead of. IsFree says that the rep gives it free of charge.
     private sealed record StartOrder(
         Guid SubmissionId,
         Guid ProductId,
         decimal Quantity,
         UnitOfMeasure Unit = UnitOfMeasure.Each,
-        Guid? Replaces = null);
+        Guid? Replaces = null,
+        bool IsFree = false);
 
     // State is the one that the rep saw, so that a page showing a draft never changes an order submitted since.
     // UnitPrice is the price that they saw for the quantity, and only a product new to a submitted order needs it.
@@ -26,6 +27,12 @@ internal static class DraftOrderEndpoints
         LocationOrderState State = LocationOrderState.Draft,
         decimal? UnitPrice = null,
         Guid? Replaces = null);
+
+    // Unit and State are the ones that the rep saw, as for a quantity.
+    private sealed record GiveFree(
+        decimal Quantity,
+        UnitOfMeasure Unit = UnitOfMeasure.Each,
+        LocationOrderState State = LocationOrderState.Draft);
 
     // State is the one that the rep saw, as for a quantity.
     private sealed record OverridePrice(
@@ -44,6 +51,8 @@ internal static class DraftOrderEndpoints
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}", RemoveLineAsync);
         orders.MapPut("/{orderId:int}/lines/{productId:guid}/override", OverridePriceAsync);
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}/override", RemoveOverrideAsync);
+        orders.MapPut("/{orderId:int}/lines/{productId:guid}/free", SetFreeLineAsync);
+        orders.MapDelete("/{orderId:int}/lines/{productId:guid}/free", RemoveFreeLineAsync);
         orders.MapPost("/{orderId:int}/submission", SubmitAsync);
         orders.MapPost("/{orderId:int}/cancellation", CancelAsync);
         orders.MapDelete("/{orderId:int}", DeleteAsync);
@@ -66,16 +75,18 @@ internal static class DraftOrderEndpoints
         StartOrder request,
         ClaimsPrincipal user,
         DraftOrderStore store,
-        CancellationToken cancellationToken) =>
-        request.SubmissionId == Guid.Empty
-            ? ValidationProblems.SingleField(nameof(StartOrder.SubmissionId), "Give the order an id.")
-            : Describe(await store.StartAsync(
-                locationId,
-                user.FindFirstValue("sub")!,
-                request.SubmissionId,
-                new OrderEntry(request.ProductId, request.Quantity, request.Unit),
-                request.Replaces,
-                cancellationToken));
+        CancellationToken cancellationToken)
+    {
+        if (request.SubmissionId == Guid.Empty)
+            return ValidationProblems.SingleField(nameof(StartOrder.SubmissionId), "Give the order an id.");
+
+        string repId = user.FindFirstValue("sub")!;
+        var line = new OrderEntry(request.ProductId, request.Quantity, request.Unit);
+        return Describe(request.IsFree
+            ? await store.StartFreeAsync(locationId, repId, request.SubmissionId, line, cancellationToken)
+            : await store.StartAsync(
+                locationId, repId, request.SubmissionId, line, request.Replaces, cancellationToken));
+    }
 
     private static async Task<IResult> SetLineAsync(
         int locationId,
@@ -143,6 +154,33 @@ internal static class DraftOrderEndpoints
         Describe(await store.RemoveOverrideAsync(
             locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
 
+    private static async Task<IResult> SetFreeLineAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        GiveFree request,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken) =>
+        Describe(await store.SetFreeLineAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            orderId,
+            new OrderEntry(productId, request.Quantity, request.Unit),
+            request.State,
+            cancellationToken));
+
+    private static async Task<IResult> RemoveFreeLineAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken,
+        LocationOrderState state = LocationOrderState.Draft) =>
+        Describe(await store.RemoveFreeLineAsync(
+            locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
+
     private static async Task<IResult> SubmitAsync(
         int locationId,
         int orderId,
@@ -181,13 +219,17 @@ internal static class DraftOrderEndpoints
             nameof(SetQuantity.Quantity),
             $"Enter a quantity up to {CallLimits.MaxOrderQuantity} that fits the product's minimum and step."),
         DraftOrderStatus.Full => ValidationProblems.SingleField(
-            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
+            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} lines."),
         DraftOrderStatus.LastLine => ValidationProblems.SingleField(
             "Lines", "A submitted order needs at least one product. Cancel it instead."),
         DraftOrderStatus.PriceNotLower => ValidationProblems.SingleField(
             nameof(OverridePrice.Price), "Enter less than the line costs now. An override can only lower the price."),
         DraftOrderStatus.BelowFloor => ValidationProblems.SingleField(
             nameof(OverridePrice.Price), "The price is lower than your discount allowance reaches."),
+        DraftOrderStatus.NotDiscontinuing => ValidationProblems.SingleField(
+            nameof(GiveFree.Quantity), "Only a product that is being discontinued can be given free of charge."),
+        DraftOrderStatus.OverFreeAllowance => ValidationProblems.SingleField(
+            nameof(GiveFree.Quantity), "It is more than you may still give free of charge this month."),
         _ => Results.UnprocessableEntity()
     };
 }

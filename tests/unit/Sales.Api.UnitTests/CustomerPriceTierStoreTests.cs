@@ -197,7 +197,7 @@ public sealed class CustomerPriceTierStoreTests : IAsyncLifetime
 
     private static OrderEntry Entry(Guid product, decimal quantity) => new(product, quantity, UnitOfMeasure.Each);
 
-    private static (decimal, bool) Read(RepProduct product) => (product.UnitPrice, product.IsTierPrice);
+    private static (decimal, bool) Read(RepProduct product) => (product.UnitPrice, product.UnitPrice < product.BasePrice);
 
     private async Task<DraftOrder> ReadAsync(int order) => (await _orders.ReadAsync(_shop, Colm, order)).Order!;
 

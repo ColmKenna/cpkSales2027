@@ -86,7 +86,7 @@ public sealed class QuantityBreakStoreTests : IAsyncLifetime
 
         // 20% off gives 1.92, which beats the first break and not the second.
         RepProduct product = await ReadProductAsync();
-        Assert.Equal((1.92m, true), (product.UnitPrice, product.IsTierPrice));
+        Assert.Equal((1.92m, 2.40m), (product.UnitPrice, product.BasePrice));
         Assert.Equal([new PriceStep(30, 1.75m)], product.Breaks);
 
         // What does not win is kept as well, so that the rep can explain the price.

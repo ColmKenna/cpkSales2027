@@ -85,12 +85,25 @@ internal sealed class LocationOrder
     public ICollection<Despatch> Despatches { get; init; } = [];
 }
 
-/// <summary>One product on an order for a location.</summary>
+/// <summary>
+///     One product on an order for a location. A product can have two lines: one that the customer pays for, and one that
+///     the rep gives free of charge.
+/// </summary>
 internal sealed class LocationOrderLine
 {
     public int OrderId { get; init; }
     public required Guid ProductId { get; init; }
     public CatalogItem Product { get; init; } = null!;
+
+    /// <summary>Whether the rep gives it free of charge. Its price is then zero.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>
+    ///     The day in Ireland on which the rep last gave more on a free line. The whole line counts towards what they may
+    ///     give in that month. Null on a line that the customer pays for.
+    /// </summary>
+    public DateOnly? GivenOn { get; set; }
+
     public required decimal Quantity { get; set; }
 
     /// <summary>
@@ -154,6 +167,10 @@ internal sealed class NotSuppliedLine
     public int OrderId { get; init; }
     public required Guid ProductId { get; init; }
     public CatalogItem Product { get; init; } = null!;
+
+    /// <summary>Whether the rep gave it free of charge.</summary>
+    public bool IsFree { get; init; }
+
     public required decimal Quantity { get; init; }
     public required UnitOfMeasure Unit { get; init; }
 

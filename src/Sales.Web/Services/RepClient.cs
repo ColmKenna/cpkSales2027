@@ -117,6 +117,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             new { submissionId, line.ProductId, line.Quantity, line.Unit, replaces },
             cancellationToken);
 
+    /// <summary>Starts an order as <see cref="StartOrderAsync" /> does, with a product that is free of charge.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> StartFreeOrderAsync(
+        int locationId, Guid submissionId, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedOrderDto>(
+            RepOrdersPath(locationId),
+            new { submissionId, line.ProductId, line.Quantity, line.Unit, isFree = true },
+            cancellationToken);
+
     /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
     /// <param name="seenPrice">The price that the rep was shown for the quantity, which a product new to a pending order needs.</param>
     /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
@@ -153,6 +161,24 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
         _sender.DeleteAsync<ChangedOrderDto>(
             $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override?state={order.State}",
+            cancellationToken);
+
+    /// <summary>
+    ///     Gives a product free of charge on an order, or changes how much. It is a bad request when the product is not
+    ///     being discontinued, or when it is more than the rep may still give this month.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SetFreeLineAsync(
+        SeenOrder order, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{line.ProductId}/free",
+            new { line.Quantity, line.Unit, state = order.State },
+            cancellationToken);
+
+    /// <summary>Takes back <see cref="SetFreeLineAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveFreeLineAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/free?state={order.State}",
             cancellationToken);
 
     /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
