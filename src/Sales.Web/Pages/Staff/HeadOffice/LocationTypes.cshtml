@@ -1,0 +1,51 @@
+@page "/head-office/location-types"
+@model Sales.Web.Pages.Staff.HeadOffice.LocationTypesModel
+@using System.Globalization
+@{
+    ViewData["Title"] = "Location Types";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Location Types</span>
+</nav>
+<h1>Location Types</h1>
+<p>A Location Type says what a shop is, such as "Pharmacy". A Location has at most one. It sets no defaults, which come
+    from Location Profiles.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Add a Location Type</h2>
+    <form method="post" class="form-row">
+        <div class="field">
+            <label asp-for="Name">New Location Type name</label>
+            <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="name-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add Location Type</button>
+    </form>
+</section>
+<section class="card">
+    <h2 id="types-heading">All Location Types</h2>
+    @if (Model.Types.Length == 0)
+    {
+        <p>No Location Types yet.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Location Types",
+            ["Location Type", "Locations"],
+            Model.Types
+                .Select(type => (IReadOnlyList<string>)[
+                    type.Name,
+                    type.LocationCount.ToString(CultureInfo.InvariantCulture)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "types-heading",
+            WrapColumnIndexes: new HashSet<int> { 0 })' />
+    }
+</section>

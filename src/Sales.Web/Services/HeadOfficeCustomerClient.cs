@@ -6,6 +6,8 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
 {
     private const string CustomersPath = "/api/v1/staff/head-office/customers";
 
+    private const string LocationTypesPath = "/api/v1/staff/head-office/location-types";
+
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
     public Task<ApiCallResult<CustomerListDto>> GetCustomersAsync(
@@ -46,6 +48,38 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
             $"{LocationPath(customerId, locationId)}/main-contact",
             new { contactId, replacesContactId },
             cancellationToken);
+
+    /// <param name="afterSku">The SKU to list the Low Stock Thresholds after.</param>
+    public Task<ApiCallResult<LocationOverviewDto>> GetLocationOverviewAsync(
+        int customerId, int locationId, string? afterSku, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<LocationOverviewDto>(
+            $"{LocationPath(customerId, locationId)}/overview", afterSku, cancellationToken);
+
+    public Task<ApiCallResult<LocationSetupChoicesDto>> GetLocationSetupAsync(
+        int customerId, int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationSetupChoicesDto>($"{LocationPath(customerId, locationId)}/setup", cancellationToken);
+
+    /// <summary>
+    ///     Answers 409 when the location no longer has the setup to replace, or the Master Location is a branch by now.
+    /// </summary>
+    public Task<ApiCallResult<LocationSetupDto>> SetLocationSetupAsync(
+        int customerId,
+        int locationId,
+        LocationSetupDto setup,
+        LocationSetupDto replaces,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<LocationSetupDto>(
+            $"{LocationPath(customerId, locationId)}/setup",
+            new { setup.TypeId, setup.ProfileIds, setup.MasterLocationId, replaces },
+            cancellationToken);
+
+    public Task<ApiCallResult<LocationTypeDto[]>> GetLocationTypesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationTypeDto[]>(LocationTypesPath, cancellationToken);
+
+    /// <summary>Answers 409 when another type has the name.</summary>
+    public Task<ApiCallResult<LocationTypeDto>> AddLocationTypeAsync(
+        string name, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<LocationTypeDto>(LocationTypesPath, new { name }, cancellationToken);
 
     private static string CustomerPath(int customerId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomersPath}/{customerId}");

@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     A location's contacts. Replacing the main contact takes two steps: choosing the new one opens this
+///     A location's type, Location Profiles and Master Location, the defaults that follow, and its contacts. Replacing the main contact takes two steps: choosing the new one opens this
 ///     page with a question that names who would be replaced, and only the answer changes anything.
 /// </summary>
 public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDataPageModel
@@ -14,6 +14,10 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
+
+    /// <summary>The SKU of the last Low Stock Threshold on the page before this one.</summary>
+    [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxSkuLength)]
+    public string? After { get; set; }
 
     /// <summary>The contact chosen to become the main contact.</summary>
     [BindProperty(SupportsGet = true)] public int? NewMainId { get; set; }
@@ -26,11 +30,14 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CustomerDirectory.MaxNameLength)] public string? Name { get; set; }
 
+    /// <summary>Also set by the page that changes the setup.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
 
     public LocationDetailsDto Details { get; private set; } = null!;
+
+    public LocationOverviewDto Overview { get; private set; } = null!;
 
     public ContactDto? MainContact => FindContact(Details.MainContactId);
 
@@ -105,7 +112,13 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
+        ApiCallResult<LocationOverviewDto> overview = await ReadAccessAsync(
+            api.GetLocationOverviewAsync(CustomerId, LocationId, After, cancellationToken));
+        if (overview.Value is null)
+            return StaffAccessFilter.Failure(overview.StatusCode);
+
         Details = result.Value;
+        Overview = overview.Value;
         return Page();
     }
 

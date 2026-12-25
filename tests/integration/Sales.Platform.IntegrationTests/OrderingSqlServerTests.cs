@@ -663,6 +663,46 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneLevelOfBranches_When_LocationsChooseEachOtherAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Assert.NotNull(await new LocationTypeStore(db).AddAsync("Pharmacy"));
+        Assert.Null(await new LocationTypeStore(db).AddAsync("PHARMACY"));
+        int large = (await new LocationProfileStore(db).AddAsync("Large pharmacy"))!.Id;
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        await new LocationProfileStore(db).SetThresholdAsync(
+            large, product, 6m, UnitOfMeasure.Each, new LocationProfileImpact(0, 0));
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int one = (await customers.AddLocationAsync(customer, "One", town)).Location!.Id;
+        int other = (await customers.AddLocationAsync(customer, "Other", town)).Location!.Id;
+
+        SetLocationSetupStatus[] results = await Task.WhenAll(LinkAsync(one, other), LinkAsync(other, one));
+
+        Assert.Equal(
+            [SetLocationSetupStatus.Saved, SetLocationSetupStatus.MasterIsBranch], results.Order());
+        int branch = results[0] == SetLocationSetupStatus.Saved ? one : other;
+        LocationOverview overview = (await new LocationSetupStore(db).FindOverviewAsync(customer, branch, null))!;
+        Assert.NotNull(overview.MasterLocation);
+        Assert.Empty(overview.Branches);
+        Assert.Equal(6m, Assert.Single(overview.Thresholds).Threshold.Value);
+
+        async Task<SetLocationSetupStatus> LinkAsync(int location, int master)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new LocationSetupStore(own).SetAsync(
+                customer, location, new LocationSetup(null, [large], master), new LocationSetup(null, [], null));
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepUsedListEntries_When_DeletingAndArchiving()
     {
         await MigrateAsync();
