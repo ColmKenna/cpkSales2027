@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225024732_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261225032039_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -337,6 +337,24 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("IsArchived = 0");
 
                 b.ToTable("ProductRanges");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ReplacementId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("ProductId", "ReplacementId");
+
+                b.HasIndex("ReplacementId");
+
+                b.ToTable("ProductReplacements", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProductReplacements_NotItself", "ProductId <> ReplacementId");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.RangeProduct", b =>
@@ -1151,6 +1169,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("ProductId")
                     .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ReplacementId")
+                    .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });
 

@@ -37,9 +37,9 @@ internal sealed class CatalogItem
     public bool HasLeftRange { get; init; }
 
     /// <summary>
-    ///     What Head Office has marked the product as: Active, Discontinuing, RunOut or TemporarilyUnavailable. A
-    ///     product that is not listed is Unavailable whatever this says, so read it together with
-    ///     <see cref="ProductAvailabilityQueries.ListedItems" />.
+    ///     What Head Office has marked the product as: Active, Discontinuing, RunOut or TemporarilyUnavailable, or
+    ///     Unavailable once it is retired. A product that is not listed is Unavailable whatever this says, so read it
+    ///     together with <see cref="ProductAvailabilityQueries.ListedItems" />.
     /// </summary>
     public ProductAvailability MarkedAs { get; init; }
 

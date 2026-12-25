@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225024732_CoverLocationHistoryQueries")]
-partial class _20261225024732_CoverLocationHistoryQueries
+[Migration("20261225032039_CoverLocationHistoryQueries")]
+partial class _20261225032039_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -335,6 +335,24 @@ partial class _20261225024732_CoverLocationHistoryQueries
                     .HasFilter("IsArchived = 0");
 
                 b.ToTable("ProductRanges");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ReplacementId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("ProductId", "ReplacementId");
+
+                b.HasIndex("ReplacementId");
+
+                b.ToTable("ProductReplacements", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProductReplacements_NotItself", "ProductId <> ReplacementId");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.RangeProduct", b =>
@@ -1149,6 +1167,21 @@ partial class _20261225024732_CoverLocationHistoryQueries
                     .WithMany()
                     .HasForeignKey("ProductId")
                     .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ReplacementId")
+                    .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });
 

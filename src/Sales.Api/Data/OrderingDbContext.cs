@@ -37,6 +37,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<AlternativeBrand> AlternativeBrands => Set<AlternativeBrand>();
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
+    public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -306,6 +307,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             link.HasKey(l => new { l.RangeId, l.ProductId });
             link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ProductReplacement>(link =>
+        {
+            link.HasKey(l => new { l.ProductId, l.ReplacementId });
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ReplacementId).OnDelete(DeleteBehavior.Restrict);
+            link.ToTable(table => table.HasCheckConstraint(
+                "CK_ProductReplacements_NotItself", "ProductId <> ReplacementId"));
         });
 
         modelBuilder.Entity<RestrictionPermission>(permission =>

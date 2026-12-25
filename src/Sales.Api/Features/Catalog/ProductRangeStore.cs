@@ -13,7 +13,7 @@ internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
 internal sealed record AddedToRange(int Id, string Name, int Added);
 
 /// <param name="WasRemoved">False when the product was not in the range.</param>
-/// <param name="IsUnavailable">Whether removing it left the product in no active range.</param>
+/// <param name="IsUnavailable">Whether the product cannot be ordered now, because it is in no active range or is retired.</param>
 internal sealed record RemovedFromRange(int Id, string Name, bool WasRemoved, bool IsUnavailable);
 
 internal enum ChangeRangeStatus
@@ -163,14 +163,16 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
                 bool isLast = !await db.ProductRanges.AnyAsync(
                     other => other.Id != rangeId && !other.IsArchived &&
                         other.Products.Any(l => l.ProductId == productId), cancellation);
-                if (isLast && !allowUnavailable)
+                bool isRetired = await db.CatalogItems.AnyAsync(
+                    item => item.Id == productId && item.MarkedAs == ProductAvailability.Unavailable, cancellation);
+                if (isLast && !isRetired && !allowUnavailable)
                     return new RemoveFromRangeResult(ChangeRangeStatus.WouldBecomeUnavailable);
 
                 await link.ExecuteDeleteAsync(cancellation);
                 await db.CatalogItems.Where(item => item.Id == productId)
                     .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true), cancellation);
                 return new RemoveFromRangeResult(
-                    ChangeRangeStatus.Done, new RemovedFromRange(range.Id, range.Name, true, isLast));
+                    ChangeRangeStatus.Done, new RemovedFromRange(range.Id, range.Name, true, isLast || isRetired));
             },
             cancellationToken);
 
