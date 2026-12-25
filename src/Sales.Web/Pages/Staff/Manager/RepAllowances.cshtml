@@ -1,0 +1,62 @@
+@page "/manager/allowances"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Manager.RepAllowancesModel
+@{
+    ViewData["Title"] = "Rep allowances";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <span aria-current="page">Rep allowances</span>
+</nav>
+<h1>Rep allowances</h1>
+<p>What each rep can do on an Order without asking anyone. A change applies at once, and leaves submitted Orders as they are.</p>
+<p><strong>Discount:</strong> a rep can lower the price of a product on an Order by up to this much. It counts from the best
+    price that the Customer has already. A rep with 0 can't lower prices.</p>
+<p><strong>Free each month:</strong> how much a rep can give free of charge in a calendar month, over all their Orders and
+    only of products that are being discontinued. One piece, kilogram, litre or metre counts as 1.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Reps</h2>
+    @if (Model.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator adds one by giving a user the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @for (int i = 0; i < Model.Reps.Length; i++)
+            {
+                RepAllowanceDto rep = Model.Reps[i];
+                bool isSent = !ViewData.ModelState.IsValid && rep.Id == Model.RepId;
+                <li>
+                    <div class="tier-product">
+                        <strong>@rep.Name</strong>
+                        <div class="source">@rep.Email</div>
+                    </div>
+                    <form method="post" class="form-row" asp-page="./RepAllowances">
+                        <input type="hidden" name="RepId" value="@rep.Id" />
+                        <div class="field">
+                            <label for="percent-@i">Discount in %<span class="sr-only"> for @rep.Name</span></label>
+                            <input id="percent-@i" name="Percent" value="@(isSent ? Model.Percent : Units.Format(rep.Percent))" type="text"
+                                   inputmode="decimal" autocomplete="off" aria-describedby="percent-error-@i" aria-invalid="@(isSent ? InvalidField("Percent") : null)" />
+                            <span id="percent-error-@i">@if (isSent) { @Html.ValidationMessage("Percent") }</span>
+                        </div>
+                        <div class="field">
+                            <label for="free-@i">Free each month<span class="sr-only"> for @rep.Name</span></label>
+                            <input id="free-@i" name="FreePerMonth" value="@(isSent ? Model.FreePerMonth : rep.FreePerMonth)" type="text"
+                                   inputmode="numeric" autocomplete="off" aria-describedby="free-error-@i" aria-invalid="@(isSent ? InvalidField("FreePerMonth") : null)" />
+                            <span id="free-error-@i">@if (isSent) { @Html.ValidationMessage("FreePerMonth") }</span>
+                        </div>
+                        <button class="btn btn-secondary" type="submit">Save<span class="sr-only">: @rep.Name</span></button>
+                    </form>
+                </li>
+            }
+        </ul>
+    }
+</section>

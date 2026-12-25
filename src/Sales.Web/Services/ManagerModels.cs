@@ -6,7 +6,8 @@ public sealed record RepPermissionsDto(string Id, string Name, string? Email, st
 public sealed record PermissionChangeDto(string Rep, string Group);
 
 /// <param name="Percent">How many % the rep may take off a price. It is 0 when they cannot lower any.</param>
-public sealed record DiscountAllowanceDto(string Id, string Name, string? Email, decimal Percent);
+/// <param name="FreePerMonth">How much the rep may give free of charge in a month. It is 0 when they cannot give any.</param>
+public sealed record RepAllowanceDto(string Id, string Name, string? Email, decimal Percent, int FreePerMonth);
 
 /// <param name="IsActive">Null when the rep has no permission for the group.</param>
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);

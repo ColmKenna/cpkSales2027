@@ -20,4 +20,16 @@ internal sealed class Rep
     ///     then they cannot lower any.
     /// </summary>
     public decimal DiscountPercent { get; set; }
+
+    /// <summary>
+    ///     How much of products that are being discontinued the rep may give free of charge in a calendar month, over all
+    ///     their orders. One piece, kilogram, litre or metre counts as 1. It is 0 until a manager sets it.
+    /// </summary>
+    public int FreePerMonth { get; set; }
+
+    /// <summary>
+    ///     Goes up when the rep gives more free of charge. Two orders that do so at once cannot both save, so together
+    ///     they never go over <see cref="FreePerMonth" />.
+    /// </summary>
+    public int FreeRevision { get; set; }
 }

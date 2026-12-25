@@ -70,6 +70,7 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                 order.NotSuppliedLines.Add(new NotSuppliedLine
                 {
                     ProductId = line.ProductId,
+                    IsFree = line.IsFree,
                     Quantity = line.Quantity,
                     Unit = line.Unit,
 
