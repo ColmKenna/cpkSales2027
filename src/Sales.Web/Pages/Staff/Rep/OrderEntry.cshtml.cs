@@ -93,6 +93,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
 
+    internal const string FixedPriceKind = "fixed price";
+
     public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m);
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
@@ -350,6 +352,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             categoriesTask = api.GetRepCategoriesAsync(cancellationToken);
             rangesTask = api.GetRepRangesAsync(cancellationToken);
             foundTask = api.FindRepProductsAsync(
+                LocationId,
                 Search,
                 CategoryId,
                 RangeId,
@@ -402,6 +405,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ApiCallResult<RepProductMatchesDto> found = BrandId == requestedBrandId
                 ? RecordAccess(await foundTask!)
                 : await ReadAccessAsync(api.FindRepProductsAsync(
+                    LocationId,
                     Search,
                     CategoryId,
                     RangeId,
@@ -432,7 +436,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                     HttpMethods.IsPost(Request.Method)
                         ? OrderQuantity
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
-                    original);
+                    original,
+                    Order.IsPending && line is not null ? FixedPriceKind : null);
         }
 
         return Page();

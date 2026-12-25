@@ -1,0 +1,64 @@
+@page "/manager/my-area"
+@model Sales.Web.Pages.Staff.Manager.MyAreaModel
+@{
+    ViewData["Title"] = "My area";
+    ScopeAreaDto[] regions = [.. Model.Choices.Areas.Where(area => area.Within is null)];
+    ILookup<string?, ScopeAreaDto> counties = Model.Choices.Areas.ToLookup(area => area.Within);
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./UnassignedLocations">Unassigned Locations</a>
+    <span aria-current="page">My area</span>
+</nav>
+<h1>My area</h1>
+<p>Choose the Regions and Counties that you look after. Unassigned Locations then starts with those. You can still see and
+    assign Locations everywhere, and other managers can look after the same places.</p>
+<section class="card">
+    @if (regions.Length == 0)
+    {
+        <p>There are no Regions yet. Head Office adds them.</p>
+    }
+    else
+    {
+        <form method="post" asp-page="./MyArea">
+            <fieldset class="areas">
+                <legend>What I look after</legend>
+                <ul>
+                    @foreach (ScopeAreaDto region in regions)
+                    {
+                        ScopeAreaDto[] within = [.. counties[region.Name]];
+                        <li>
+                            <label>
+                                <input type="checkbox" name="Places" value="@(new PlaceKeyDto(region.Level, region.Id))" checked="@Model.IsTicked(region)" />
+                                <span>All of @region.Name</span>
+                            </label>
+                            @if (within.Length > 0)
+                            {
+                                <details open="@within.Any(Model.IsTicked)">
+                                    <summary>Only some Counties in @region.Name</summary>
+                                    <ul>
+                                        @foreach (ScopeAreaDto county in within)
+                                        {
+                                            <li>
+                                                <label>
+                                                    <input type="checkbox" name="Places" value="@(new PlaceKeyDto(county.Level, county.Id))" checked="@Model.IsTicked(county)" />
+                                                    <span>@county.Name</span>
+                                                </label>
+                                            </li>
+                                        }
+                                    </ul>
+                                </details>
+                            }
+                        </li>
+                    }
+                </ul>
+            </fieldset>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Save my area</button>
+                <a class="btn btn-secondary" asp-page="./UnassignedLocations">Cancel</a>
+            </div>
+        </form>
+    }
+</section>

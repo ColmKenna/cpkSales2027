@@ -184,7 +184,9 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
+    /// <param name="locationId">The location whose prices the products have.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
+        int locationId,
         string? search,
         int? categoryId,
         int? rangeId,
@@ -197,6 +199,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 RepProductsPath,
                 new Dictionary<string, string?>
                 {
+                    ["locationId"] = locationId.ToString(CultureInfo.InvariantCulture),
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
@@ -215,11 +218,12 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
+    /// <param name="locationId">The location whose prices the products have.</param>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
-        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepProductDto[]>(
             QueryHelpers.AddQueryString(
-                $"{RepProductsPath}/named",
+                string.Create(CultureInfo.InvariantCulture, $"{RepProductsPath}/named?locationId={locationId}"),
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
 

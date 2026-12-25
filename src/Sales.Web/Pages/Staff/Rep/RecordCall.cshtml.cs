@@ -436,7 +436,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
         Task<ApiCallResult<RepProductMatchesDto>>? searchTask = string.IsNullOrWhiteSpace(NoteProductSearch)
             ? null
-            : api.FindRepProductsAsync(NoteProductSearch, null, null, 1, cancellationToken);
+            : api.FindRepProductsAsync(LocationId, NoteProductSearch, null, null, 1, cancellationToken);
         Task<IActionResult> showTask = ShowAsync(cancellationToken);
 
         if (searchTask is not null)
@@ -580,7 +580,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
         Guid[] productIds = isGet ? [] : [.. ProductIds];
         Task<ApiCallResult<RepProductDto[]>>? productsTask = productIds.Length > 0
-            ? api.GetRepProductsAsync(productIds, cancellationToken)
+            ? api.GetRepProductsAsync(LocationId, productIds, cancellationToken)
             : null;
         Task<ApiCallResult<LowStockLevelDto[]>>? levelsTask = !isGet && !IsReview && Stock.Count > 0
             ? api.GetLowStockLevelsAsync(LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken)
@@ -589,7 +589,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             ? []
             : [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(productIds)];
         Task<ApiCallResult<RepProductDto[]>>? linkedTask = linkedIds.Length > 0
-            ? api.GetRepProductsAsync(linkedIds, cancellationToken)
+            ? api.GetRepProductsAsync(LocationId, linkedIds, cancellationToken)
             : null;
         Task<ApiCallResult<RepCategoryDto[]>>? categoriesTask =
             !IsReview || CompetitorNotes.Any(note => note.CategoryId is not null)
@@ -597,7 +597,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                 : null;
         Task<ApiCallResult<RepProductMatchesDto>>? foundTask =
             !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
-                ? api.FindRepProductsAsync(ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken)
+                ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken)
                 : null;
 
         List<Task> wave1 = [hubTask];
@@ -642,7 +642,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         {
             productIds = [.. ProductIds];
             if (productIds.Length > 0)
-                productsTask = api.GetRepProductsAsync(productIds, cancellationToken);
+                productsTask = api.GetRepProductsAsync(LocationId, productIds, cancellationToken);
             if (!IsReview && Stock.Count > 0)
                 levelsTask = api.GetLowStockLevelsAsync(
                     LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);

@@ -177,7 +177,7 @@ public sealed record RepLocationDto(
     public bool CanRecord => IsAssigned && !Location.IsClosed;
 }
 
-/// <param name="UnitPrice">The base price now, without tax.</param>
+/// <param name="UnitPrice">What it costs now at the location that it was read for, without tax.</param>
 /// <param name="Availability">
 ///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
 ///     not ordered.
@@ -188,6 +188,7 @@ public sealed record RepLocationDto(
 /// <param name="IsRemovedAtCutOff">
 ///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
 /// </param>
+/// <param name="IsTierPrice">Whether one of the Customer's Price Tiers gives the price, because it is below the Base Price.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -198,8 +199,12 @@ public sealed record RepProductDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false)
+    bool IsRemovedAtCutOff = false,
+    bool IsTierPrice = false)
 {
+    /// <summary>Which price <see cref="UnitPrice" /> is.</summary>
+    public string PriceKind => IsTierPrice ? "tier price" : "base price";
+
     /// <summary>
     ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
     ///     not Active either has its own.
