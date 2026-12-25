@@ -43,9 +43,10 @@
     let dragged = null;
     let target = null;
 
-    // The day beneath the pointer, or the unscheduled visits, unless the visit is there already.
+    // The day beneath the pointer, or the unscheduled visits, unless the visit is there already. Days that have passed and
+    // days off have an empty date.
     function findTarget(event) {
-        const place = event.target.closest?.("[data-day], #unscheduled");
+        const place = event.target.closest?.('[data-day]:not([data-day=""]), #unscheduled');
         return dragged && place && (place.dataset.day ?? "") !== (dragged.dataset.from ?? "") ? place : null;
     }
 

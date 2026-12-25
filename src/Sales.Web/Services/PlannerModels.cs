@@ -95,10 +95,11 @@ public sealed record PlannedLocationDto(
 
     /// <summary>Says why a visit can't be scheduled on a day, or null when it can.</summary>
     /// <param name="from">The day that it is moved from, or null when it needs a day.</param>
-    public string? FindProblem(DateOnly day, DateOnly today, DateOnly? from) =>
+    /// <param name="isOff">Whether the rep is off for the whole day.</param>
+    public string? FindProblem(DateOnly day, DateOnly today, DateOnly? from, bool isOff) =>
         Visits.Where(visit => from is null ? visit.NeedsDay : visit.ScheduledOn == from)
             .Select(visit => (DateOnly?)visit.StartsOn).Min() is { } startsOn
-            ? VisitDayRules.FindProblem(day, today, startsOn, Closure?.StartsOn, Closure?.EndsOn)
+            ? VisitDayRules.FindProblem(day, today, startsOn, isOff, Closure?.StartsOn, Closure?.EndsOn)
             : null;
 
     /// <summary>
@@ -134,6 +135,9 @@ public sealed record PlannerTown(TownDto Town, IReadOnlyList<PlannedLocationDto>
 public sealed record PlannerDto(
     DateOnly Today, DateOnly WeekStartsOn, WorkingDayDto WorkingDay, PlannedLocationDto[] Locations)
 {
+    /// <summary>When the rep is off in the week. They don't overlap.</summary>
+    public AbsentDaysDto[] Absences { get; init; } = [];
+
     public IEnumerable<DateOnly> Days => Enumerable.Range(0, 7).Select(WeekStartsOn.AddDays);
 
     /// <summary>Such as "Mon 28 Dec 2026 to Sun 3 Jan 2027".</summary>
@@ -153,20 +157,29 @@ public sealed record PlannerDto(
     public IEnumerable<PlannedLocationDto> On(DateOnly day) =>
         Locations.Where(location => location.Visits.Any(visit => visit.ScheduledOn == day));
 
+    /// <summary>Whether the rep is off for the whole day, so that nothing can be scheduled on it.</summary>
+    public bool IsOff(DateOnly day) => AbsenceOn(day) is { MinutesOff: null };
+
+    /// <summary>For how much of the day the rep is off, or null when they work all of it or are off for all of it.</summary>
+    public int? MinutesOff(DateOnly day) => AbsenceOn(day)?.MinutesOff;
+
     /// <summary>
-    ///     How full a day is, visits already made included. Null when it has none, and once it has passed, as nothing can
-    ///     be planned on it.
+    ///     How full a day is, visits already made included. Null when it has none, and when nothing can be planned on it
+    ///     because it has passed or the rep is off. Part of a day off makes the Working Day shorter.
     /// </summary>
     public DayLoad? LoadOn(DateOnly day)
     {
-        int?[] visits = day < Today ? [] : [.. On(day).Select(location => location.MinutesOn(day))];
+        int?[] visits = day < Today || IsOff(day) ? [] : [.. On(day).Select(location => location.MinutesOn(day))];
         return visits.Length == 0
             ? null
             : new DayLoad(
                 visits.Sum(minutes => minutes ?? 0) + visits.Length * WorkingDay.TravelMinutes,
-                WorkingDay.Minutes,
+                Math.Max(WorkingDay.Minutes - (MinutesOff(day) ?? 0), 0),
                 visits.Count(minutes => minutes is null));
     }
+
+    private AbsentDaysDto? AbsenceOn(DateOnly day) =>
+        Absences.FirstOrDefault(absence => absence.StartsOn <= day && absence.EndsOn >= day);
 
     /// <summary>The letters that stand for a day. Tuesday and Thursday, and the weekend, need two to differ.</summary>
     public static string Mark(DateOnly day) => day.DayOfWeek switch

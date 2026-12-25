@@ -177,6 +177,28 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepAnExtendedDeadline_When_VisitsAreGeneratedAgain()
+    {
+        await SetPlanAsync(4, CycleStart);
+        VisitDue extended = await _db.VisitDues.SingleAsync(
+            due => due.StartsOn == CycleStart, TestContext.Current.CancellationToken);
+        extended.SetDeadline(extended.PeriodEndsOn, new DateOnly(2026, 11, 9));
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, await _store.GenerateAsync());
+
+        // A new last day of the period doesn't take the extension away.
+        await SetPlanAsync(2, CycleStart);
+        Assert.Equal(["5 Oct-9 Nov Open", "19 Oct-1 Nov Open"], (await ListAsync()).Take(2));
+
+        // It is still on time after its period, and one visit completes it with the current one.
+        GoTo(2026, 11, 5);
+        await _store.GenerateAsync();
+        Assert.Equal(["5 Oct-9 Nov Open", "19 Oct-1 Nov Overdue", "2 Nov-15 Nov Open"], (await ListAsync()).Take(3));
+        await VisitAsync();
+        Assert.Equal(["5 Oct-9 Nov Done", "2 Nov-15 Nov Done"], (await ListAsync()).Take(2));
+    }
+
+    [Fact]
     public async Task Should_CancelAndResumeFromTheNextPeriod_When_TheLocationIsClosedAndReopened()
     {
         await SetPlanAsync(4, CycleStart);

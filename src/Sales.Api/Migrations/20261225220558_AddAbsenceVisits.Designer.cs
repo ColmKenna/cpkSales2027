@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225213538_CoverLocationHistoryQueries")]
-partial class _20261225213538_CoverLocationHistoryQueries
+[Migration("20261225220558_AddAbsenceVisits")]
+partial class _20261225220558_AddAbsenceVisits
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1520,6 +1520,54 @@ partial class _20261225213538_CoverLocationHistoryQueries
                 b.ToTable("QuantityBreaks");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("AbsenceId")
+                    .HasColumnType("int");
+
+                b.Property<string>("CoveringRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("DecidedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("Decision")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ExtendedTo")
+                    .HasColumnType("date");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("WasScheduledOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CoveringRepId");
+
+                b.HasIndex("VisitDueId");
+
+                b.HasIndex("AbsenceId", "VisitDueId")
+                    .IsUnique();
+
+                b.ToTable("AbsenceVisits");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1561,14 +1609,12 @@ partial class _20261225213538_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1741,6 +1787,8 @@ partial class _20261225213538_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1748,10 +1796,6 @@ partial class _20261225213538_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -1963,6 +2007,45 @@ partial class _20261225213538_CoverLocationHistoryQueries
                 b.ToTable("OrderReplacements");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.PlannedAbsence", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<int?>("MinutesOff")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId", "EndsOn");
+
+                b.ToTable("PlannedAbsences");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.Property<int>("OrderId")
@@ -2030,6 +2113,9 @@ partial class _20261225213538_CoverLocationHistoryQueries
                     .HasColumnType("int");
 
                 b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("ExtendedFrom")
                     .HasColumnType("date");
 
                 b.Property<int>("LocationId")
@@ -2796,6 +2882,30 @@ partial class _20261225213538_CoverLocationHistoryQueries
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.PlannedAbsence", "Absence")
+                    .WithMany()
+                    .HasForeignKey("AbsenceId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveringRep")
+                    .WithMany()
+                    .HasForeignKey("CoveringRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Absence");
+
+                b.Navigation("CoveringRep");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "FollowUpOf")
@@ -3027,6 +3137,17 @@ partial class _20261225213538_CoverLocationHistoryQueries
                     .HasForeignKey("ReplacementId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.PlannedAbsence", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
