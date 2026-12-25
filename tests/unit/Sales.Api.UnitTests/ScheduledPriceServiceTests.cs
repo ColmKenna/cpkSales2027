@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
-using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
