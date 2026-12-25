@@ -529,7 +529,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary, .inactive > summary {
+.not-supplied > summary, .inactive > summary, .revert > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);
@@ -591,6 +591,15 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .summary a, .call-help a {
     color: var(--accent);
+}
+
+/* A location's position. */
+#set-position p {
+    margin: .5rem 0;
+}
+
+.revert p {
+    margin-top: 0;
 }
 
 /* Keeps the line breaks that the rep typed. */

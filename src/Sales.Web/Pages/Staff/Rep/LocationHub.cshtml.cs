@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -14,9 +15,80 @@ public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
     /// <summary>Set by the page that builds an order, when it can no longer be changed.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 
+    /// <summary>What happened to the location's position.</summary>
+    [TempData] public string? PositionMessage { get; set; }
+
     public RepLocationDto Hub { get; private set; } = null!;
 
-    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
+    /// <summary>The reading to ask about, because it is far from where the location should be.</summary>
+    public PositionReadingDto? ToConfirm { get; private set; }
+
+    /// <summary>How far away <see cref="ToConfirm" /> is.</summary>
+    public FarReadingDto? Far { get; private set; }
+
+    /// <summary>Why a position was not saved.</summary>
+    public string? PositionProblem { get; private set; }
+
+    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);
+
+    /// <summary>Saves what the rep's device read. One that is far away is saved only once the rep confirms it.</summary>
+    /// <param name="latitude">A number as text with a decimal point, as the script writes it. So are the other two.</param>
+    public async Task<IActionResult> OnPostPositionAsync(
+        string? latitude, string? longitude, string? accuracy, bool isConfirmed, CancellationToken cancellationToken)
+    {
+        // The script fills these in, so they are missing when it could not run.
+        if (PositionDto.ReadNumber(latitude) is not { } north || PositionDto.ReadNumber(longitude) is not { } east ||
+            PositionDto.ReadNumber(accuracy) is not { } metres || !PositionRules.IsPosition(north, east) || !(metres >= 0))
+            return await RefuseAsync("Your device did not give a position, so nothing was saved. Try again.");
+        if (!PositionRules.IsAccurate(metres))
+            return await RefuseAsync(
+                "Your device could only tell roughly where you are, so nothing was saved. Turn on precise location for " +
+                "this site, or move outside, and try again.");
+
+        var reading = new PositionReadingDto(north, east, metres, isConfirmed);
+        ApiCallResult<CapturedPositionDto> result = await ReadAccessAsync(
+            api.CapturePositionAsync(LocationId, reading, cancellationToken));
+        if (result.Value is not { } captured)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        if (captured.Far is not null)
+        {
+            (ToConfirm, Far) = (reading, captured.Far);
+            return await ShowAsync(cancellationToken);
+        }
+
+        PositionMessage = "Position saved.";
+        return ShowPosition();
+
+        Task<IActionResult> RefuseAsync(string problem)
+        {
+            PositionProblem = problem;
+            return ShowAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>Goes back to the position before the one that the rep saw. Sending it twice is safe.</summary>
+    public async Task<IActionResult> OnPostRevertAsync(int positionId, CancellationToken cancellationToken)
+    {
+        ApiCallResult<RevertedPositionDto> result = await ReadAccessAsync(
+            api.RevertPositionAsync(LocationId, positionId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            PositionProblem =
+                "Someone set another position while you had this page open, so nothing changed. This is the position now.";
+            return await ShowAsync(cancellationToken);
+        }
+
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        PositionMessage = "The last position was taken back.";
+        return ShowPosition();
+    }
+
+    private RedirectToPageResult ShowPosition() => RedirectToPage(null, null, new { LocationId }, "position");
+
+    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RepLocationDto> result = await ReadAccessAsync(
             api.GetRepLocationAsync(LocationId, cancellationToken));
