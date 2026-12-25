@@ -40,6 +40,7 @@ public sealed class NotSuppliedTests(StaffSite site) : IClassFixture<StaffSite>
 
         string saved = await ReadAsync(browser, $"{orders}/{empty}/details");
         Assert.Contains("Cancelled at the order cut-off, because every product on it was Unavailable by then.", saved);
+        Assert.Matches($"(?s)<h2>Not supplied</h2>.*{key} gel.*3 not supplied: retired.*You have not told the customer yet", saved);
         Assert.DoesNotContain("<h2>Products</h2>", saved);
 
         // Rep home counts both Orders until the rep says that the customer knows.
@@ -53,15 +54,27 @@ public sealed class NotSuppliedTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Matches($@"(?s)<li id=""not-supplied-{mixed}"" class=""told"">.*?Told them at <time.*?Undo</button>", told);
         Assert.Contains("2 Orders to tell customers about", await PostAlertAsync("Undo", told, mixed));
 
+        // The Order's own page gives the same answer, and stays after the alert is gone.
+        string details = $"{orders}/{mixed}/details";
+        string answered = await PostDetailsAsync("Told", await ReadAsync(browser, details));
+        Assert.Matches("(?s)You told the customer:\\s+<time.*Undo</button>.*<h2>Products</h2>", answered);
+        Assert.Contains("<summary>1 Order to tell the customer about</summary>", await ReadAsync(browser, home));
+        Assert.Contains("Told them</button>", await PostDetailsAsync("Undo", answered));
+
         // Another rep has no alert, and cannot answer this one.
         using HttpClient otherRep = site.Browser(site.CreateAccount(["Field Salesperson"]));
         string otherHome = await ReadAsync(otherRep, home);
         Assert.DoesNotContain("Not supplied", otherHome);
         await AssertStatusAsync(HttpStatusCode.NotFound,
             PostAsync(otherRep, $"{home}?handler=Told", otherHome, Fields(mixed)));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            PostAsync(otherRep, $"{details}?handler=Told", otherHome));
 
         await site.RestrictAsync(products[1]);
         string restricted = await ReadAsync(browser, home);
+        Assert.Contains("Unavailable product", restricted);
+        Assert.DoesNotContain($"{key} gel", restricted);
+        restricted = await ReadAsync(browser, details);
         Assert.Contains("Unavailable product", restricted);
         Assert.DoesNotContain($"{key} gel", restricted);
 
@@ -71,6 +84,21 @@ public sealed class NotSuppliedTests(StaffSite site) : IClassFixture<StaffSite>
             $"/api/v1/staff/rep/locations/{location}/calls",
             new { submissionId = Guid.NewGuid(), channel = "Phone", pitchNotes = "Told them about the gel" }));
         Assert.DoesNotContain("Not supplied", await ReadAsync(browser, home));
+        string settled = await ReadAsync(browser, details);
+        Assert.Matches("A Call was recorded at the Location after the cut-off:\\s+<time", settled);
+        Assert.DoesNotContain("Told them</button>", settled);
+
+        // The Location's next rep can read the Order, but only the one who took it answers for it.
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Calls
+                .Where(call => call.LocationId == location).ExecuteDeleteAsync();
+        StaffSite.Account next = site.CreateAccount(["Field Salesperson"]);
+        await site.AssignAsync(location, next.Subject);
+        using HttpClient nextBrowser = site.Browser(next);
+        string read = await ReadAsync(nextBrowser, details);
+        Assert.Contains("has not told the customer yet.", read);
+        Assert.DoesNotContain("Told them</button>", read);
+        await AssertStatusAsync(HttpStatusCode.NotFound, PostAsync(nextBrowser, $"{details}?handler=Told", read));
 
         (string, string)[] Fields(int order) => [("locationId", $"{location}"), ("orderId", $"{order}")];
 
@@ -83,6 +111,14 @@ public sealed class NotSuppliedTests(StaffSite site) : IClassFixture<StaffSite>
             string shown = await ReadAsync(browser, response.Headers.Location.OriginalString.Split('#')[0]);
             Assert.Contains("<details class=\"not-supplied\" open", shown);
             return shown;
+        }
+
+        async Task<string> PostDetailsAsync(string handler, string html)
+        {
+            using HttpResponseMessage response = await PostAsync(browser, $"{details}?handler={handler}", html);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.EndsWith($"{details}#not-supplied", response.Headers.Location!.OriginalString);
+            return await ReadAsync(browser, details);
         }
 
         async Task<int> AddPendingAsync(params Guid[] ordered)
