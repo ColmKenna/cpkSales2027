@@ -163,6 +163,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             call.HasOne(c => c.Rep).WithMany().HasForeignKey(c => c.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(call.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             call.Property(c => c.CapturedAtUtc).HasConversion(UtcDateTime);
+            call.HasIndex(c => new { c.LocationId, c.CapturedAtUtc, c.Id })
+                .IncludeProperties(c => new { c.Channel, c.FollowUpOfId, c.RepId });
             call.HasIndex(c => new { c.RepId, c.CapturedAtUtc });
             call.HasIndex(c => new { c.RepId, c.SubmissionId }).IsUnique();
             call.Property(c => c.Revision).IsConcurrencyToken();
@@ -201,6 +203,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.HasOne(o => o.Call).WithMany(c => c.Orders).HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             order.Property(o => o.CapturedAtUtc).HasConversion(UtcDateTime);
+            order.HasIndex(o => new { o.LocationId, o.CapturedAtUtc, o.Id })
+                .IncludeProperties(o => new { o.CallId, o.State, o.Despatched, o.RepId });
             order.HasIndex(o => new { o.RepId, o.CapturedAtUtc });
             order.Property(o => o.SubmittedAtUtc).HasConversion(UtcDateTime);
             order.Property(o => o.AcceptedAtUtc).HasConversion(UtcDateTime);

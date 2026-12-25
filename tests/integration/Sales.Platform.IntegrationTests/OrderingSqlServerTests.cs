@@ -1266,6 +1266,302 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SeekCoveringLocationHistoryIndexes_When_LocationHistoryIsLarge()
+    {
+        await MigrateAsync();
+        (int locationId, int draftOrderId) = await SeedLargeLocationHistoryAsync();
+
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        var coverage = new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System);
+        var products = new RepProductStore(db);
+
+        // 1 & 2: RepLocationStore.ReadRecentAsync (top-10 Calls and top-10 standalone LocationOrders).
+        capture.Commands.Clear();
+        RepLocation? repLocation = await new RepLocationStore(db, coverage).FindAsync(locationId, "rep-a");
+        Assert.NotNull(repLocation);
+        Assert.Equal(RepLocationStore.RecentLimit, repLocation.Recent.Count);
+
+        var recentCallsCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [Calls]", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "RepLocationStore recent calls",
+            recentCallsCommand,
+            table: "Calls",
+            index: "IX_Calls_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30);
+
+        var standaloneOrdersCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [LocationOrders]", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("[CallId] IS NULL", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "RepLocationStore standalone orders",
+            standaloneOrdersCommand,
+            table: "LocationOrders",
+            index: "IX_LocationOrders_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30);
+
+        // 3, 4 & 5: StockSuggestionStore.ReadAsync (top-1 stock check, follow-up range, top-3 accepted orders).
+        capture.Commands.Clear();
+        SuggestedStock? suggested = await new StockSuggestionStore(db, coverage, products)
+            .ReadAsync(locationId, "rep-a");
+        Assert.NotNull(suggested);
+        Assert.NotNull(suggested.LastCheckedAt);
+        Assert.NotEmpty(suggested.Items);
+
+        var lastCheckCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [Calls]", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("TOP(1)", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "StockSuggestionStore last in-person stock check",
+            lastCheckCommand,
+            table: "Calls",
+            index: "IX_Calls_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30);
+
+        var followUpRangeCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [Calls]", StringComparison.OrdinalIgnoreCase) &&
+            !command.Sql.Contains("TOP(1)", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "StockSuggestionStore follow-up range",
+            followUpRangeCommand,
+            table: "Calls",
+            index: "IX_Calls_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30,
+            allowSmallConcatenationSort: true);
+
+        var recentAcceptedOrdersCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [LocationOrders]", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "StockSuggestionStore recent accepted orders",
+            recentAcceptedOrdersCommand,
+            table: "LocationOrders",
+            index: "IX_LocationOrders_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30,
+            allowDistinctSortOnly: true);
+
+        // 6 & 7: DraftOrderStore.ReadAsync (top-1 latest call and top-20 usual-quantity orders).
+        capture.Commands.Clear();
+        (DraftOrderStatus status, DraftOrder? draftOrder) = await new DraftOrderStore(
+                db, coverage, products, TestCutOff.FarAway(), TimeProvider.System)
+            .ReadAsync(locationId, "rep-a", draftOrderId);
+        Assert.Equal(DraftOrderStatus.Done, status);
+        Assert.NotNull(draftOrder);
+        Assert.NotNull(draftOrder.Low);
+
+        var latestCallCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [Calls]", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("DESC", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "DraftOrderStore latest call",
+            latestCallCommand,
+            table: "Calls",
+            index: "IX_Calls_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30);
+
+        var usualQuantitiesCommand = Assert.Single(capture.Commands, command =>
+            command.Sql.Contains("FROM [LocationOrders]", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("DESC", StringComparison.OrdinalIgnoreCase));
+        await AssertCoveringIndexSeekAsync(
+            "DraftOrderStore usual quantities orders",
+            usualQuantitiesCommand,
+            table: "LocationOrders",
+            index: "IX_LocationOrders_LocationId_CapturedAtUtc_Id",
+            maxTableLogicalReads: 30);
+    }
+
+    private async Task AssertCoveringIndexSeekAsync(
+        string queryName,
+        (string Sql, IReadOnlyList<(string Name, object? Value)> Parameters) command,
+        string table,
+        string index,
+        long maxTableLogicalReads,
+        bool allowSmallConcatenationSort = false,
+        bool allowDistinctSortOnly = false)
+    {
+        long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+            _connectionString, command.Sql, command.Parameters, table);
+        XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            _connectionString, command.Sql, command.Parameters);
+
+        Assert.True(
+            plan.SeeksIndex(index),
+            $"{queryName}: expected an Index Seek on [{index}], got plan:\n{plan}");
+
+        XElement[] sorts =
+        [
+            .. plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "RelOp")
+                .Where(op => string.Equals(op.Attribute("PhysicalOp")?.Value, "Sort", StringComparison.OrdinalIgnoreCase))
+        ];
+        if (allowDistinctSortOnly)
+        {
+            Assert.All(sorts, sort => Assert.Equal("Distinct Sort", sort.Attribute("LogicalOp")?.Value));
+        }
+        else if (allowSmallConcatenationSort)
+        {
+            foreach (XElement sort in sorts)
+            {
+                long actualRows = sort.Elements(SqlServerQueryDiagnostics.ShowPlanNs + "RunTimeInformation")
+                    .Elements(SqlServerQueryDiagnostics.ShowPlanNs + "RunTimeCountersPerThread")
+                    .Sum(counter => long.Parse(counter.Attribute("ActualRows")?.Value ?? "0"));
+                Assert.InRange(actualRows, 0, 20);
+            }
+        }
+        else
+        {
+            Assert.Empty(sorts);
+        }
+
+        bool hasKeyLookup = plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan")
+            .Any(scan =>
+                string.Equals(scan.Attribute("Lookup")?.Value, "1", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(scan.Attribute("Lookup")?.Value, "true", StringComparison.OrdinalIgnoreCase));
+        Assert.False(hasKeyLookup, $"{queryName}: expected no KeyLookup operator, got plan:\n{plan}");
+
+        Assert.InRange(reads, 1, maxTableLogicalReads);
+    }
+
+    private async Task<(int LocationId, int DraftOrderId)> SeedLargeLocationHistoryAsync()
+    {
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int locationId = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        int otherLocationId = (await customers.AddLocationAsync(customer, "Murphy's Arklow", town)).Location!.Id;
+
+        var reps = new RepStore(db);
+        await reps.SaveAsync(new StaffMember("rep-a", "Colm", null));
+        await reps.SaveAsync(new StaffMember("rep-b", "Niamh", null));
+        var coverage = new CoverageStore(db, geography, reps, TimeProvider.System);
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Location, locationId),
+            new StaffMember("rep-a", "Colm", null),
+            "manager",
+            [new ExpectedMove(null, 1)]));
+
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid product1 = (await catalog.TryAddAsync("PLA-1", "Fabric Plasters", 2m)).Item!.Id;
+        Guid product2 = (await catalog.TryAddAsync("BAN-1", "Crepe Bandage", 3m)).Item!.Id;
+
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO Calls (LocationId, RepId, Channel, CapturedAtUtc, PitchNotes, SubmissionId, Revision)
+            SELECT {locationId},
+                   CASE WHEN value % 4 = 0 THEN N'rep-b' ELSE N'rep-a' END,
+                   CASE WHEN value % 5 = 0 THEN {(int)CallChannel.InPerson} ELSE {(int)CallChannel.Phone} END,
+                   DATEADD(MINUTE, value, '2020-01-01'),
+                   REPLICATE(N'Historical visit notes ', 15),
+                   NEWID(),
+                   1
+            FROM GENERATE_SERIES(1, 4000);
+
+            INSERT INTO Calls (LocationId, RepId, Channel, CapturedAtUtc, PitchNotes, SubmissionId, Revision)
+            SELECT {otherLocationId},
+                   N'rep-b',
+                   {(int)CallChannel.InPerson},
+                   DATEADD(MINUTE, value, '2020-01-01'),
+                   REPLICATE(N'Other location notes ', 15),
+                   NEWID(),
+                   1
+            FROM GENERATE_SERIES(1, 1000);
+
+            DECLARE @lastInPersonCallId int = (
+                SELECT TOP(1) Id FROM Calls
+                WHERE LocationId = {locationId} AND Channel = {(int)CallChannel.InPerson}
+                ORDER BY CapturedAtUtc DESC, Id DESC
+            );
+
+            INSERT INTO CallStockLines (CallId, ProductId, Count, IsLow, Unit)
+            SELECT Id, {product1}, 4, 1, 0
+            FROM Calls
+            WHERE Channel = {(int)CallChannel.InPerson};
+
+            INSERT INTO CallStockLines (CallId, ProductId, Count, IsLow, Unit)
+            SELECT Id, {product2}, 10, 0, 0
+            FROM Calls
+            WHERE Channel = {(int)CallChannel.InPerson};
+
+            INSERT INTO Calls (LocationId, RepId, Channel, FollowUpOfId, CapturedAtUtc, PitchNotes, SubmissionId, Revision)
+            VALUES (
+                {locationId},
+                N'rep-a',
+                {(int)CallChannel.Phone},
+                @lastInPersonCallId,
+                DATEADD(MINUTE, 4001, '2020-01-01'),
+                N'Follow-up stock reading',
+                NEWID(),
+                1
+            );
+
+            DECLARE @followUpCallId int = SCOPE_IDENTITY();
+            INSERT INTO CallStockLines (CallId, ProductId, Count, IsLow, Unit)
+            VALUES (@followUpCallId, {product1}, 2, 1, 0);
+
+            INSERT INTO LocationOrders (LocationId, RepId, CallId, State, CapturedAtUtc, SubmittedAtUtc, AcceptedAtUtc, Despatched, Revision)
+            SELECT {locationId},
+                   CASE WHEN value % 4 = 0 THEN N'rep-b' ELSE N'rep-a' END,
+                   CASE WHEN value % 3 = 0 THEN NULL ELSE @lastInPersonCallId END,
+                   CASE
+                       WHEN value % 10 = 0 THEN {(int)LocationOrderState.Accepted}
+                       WHEN value % 5 = 0 THEN {(int)LocationOrderState.Pending}
+                       WHEN value % 3 = 0 THEN {(int)LocationOrderState.Cancelled}
+                       ELSE {(int)LocationOrderState.Draft}
+                   END,
+                   DATEADD(MINUTE, value, '2020-01-01'),
+                   DATEADD(MINUTE, value, '2020-01-01'),
+                   CASE WHEN value % 10 = 0 THEN DATEADD(MINUTE, value + 60, '2020-01-01') ELSE NULL END,
+                   0,
+                   1
+            FROM GENERATE_SERIES(1, 4000);
+
+            INSERT INTO LocationOrders (LocationId, RepId, CallId, State, CapturedAtUtc, SubmittedAtUtc, Despatched, Revision)
+            SELECT {otherLocationId},
+                   N'rep-b',
+                   NULL,
+                   {(int)LocationOrderState.Accepted},
+                   DATEADD(MINUTE, value, '2020-01-01'),
+                   DATEADD(MINUTE, value, '2020-01-01'),
+                   0,
+                   1
+            FROM GENERATE_SERIES(1, 1000);
+
+            INSERT INTO LocationOrderLines (OrderId, ProductId, Quantity, Unit, UnitPrice)
+            SELECT Id, {product1}, 5, 0, 2.00
+            FROM LocationOrders
+            WHERE State IN ({(int)LocationOrderState.Pending}, {(int)LocationOrderState.Accepted});
+            """);
+
+        var draft = new LocationOrder
+        {
+            LocationId = locationId,
+            RepId = "rep-a",
+            State = LocationOrderState.Draft,
+            CapturedAtUtc = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(4005),
+            Lines = [new LocationOrderLine { ProductId = product1, Quantity = 12, Unit = UnitOfMeasure.Each }]
+        };
+        db.LocationOrders.Add(draft);
+        await db.SaveChangesAsync();
+
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE STATISTICS Calls WITH FULLSCAN;
+            UPDATE STATISTICS CallStockLines WITH FULLSCAN;
+            UPDATE STATISTICS LocationOrders WITH FULLSCAN;
+            UPDATE STATISTICS LocationOrderLines WITH FULLSCAN;
+            """);
+
+        return (locationId, draft.Id);
+    }
+
+    [Fact]
     public async Task Should_RefuseToStartUntilMigrated_When_NotInDevelopment()
     {
         await using (WebApplicationFactory<SalesApiEntryPoint> unmigrated = CreateFactory("Production"))
