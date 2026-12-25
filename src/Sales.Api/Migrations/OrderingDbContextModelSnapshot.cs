@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225211717_AddWorkingDays";
+    public override string LastMigrationId => "20261225214010_AddPlannedAbsences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1961,6 +1961,45 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("OrderReplacements");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.PlannedAbsence", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<int?>("MinutesOff")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId", "EndsOn");
+
+                b.ToTable("PlannedAbsences");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.Property<int>("OrderId")
@@ -3025,6 +3064,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("ReplacementId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.PlannedAbsence", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>

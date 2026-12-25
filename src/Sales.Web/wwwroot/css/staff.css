@@ -470,7 +470,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-bottom: 1px solid var(--border-control);
 }
 
-.actions + .tabs {
+.actions + .tabs, main > .actions + .card {
     margin-top: 1.25rem;
 }
 
