@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
@@ -7,6 +8,9 @@ namespace Sales.Web.Pages.Staff.Rep;
 /// <summary>One location, for the rep who owns it or used to.</summary>
 public sealed class LocationHubModel(RepClient api) : ClosurePageModel
 {
+    private const string ClosedMeanwhile =
+        "This Location was closed for good while you had this page open, so its position stays as it was.";
+
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
     /// <summary>Set by the pages that record a call or submit an order.</summary>
@@ -54,6 +58,8 @@ public sealed class LocationHubModel(RepClient api) : ClosurePageModel
         var reading = new PositionReadingDto(north, east, metres, isConfirmed);
         ApiCallResult<CapturedPositionDto> result = await ReadAccessAsync(
             api.CapturePositionAsync(LocationId, reading, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+            return await RefuseAsync(ClosedMeanwhile);
         if (result.Value is not { } captured)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -80,9 +86,11 @@ public sealed class LocationHubModel(RepClient api) : ClosurePageModel
             api.RevertPositionAsync(LocationId, positionId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            PositionProblem =
-                "Someone set another position while you had this page open, so nothing changed. This is the position now.";
-            return await LoadAsync(cancellationToken);
+            IActionResult page = await LoadAsync(cancellationToken);
+            PositionProblem = page is PageResult && IsClosedForGood
+                ? ClosedMeanwhile
+                : "Someone set another position while you had this page open, so nothing changed. This is the position now.";
+            return page;
         }
 
         if (result.Value is null)

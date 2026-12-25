@@ -60,9 +60,13 @@ else if (!Model.Hub.IsAssigned)
     {
         <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
     }
+    else if (Model.Hub.MainContact is { } active)
+    {
+        <p>Main contact: <strong>@active.Name</strong> (active)</p>
+    }
     else
     {
-        <p>Main contact: <strong>@(Model.Hub.MainContact?.Name ?? "None yet")</strong></p>
+        <p>Main contact: <strong>None yet</strong></p>
     }
 </section>
 @if (Model.Hub.IsAssigned)
@@ -78,7 +82,7 @@ else if (!Model.Hub.IsAssigned)
         {
             <div class="alert alert-error" role="alert">@Model.PositionProblem</div>
         }
-        @if (Model is { ToConfirm: { } reading, Far: { } far })
+        @if (!location.IsClosed && Model is { ToConfirm: { } reading, Far: { } far })
         {
             <div class="alert alert-warning" role="alert">
                 <strong>Are you at @location.Name now?</strong><br />
@@ -103,33 +107,36 @@ else if (!Model.Hub.IsAssigned)
             {
                 <p><strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText</p>
             }
-            <form method="post" id="set-position" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
-                <input type="hidden" name="latitude" />
-                <input type="hidden" name="longitude" />
-                <input type="hidden" name="accuracy" />
-                <button class="btn btn-secondary" type="submit" autocomplete="off">Set location from GPS</button>
-                <p id="position-progress" role="status">Tap this while you are at the Location.</p>
-            </form>
-            @if (position is not null)
+            @if (!location.IsClosed)
             {
-                <details class="revert">
-                    <summary>Is this position wrong?</summary>
-                    <form method="post" asp-page-handler="Revert" asp-route-locationId="@location.Id" asp-fragment="position">
-                        <input type="hidden" name="positionId" value="@position.Id" />
-                        @if (Model.Hub.Positions.ElementAtOrDefault(1) is { } earlier)
-                        {
-                            <p>The one before it was set on @earlier.TakenText: @earlier.PlaceText.</p>
-                            <button class="btn btn-secondary" type="submit">Go back to the earlier position</button>
-                        }
-                        else
-                        {
-                            <p>There is no earlier position to go back to.</p>
-                            <button class="btn btn-secondary" type="submit">Remove this position</button>
-                        }
-                    </form>
-                </details>
+                <form method="post" id="set-position" asp-page-handler="Position" asp-route-locationId="@location.Id" asp-fragment="position">
+                    <input type="hidden" name="latitude" />
+                    <input type="hidden" name="longitude" />
+                    <input type="hidden" name="accuracy" />
+                    <button class="btn btn-secondary" type="submit" autocomplete="off">Set location from GPS</button>
+                    <p id="position-progress" role="status">Tap this while you are at the Location.</p>
+                </form>
+                @if (position is not null)
+                {
+                    <details class="revert">
+                        <summary>Is this position wrong?</summary>
+                        <form method="post" asp-page-handler="Revert" asp-route-locationId="@location.Id" asp-fragment="position">
+                            <input type="hidden" name="positionId" value="@position.Id" />
+                            @if (Model.Hub.Positions.ElementAtOrDefault(1) is { } earlier)
+                            {
+                                <p>The one before it was set on @earlier.TakenText: @earlier.PlaceText.</p>
+                                <button class="btn btn-secondary" type="submit">Go back to the earlier position</button>
+                            }
+                            else
+                            {
+                                <p>There is no earlier position to go back to.</p>
+                                <button class="btn btn-secondary" type="submit">Remove this position</button>
+                            }
+                        </form>
+                    </details>
+                }
+                <script src="~/js/set-position.js" asp-append-version="true" defer></script>
             }
-            <script src="~/js/set-position.js" asp-append-version="true" defer></script>
         }
     </section>
 }
