@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Sales.Api.Migrations;
 
 /// <inheritdoc />
-public partial class _20261225153155_CoverRepProductSearch : Migration
+public partial class _20261225162052_CoverRepProductSearch : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
