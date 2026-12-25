@@ -162,6 +162,7 @@ public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep,
 /// </param>
 /// <param name="Closure">Its temporary closure. Null for a former owner.</param>
 /// <param name="ClosedAt">Since when it is closed for good, or null while it is open.</param>
+/// <param name="VisitsDue">The visits that it is waiting for now, first deadline first. Empty for a former owner.</param>
 public sealed record RepLocationDto(
     LocationDto Location,
     string Customer,
@@ -171,6 +172,7 @@ public sealed record RepLocationDto(
     RepPositionDto[] Positions,
     ClosureStateDto? Closure,
     DateTimeOffset? ClosedAt,
+    VisitDueDto[] VisitsDue,
     LocationActivityDto[] Recent)
 {
     /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>

@@ -731,7 +731,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
                 .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
                 .Options);
-            return await new VisitPlanStore(own, new LocationSetupStore(own), TimeProvider.System)
+            return await new VisitPlanStore(
+                    own, new LocationSetupStore(own), new VisitDueStore(own, TimeProvider.System), TimeProvider.System)
                 .SetAsync(shop, rival, VisitPlan.None, "manager");
         }));
 
@@ -744,6 +745,85 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(rivals[winner], visits.Own);
         Assert.Equal(new LocationProfileImpact(1, 0), await new LocationProfileStore(db).PreviewVisitsAsync(large, 6, 60));
     }
+
+    [Fact]
+    public async Task Should_GenerateEachVisitOnceAndMissNoVisit_When_ServersAndRepsWorkAtTheSameMoment()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        Assert.Equal(AssignStatus.Assigned, await CoverageOn(db).AssignAsync(
+            new PlaceKey(CoverageLevel.County, county), new StaffMember("rep-a", "Colm", null), "manager",
+            []));
+        var profiles = new LocationProfileStore(db);
+        int large = (await profiles.AddAsync("Large pharmacy"))!.Id;
+        await profiles.SetVisitsAsync(large, 4, 30, new LocationProfileImpact(0, 0));
+        List<int> shops = [];
+        for (int i = 0; i < 6; i++)
+        {
+            shops.Add((await customers.AddLocationAsync(customer, $"Murphy's {i}", town)).Location!.Id);
+            db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = shops[i], ProfileId = large });
+        }
+
+        await db.SaveChangesAsync();
+
+        Task<int>[] servers = [.. Enumerable.Range(0, 3).Select(_ => GenerateAsync())];
+        Task[] visits = [.. shops.Take(4).Select(VisitAsync)];
+        Task closing = CloseAsync(shops[4]);
+        await Task.WhenAll([.. servers, .. visits, closing]);
+        await GenerateAsync();
+
+        VisitDue[] dues = await db.VisitDues.AsNoTracking().OrderBy(due => due.StartsOn).ToArrayAsync();
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        foreach (int shop in shops.Take(4))
+        {
+            VisitDue[] own = [.. dues.Where(due => due.LocationId == shop)];
+            Assert.True(own[0].StartsOn <= today && own[0].EndsOn >= today);
+            Assert.Equal(VisitDueState.Done, own[0].State);
+            Assert.NotNull(own[0].CallId);
+            Assert.All(own[1..], due => Assert.Equal((VisitDueState.Open, null), (due.State, due.CallId)));
+            Assert.Equal(own[1..].Select(due => due.StartsOn), own[..^1].Select(due => due.EndsOn.AddDays(1)));
+        }
+
+        Assert.DoesNotContain(dues, due => due.LocationId == shops[4] && due.State == VisitDueState.Open);
+        Assert.All(dues.Where(due => due.LocationId == shops[5]), due => Assert.Equal(VisitDueState.Open, due.State));
+        Assert.Equal(0, await GenerateAsync());
+
+        async Task<int> GenerateAsync()
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new VisitDueStore(own, TimeProvider.System).GenerateAsync();
+        }
+
+        async Task VisitAsync(int shop)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            SaveCallResult result = await new CallStore(
+                    own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System)
+                .SaveAsync(shop, "rep-a", new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "New range", [], []));
+            Assert.Equal(SaveCallStatus.Saved, result.Status);
+        }
+
+        async Task CloseAsync(int shop)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            await new PermanentClosureStore(own, TimeProvider.System).SetAsync(customer, shop, true, "office");
+        }
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    /// <summary>As the application connects, so that a change that lost a deadlock starts again.</summary>
+    private OrderingDbContext CreateRetryingContext() =>
+        new(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+            .Options);
 
     [Fact]
     public async Task Should_StartFromTheBasePriceNow_When_AFixedPriceWasSavedBeforeDriftWasRecorded()
@@ -1811,7 +1891,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         SaveCallResult[] results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
-            await using OrderingDbContext own = CreateContext();
+            await using OrderingDbContext own = CreateRetryingContext();
             return await new CallStore(own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System)
                 .SaveAsync(location, "rep-a", submission);
         }));

@@ -16,7 +16,8 @@ internal sealed class LocationVisitPlan
 
     /// <summary>
     ///     The day in Ireland on which the first Cycle Period begins. It counts for a frequency from the profiles too,
-    ///     and is always there with a frequency of the location's own.
+    ///     and is always there with a frequency of the location's own. Without one, the cycle starts on
+    ///     <see cref="VisitPlanRules.UsualCycleStart" />.
     /// </summary>
     public DateOnly? CycleStart { get; set; }
 

@@ -4,6 +4,12 @@ namespace Sales;
 internal static class VisitPlanRules
 {
     /// <summary>
+    ///     The Cycle Start of every location that has none of its own. It is a Monday, so that Cycle Periods end on a
+    ///     Sunday. Moving it moves the deadline of the visits at all of them.
+    /// </summary>
+    public static readonly DateOnly UsualCycleStart = new(2026, 1, 5);
+
+    /// <summary>
     ///     Says what is wrong with a Cycle Start, or null when it can be saved. A day more than a year away is most
     ///     likely mistyped.
     /// </summary>

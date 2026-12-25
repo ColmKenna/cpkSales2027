@@ -74,10 +74,12 @@ public sealed record LocationSpecialistDto(int AssignmentId, string RepName, str
     public string Text => Brands.Length == 0 ? "Specialist" : $"Specialist for {string.Join(", ", Brands)}";
 }
 
+/// <param name="VisitsDue">Its visits that are overdue, due now or still to come, first deadline first.</param>
 /// <param name="Specialists">Who is attached to the location besides its owner.</param>
 public sealed record LocationCoverageDto(
     CoveredPlaceDto[] Path,
     LocationVisitsDto Visits,
+    VisitDueDto[] VisitsDue,
     LocationSpecialistDto[] Specialists,
     AssignmentPeriodDto[] Assignments,
     CountyChangeDto[] TownMoves);
