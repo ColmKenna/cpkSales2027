@@ -55,7 +55,12 @@ internal static class RepLocationEndpoints
             new PositionReading(new GeoPosition(latitude, longitude), accuracy),
             request.IsConfirmed,
             cancellationToken);
-        return result is null ? Results.NotFound() : Results.Ok(result);
+        return result switch
+        {
+            null => Results.NotFound(),
+            { IsClosed: true } => Results.Conflict(),
+            _ => Results.Ok(result)
+        };
     }
 
     private static async Task<IResult> RevertPositionAsync(
@@ -67,7 +72,7 @@ internal static class RepLocationEndpoints
         await store.RevertAsync(locationId, user.FindFirstValue("sub")!, positionId, cancellationToken) switch
         {
             RevertPositionStatus.Reverted => Results.Ok(new RevertedPosition(positionId)),
-            RevertPositionStatus.PositionChanged => Results.Conflict(),
+            RevertPositionStatus.PositionChanged or RevertPositionStatus.LocationClosed => Results.Conflict(),
             _ => Results.NotFound()
         };
 }

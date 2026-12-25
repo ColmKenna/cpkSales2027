@@ -45,7 +45,9 @@
 <p>@(Model.OrderId is null
         ? "The first product that you add starts a Draft."
         : !Model.Order.CanEdit
-        ? "This Order is a Draft. The Location is no longer assigned to you, so you can only delete the Order."
+        ? location.IsClosed
+            ? "This Order is a Draft. The Location is closed for good, so you can't submit the Order. Delete it, or keep it in case the Location reopens."
+            : "This Order is a Draft. The Location is no longer assigned to you, so you can only delete the Order."
         : isPending
         ? $"This Order is Pending. You can change or cancel it until the order cut-off on {Model.Order.CutOffText}. Every change is saved at once, and the Order stays submitted."
         : "This Order is a Draft. Every change is saved at once, and nothing is sent until you submit it.")</p>

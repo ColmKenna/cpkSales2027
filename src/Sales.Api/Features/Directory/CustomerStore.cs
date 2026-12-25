@@ -7,7 +7,8 @@ internal sealed record CustomerSummary(int Id, string Name);
 
 internal sealed record CustomerList(IReadOnlyList<CustomerSummary> Items, string? Next);
 
-internal sealed record LocationSummary(int Id, string Name, TownSummary Town);
+/// <param name="IsClosed">Whether it is closed for good. See <see cref="PermanentClosure" />.</param>
+internal sealed record LocationSummary(int Id, string Name, TownSummary Town, bool IsClosed);
 
 /// <summary>A customer with one page of its locations. Next is the id of the last location shown.</summary>
 internal sealed record CustomerDetails(CustomerSummary Customer, IReadOnlyList<LocationSummary> Locations, int? Next);
@@ -67,7 +68,8 @@ internal sealed class CustomerStore(OrderingDbContext db)
             .Select(l => new LocationSummary(
                 l.Id,
                 l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -115,7 +117,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
             cancellationToken);
 
         return added
-            ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town))
+            ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town, false))
             : new AddLocationResult(AddLocationStatus.DuplicateName);
     }
 }

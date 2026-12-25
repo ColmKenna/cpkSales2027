@@ -38,7 +38,8 @@ internal sealed record LowProducts(DateTimeOffset CalledAt, bool HasFollowUps, I
 
 /// <summary>
 ///     What a rep needs to build an order, or to change one that is pending. Id is null when the order has not been
-///     started. CanEdit is false for a draft at a location that is no longer the rep's, which they can only delete.
+///     started. CanEdit is false for a draft at a location that is no longer the rep's or is closed for good, which they can only
+///     delete.
 ///     Low comes from the call that the order was taken on, or else from the location's latest call with the calls
 ///     that it is linked to, and is null when there is none. CutOffAt is when a pending order is accepted, or the
 ///     next cut-off for one that is not submitted, in the reps' local time.
@@ -63,8 +64,8 @@ internal enum DraftOrderStatus
     NotFound,
 
     /// <summary>
-    ///     The order is not in the state that the change is for, or it needs the rep to own the location and they
-    ///     do not own it now.
+    ///     The order is not in the state that the change is for, or it needs a location that is open and the
+    ///     rep's, and this one is not now.
     /// </summary>
     Closed,
 
@@ -91,7 +92,8 @@ internal readonly record struct DraftOrderResult(DraftOrderStatus Status, int? O
 
 /// <summary>
 ///     Builds and submits a rep's orders, and changes or cancels them until they are accepted. Every change is stored
-///     at once. A submitted order stays the business of the rep who took it, even when the location is assigned to
+///     at once. A location that is closed for good takes no new orders, and its drafts can only be deleted until it is
+///     reopened. A submitted order carries on there. It stays the business of the rep who took it, even when the location is assigned to
 ///     someone else, because nobody else can change it.
 /// </summary>
 internal sealed class DraftOrderStore(
@@ -125,7 +127,8 @@ internal sealed class DraftOrderStore(
 
         LocationOrderState state = order?.State ?? LocationOrderState.Draft;
         bool isAssigned = await coverage.OwnsAsync(locationId, repId, cancellationToken);
-        if (order is null && !isAssigned)
+        bool canDraft = isAssigned && !await db.IsClosedForGoodAsync(locationId, cancellationToken);
+        if (order is null && !canDraft)
             return (DraftOrderStatus.Closed, null);
 
         // An order taken without a call carries on from whatever the location's latest call found. A rep who does
@@ -178,12 +181,15 @@ internal sealed class DraftOrderStore(
         LocationSummary location = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new LocationSummary(
-                l.Id, l.Name, new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                l.Id,
+                l.Name,
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .SingleAsync(cancellationToken);
         return (DraftOrderStatus.Done, new DraftOrder(
             order?.Id,
             state,
-            isAssigned || state == LocationOrderState.Pending,
+            canDraft || state == LocationOrderState.Pending,
             location,
             [
                 .. lines
@@ -248,7 +254,7 @@ internal sealed class DraftOrderStore(
         if (await FindStartedAsync() is { } started)
             return await SetLineAsync(
                 locationId, repId, started, line, replaces: replaces, cancellationToken: cancellationToken);
-        if (!await coverage.OwnsAsync(locationId, repId, cancellationToken))
+        if (!await CanDraftAsync(locationId, repId, cancellationToken))
             return new DraftOrderResult(DraftOrderStatus.Closed);
         RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
         if (product is not { IsOrderable: true })
@@ -426,7 +432,12 @@ internal sealed class DraftOrderStore(
         {
             db.LocationOrders.Remove(order);
             return Task.FromResult(DraftOrderStatus.Done);
-        }, cancellationToken, needsOwnership: false);
+        }, cancellationToken, needsLocation: false);
+
+    /// <summary>Whether a rep can start, change and submit drafts at a location: it is theirs now, and open.</summary>
+    private async Task<bool> CanDraftAsync(int locationId, string repId, CancellationToken cancellationToken) =>
+        await coverage.OwnsAsync(locationId, repId, cancellationToken) &&
+        !await db.IsClosedForGoodAsync(locationId, cancellationToken);
 
     // An order stops being open at its cut-off, even if it takes a moment longer to be marked as accepted.
     private bool IsOpen(LocationOrder order) =>
@@ -438,7 +449,7 @@ internal sealed class DraftOrderStore(
     /// </summary>
     /// <param name="state">The state that the order must be in, draft or pending.</param>
     /// <param name="isDoneAlready">Tells whether an order in another state is what the change would make.</param>
-    /// <param name="needsOwnership">Whether a draft can change only while the rep owns the location.</param>
+    /// <param name="needsLocation">Whether a draft can change only while the location is open and the rep's.</param>
     private async Task<DraftOrderResult> ChangeAsync(
         int locationId,
         string repId,
@@ -447,7 +458,7 @@ internal sealed class DraftOrderStore(
         Func<LocationOrder, Task<DraftOrderStatus>> changeAsync,
         CancellationToken cancellationToken,
         Func<LocationOrder, bool>? isDoneAlready = null,
-        bool needsOwnership = true)
+        bool needsLocation = true)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -462,8 +473,8 @@ internal sealed class DraftOrderStore(
                 return isDoneAlready?.Invoke(order) == true
                     ? new DraftOrderResult(DraftOrderStatus.Done, orderId)
                     : new DraftOrderResult(DraftOrderStatus.Closed);
-            if (needsOwnership && state == LocationOrderState.Draft &&
-                !await coverage.OwnsAsync(locationId, repId, cancellationToken))
+            if (needsLocation && state == LocationOrderState.Draft &&
+                !await CanDraftAsync(locationId, repId, cancellationToken))
                 return new DraftOrderResult(DraftOrderStatus.Closed);
 
             DraftOrderStatus status = await changeAsync(order);

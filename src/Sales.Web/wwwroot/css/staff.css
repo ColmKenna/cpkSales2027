@@ -78,7 +78,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -529,7 +529,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary, .inactive > summary, .revert > summary {
+.not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);
@@ -581,6 +581,18 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     flex: 0 0 6rem;
 }
 
+/* A line of its own beneath Low. It starts empty, and then neither takes room nor widens the line above it. */
+.low-hint {
+    flex: 0 0 100%;
+    contain: inline-size;
+    margin-right: -1rem; /* The gap before it. */
+    font-weight: 600;
+}
+
+.low-hint:empty {
+    flex-basis: 0;
+}
+
 .summary dt {
     font-weight: 600;
 }
@@ -600,6 +612,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .revert p {
     margin-top: 0;
+}
+
+/* A location's temporary closure. */
+.closure {
+    margin-bottom: 1rem;
 }
 
 /* The form that fixes a gap opens beneath its location. */
@@ -655,4 +672,71 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     .form-row > .btn {
         margin-top: 0;
     }
+}
+
+/* What a rep holds, with counties inside their region and towns inside their county. */
+.areas {
+    border: 0;
+    margin: 0 0 1.25rem;
+    padding: 0;
+}
+
+.areas legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.areas ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.areas details {
+    margin-left: 1.75rem;
+}
+
+.areas details ul {
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.areas label {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    overflow-wrap: anywhere;
+}
+
+.areas input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.areas summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.area-count, .held-by-other {
+    color: var(--muted);
+}
+
+.area-count {
+    margin-left: .75rem;
+}
+
+.held-by-other {
+    display: block;
+    min-height: 2.75rem;
+    align-content: center;
+}
+
+.transfer-offer {
+    margin-bottom: 1.25rem;
 }

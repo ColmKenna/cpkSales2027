@@ -6,12 +6,14 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     A location's type, Location Profiles and Master Location, the defaults that follow, and its contacts. Replacing
-///     the main contact or marking them inactive takes two steps: choosing it opens this page with a question that
-///     names who is affected, and only the answer changes anything.
+///     A location's type, Location Profiles and Master Location, the defaults that follow, whether it is closed
+///     for a while or for good, and its contacts. Replacing the main contact or marking them inactive takes two steps: choosing it opens this page
+///     with a question that names who is affected, and only the answer changes anything.
 /// </summary>
-public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDataPageModel
+public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : ClosurePageModel
 {
+    private ClosureStateDto? _closure;
+
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
@@ -28,6 +30,9 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
 
     /// <summary>The active contact whose Contact Type to choose.</summary>
     [BindProperty(SupportsGet = true)] public int? TypingId { get; set; }
+
+    /// <summary>Whether to ask about closing the location for good.</summary>
+    [BindProperty(SupportsGet = true)] public bool Closing { get; set; }
 
     /// <summary>The Contact Type chosen for a new or an existing contact. Null means none.</summary>
     [BindProperty] public int? TypeId { get; set; }
@@ -48,6 +53,14 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
     public LocationDetailsDto Details { get; private set; } = null!;
 
     public LocationOverviewDto Overview { get; private set; } = null!;
+
+    public override ClosureStateDto? Closure => _closure;
+
+    public PermanentClosureDto PermanentClosure { get; private set; } = null!;
+
+    private protected override bool IsClosedForGood => PermanentClosure.ClosedAt is not null;
+
+    private protected override object LocationRoute => new { CustomerId, LocationId };
 
     public ContactDto? MainContact => FindContact(Details.MainContactId) ?? InactiveMain;
 
@@ -165,6 +178,25 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         return Finish(result, contact => $"{contact.Name} is now the main contact.");
     }
 
+    /// <summary>Closes the location for good. Sending it twice is safe.</summary>
+    public Task<IActionResult> OnPostCloseLocationAsync(CancellationToken cancellationToken) =>
+        SetPermanentlyClosedAsync(true, cancellationToken);
+
+    /// <summary>Makes a location that was closed for good active again. Sending it twice is safe.</summary>
+    public Task<IActionResult> OnPostReopenLocationAsync(CancellationToken cancellationToken) =>
+        SetPermanentlyClosedAsync(false, cancellationToken);
+
+    private async Task<IActionResult> SetPermanentlyClosedAsync(bool isClosed, CancellationToken cancellationToken) =>
+        Finish(
+            await ReadAccessAsync(api.SetPermanentlyClosedAsync(CustomerId, LocationId, isClosed, cancellationToken)),
+            _ => isClosed
+                ? "The location is closed for good."
+                : "The location is active again. Reps can record Calls and take Orders there.");
+
+    private protected override Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
+        ClosedDaysDto? days, ClosedDaysDto? replaces, CancellationToken cancellationToken) =>
+        api.SetClosureAsync(CustomerId, LocationId, days, replaces, cancellationToken);
+
     private async Task<IActionResult> SetActiveAsync(bool isActive, CancellationToken cancellationToken)
     {
         // An unreadable new main contact must not count as none.
@@ -197,7 +229,7 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         return RedirectToPage(new { CustomerId, LocationId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<LocationDetailsDto> result = await ReadAccessAsync(
             api.GetLocationAsync(CustomerId, LocationId, cancellationToken));
@@ -209,8 +241,20 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : StaffDa
         if (overview.Value is null)
             return StaffAccessFilter.Failure(overview.StatusCode);
 
+        ApiCallResult<ClosureStateDto> closure = await ReadAccessAsync(
+            api.GetClosureAsync(CustomerId, LocationId, cancellationToken));
+        if (closure.Value is null)
+            return StaffAccessFilter.Failure(closure.StatusCode);
+
+        ApiCallResult<PermanentClosureDto> permanent = await ReadAccessAsync(
+            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken));
+        if (permanent.Value is null)
+            return StaffAccessFilter.Failure(permanent.StatusCode);
+
         Details = result.Value;
         Overview = overview.Value;
+        _closure = closure.Value;
+        PermanentClosure = permanent.Value;
         return Page();
     }
 

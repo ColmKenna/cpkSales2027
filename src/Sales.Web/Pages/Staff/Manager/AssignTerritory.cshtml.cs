@@ -4,6 +4,9 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Manager;
 
+/// <param name="Place">The place to start with, or null when the rep only holds parts of it.</param>
+public sealed record TransferOffer(string RepId, string RepName, string? Place);
+
 /// <summary>
 ///     Assigns a rep to one place in two steps: choosing a rep opens this page with the impact of the
 ///     assignment, and only confirming it changes anything.
@@ -30,6 +33,21 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
 
     /// <summary>Whether the chosen rep is assigned to this very place, rather than through a broader one.</summary>
     public bool IsAssignedAlready => Place.IsAssignedDirectly && Place.Owner?.RepId == Form.Rep?.Id;
+
+    /// <summary>Another rep who holds this place, when it can be transferred instead. A single location has no parts.</summary>
+    public EffectiveOwnerDto? HeldByAnother =>
+        !Place.IsLocation && Place.Owner is { } owner && owner.RepId != Form.Rep?.Id ? owner : null;
+
+    /// <summary>The reps who own something here that the chosen rep could be given instead of being turned away.</summary>
+    public IReadOnlyList<TransferOffer> Transfers =>
+    [
+        .. HeldByAnother is { } holder
+            ? [new TransferOffer(holder.RepId, holder.RepName, new PlaceKeyDto(Place.Level, Place.Id).ToString())]
+            : Array.Empty<TransferOffer>(),
+        .. (Form.Impact?.Excepted ?? [])
+            .Where(excepted => excepted.RepId != Form.Rep?.Id && excepted.RepId != HeldByAnother?.RepId)
+            .Select(excepted => new TransferOffer(excepted.RepId!, excepted.RepName!, null))
+    ];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
         ModelState.IsValid ? LoadAsync(cancellationToken) : Task.FromResult<IActionResult>(BadRequest());
