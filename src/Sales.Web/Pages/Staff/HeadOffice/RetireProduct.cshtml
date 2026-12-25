@@ -1,0 +1,49 @@
+@page "/head-office/products/{productId:guid}/retire"
+@using Sales.Web.Pages.Staff.HeadOffice
+@model Sales.Web.Pages.Staff.HeadOffice.RetireProductModel
+@{
+    UnavailableProductDto product = Model.Retirement.Product;
+    string[] ranges = Model.Retirement.Ranges;
+    ViewData["Title"] = $"Retire {product.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Products">Find products</a>
+    <a asp-page="./ProductDetails" asp-route-productId="@Model.ProductId">@product.Name</a>
+    <span aria-current="page">Retire</span>
+</nav>
+<h1>Retire @product.Name?</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>What happens</h2>
+    <div class="alert alert-warning" role="alert">
+        <strong>@product.Name will become Unavailable immediately@(ranges.Length switch
+        {
+            0 => "",
+            1 => $", even though {ranges[0]} is active",
+            _ => $", even though {ranges.Length} active Ranges have it"
+        }).</strong>
+    </div>
+    <ul class="impact">
+        <li><strong>@product.Locations @(product.Locations == 1 ? "Location stocks" : "Locations stock") it</strong>, going by the last count at each</li>
+        <li>@product.RecentOrders @(product.RecentOrders == 1 ? "Order" : "Orders") with it Accepted in the last 30 days</li>
+        <li>@product.OpenOrders open @(product.OpenOrders == 1 ? "Order" : "Orders") with it, Draft or Pending, will still be processed, but without it if the order cut-off comes before you bring it back</li>
+    </ul>
+    <p>Reps and customers can't order it any more, but reps can still count it in a Stock Check. @(ranges.Length > 0
+        ? $"It stays listed in {string.Join(", ", ranges)}. "
+        : null)Un-archiving a Range or adding it to another one does not put it back on sale. If you retire it by mistake, you can bring it back on its own page.</p>
+    <form method="post" class="actions" asp-page="./RetireProduct" asp-route-productId="@Model.ProductId">
+        <button class="btn btn-primary" type="submit">Retire product</button>
+        <a class="btn btn-secondary" asp-page="./ProductDetails" asp-route-productId="@Model.ProductId">Keep it</a>
+    </form>
+</section>
+<section class="card">
+    <h2 id="replaced-by">Replaced by</h2>
+    <p>@(product.ReplacedBy.Length == 0 ? "Nothing replaces this product yet. " : null)You can link a Replacement now, or on the product's own page later. It applies at once, even if you keep the product.</p>
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, false, product.ReplacedBy)" />
+</section>
+<partial name="_ReplacementPicker" model="Model" />

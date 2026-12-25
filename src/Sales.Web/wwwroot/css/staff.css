@@ -74,11 +74,11 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
-h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .places + .form-row {
+h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a {
+.path, .path a, .pagination a, .alert a:not(.btn), .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -133,6 +133,16 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     flex-shrink: 0;
 }
 
+/* A name and a link line up with the taller button beside them. */
+.places div:has(> .actions), .places .actions {
+    align-items: center;
+}
+
+/* Hidden words in a link scroll with the table instead of widening the page. */
+.table .cell-action {
+    position: relative;
+}
+
 /* A short link in a narrow column stays in one piece. */
 .table .cell-action a {
     overflow-wrap: normal;
@@ -185,6 +195,10 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .alert-error a {
     color: inherit;
+}
+
+.card h2 + .alert {
+    margin-top: 1rem;
 }
 
 .alert-warning {
@@ -410,10 +424,24 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     font-weight: 700;
 }
 
-.products .notice {
+.notice {
+    display: flex;
+    gap: .375rem;
     border-left: .25rem solid #e8ad41;
     margin-top: .25rem;
     padding-left: .5rem;
+}
+
+.notice .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .order-total {
@@ -477,6 +505,71 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     flex-basis: 100%;
 }
 
+/* What replaces a product, on a line of its own beneath it. */
+.replacements {
+    flex-basis: 100%;
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.replacements > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.replacements > .products {
+    margin: 0;
+}
+
+.replacements > .products > li:first-child {
+    border-top: 0;
+}
+
+/* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
+.not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.not-supplied h3, .not-supplied li p {
+    margin: 0;
+}
+
+.not-supplied h3 {
+    font-size: 1rem;
+}
+
+.not-supplied h3 a {
+    color: var(--accent);
+}
+
+.not-supplied .counts li {
+    display: list-item;
+    border: 0;
+    padding: .25rem 0;
+}
+
+.not-supplied form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+
+.not-supplied .told {
+    background: var(--bg);
+}
+
+.not-supplied .told, .not-supplied .told a {
+    color: var(--muted);
+}
+
 .stock-line {
     display: flex;
     flex-wrap: wrap;
@@ -486,6 +579,18 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .stock-line .field {
     flex: 0 0 6rem;
+}
+
+/* A line of its own beneath Low. It starts empty, and then neither takes room nor widens the line above it. */
+.low-hint {
+    flex: 0 0 100%;
+    contain: inline-size;
+    margin-right: -1rem; /* The gap before it. */
+    font-weight: 600;
+}
+
+.low-hint:empty {
+    flex-basis: 0;
 }
 
 .summary dt {
@@ -498,6 +603,39 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .summary a, .call-help a {
     color: var(--accent);
+}
+
+/* A location's position. */
+#set-position p {
+    margin: .5rem 0;
+}
+
+.revert p {
+    margin-top: 0;
+}
+
+/* A location's temporary closure. */
+.closure {
+    margin-bottom: 1rem;
+}
+
+/* The form that fixes a gap opens beneath its location. */
+.places li > .fix {
+    display: block;
+    border-top: 0;
+    border-left: .25rem solid var(--accent);
+    margin-bottom: 1rem;
+    padding: .25rem 0 .25rem 1rem;
+}
+
+.fix h3 {
+    margin: 0 0 .75rem;
+    font-size: 1rem;
+}
+
+.places .gap-detail {
+    display: block;
+    color: var(--muted);
 }
 
 /* Keeps the line breaks that the rep typed. */
@@ -534,4 +672,71 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     .form-row > .btn {
         margin-top: 0;
     }
+}
+
+/* What a rep holds, with counties inside their region and towns inside their county. */
+.areas {
+    border: 0;
+    margin: 0 0 1.25rem;
+    padding: 0;
+}
+
+.areas legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.areas ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.areas details {
+    margin-left: 1.75rem;
+}
+
+.areas details ul {
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.areas label {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    overflow-wrap: anywhere;
+}
+
+.areas input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.areas summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.area-count, .held-by-other {
+    color: var(--muted);
+}
+
+.area-count {
+    margin-left: .75rem;
+}
+
+.held-by-other {
+    display: block;
+    min-height: 2.75rem;
+    align-content: center;
+}
+
+.transfer-offer {
+    margin-bottom: 1.25rem;
 }

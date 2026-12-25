@@ -7,7 +7,8 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     How far an order has got. A rep submits a draft, and it is accepted at the order cut-off. The rep can still
-///     change or cancel it while it is pending. After that nobody can.
+///     change or cancel it while it is pending. After that nobody can. An order that loses all its lines at the cut-off
+///     is cancelled then.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<LocationOrderState>))]
 internal enum LocationOrderState
@@ -74,6 +75,12 @@ internal sealed class LocationOrder
     /// <summary>Products that were on the order and that the rep took off again.</summary>
     public ICollection<RemovedOrderLine> RemovedLines { get; init; } = [];
 
+    /// <summary>What was taken off the order at its cut-off.</summary>
+    public ICollection<NotSuppliedLine> NotSuppliedLines { get; init; } = [];
+
+    /// <summary>What the rep ordered instead of another product.</summary>
+    public ICollection<OrderReplacement> Replacements { get; init; } = [];
+
     /// <summary>What the warehouse has sent. Only an accepted order has any.</summary>
     public ICollection<Despatch> Despatches { get; init; } = [];
 }
@@ -110,4 +117,54 @@ internal sealed class RemovedOrderLine
 {
     public int OrderId { get; init; }
     public required Guid ProductId { get; init; }
+}
+
+/// <summary>Why a line was taken off an order. The numbers are stored, so they must not change.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<NotSuppliedReason>))]
+internal enum NotSuppliedReason
+{
+    /// <summary>The product was in no active range any more.</summary>
+    NoActiveRange = 1,
+
+    /// <summary>Head Office had retired the product, whatever ranges it was in.</summary>
+    Retired
+}
+
+/// <summary>
+///     A line that was taken off a pending order at its cut-off, because the product was unavailable by then. It keeps
+///     what the line had, so that the rep can tell the customer.
+/// </summary>
+internal sealed class NotSuppliedLine
+{
+    public int OrderId { get; init; }
+    public required Guid ProductId { get; init; }
+    public CatalogItem Product { get; init; } = null!;
+    public required decimal Quantity { get; init; }
+    public required UnitOfMeasure Unit { get; init; }
+
+    /// <summary>The price of one unit, without tax, that the order had fixed.</summary>
+    public required decimal UnitPrice { get; init; }
+
+    public required NotSuppliedReason Reason { get; init; }
+    public required DateTimeOffset RemovedAtUtc { get; init; }
+
+    /// <summary>
+    ///     When the rep said that they told the customer, or null. A later call at the location settles the line too,
+    ///     without setting this.
+    /// </summary>
+    public DateTimeOffset? ToldAtUtc { get; set; }
+}
+
+/// <summary>
+///     Says that a rep ordered one product instead of another, so that the Low tab can say so. The replacement is on
+///     the order. The original is there too when it was added before.
+/// </summary>
+internal sealed class OrderReplacement
+{
+    public int OrderId { get; init; }
+
+    /// <summary>The original product.</summary>
+    public required Guid ProductId { get; init; }
+
+    public required Guid ReplacementId { get; init; }
 }

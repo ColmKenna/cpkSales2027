@@ -8,7 +8,7 @@ internal static class CallEndpoints
 {
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
-        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf);
+        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced);
 
     private sealed record CompetitorNoteRequest(
         string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
@@ -23,6 +23,7 @@ internal static class CallEndpoints
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
+        rep.MapGet("/locations/{locationId:int}/low-stock-levels", ReadLowStockLevelsAsync);
         rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
         rep.MapGet("/products", SearchProductsAsync);
         rep.MapGet("/products/categories", ReadCategoriesAsync);
@@ -48,7 +49,8 @@ internal static class CallEndpoints
             [
                 .. (request.CompetitorNotes ?? []).Select(note => new CompetitorNoteEntry(
                     CleanNotes(note.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
-            ]
+            ],
+            Replaced = request.Replaced ?? []
         };
         if (FindProblem(submission) is { } problem)
             return Refuse(problem.Field, problem.Message);
@@ -58,6 +60,7 @@ internal static class CallEndpoints
         return result.Status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
+            SaveCallStatus.LocationClosed => Results.StatusCode(StatusCodes.Status410Gone),
             SaveCallStatus.OriginalNotFound => Refuse(
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
@@ -138,6 +141,12 @@ internal static class CallEndpoints
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
 
+        if (call.Replaced.Any(replaced => replaced.ProductId == replaced.ReplacementId ||
+                call.Order.All(line => line.ProductId != replaced.ReplacementId)))
+            return (nameof(SaveCall.Replaced), "Order each replacement, and not instead of itself.");
+        if (call.Replaced.DistinctBy(replaced => replaced.ProductId).Count() > CallLimits.MaxProducts)
+            return (nameof(SaveCall.Replaced), $"Replace up to {CallLimits.MaxProducts} products.");
+
         if (call.CompetitorNotes.Count > CallLimits.MaxCompetitorNotes)
             return (nameof(SaveCall.CompetitorNotes), $"Enter up to {CallLimits.MaxCompetitorNotes} competitor notes.");
         if (call.CompetitorNotes.Select(FindProblem).FirstOrDefault(p => p is not null) is { } noteProblem)
@@ -207,6 +216,20 @@ internal static class CallEndpoints
         await store.ReadAsync(locationId, user.FindFirstValue("sub")!, cancellationToken) is { } suggested
             ? Results.Ok(suggested)
             : Results.NotFound();
+
+    private static async Task<IResult> ReadLowStockLevelsAsync(
+        int locationId,
+        Guid[] id,
+        ClaimsPrincipal user,
+        LowStockLevelStore store,
+        CancellationToken cancellationToken)
+    {
+        if (id.Length > CallLimits.MaxProducts)
+            return Results.BadRequest();
+        return await store.ReadAsync(locationId, user.FindFirstValue("sub")!, id, cancellationToken) is { } levels
+            ? Results.Ok(levels)
+            : Results.NotFound();
+    }
 
     private static async Task<IResult> StartFollowUpAsync(
         int locationId,

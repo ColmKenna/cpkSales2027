@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -11,6 +12,9 @@ internal sealed record StockEntry(
 
 /// <summary>How much of a product the location orders. Unit is what the rep saw the product in.</summary>
 internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+
+/// <summary>Says that the location orders one product instead of another. See <see cref="OrderReplacement" />.</summary>
+internal readonly record struct ReplacedProduct(Guid ProductId, Guid ReplacementId);
 
 /// <summary>
 ///     A competitor note on a submitted call. ProductIds has products only when Link says so, and the same goes for
@@ -39,6 +43,9 @@ internal sealed record CallSubmission(
 {
     /// <summary>In the order that the rep wrote them.</summary>
     public IReadOnlyList<CompetitorNoteEntry> CompetitorNotes { get; init; } = [];
+
+    /// <summary>What products on the order are ordered instead of. Each replacement is on the order.</summary>
+    public IReadOnlyList<ReplacedProduct> Replaced { get; init; } = [];
 }
 
 internal enum SaveCallStatus
@@ -47,6 +54,9 @@ internal enum SaveCallStatus
 
     /// <summary>The rep does not own the location now, or it does not exist.</summary>
     NotAssigned,
+
+    /// <summary>The location is closed for good.</summary>
+    LocationClosed,
 
     /// <summary>The call to follow up was not made at the location.</summary>
     OriginalNotFound,
@@ -68,8 +78,8 @@ internal sealed class CallStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
 {
     /// <summary>
-    ///     Records a call at a location that the rep owns now, with a draft of what it ordered. Submitting the same call again returns the first
-    ///     one, even if the location or a product has been taken from the rep since. A product's unit, minimum or
+    ///     Records a call at an open location that the rep owns now, with a draft of what it ordered. Submitting the same call again returns the first
+    ///     one, even if the location was closed, or it or a product was taken from the rep, since. A product's unit, minimum or
     ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
     ///     no longer fits cannot be submitted.
     /// </summary>
@@ -86,6 +96,8 @@ internal sealed class CallStore(
             return saved;
         if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
             return new SaveCallResult(SaveCallStatus.NotAssigned);
+        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
+            return new SaveCallResult(SaveCallStatus.LocationClosed);
         if (submission.FollowUpOf is not null && originalId is null)
             return new SaveCallResult(SaveCallStatus.OriginalNotFound);
 
@@ -101,6 +113,14 @@ internal sealed class CallStore(
             submission.Order.Any(line => !visible[line.ProductId].IsOrderable) ||
             !await CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
+
+        // One that the rep may no longer see is left out, because the order no longer shows it either.
+        Guid[] replacedIds = [.. submission.Replaced.Select(replaced => replaced.ProductId).Distinct()];
+        List<Guid> visibleReplaced = replacedIds.Length == 0
+            ? []
+            : await products.VisibleTo(repId).Where(item => replacedIds.Contains(item.Id))
+                .Select(item => item.Id)
+                .ToListAsync(cancellationToken);
 
         DateTimeOffset now = timeProvider.GetUtcNow();
         LocationOrder[] orders = submission.Order.Count == 0
@@ -119,6 +139,15 @@ internal sealed class CallStore(
                         {
                             ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit
                         })
+                    ],
+                    Replacements =
+                    [
+                        .. submission.Replaced.Distinct()
+                            .Where(replaced => visibleReplaced.Contains(replaced.ProductId))
+                            .Select(replaced => new OrderReplacement
+                            {
+                                ProductId = replaced.ProductId, ReplacementId = replaced.ReplacementId
+                            })
                     ]
                 }
             ];

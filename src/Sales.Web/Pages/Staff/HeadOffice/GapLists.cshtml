@@ -1,0 +1,229 @@
+@page "/head-office/gap-lists"
+@model Sales.Web.Pages.Staff.HeadOffice.GapListsModel
+@{
+    LocationGapDto current = Model.Current;
+    LocationWithGapDto[] items = Model.Listed.Items;
+    ViewData["Title"] = $"{current.Title} - Gap Lists";
+    bool canFix = current != LocationGapDto.NoRep || Model.CanAssignReps;
+    string? invalid = Model.ErrorMessage is null ? null : "true";
+    string? describedBy = Model.ErrorMessage is null ? null : "fix-error";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Gap Lists</span>
+</nav>
+<h1>Gap Lists</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null && Model.Fixing is null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<nav class="tabs" aria-label="Gaps">
+    @foreach (LocationGapDto gap in LocationGapDto.All)
+    {
+        <a asp-page="./GapLists" asp-route-gap="@gap.Id"
+           aria-current="@(gap == current ? "page" : null)">@gap.Title (@Model.Listed.Counts.GetValueOrDefault(gap.Id))</a>
+    }
+</nav>
+<section class="card">
+    <h2>@current.Title</h2>
+    @if (items.Length == 0)
+    {
+        <p>@(Model.After is null ? "No Location has this gap." : "There are no more Locations with this gap.")</p>
+    }
+    else
+    {
+        <p>@current.Explanation@(canFix ? null : " A Sales Manager assigns reps, under Territories.")</p>
+        <ul class="places">
+            @foreach (LocationWithGapDto item in items)
+            {
+                LocationDto location = item.Location;
+                bool isOpen = item == Model.Fixing;
+                <li id="@(isOpen ? "fix" : null)">
+                    <div>
+                        <span>
+                            <a asp-page="./LocationDetails" asp-route-customerId="@item.Customer.Id"
+                               asp-route-locationId="@location.Id">@location.FullName</a>
+                            <span class="gap-detail">@item.Customer.Name</span>
+                            @if (current == LocationGapDto.InactiveMainContact && item.InactiveMainContact is { } inactive)
+                            {
+                                <strong>@ContactDto.DescribeReplacementNeeded(inactive)</strong>
+                            }
+                        </span>
+                        @if (canFix && !isOpen)
+                        {
+                            <a class="btn btn-secondary" asp-page="./GapLists" asp-route-gap="@current.Id"
+                               asp-route-after="@Model.After" asp-route-fix="@location.Id" asp-fragment="fix">Fix<span class="sr-only">: @location.FullName</span></a>
+                        }
+                    </div>
+                    @if (isOpen && canFix)
+                    {
+                        <div class="fix">
+                            @if (Model.ErrorMessage is not null)
+                            {
+                                <div class="alert alert-error" role="alert" id="fix-error">@Model.ErrorMessage</div>
+                            }
+                            @if (Model.Contacts is { } contacts)
+                            {
+                                <form method="post" asp-page-handler="Contact" asp-route-gap="@current.Id"
+                                      asp-route-after="@Model.After" asp-route-fix="@location.Id" asp-fragment="fix">
+                                    <h3>Who replaces @item.InactiveMainContact as main contact?</h3>
+                                    <input type="hidden" name="CustomerId" value="@item.Customer.Id" />
+                                    <input type="hidden" name="ReplacesId" value="@contacts.MainContactId" />
+                                    <div class="form-row">
+                                        @if (contacts.Contacts.Length + contacts.OtherContacts.Length > 0)
+                                        {
+                                            <div class="field">
+                                                <label for="contact">Existing contact</label>
+                                                <select id="contact" name="ContactId" aria-invalid="@invalid" aria-describedby="@describedBy">
+                                                    <option value="">Choose a contact</option>
+                                                    @foreach ((string label, ContactDto[] people) in new[]
+                                                              {
+                                                                  ("Contacts of this Location", contacts.Contacts),
+                                                                  ($"Others at {item.Customer.Name}", contacts.OtherContacts)
+                                                              })
+                                                    {
+                                                        if (people.Length > 0)
+                                                        {
+                                                            <optgroup label="@label">
+                                                                @foreach (ContactDto contact in people)
+                                                                {
+                                                                    <option value="@contact.Id" selected="@(contact.Id == Model.ContactId)">@contact.Name</option>
+                                                                }
+                                                            </optgroup>
+                                                        }
+                                                    }
+                                                </select>
+                                            </div>
+                                        }
+                                        <div class="field">
+                                            <label for="name">@(contacts.Contacts.Length + contacts.OtherContacts.Length > 0 ? "Or a new contact" : "New contact")</label>
+                                            <input id="name" name="Name" value="@Model.Name" maxlength="@CustomerDirectory.MaxNameLength"
+                                                   autocomplete="off" aria-invalid="@invalid" aria-describedby="@describedBy" />
+                                        </div>
+                                    </div>
+                                    <div class="actions">
+                                        <button class="btn btn-primary" type="submit">Make main contact</button>
+                                        <a class="btn btn-secondary" asp-page="./GapLists" asp-route-gap="@current.Id" asp-route-after="@Model.After" asp-route-fix="">Cancel</a>
+                                    </div>
+                                </form>
+                            }
+                            else if (Model.Setup is { } setup)
+                            {
+                                if (setup.Profiles.Length == 0)
+                                {
+                                    <p>There are no Location Profiles yet. <a asp-page="./LocationProfiles">Add one</a> first.</p>
+                                }
+                                else
+                                {
+                                    <form method="post" asp-page-handler="Profiles" asp-route-gap="@current.Id"
+                                          asp-route-after="@Model.After" asp-route-fix="@location.Id" asp-fragment="fix">
+                                        <input type="hidden" name="CustomerId" value="@item.Customer.Id" />
+                                        <fieldset class="choices" aria-describedby="@describedBy">
+                                            <legend>Location Profiles</legend>
+                                            <div class="options">
+                                                @foreach (NamedChoiceDto profile in setup.Profiles)
+                                                {
+                                                    <label><input type="checkbox" name="ProfileIds" value="@profile.Id" checked="@Model.ProfileIds.Contains(profile.Id)" /> @profile.Name</label>
+                                                }
+                                            </div>
+                                        </fieldset>
+                                        <div class="actions">
+                                            <button class="btn btn-primary" type="submit">Save profiles</button>
+                                            <a class="btn btn-secondary" asp-page="./GapLists" asp-route-gap="@current.Id" asp-route-after="@Model.After" asp-route-fix="">Cancel</a>
+                                        </div>
+                                    </form>
+                                }
+                            }
+                            else if (Model.Assignment is { } assignment)
+                            {
+                                if (assignment.Reps.Length == 0)
+                                {
+                                    <p>There are no reps yet. An administrator gives people the @StaffRoles.Rep role.</p>
+                                }
+                                else
+                                {
+                                    <form method="post" asp-page-handler="Rep" asp-route-gap="@current.Id"
+                                          asp-route-after="@Model.After" asp-route-fix="@location.Id" asp-fragment="fix">
+                                        <input type="hidden" name="CustomerId" value="@item.Customer.Id" />
+                                        <div class="form-row">
+                                            <div class="field">
+                                                <label for="rep">Rep for this Location</label>
+                                                <select id="rep" name="RepId" required aria-invalid="@invalid" aria-describedby="@describedBy">
+                                                    <option value="">Choose a rep</option>
+                                                    @foreach (RepDto rep in assignment.Reps)
+                                                    {
+                                                        <option value="@rep.Id" selected="@(rep.Id == Model.RepId)">@rep.Label</option>
+                                                    }
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="actions">
+                                            <button class="btn btn-primary" type="submit">Assign rep</button>
+                                            <a class="btn btn-secondary" asp-page="./GapLists" asp-route-gap="@current.Id" asp-route-after="@Model.After" asp-route-fix="">Cancel</a>
+                                        </div>
+                                        <p>To cover every Location in the town at once,
+                                            <a asp-page="/Staff/Manager/AssignTerritory" asp-route-level="town" asp-route-id="@location.Town.Id">assign @location.Town.Name</a>.</p>
+                                    </form>
+                                }
+                            }
+                            else if (current == LocationGapDto.UnconfirmedPosition)
+                            {
+                                <form method="post" asp-page-handler="Position" asp-route-gap="@current.Id"
+                                      asp-route-after="@Model.After" asp-route-fix="@location.Id" asp-fragment="fix">
+                                    <input type="hidden" name="CustomerId" value="@item.Customer.Id" />
+                                    @if (Model.Far is { } far)
+                                    {
+                                        <div class="alert alert-warning" role="alert">
+                                            <strong>Is @location.Name really there?</strong><br />
+                                            @Model.Position is @far.DistanceText. Nothing is saved yet.
+                                        </div>
+                                        <input type="hidden" name="Position" value="@Model.Position" />
+                                        <input type="hidden" name="IsConfirmed" value="true" />
+                                        <div class="actions">
+                                            <button class="btn btn-primary" type="submit">Yes, save this position</button>
+                                            <a class="btn btn-secondary" asp-page="./GapLists" asp-route-gap="@current.Id"
+                                               asp-route-after="@Model.After" asp-route-fix="@location.Id" asp-fragment="fix">Enter another</a>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="form-row">
+                                            <div class="field">
+                                                <label for="position">Latitude and longitude</label>
+                                                <input id="position" name="Position" value="@Model.Position" required autocomplete="off"
+                                                       maxlength="100" aria-invalid="@invalid" aria-describedby="position-hint @describedBy" />
+                                                <span id="position-hint">Copy it from a map, such as 52.9329, -6.2244.</span>
+                                            </div>
+                                        </div>
+                                        <div class="actions">
+                                            <button class="btn btn-primary" type="submit">Save position</button>
+                                            <a class="btn btn-secondary" asp-page="./GapLists" asp-route-gap="@current.Id" asp-route-after="@Model.After" asp-route-fix="">Cancel</a>
+                                        </div>
+                                    }
+                                </form>
+                            }
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.After is not null || Model.Listed.Next is not null)
+    {
+        <nav class="pagination" aria-label="Gap List pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./GapLists" asp-route-gap="@current.Id" asp-route-after="" asp-route-fix="">First page</a>
+            }
+            @if (Model.Listed.Next is not null)
+            {
+                <a asp-page="./GapLists" asp-route-gap="@current.Id" asp-route-after="@Model.Listed.Next" asp-route-fix="">Next page</a>
+            }
+        </nav>
+    }
+</section>

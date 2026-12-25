@@ -1,0 +1,105 @@
+@model Sales.Web.Pages.Staff.HeadOffice.TypeListPageModel
+@{
+    TypeList list = Model.List;
+    DirectoryTypeDto[] active = [.. Model.Types.Where(type => !type.IsArchived)];
+    DirectoryTypeDto[] archived = [.. Model.Types.Where(type => type.IsArchived)];
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">@list.Title</span>
+</nav>
+<h1>@list.Title</h1>
+<p>@list.Description</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.ToDelete is { } unused)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Delete @unused.Name?</h2>
+        <p>No @list.User has it. You can't undo this.</p>
+        <form method="post" class="actions" asp-page="@list.PageName" asp-page-handler="Delete">
+            <input type="hidden" name="typeId" value="@unused.Id" />
+            <button class="btn btn-primary" type="submit">Delete @list.Singular</button>
+            <a class="btn btn-secondary" asp-page="@list.PageName">Keep @unused.Name</a>
+        </form>
+    </section>
+}
+@if (Model.ToArchive is { } used)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Archive @used.Name?</h2>
+        <p>@Model.DescribeUse(used). Every @list.User that already has it keeps it, but you can't choose it for others
+            while it is archived. You can un-archive it later.</p>
+        <form method="post" class="actions" asp-page="@list.PageName" asp-page-handler="Archive">
+            <input type="hidden" name="typeId" value="@used.Id" />
+            <button class="btn btn-primary" type="submit">Archive @list.Singular</button>
+            <a class="btn btn-secondary" asp-page="@list.PageName">Keep @used.Name active</a>
+        </form>
+    </section>
+}
+<section class="card">
+    <h2>Add a @list.Singular</h2>
+    <form method="post" class="form-row" asp-page="@list.PageName" asp-page-handler="Add">
+        <div class="field">
+            <label asp-for="Name">New @list.Singular name</label>
+            <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="name-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add @list.Singular</button>
+    </form>
+</section>
+<section class="card">
+    <h2>In this list</h2>
+    @if (active.Length == 0)
+    {
+        <p>@(archived.Length == 0 ? $"No {list.Title} yet." : "Everything in this list is archived.")</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (DirectoryTypeDto type in active)
+            {
+                <li>
+                    <div>
+                        <span>@type.Name · @Model.DescribeUse(type)</span>
+                        <a asp-page="@list.PageName"
+                           asp-route-confirmId="@type.Id">@(type.IsUsed ? "Archive" : "Delete")<span class="sr-only">: @type.Name</span></a>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+@if (archived.Length > 0)
+{
+    <section class="card">
+        <h2>Archived</h2>
+        <ul class="places">
+            @foreach (DirectoryTypeDto type in archived)
+            {
+                <li>
+                    <div>
+                        <span>@type.Name · @Model.DescribeUse(type)</span>
+                        <form method="post" class="actions" asp-page="@list.PageName" asp-page-handler="Unarchive">
+                            <input type="hidden" name="typeId" value="@type.Id" />
+                            @if (!type.IsUsed)
+                            {
+                                <a class="btn btn-secondary" asp-page="@list.PageName"
+                                   asp-route-confirmId="@type.Id">Delete<span class="sr-only">: @type.Name</span></a>
+                            }
+                            <button class="btn btn-secondary" type="submit">Un-archive<span class="sr-only">: @type.Name</span></button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}

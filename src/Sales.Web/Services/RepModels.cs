@@ -11,10 +11,10 @@ public sealed record RecordedOrderDto(int Id, string State, string Despatched)
     public bool IsSubmitted => State != "Draft";
 
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
-    /// <param name="isAssigned">Whether the location is the rep's now. A draft elsewhere can only be deleted.</param>
-    public string? DescribeAction(bool isAssigned) => State switch
+    /// <param name="canDraft">Whether the location is the rep's now, and open. A draft elsewhere can only be deleted.</param>
+    public string? DescribeAction(bool canDraft) => State switch
     {
-        "Draft" => isAssigned ? "Continue" : "Delete",
+        "Draft" => canDraft ? "Continue" : "Delete",
         "Pending" => "Edit",
         _ => null
     };
@@ -48,7 +48,33 @@ public sealed record RecordedActivityDto(
 
 public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
 
-public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
+/// <summary>An order that lost products at its cut-off.</summary>
+/// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
+public sealed record NotSuppliedOrderDto(
+    RecordedOrderDto Order,
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    DateTimeOffset? ToldAt,
+    NotSuppliedLineDto[] Lines);
+
+/// <param name="NotSupplied">
+///     The orders that the rep has not told the customer about, and those that they told them about today.
+/// </param>
+public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSupplied)
+{
+    /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
+    public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
+    {
+        0 => "No Orders left to tell customers about",
+        1 => "1 Order to tell the customer about",
+        var count => $"{count} Orders to tell customers about"
+    };
+}
+
+/// <param name="IsClosed">Whether it is closed for good.</param>
+public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town, bool IsClosed);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -59,9 +85,81 @@ public sealed record LocationActivityDto(
     public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
 }
 
+/// <param name="IsActive">False when they need a replacement.</param>
+public sealed record RepMainContactDto(string Name, bool IsActive);
+
+/// <summary>A position that a rep took with their device at a location, or that Head Office entered from a map.</summary>
+/// <param name="AccuracyMetres">How far out the device said that it could be. Null when Head Office entered it.</param>
+/// <param name="RepName">Who took it, or null when the signed-in rep or Head Office did.</param>
+public sealed record RepPositionDto(
+    int Id, double Latitude, double Longitude, double? AccuracyMetres, string? RepName, DateTimeOffset CapturedAt)
+{
+    public string PrecisionText => AccuracyMetres is null ? "Entered from a map" : "Confirmed on site";
+
+    /// <summary>Such as "3 Dec 2026, 09:15 by you".</summary>
+    public string TakenText =>
+        $"{CapturedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} by {RepName ?? (AccuracyMetres is null ? "Head Office" : "you")}";
+
+    /// <summary>Such as "52.93290, -6.22440, to within about 12 m".</summary>
+    public string PlaceText
+    {
+        get
+        {
+            var position = new PositionDto(Latitude, Longitude);
+            return AccuracyMetres is { } metres
+                ? string.Create(
+                    CultureInfo.InvariantCulture, $"{position}, to within about {Math.Max(1, Math.Ceiling(metres)):0} m")
+                : position.ToString();
+        }
+    }
+}
+
+/// <summary>What a rep's device read, for a location of theirs.</summary>
+/// <param name="IsConfirmed">Whether the rep has seen that it is far from where the location should be.</param>
+public sealed record PositionReadingDto(
+    double Latitude, double Longitude, double AccuracyMetres, bool IsConfirmed);
+
+/// <param name="Town">The town that it was measured from, or null for the position that the location has now.</param>
+public sealed record FarReadingDto(double DistanceKm, string? Town)
+{
+    /// <summary>Such as "about 3.4 km from Rathdrum".</summary>
+    public string DistanceText
+    {
+        get
+        {
+            // Rounded up, because what is just over the limit must not read as being on it.
+            string distance = DistanceKm < 10
+                ? (Math.Ceiling(DistanceKm * 10) / 10).ToString("0.#", CultureInfo.InvariantCulture)
+                : DistanceKm.ToString("N0", CultureInfo.InvariantCulture);
+            return $"about {distance} km from {Town ?? "the position saved for this Location"}";
+        }
+    }
+}
+
+/// <param name="Far">Why the rep must confirm the reading before it is saved, or null when it was saved.</param>
+public sealed record CapturedPositionDto(FarReadingDto? Far);
+
+public sealed record RevertedPositionDto(int Id);
+
 /// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+/// <param name="Positions">
+///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
+/// </param>
+/// <param name="Closure">Its temporary closure. Null for a former owner.</param>
+/// <param name="ClosedAt">Since when it is closed for good, or null while it is open.</param>
 public sealed record RepLocationDto(
-    LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
+    LocationDto Location,
+    string Customer,
+    RepMainContactDto? MainContact,
+    bool IsAssigned,
+    RepPositionDto[] Positions,
+    ClosureStateDto? Closure,
+    DateTimeOffset? ClosedAt,
+    LocationActivityDto[] Recent)
+{
+    /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
+    public bool CanRecord => IsAssigned && !Location.IsClosed;
+}
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
 /// <param name="Availability">
@@ -70,6 +168,10 @@ public sealed record RepLocationDto(
 /// </param>
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
 /// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
+/// <param name="IsRetired">Whether Head Office retired the product, so that it is unavailable whatever its Ranges are.</param>
+/// <param name="IsRemovedAtCutOff">
+///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
+/// </param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -78,16 +180,42 @@ public sealed record RepProductDto(
     MeasureDto Measure,
     string Availability,
     decimal? RunOutRemaining = null,
-    DateOnly? ExpectedBack = null)
+    DateOnly? ExpectedBack = null,
+    bool IsRetired = false,
+    bool IsRemovedAtCutOff = false)
 {
+    /// <summary>
+    ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
+    ///     not Active either has its own.
+    /// </summary>
+    public RepProductDto[] Replacements { get; init; } = [];
+
+    /// <summary>The names of the products that replace it, without those that are Unavailable.</summary>
+    private string[] ReplacedBy =>
+    [
+        .. Replacements.Where(product => product.Availability != AvailabilityNames.Unavailable)
+            .Select(product => product.Name)
+    ];
+
+    /// <summary>Finds a product that replaces this one, or that replaces one that does.</summary>
+    internal RepProductDto? FindReplacement(Guid id) =>
+        Array.Find(Replacements, product => product.Id == id) ??
+        Replacements.Select(product => product.FindReplacement(id)).FirstOrDefault(product => product is not null);
+
     /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
         IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
+        : IsRetired ? "retired"
         : RunOutRemaining <= 0m ? "none left to order, and no restock"
         : "no longer in an active Range";
 
+    /// <summary><see cref="UnavailableReason" />, and what replaces the product.</summary>
+    public string UnavailableExplanation => UnavailableReason + AvailabilityNames.ReplacedBySentence(ReplacedBy);
+
     /// <summary>What to say on its own about a product that cannot be ordered.</summary>
-    public string UnavailableNotice => IsComingBack ? BackInStock : $"{AvailabilityText}: {UnavailableReason}";
+    public string UnavailableNotice => IsComingBack
+        ? BackInStock + AvailabilityNames.ReplacedBySentence(ReplacedBy)
+        : $"{AvailabilityText}: {UnavailableExplanation}";
 
     public string AvailabilityText => AvailabilityNames.Text(Availability);
 
@@ -98,7 +226,7 @@ public sealed record RepProductDto(
     private string BackInStock => AvailabilityNames.BackInStock(ExpectedBack);
 
     /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
-    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);
+    public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy);
 }
 
 public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
@@ -136,6 +264,10 @@ public sealed record SuggestedProductDto(
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 
+/// <param name="Level">The count at or below which the location is low on the product.</param>
+/// <param name="Unit">What the level is in.</param>
+public sealed record LowStockLevelDto(Guid ProductId, decimal Level, string Unit);
+
 /// <summary>Another call that a call is linked to.</summary>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -160,7 +292,10 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced);
+
+/// <summary>Says that the rep orders one product instead of another.</summary>
+public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
 
 public sealed record SavedCallDto(int Id, string Channel);
 
@@ -203,7 +338,9 @@ public sealed record DraftOrderLineDto(
 
 /// <param name="Unit">What the count is in.</param>
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
-public sealed record LowProductDto(RepProductDto Product, decimal? Count, string Unit, bool WasRemoved)
+/// <param name="ReplacementIds">The products on this order that the rep ordered instead.</param>
+public sealed record LowProductDto(
+    RepProductDto Product, decimal? Count, string Unit, bool WasRemoved, Guid[] ReplacementIds)
 {
     public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, isLow: true);
 }
@@ -213,7 +350,7 @@ public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, 
 
 /// <param name="Id">Null when the order has not been started.</param>
 /// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
-/// <param name="CanEdit">False for a draft at a location that is no longer the rep's, which they can only delete.</param>
+/// <param name="CanEdit">False for a draft at a location that is no longer the rep's or is closed for good, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
 public sealed record DraftOrderDto(
     int? Id,
@@ -280,6 +417,9 @@ public sealed record SavedCallRecordDto(
 {
     public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
 
+    /// <summary>Whether the rep can record a follow-up, or continue a draft from this Call.</summary>
+    public bool CanRecord => IsAssigned && !Location.IsClosed;
+
     /// <summary>Only the rep who recorded a Call can correct it.</summary>
     public bool CanEdit => RepName is null;
 
@@ -292,11 +432,17 @@ public sealed record OrderCallDto(int Id, string Channel)
     public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
 }
 
+/// <summary>What was taken off an order at its cut-off.</summary>
+/// <param name="ToldAt">When the rep who took the order said that they told the customer, or null.</param>
+/// <param name="SettledAt">When the first call at the location after the cut-off was, which settles it too, or null.</param>
+public sealed record SavedNotSuppliedDto(DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, NotSuppliedLineDto[] Lines);
+
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
+/// <param name="NotSupplied">Null when the order lost nothing at its cut-off.</param>
 public sealed record SavedOrderRecordDto(
     int Id,
     LocationDto Location,
@@ -308,10 +454,14 @@ public sealed record SavedOrderRecordDto(
     DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCallDto? Call,
+    SavedNotSuppliedDto? NotSupplied,
     SavedOrderLineDto[] Lines)
 {
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
+
+    /// <summary>Only the rep who took the order says whether they told the customer, until a call settles it.</summary>
+    public bool CanTell => RepName is null && NotSupplied is { SettledAt: null };
 
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
@@ -322,6 +472,8 @@ public sealed record SavedOrderRecordDto(
         (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
         (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
         ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
+        ("Cancelled", _) when NotSupplied is not null =>
+            "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
         ("Cancelled", _) => "Nothing on this Order will be supplied.",
         _ => null
     };

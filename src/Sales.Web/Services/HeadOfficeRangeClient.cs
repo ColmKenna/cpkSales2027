@@ -8,9 +8,11 @@ public sealed class HeadOfficeRangeClient(HttpClient httpClient, ILogger<HeadOff
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
-    /// <summary>Lists the active Ranges.</summary>
-    internal Task<ApiCallResult<RangeDto[]>> GetRangesAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<RangeDto[]>(RangesPath, cancellationToken);
+    /// <summary>Lists either the active Ranges or the archived ones.</summary>
+    internal Task<ApiCallResult<RangeAvailabilityDto[]>> GetRangesAsync(
+        bool archived, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RangeAvailabilityDto[]>(
+            archived ? $"{RangesPath}?archived=true" : RangesPath, cancellationToken);
 
     internal Task<ApiCallResult<RangeDetailsDto>> GetRangeAsync(
         int rangeId, string? afterSku, CancellationToken cancellationToken) =>
