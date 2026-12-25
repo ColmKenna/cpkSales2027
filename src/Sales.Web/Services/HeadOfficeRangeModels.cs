@@ -2,6 +2,13 @@ namespace Sales.Web.Services;
 
 public sealed record RangeDto(int Id, string Name, int ProductCount, bool IsArchived);
 
+/// <param name="Available">How many of its products can be ordered now.</param>
+public sealed record RangeAvailabilityDto(RangeDto Range, int Available)
+{
+    /// <summary>How many can't be ordered now, including those that are Temporarily Unavailable.</summary>
+    public int Unavailable => Range.ProductCount - Available;
+}
+
 /// <summary>An active Range, and whether the product being read is in it.</summary>
 public sealed record ProductRangeChoiceDto(int Id, string Name, bool HasProduct);
 

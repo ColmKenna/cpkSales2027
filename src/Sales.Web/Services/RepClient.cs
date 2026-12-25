@@ -79,19 +79,24 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>Starts an order with its first product. Sending the same submission id again starts no other.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> StartOrderAsync(
-        int locationId, Guid submissionId, OrderEntryDto line, CancellationToken cancellationToken) =>
+        int locationId, Guid submissionId, OrderEntryDto line, Guid? replaces, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ChangedOrderDto>(
             RepOrdersPath(locationId),
-            new { submissionId, line.ProductId, line.Quantity, line.Unit },
+            new { submissionId, line.ProductId, line.Quantity, line.Unit, replaces },
             cancellationToken);
 
     /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
     /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
+    /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
-        SeenOrder order, OrderEntryDto line, decimal? seenPrice, CancellationToken cancellationToken) =>
+        SeenOrder order,
+        OrderEntryDto line,
+        decimal? seenPrice,
+        Guid? replaces,
+        CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ChangedOrderDto>(
             $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{line.ProductId}",
-            new { line.Quantity, line.Unit, state = order.State, unitPrice = seenPrice },
+            new { line.Quantity, line.Unit, state = order.State, unitPrice = seenPrice, replaces },
             cancellationToken);
 
     internal Task<ApiCallResult<ChangedOrderDto>> RemoveOrderLineAsync(

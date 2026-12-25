@@ -1,0 +1,29 @@
+@model Sales.Web.Pages.Staff.Rep.AvailabilityNotice?
+@if (Model is { } notice)
+{
+    @* The text says everything that the icon does, so screen readers skip the icon. *@
+    <div class="notice @(notice.IsProblem ? "field-validation-error" : null)">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" data-availability="@notice.Availability">
+            @switch (notice.Availability)
+            {
+                case AvailabilityNames.Unavailable:
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M5.7 5.7l12.6 12.6" />
+                    break;
+                case AvailabilityNames.TemporarilyUnavailable:
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 7v5l3.5 2" />
+                    break;
+                case AvailabilityNames.RunOut:
+                    <path d="M12 3.5L22 20.5H2z" />
+                    <path d="M12 10v4.5M12 17.4v.1" />
+                    break;
+                default:
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 7v10M8 13l4 4 4-4" />
+                    break;
+            }
+        </svg>
+        <span>@notice.Text</span>
+    </div>
+}

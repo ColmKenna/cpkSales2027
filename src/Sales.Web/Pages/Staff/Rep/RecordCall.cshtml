@@ -116,6 +116,10 @@
             <input type="hidden" asp-for="Order[i].ProductId" />
             <input type="hidden" asp-for="Order[i].Quantity" />
             <input type="hidden" asp-for="Order[i].Unit" />
+            @foreach (Guid replaced in Model.Order[i].Replaces)
+            {
+                <input type="hidden" name="@RecordCallModel.ReplacesField(i)" value="@replaced" />
+            }
         }
         @for (int i = 0; i < Model.Stock.Count; i++)
         {
@@ -150,7 +154,8 @@ else
         @if (Model.Ordering is { } entering)
         {
             <button type="submit" hidden formnovalidate asp-page-handler="SetOrder" asp-route-locationId="@location.Id"
-                    asp-route-productId="@entering.Id" asp-fragment="order-@entering.Id"></button>
+                    asp-route-productId="@entering.Id" asp-route-replaces="@Model.Replacing?.Id"
+                    asp-fragment="@Model.OrderingFieldId"></button>
         }
         @if (Model.Picker is { } searching)
         {
@@ -245,14 +250,7 @@ else
                         <li id="found-@i">
                             <div>
                                 <strong>@product.Name</strong> @product.Sku
-                                @if (!product.IsOrderable)
-                                {
-                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
-                                }
-                                else if (product.Notice is not null)
-                                {
-                                    <div class="notice">@product.Notice</div>
-                                }
+                                <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product, canCount: true)" />
                             </div>
                             @if (onCall is not null)
                             {
@@ -319,13 +317,13 @@ else
                                 {
                                     <div class="source in-person-only">@suggested.SourceText</div>
                                 }
-                                @if (product is { IsOrderable: false })
+                                @if (product is not null)
                                 {
-                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
+                                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product, canCount: true)" />
                                 }
-                                else if (product?.Notice is { } notice)
+                                @if (Model.DescribeReplacements(line.ProductId) is { } replacedBy)
                                 {
-                                    <div class="notice">@notice</div>
+                                    <div>Replaced (@replacedBy)</div>
                                 }
                             </div>
                             <div class="stock-line">
@@ -341,7 +339,7 @@ else
                                     @* A product that is on the Order says so even when it is no longer Low. *@
                                     RecordCallModel.OrderLine? ordered = Model.FindOrdered(line.ProductId);
                                     <button class="btn btn-secondary @(ordered is null ? "low-only" : null)" type="submit" formnovalidate
-                                            id="@(Model.Ordering?.Id == line.ProductId ? null : $"order-{line.ProductId}")" asp-page-handler="Order"
+                                            id="@(Model.OrderingFieldId == $"order-{line.ProductId}" ? null : $"order-{line.ProductId}")" asp-page-handler="Order"
                                             asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                             asp-fragment="order-@line.ProductId"
                                             aria-label="@(ordered is null ? $"Add to order: {name}" : $"On order ({ordered.QuantityText}): {name}, change quantity")">@(ordered is null ? "Add to order" : $"On order ({ordered.QuantityText})")</button>
@@ -351,6 +349,10 @@ else
                                         asp-fragment="stock" aria-label="Remove @name">Remove</button>
                             </div>
                             <span id="count-error-@i" asp-validation-for="Stock[i].Count"></span>
+                            @if (product is not null)
+                            {
+                                <partial name="_Replacements" model="Model.ListReplacements(product, hasId: true, isInStock: true)" />
+                            }
                         </li>
                     }
                 </ul>
@@ -371,7 +373,11 @@ else
                         <li>
                             <input type="hidden" asp-for="Order[i].ProductId" />
                             <input type="hidden" asp-for="Order[i].Quantity" />
-            <input type="hidden" asp-for="Order[i].Unit" />
+                            <input type="hidden" asp-for="Order[i].Unit" />
+                            @foreach (Guid replaced in Model.Order[i].Replaces)
+                            {
+                                <input type="hidden" name="@RecordCallModel.ReplacesField(i)" value="@replaced" />
+                            }
                             <div>
                                 <strong>@name</strong> @product?.Sku
                                 @if (product is null)
@@ -380,7 +386,8 @@ else
                                 }
                                 else if (!product.IsOrderable)
                                 {
-                                    <div class="field-validation-error">@line.QuantityText. @product.AvailabilityText since you added it: @product.UnavailableReason. Remove it before you save the Call.</div>
+                                    <div class="source">Quantity: @line.QuantityText</div>
+                                    <partial name="_AvailabilityNotice" model="@AvailabilityNotice.SinceAdded(product, "Remove it before you save the Call.", isProblem: true)" />
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
@@ -390,9 +397,9 @@ else
                                 {
                                     <div class="source">Quantity: @line.QuantityText. This product is now sold @product.Measure.RuleText.</div>
                                 }
-                                @if (product?.Notice is { } notice)
+                                @if (product is { IsOrderable: true })
                                 {
-                                    <div class="notice">@notice</div>
+                                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                                 }
                             </div>
                             <div class="actions">
@@ -406,6 +413,11 @@ else
                                         asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                         asp-fragment="stock" aria-label="Remove from order: @name">Remove</button>
                             </div>
+                            @if (product is not null)
+                            {
+                                bool isInStock = Model.Stock.Exists(stock => stock.ProductId == line.ProductId);
+                                <partial name="_Replacements" model="Model.ListReplacements(product, hasId: !isInStock, isInStock: false)" />
+                            }
                         </li>
                     }
                 </ul>
@@ -418,18 +430,22 @@ else
             var popover = new QuantityPopover(
                 ordering,
                 counted is null ? null : SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.CountUnit, counted.IsLow),
-                Model.OrderQuantity);
-            @* While the popover is open, its box has the id that the product's button has otherwise. A browser that
+                Model.OrderQuantity,
+                Model.Replacing)
+            {
+                FieldId = Model.OrderingFieldId!
+            };
+            @* While the popover is open, its box has the id that the product's button or its Replacements have otherwise. A browser that
                follows the address to that id is then in the right place, whether or not the quantity was accepted. *@
             <dialog open class="popover" id="popover" aria-labelledby="quantity-title">
                 <partial name="_QuantityPopover" model="popover" />
                 <div class="actions">
                     <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="SetOrder"
                             asp-route-locationId="@location.Id" asp-route-productId="@ordering.Id"
-                            asp-fragment="order-@ordering.Id">@(isOnOrder ? "Change quantity" : "Add to order")</button>
+                            asp-route-replaces="@Model.Replacing?.Id" asp-fragment="@Model.OrderingFieldId">@(isOnOrder ? "Change quantity" : "Add to order")</button>
                     <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Page" id="popover-close"
                             asp-route-locationId="@location.Id" asp-route-cursor="@Model.ProductCursor"
-                            asp-fragment="order-@ordering.Id">Cancel</button>
+                            asp-fragment="@Model.OrderingFieldId">Cancel</button>
                 </div>
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>

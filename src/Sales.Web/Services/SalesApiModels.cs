@@ -42,9 +42,13 @@ public static class AvailabilityNames
         Discontinuing => "Being discontinued" + (replacedBy.Length > 0 ? $" — replaced by {JoinNames(replacedBy)}" : null),
         RunOut => "Limited stock, no restock — not guaranteed until confirmed by head office" +
             (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null) +
-            (replacedBy.Length > 0 ? $". Replaced by {JoinNames(replacedBy)}" : null),
+            ReplacedBySentence(replacedBy),
         _ => null
     };
+
+    /// <summary>What replaces a product, to put after what is said about it, or null when nothing does.</summary>
+    internal static string? ReplacedBySentence(string[] replacedBy) =>
+        replacedBy.Length > 0 ? $". Replaced by {JoinNames(replacedBy)}" : null;
 
     /// <summary>Lists names that the reader can choose between, such as "A, B or C".</summary>
     private static string JoinNames(string[] names) =>
