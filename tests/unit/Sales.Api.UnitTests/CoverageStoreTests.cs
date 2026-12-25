@@ -261,20 +261,20 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_DistinguishCurrentFormerOverriddenFormerAndNever_When_ReadingOwnership()
     {
-        var clock = new ManualClock();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero));
         CoverageStore store = StoreOn(_db, clock);
         PlaceKey shop = (await AddLocationsAsync(_rathdrum, 1))[0];
 
         // Day 1: Colm owns Wicklow county -> owns shop.
         await AssignWithClockAsync(store, _wicklow, Colm);
         // Day 2: Aoife takes Rathdrum town -> Colm's county assignment is still active, but Colm is now Former for shop.
-        clock.Now = clock.Now.AddDays(1);
+        clock.Advance(TimeSpan.FromDays(1));
         await AssignWithClockAsync(store, _rathdrum, Aoife);
         // Day 3: Brian takes Leinster region -> always shadowed by Rathdrum town, so Brian never owned shop.
-        clock.Now = clock.Now.AddDays(1);
+        clock.Advance(TimeSpan.FromDays(1));
         await AssignWithClockAsync(store, _leinster, Brian);
         // Day 4: Brian's region assignment is replaced -> still overridden-former (Never) for shop.
-        clock.Now = clock.Now.AddDays(1);
+        clock.Advance(TimeSpan.FromDays(1));
         await AssignWithClockAsync(store, _leinster, Colm);
 
         var capture = new SqlCaptureInterceptor();
