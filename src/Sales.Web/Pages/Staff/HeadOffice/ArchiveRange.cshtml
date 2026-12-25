@@ -5,6 +5,7 @@
     string name = preview.Range.Name;
     int unavailable = preview.Impact.Unavailable;
     int stayOnSale = preview.Impact.StayOnSale;
+    int retired = preview.Range.ProductCount - unavailable - stayOnSale;
     ViewData["Title"] = $"Archive {name}";
 }
 
@@ -24,6 +25,10 @@
     <ul class="impact">
         <li><strong>@ProductCount.Describe(unavailable) @(unavailable == 1 ? "becomes" : "become") Unavailable</strong></li>
         <li>@ProductCount.Describe(stayOnSale) @(stayOnSale == 1 ? "stays" : "stay") on sale via other Ranges</li>
+        @if (retired > 0)
+        {
+            <li>@ProductCount.Describe(retired) @(retired == 1 ? "is" : "are") retired, and Unavailable already</li>
+        }
         <li>@(preview.OpenOrders == 1 ? "1 open Order" : $"{preview.OpenOrders} open Orders") will still be processed</li>
     </ul>
     <p>This applies at once. Reps can no longer choose @name on the Order Pad@(unavailable > 0

@@ -70,6 +70,7 @@ public sealed record RepLocationDto(
 /// </param>
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
 /// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
+/// <param name="IsRetired">Whether Head Office retired the product, so that it is unavailable whatever its Ranges are.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -78,11 +79,13 @@ public sealed record RepProductDto(
     MeasureDto Measure,
     string Availability,
     decimal? RunOutRemaining = null,
-    DateOnly? ExpectedBack = null)
+    DateOnly? ExpectedBack = null,
+    bool IsRetired = false)
 {
     /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
         IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
+        : IsRetired ? "retired"
         : RunOutRemaining <= 0m ? "none left to order, and no restock"
         : "no longer in an active Range";
 

@@ -10,7 +10,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 /// <summary>
 ///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
 ///     supplier, profile, attributes and restriction group, mark it as Discontinuing, Run-out or Temporarily
-///     Unavailable, and add it to Ranges, and every price it has had.
+///     Unavailable, bring it back once it is retired, and add it to Ranges, and every price it has had.
 /// </summary>
 public sealed class ProductDetailsModel(
     HeadOfficeCatalogClient api, HeadOfficeRangeClient ranges) : StaffDataPageModel
@@ -46,6 +46,9 @@ public sealed class ProductDetailsModel(
 
     /// <summary>Around when a product that is Temporarily Unavailable should be back, or null when nobody knows.</summary>
     [BindProperty, Display(Name = "Expected Back")] public DateOnly? ExpectedBack { get; set; }
+
+    /// <summary>Whether the form showed the product as retired, so that saving it brings the product back.</summary>
+    [BindProperty] public bool BringBack { get; set; }
 
     /// <summary>The Range to add the product to.</summary>
     [BindProperty] public int? RangeId { get; set; }
@@ -193,7 +196,14 @@ public sealed class ProductDetailsModel(
                 quantity,
                 RunOutUnit ?? Units.Each,
                 isTemporary ? ExpectedBack : null,
+                BringBack,
                 cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = "Someone else retired this product while you had the page open, so nothing was saved.";
+            return RedirectToPage(new { ProductId });
+        }
+
         if (result.StatusCode == HttpStatusCode.BadRequest && isTemporary)
             return await RefuseDayAsync();
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
@@ -207,7 +217,9 @@ public sealed class ProductDetailsModel(
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
+        StatusMessage = BringBack
+            ? $"The product is no longer retired, and is marked as {AvailabilityNames.Text(saved.MarkedAs)}."
+            : $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
         return RedirectToPage(new { ProductId });
 
         Task<IActionResult> RefuseDayAsync()
