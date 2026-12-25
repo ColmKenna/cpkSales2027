@@ -63,6 +63,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<SpecialistAssignment> SpecialistAssignments => Set<SpecialistAssignment>();
     public DbSet<SpecialistScopeGroup> SpecialistScopeGroups => Set<SpecialistScopeGroup>();
     public DbSet<SpecialistScopeProfile> SpecialistScopeProfiles => Set<SpecialistScopeProfile>();
+    public DbSet<ManagedArea> ManagedAreas => Set<ManagedArea>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
     public DbSet<CompetitorNote> CompetitorNotes => Set<CompetitorNote>();
@@ -253,6 +254,18 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 "CK_TerritoryAssignments_OnePlace",
                 "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +
                 "(CASE WHEN TownId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN LocationId IS NULL THEN 0 ELSE 1 END) = 1"));
+        });
+
+        modelBuilder.Entity<ManagedArea>(area =>
+        {
+            UseCaseSensitiveCollation(area.Property(a => a.ManagerId).HasMaxLength(Order.MaxSubjectIdLength));
+            area.HasOne(a => a.Region).WithMany().HasForeignKey(a => a.RegionId).OnDelete(DeleteBehavior.Restrict);
+            area.HasOne(a => a.County).WithMany().HasForeignKey(a => a.CountyId).OnDelete(DeleteBehavior.Restrict);
+            area.HasIndex(a => new { a.ManagerId, a.RegionId }).IsUnique().HasFilter("RegionId IS NOT NULL");
+            area.HasIndex(a => new { a.ManagerId, a.CountyId }).IsUnique().HasFilter("CountyId IS NOT NULL");
+            area.ToTable(table => table.HasCheckConstraint(
+                "CK_ManagedAreas_OnePlace",
+                "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) = 1"));
         });
 
         modelBuilder.Entity<AssignmentBatch>(batch =>

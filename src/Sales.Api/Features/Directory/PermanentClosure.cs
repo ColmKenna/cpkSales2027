@@ -27,6 +27,9 @@ internal sealed class PermanentClosure
 
 internal static class PermanentClosureQueries
 {
+    public static IQueryable<Location> NotClosedForGood(this IQueryable<Location> locations) =>
+        locations.Where(l => !l.PermanentClosures.Any(c => c.ReopenedAtUtc == null));
+
     public static Task<bool> IsClosedForGoodAsync(
         this OrderingDbContext db, int locationId, CancellationToken cancellationToken) =>
         db.PermanentClosures.AnyAsync(c => c.LocationId == locationId && c.ReopenedAtUtc == null, cancellationToken);
