@@ -261,7 +261,7 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
         Assert.Contains("Towns in Wicklow", towns);
         string saved = await AddPlaceAsync(browser, towns, " Rathdrum ");
         Assert.Contains("Added Rathdrum.", saved);
-        Assert.Contains("<span>Rathdrum</span>", saved);
+        Assert.Contains(">Rathdrum <span>", saved);
         using HttpResponseMessage duplicate = await PostPlaceAsync(browser, saved, "RATHDRUM");
         Assert.Contains("already exists here", await duplicate.Content.ReadAsStringAsync());
 

@@ -121,16 +121,19 @@ public sealed class HeadOfficeEndpointResultMappingTests
     [Fact]
     public void Should_MapSetContactActiveStatus_When_KnownStatus()
     {
-        var contact = new ContactSummary(5, "Aoife Murphy");
+        var change = new ContactActiveChange(
+            new ContactSummary(5, "Aoife Murphy"),
+            new ContactSummary(6, "Liam Byrne"),
+            []);
 
-        Ok<ContactSummary> ok = Assert.IsType<Ok<ContactSummary>>(
-            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.Saved, contact)));
-        Assert.Equal(contact, ok.Value);
+        Ok<ContactActiveChange> ok = Assert.IsType<Ok<ContactActiveChange>>(
+            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.Saved, change)));
+        Assert.Equal(change, ok.Value);
 
         Assert.IsType<NotFound>(
             ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.NotFound)));
         Assert.IsType<Conflict>(
-            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.IsMainContact)));
+            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.NotReplaced)));
     }
 
     [Fact]

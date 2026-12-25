@@ -29,13 +29,42 @@
 {
     <section class="card" aria-labelledby="replace-heading">
         <h2 id="replace-heading">Replace @replaced.Name as main contact?</h2>
-        <p>@newMain.Name will be the main contact here. @replaced.Name stays a contact of this location.</p>
+        <p>@newMain.Name will be the main contact here. @replaced.Name stays @(Model.InactiveMain is null ? "a contact" : "an inactive contact") of this location.</p>
         <form method="post" class="actions" asp-page-handler="ReplaceMain">
             <input type="hidden" name="@nameof(Model.NewMainId)" value="@newMain.Id" />
             <input type="hidden" name="@nameof(Model.ReplacesId)" value="@replaced.Id" />
             <button class="btn btn-primary" type="submit">Replace main contact</button>
             <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
-               asp-route-locationId="@Model.LocationId">Keep @replaced.Name</a>
+               asp-route-locationId="@Model.LocationId">@(Model.InactiveMain is null ? $"Keep {replaced.Name}" : "Not now")</a>
+        </form>
+    </section>
+}
+@if (Model.Retiring is { } retiring)
+{
+    <section class="card" aria-labelledby="retire-heading">
+        <h2 id="retire-heading">Mark @retiring.Name inactive?</h2>
+        <p>
+            @retiring.Name is the main contact here. They will be inactive at every location they are linked to, and any
+            other location where they are the main contact will need a replacement too.
+        </p>
+        <form method="post" class="form-row" asp-page-handler="MarkInactive">
+            <input type="hidden" name="@nameof(Model.ContactId)" value="@retiring.Id" />
+            @if (Model.Details.Contacts.Length > 1)
+            {
+                <div class="field">
+                    <label for="replacement">New main contact here</label>
+                    <select id="replacement" name="@nameof(Model.NewMainId)">
+                        <option value="">Choose later</option>
+                        @foreach (ContactDto contact in Model.Details.Contacts.Where(contact => contact.Id != retiring.Id))
+                        {
+                            <option value="@contact.Id">@contact.Name</option>
+                        }
+                    </select>
+                </div>
+            }
+            <button class="btn btn-primary" type="submit">Mark inactive</button>
+            <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+               asp-route-locationId="@Model.LocationId">Keep active</a>
         </form>
     </section>
 }
@@ -138,9 +167,21 @@
 </section>
 <section class="card">
     <h2>Contacts</h2>
+    @if (Model.InactiveMain is { } inactiveMain)
+    {
+        <div class="alert alert-warning">
+            <strong>@ContactDto.DescribeReplacementNeeded(inactiveMain.Name)</strong><br />
+            @(Model.Details.Contacts.Length == 0
+                ? "There are no active contacts here. Add one below, then make them the main contact."
+                : "Make one of the contacts below the main contact.")
+        </div>
+    }
     @if (Model.Details.Contacts.Length == 0)
     {
-        <p>No contacts yet. The first one becomes the main contact.</p>
+        if (Model.InactiveMain is null)
+        {
+            <p>No contacts yet. The first one becomes the main contact.</p>
+        }
     }
     else
     {
@@ -153,6 +194,11 @@
                         @if (contact.Id == Model.Details.MainContactId)
                         {
                             <strong>Main contact</strong>
+                            <div class="actions">
+                                <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-retireId="@contact.Id">Mark inactive<span class="sr-only">: @contact.Name</span></a>
+                            </div>
                         }
                         else
                         {

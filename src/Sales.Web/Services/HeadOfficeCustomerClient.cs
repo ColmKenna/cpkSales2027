@@ -43,13 +43,21 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
             string.Create(CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}"),
             cancellationToken);
 
-    /// <summary>Answers 409 when a contact to mark inactive is the main contact of a location.</summary>
-    public Task<ApiCallResult<ContactDto>> SetContactActiveAsync(
-        int customerId, int locationId, int contactId, bool isActive, CancellationToken cancellationToken) =>
-        _sender.PutJsonAsync<ContactDto>(
+    /// <summary>
+    ///     Answers 409 when a new main contact is named, but someone else is the main contact by now or the new one is
+    ///     inactive.
+    /// </summary>
+    public Task<ApiCallResult<ContactActiveChangeDto>> SetContactActiveAsync(
+        int customerId,
+        int locationId,
+        int contactId,
+        bool isActive,
+        int? newMainContactId,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ContactActiveChangeDto>(
             string.Create(
                 CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}/active"),
-            new { isActive },
+            new { isActive, newMainContactId },
             cancellationToken);
 
     /// <summary>Answers 409 when someone else is the main contact by now, or the new one is inactive.</summary>
