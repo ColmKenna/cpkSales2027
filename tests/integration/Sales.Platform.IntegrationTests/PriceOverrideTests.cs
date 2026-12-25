@@ -100,7 +100,7 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
         string draft = await ReadAsync(browser, review);
         Assert.Contains($"6 at {9.25m:C} each — your Price Override (better than the base price {10m:C}): <strong>{55.5m:C}</strong>", draft);
         Assert.Contains($"Reason for {9.25m:C}: Match local competitor", draft);
-        Assert.Contains($"<strong>{9.25m:C}</strong> each (your Price Override, without tax)",
+        Assert.Contains($"<strong>{9.25m:C} each</strong> — your Price Override (better than the base price {10m:C})</p>",
             await ReadAsync(browser, $"{review}&productId={product}"));
 
         await SubmitAsync(browser, order, draft, product, "9.25");

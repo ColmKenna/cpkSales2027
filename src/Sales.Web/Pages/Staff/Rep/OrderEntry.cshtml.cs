@@ -618,9 +618,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                         ? OrderQuantity
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
                     original,
-                    Order.IsPending && line is not null ? FixedPriceKind
-                    : priced.UnitPrice < product.UnitPrice ? "your Price Override"
-                    : null);
+                    !Order.IsPending && priced.UnitPrice < product.UnitPrice ? priced.UnitPrice : null,
+                    Order.IsPending && line is not null);
             }
         }
         else if (PriceFor is { } priceFor && Tab == ReviewTab && FindLine(priceFor) is { CanOverride: true } priceLine)
