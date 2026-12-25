@@ -57,18 +57,12 @@ internal sealed class CustomerStore(OrderingDbContext db)
         if (customer is null)
             return null;
 
-        IQueryable<Location>? locations = db.Locations.AsNoTracking().Where(l => l.CustomerId == customerId);
-        if (afterLocationId is { } cursorId)
-        {
-            locations = await ApplyLocationCursorAsync(locations, cursorId, cancellationToken);
-            if (locations is null)
-                return null;
-        }
+        IQueryable<Location> all = db.Locations.AsNoTracking().Where(l => l.CustomerId == customerId);
+        if (await all.AfterAsync(all, afterLocationId, cancellationToken) is not { } locations)
+            return null;
 
         List<LocationSummary> rows = await locations
-            .OrderBy(l => l.NormalizedName)
-            .ThenBy(l => l.Town.NormalizedName)
-            .ThenBy(l => l.Id)
+            .InListOrder()
             .Take(PageLimit + 1)
             .Select(DirectoryProjections.ToLocationSummary)
             .ToListAsync(cancellationToken);
@@ -120,23 +114,5 @@ internal sealed class CustomerStore(OrderingDbContext db)
         return added
             ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town))
             : new AddLocationResult(AddLocationStatus.DuplicateName);
-    }
-
-    private static async Task<IQueryable<Location>?> ApplyLocationCursorAsync(
-        IQueryable<Location> locations, int afterLocationId, CancellationToken cancellationToken)
-    {
-        var last = await locations
-            .Where(l => l.Id == afterLocationId)
-            .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
-            .SingleOrDefaultAsync(cancellationToken);
-        if (last is null)
-            return null;
-
-        // Branches often share one name, so the town and then the id decide their order.
-        return locations.Where(l =>
-            string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
-            (l.NormalizedName == last.NormalizedName &&
-             (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
-              (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
     }
 }

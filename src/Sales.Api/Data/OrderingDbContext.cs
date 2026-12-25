@@ -47,6 +47,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<LocationType> LocationTypes => Set<LocationType>();
+    public DbSet<ContactType> ContactTypes => Set<ContactType>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
@@ -130,13 +131,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 "CK_Locations_NotOwnMaster", "MasterLocationId <> Id"));
         });
 
-        modelBuilder.Entity<LocationType>(type =>
-        {
-            type.Property(t => t.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
-            UseCaseSensitiveCollation(
-                type.Property(t => t.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
-            type.HasIndex(t => t.NormalizedName).IsUnique();
-        });
+        ConfigureDirectoryType(modelBuilder.Entity<LocationType>());
+        ConfigureDirectoryType(modelBuilder.Entity<ContactType>());
 
         modelBuilder.Entity<Contact>(contact =>
         {
@@ -145,6 +141,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 contact.Property(c => c.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
             contact.HasOne(c => c.Customer).WithMany().HasForeignKey(c => c.CustomerId)
                 .OnDelete(DeleteBehavior.Restrict);
+            contact.HasOne(c => c.Type).WithMany().HasForeignKey(c => c.TypeId).OnDelete(DeleteBehavior.Restrict);
             contact.HasIndex(c => new { c.CustomerId, c.NormalizedName }).IsUnique().IncludeProperties(c => c.Name);
         });
 
@@ -190,6 +187,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             position.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(position.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(position.Property(p => p.EnteredById).HasMaxLength(Order.MaxSubjectIdLength));
             position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
             position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
         });
@@ -499,7 +497,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         entry.HasIndex(e => e.NormalizedName).IsUnique();
     }
 
-    private void UseCaseSensitiveCollation(PropertyBuilder<string> property)
+    private void ConfigureDirectoryType<TType>(EntityTypeBuilder<TType> type) where TType : DirectoryType
+    {
+        type.Property(t => t.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+        UseCaseSensitiveCollation(type.Property(t => t.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
+        type.HasIndex(t => t.NormalizedName).IsUnique();
+    }
+
+    private void UseCaseSensitiveCollation<T>(PropertyBuilder<T> property)
     {
         if (Database.IsSqlServer())
             property.UseCollation(CaseSensitiveCollation);
