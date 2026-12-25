@@ -627,6 +627,57 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{PromotionsApi}/spend-thresholds", body));
     }
 
+    [Fact]
+    public async Task Should_AskBeforeCreating_When_AnotherPromotionBeatsIt()
+    {
+        Guid trigger = await AddProductAsync("Overlap SPF30", 10m), reward = await AddProductAsync("Overlap Aftersun", 8m);
+        await CreateAsync(new
+        {
+            name = "Overlap winner", triggerProductId = trigger, triggerQuantity = 10, rewardProductId = reward, rewardQuantity = 3
+        });
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string form = $"{CreatePage}?BuyProductId={trigger}&GetProductId={reward}", page = await ReadAsync(office, form);
+        Assert.DoesNotContain("Create it anyway", page);
+
+        page = await PostPageAsync(office, form, page, Terms("Overlap loser", "10", "2", ("Reward", "Free")));
+        Assert.Contains("Another promotion beats this one", page);
+        Assert.Contains($"On an Order for 10 Overlap SPF30, “Overlap winner” saves {24m:C} and this promotion saves {16m:C}, " +
+            "so the Customer gets “Overlap winner”.", page);
+        Assert.Contains("Buy 10 Overlap SPF30, get 3 Overlap Aftersun free.", page);
+        Assert.Contains(@"value=""Overlap loser""", page);
+        Assert.DoesNotContain("<strong>Overlap loser</strong>", await ReadAsync(office, PromotionsPage));
+        string seen = page.Split(@"name=""SeenOverlaps"" value=""")[1].Split('"')[0];
+
+        // Only the button that says so creates it.
+        (string, string)[] terms = [.. Terms("Overlap loser", "10", "2", ("Reward", "Free")), ("SeenOverlaps", seen)];
+        Assert.Contains("Another promotion beats this one", await PostPageAsync(office, form, page, terms));
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(office, form, page, [.. terms, ("Step", "CreateAnyway")]));
+        Assert.Contains("<strong>Overlap loser</strong>", await ReadAsync(office, PromotionsPage));
+
+        string bundle = $"{BundlePage}?Products={trigger},{reward}";
+        Assert.DoesNotContain("beats this one", await ReadAsync(office, bundle));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, bundle, await ReadAsync(office, bundle),
+            Bundle("Overlap pair", "15", (trigger, "1"), (reward, "1"))));
+        Assert.Contains("“Overlap pair” saves", await PostPageAsync(office, bundle, await ReadAsync(office, bundle),
+            Bundle("Overlap dearer pair", "16", (trigger, "1"), (reward, "1"))));
+
+        string mix = $"{MixPage}?Products={trigger},{reward}";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, mix, await ReadAsync(office, mix),
+            Mix("Overlap mix", "2", "14")));
+        Assert.Contains("It also wins for the other product in this promotion.", await PostPageAsync(
+            office, mix, await ReadAsync(office, mix), Mix("Overlap dearer mix", "2", "15")));
+
+        // Everyone spends less than this in the other tests.
+        page = await ReadAsync(office, ThresholdPage);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, ThresholdPage, page,
+            Threshold("Overlap spend", "80000", "90")));
+        page = await PostPageAsync(office, ThresholdPage, page, Threshold("Overlap spend more", "80001", "90"));
+        Assert.Contains($"On an Order that comes to {80_001m:C}, both save {90m:C}. " +
+            "The Customer gets “Overlap spend”, because it was created first.", page);
+        Assert.Contains("An Order gets one Spend Threshold only", page);
+    }
+
     private static (string, string)[] Threshold(string name, string spend, string discount) =>
         [("Name", name), ("MinimumSpend", spend), ("Discount", discount)];
 

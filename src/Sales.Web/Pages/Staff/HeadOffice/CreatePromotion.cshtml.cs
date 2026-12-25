@@ -157,10 +157,10 @@ public sealed class CreatePromotionModel(
         if (!ModelState.IsValid)
             return page;
 
-        ApiCallResult<ChangedPromotionDto> result = await ReadAccessAsync(Api.AddPromotionAsync(
+        ApiCallResult<AddedPromotionDto> result = await ReadAccessAsync(Api.AddPromotionAsync(
             new NewPromotionDto(
                 Name!, BuyProductId, BuyRangeId, buy!.Value, UnitToBuy, rewardId, get!.Value, reward.Measure.Unit, price,
-                (int?)repeats, Reach.ToDto()),
+                (int?)repeats, Reach.ToDto(), AcceptedOverlaps),
             cancellationToken));
         switch (result.StatusCode)
         {
@@ -175,7 +175,7 @@ public sealed class CreatePromotionModel(
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        return ShowCreated();
+        return ShowResult(result.Value);
     }
 
     private const string UnitChangedMessage =

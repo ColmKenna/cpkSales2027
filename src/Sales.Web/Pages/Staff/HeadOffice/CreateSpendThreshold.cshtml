@@ -13,6 +13,7 @@
     <span aria-current="page">Create a Spend Threshold</span>
 </nav>
 <h1>Create a Spend Threshold promotion</h1>
+<partial name="_PromotionOverlaps" model="Model.Overlaps" />
 <section class="card">
     <h2>The offer</h2>
     <form method="post" class="promotion-form">
@@ -42,7 +43,6 @@
             The amount comes off once. If an Order reaches several Spend Thresholds, it gets the one that takes the most
             off. The products keep their own prices.</p>
         <partial name="_PromotionReach" model="Model.ReachFields" />
-        <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
-        <button class="btn btn-primary" type="submit">Create Spend Threshold</button>
+        <partial name="_PromotionSubmit" model='new PromotionSubmit("Create Spend Threshold", Model.Overlaps)' />
     </form>
 </section>

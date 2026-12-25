@@ -2404,6 +2404,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int threshold = (await promotions.AddSpendThresholdAsync(
             "Spend 20", 20m, 2.5m, new NewReach(null, null, [tier], []))).Id!.Value;
         Assert.Equal("Byrne Group", Assert.Single((await promotions.ReadChoicesAsync("byrne", [customer])).Found).Name);
+
+        // A promotion that another one beats for the customers of the tier is not added until the caller has seen that.
+        var toTier = new NewReach(null, DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30)), [tier], []);
+        PromotionOverlap overlap = Assert.Single((await promotions.AddSpendThresholdAsync("Less", 20m, 2m, toTier, [])).Overlaps!);
+        Assert.Equal((threshold, 2.5m, 2m), (overlap.Promotion.Id, overlap.Saving, overlap.AddedSaving));
+        overlap = Assert.Single((await promotions.AddMixAndMatchAsync(
+            new NewMixAndMatch("Dearer", 3, 19m, null, category, []), toTier, [])).Overlaps!, found => found.Promotion.Id == mix);
+        Assert.Equal((6m, 5m, 1, 1), (overlap.Saving, overlap.AddedSaving, overlap.Others, overlap.OthersBeaten));
         int fourth = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(spf30, 2m))).OrderId!.Value;
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
             location, "rep-a", fourth, [new(spf30, 2m, 10m)], [new(threshold, 1m, 2.5m)])).Status);
