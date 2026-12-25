@@ -107,8 +107,8 @@
                 <li>@from keeps @TransferAreasModel.CountLocations(impact.Kept)</li>
             </ul>
             <p>Locations that belong to other reps stay with them. Calls and Orders already recorded stay with the rep who
-                recorded them. Locations added later to an area that goes to @to also go to @to. If only some Towns of a
-                County go, the County stays with @from.</p>
+                recorded them. Locations added later to an area that goes to @to also go to @to. When you tick
+                Towns instead of their County, the County itself stays with @from.</p>
             <form method="post" class="actions" asp-page="./TransferAreas">
                 <input type="hidden" name="FromRepId" value="@form.From.Id" />
                 <input type="hidden" name="ToRepId" value="@form.To.Id" />
