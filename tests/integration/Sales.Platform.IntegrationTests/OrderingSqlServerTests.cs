@@ -333,6 +333,26 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepTheFirstPrice_When_AnotherIsSavedAtTheSameInstant()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext other = CreateContext();
+        Guid product = (await new CatalogStore(other, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow.AddMinutes(1));
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(new BeforeSaveInterceptor(
+                () => new ProductStore(other, clock).ChangeBasePriceAsync(product, 13m, replacesPrice: 12m)))
+            .Options);
+
+        ChangeBasePriceResult late = await new ProductStore(db, clock).ChangeBasePriceAsync(product, 14m, replacesPrice: 12m);
+
+        Assert.Equal(ChangeBasePriceStatus.CurrentPriceChanged, late.Status);
+        ProductRecord saved = (await new ProductStore(other, clock).FindAsync(product))!;
+        Assert.Equal([13m, 12m], saved.Prices.Select(entry => entry.Price));
+    }
+
+    [Fact]
     public async Task Should_KeepWholeQuantitiesAsEach_When_ProductsGetMeasures()
     {
         await using OrderingDbContext db = CreateContext();
@@ -587,6 +607,58 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             for (int i = 0; i < 5; i++)
                 ids.Add((await lists.AddAsync(kind, $"Entry {i}"))!.Id);
             return [.. ids];
+        }
+    }
+
+    [Fact]
+    public async Task Should_AffectNoLocationUnseen_When_ProfileDefaultsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var profiles = new LocationProfileStore(db);
+        int large = (await profiles.AddAsync("Large pharmacy"))!.Id, rural = (await profiles.AddAsync("Rural"))!.Id;
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        for (int i = 0; i < 2; i++)
+        {
+            int location = (await customers.AddLocationAsync(customer, $"Shop {i}", town)).Location!.Id;
+            db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = location, ProfileId = large });
+            if (i == 0)
+                db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = location, ProfileId = rural });
+        }
+
+        await db.SaveChangesAsync();
+        var one = new LocationProfileImpact(1, 1);
+        var both = new LocationProfileImpact(2, 2);
+
+        // Once Rural is saved, Large pharmacy no longer affects the Location that has both, so it is refused.
+        ChangeLocationProfileStatus[] visits = await Task.WhenAll(
+            RaceAsync(store => store.SetVisitsAsync(rural, 2, 45, one)),
+            RaceAsync(store => store.SetVisitsAsync(large, 4, 30, both)));
+        Assert.Contains(ChangeLocationProfileStatus.Saved, visits);
+        ChangeLocationProfileStatus[] thresholds = await Task.WhenAll(
+            RaceAsync(store => store.SetThresholdAsync(rural, product, 6m, UnitOfMeasure.Each, one)),
+            RaceAsync(store => store.SetThresholdAsync(large, product, 3m, UnitOfMeasure.Each, both)));
+        Assert.Contains(ChangeLocationProfileStatus.Saved, thresholds);
+
+        // Rural affects its one Location whichever comes first.
+        LocationProfileDetails saved = (await profiles.FindAsync(large, null))!;
+        Assert.Equal(visits[1] == ChangeLocationProfileStatus.Saved ? 4 : null, saved.Profile.VisitEveryWeeks);
+        Assert.Equal(thresholds[1] == ChangeLocationProfileStatus.Saved ? 1 : 0, saved.Thresholds.Count);
+        Assert.All([visits[0], thresholds[0]], status => Assert.Equal(ChangeLocationProfileStatus.Saved, status));
+
+        async Task<ChangeLocationProfileStatus> RaceAsync(
+            Func<LocationProfileStore, Task<ChangeLocationProfileStatus>> change)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await change(new LocationProfileStore(own));
         }
     }
 

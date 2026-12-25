@@ -182,11 +182,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         if (item.UnitPrice != replacesPrice)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
 
+        DateTimeOffset now = timeProvider.GetUtcNow();
         item.UnitPrice = price;
-        item.BasePrices.Add(new BasePrice
-        {
-            Price = price, Unit = item.Unit, EffectiveFromUtc = timeProvider.GetUtcNow()
-        });
+        item.BasePrices.Add(new BasePrice { Price = price, Unit = item.Unit, EffectiveFromUtc = now });
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -199,7 +197,19 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             db.ChangeTracker.Clear();
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
         }
+        catch (DbUpdateException)
+        {
+            // When the other request saved at this very instant, the history's unique index refuses this one first.
+            db.ChangeTracker.Clear();
+            if (await HasPriceFromAsync(productId, now, cancellationToken))
+                return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
+            throw;
+        }
     }
+
+    private Task<bool> HasPriceFromAsync(Guid productId, DateTimeOffset start, CancellationToken cancellationToken) =>
+        db.BasePrices.AnyAsync(
+            price => price.CatalogItemId == productId && price.EffectiveFromUtc == start, cancellationToken);
 
     /// <summary>
     ///     Gives a product a base price that starts when a later day begins in Ireland. Two prices cannot start on
@@ -291,10 +301,11 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             if (item.Unit != measure.Unit && item.MarkedAs == ProductAvailability.RunOut)
                 return new SetMeasureResult(SetMeasureStatus.InRunOut);
 
+            DateTimeOffset now = timeProvider.GetUtcNow();
             if (item.Unit != measure.Unit)
                 item.BasePrices.Add(new BasePrice
                 {
-                    Price = item.UnitPrice, Unit = measure.Unit, EffectiveFromUtc = timeProvider.GetUtcNow()
+                    Price = item.UnitPrice, Unit = measure.Unit, EffectiveFromUtc = now
                 });
             item.Unit = measure.Unit;
             item.MinimumQuantity = measure.Minimum;
@@ -308,6 +319,13 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             catch (DbUpdateConcurrencyException)
             {
                 // The price, the unit or the availability changed after it was read above, and this depends on them all.
+            }
+            catch (DbUpdateException)
+            {
+                // Another request added to the history at this very instant. The next attempt has a later one.
+                db.ChangeTracker.Clear();
+                if (!await HasPriceFromAsync(productId, now, cancellationToken))
+                    throw;
             }
         }
     }

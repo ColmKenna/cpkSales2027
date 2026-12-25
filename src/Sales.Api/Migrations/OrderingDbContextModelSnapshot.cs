@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225042016_AddNotSuppliedTold";
+    public override string LastMigrationId => "20261225044751_AddLocationProfiles";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -680,6 +680,76 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ContactId");
 
                 b.ToTable("LocationContacts");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfile", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("VisitEveryWeeks")
+                    .HasColumnType("int");
+
+                b.Property<int?>("VisitMinutes")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("LocationProfiles");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileLink", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ProfileId")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId", "ProfileId");
+
+                b.HasIndex("ProfileId");
+
+                b.ToTable("LocationProfileLinks");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileThreshold", b =>
+            {
+                b.Property<int>("ProfileId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Threshold")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("ProfileId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("LocationProfileThresholds");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
@@ -1376,6 +1446,44 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Contact");
 
                 b.Navigation("Location");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileLink", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.LocationProfile", "Profile")
+                    .WithMany()
+                    .HasForeignKey("ProfileId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
+
+                b.Navigation("Profile");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileThreshold", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.LocationProfile", "Profile")
+                    .WithMany()
+                    .HasForeignKey("ProfileId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+
+                b.Navigation("Profile");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Town", b =>
