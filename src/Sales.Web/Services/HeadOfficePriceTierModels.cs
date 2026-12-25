@@ -1,9 +1,12 @@
+using System.Globalization;
+
 namespace Sales.Web.Services;
 
 /// <summary>Agreed prices that can be given to many Customers.</summary>
 /// <param name="PercentOff">What a percentage tier takes off the Base Price. Null for a price-list tier.</param>
 /// <param name="ProductCount">How many products the tier has its own price for.</param>
-public sealed record PriceTierDto(int Id, string Name, decimal? PercentOff, int ProductCount)
+/// <param name="DriftedCount">How many of its fixed prices have drifted, as <see cref="TierPriceDto.DriftText" /> says.</param>
+public sealed record PriceTierDto(int Id, string Name, decimal? PercentOff, int ProductCount, int DriftedCount)
 {
     public bool IsPriceList => PercentOff is null;
 
@@ -21,8 +24,10 @@ public sealed record TierTermsDto(decimal? FixedPrice, decimal? PercentOff)
 
 /// <summary>What a product costs in a tier.</summary>
 /// <param name="OwnUnit">The unit that the tier's own terms were set for. Null when there are none.</param>
+/// <param name="BasePriceWhenSet">What the Base Price was when a fixed price was set. Null without a fixed price.</param>
 /// <param name="Price">For one of the product's current unit.</param>
-public sealed record TierPriceDto(CatalogItemDto Product, TierTermsDto Own, string? OwnUnit, decimal Price)
+public sealed record TierPriceDto(
+    CatalogItemDto Product, TierTermsDto Own, string? OwnUnit, decimal? BasePriceWhenSet, decimal Price)
 {
     public bool HasOwn => Own != TierTermsDto.None;
 
@@ -44,6 +49,27 @@ public sealed record TierPriceDto(CatalogItemDto Product, TierTermsDto Own, stri
         IsOutOfUse ? "Not in use: the product's unit has changed, so set it again."
         : Own.FixedPrice >= Product.UnitPrice ? "Not below the Base Price, so it saves the Customer nothing."
         : null;
+
+    /// <summary>
+    ///     How the Base Price has changed since the fixed price was set, and what the fixed price is worth now. Null when
+    ///     it has not changed, or when the fixed price is not in use.
+    /// </summary>
+    public string? DriftText =>
+        Own.FixedPrice is { } price && !IsOutOfUse && BasePriceWhenSet is { } before && before != Product.UnitPrice
+            ? $"Base Price changed from {before:C} to {Product.UnitPrice:C}. Now {DescribeAgainstBase(price)}."
+            : null;
+
+    private string DescribeAgainstBase(decimal price)
+    {
+        decimal percent = (Product.UnitPrice - price) / Product.UnitPrice * 100m;
+        string size = Math.Abs(percent).ToString("0.##", CultureInfo.InvariantCulture);
+        return percent switch
+        {
+            0m => "the same as the current Base Price",
+            > 0m => $"{size}% off the current Base Price",
+            _ => $"{size}% above the current Base Price"
+        };
+    }
 }
 
 /// <param name="Next">The SKU to continue after. Null on the last page.</param>

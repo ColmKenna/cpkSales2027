@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Pricing;
@@ -102,6 +103,64 @@ public sealed class PriceTierStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_CountAFixedPriceAsDrifted_When_TheBasePriceIsNotWhatItWas()
+    {
+        int tier = await AddAsync("Tier A", 10m);
+        var catalog = new ProductStore(_db, TimeProvider.System);
+        await SetAsync(tier, _spf30, new TierTerms(9m, null));
+        await SetAsync(tier, _balm, new TierTerms(null, 20m));
+        Assert.Equal((10m, 0), await DriftAsync());
+
+        // Only the fixed price drifts, because a % off follows the base price.
+        await catalog.ChangeBasePriceAsync(_spf30, 12m, 10m);
+        await catalog.ChangeBasePriceAsync(_balm, 15m, 12.35m);
+        Assert.Equal((10m, 1), await DriftAsync());
+        Assert.Equal(1, Assert.Single(await _store.ListAsync()).DriftedCount);
+        await catalog.ChangeBasePriceAsync(_spf30, 10m, 12m);
+        Assert.Equal((10m, 0), await DriftAsync());
+
+        // Another fixed price starts from the base price at that time.
+        await catalog.ChangeBasePriceAsync(_spf30, 12m, 10m);
+        await SetAsync(tier, _spf30, new TierTerms(9.50m, null));
+        Assert.Equal((12m, 0), await DriftAsync());
+
+        // A price that is not in use because of its unit has not drifted.
+        await catalog.ChangeBasePriceAsync(_spf30, 14m, 12m);
+        Assert.Equal((12m, 1), await DriftAsync());
+        await _db.CatalogItems.Where(item => item.Id == _spf30)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, UnitOfMeasure.Kilogram));
+        Assert.Equal((12m, 0), await DriftAsync());
+        await SetAsync(tier, _spf30, new TierTerms(null, 5m));
+        Assert.Equal((null, 0), await DriftAsync());
+
+        async Task<(decimal? BasePriceWhenSet, int Drifted)> DriftAsync()
+        {
+            PriceTierPrices prices = (await _store.PriceAsync(tier, [_spf30]))!;
+            return (Assert.Single(prices.Prices).BasePriceWhenSet, prices.Tier.DriftedCount);
+        }
+    }
+
+    [Fact]
+    public async Task Should_CountAFixedPriceAsDrifted_When_AScheduledBasePriceStarts()
+    {
+        int tier = await AddAsync("Suncare Deal", null);
+        await SetAsync(tier, _spf30, new TierTerms(9m, null));
+        var day = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30));
+        Assert.Equal(
+            SchedulePriceStatus.Scheduled,
+            await new ProductStore(_db, TimeProvider.System).SchedulePriceAsync(_spf30, 12m, day));
+        Assert.Equal(0, (await _store.FindAsync(tier, null))!.Tier.DriftedCount);
+
+        var later = new FakeTimeProvider(DateTimeOffset.UtcNow.AddDays(31));
+        await new ProductStore(_db, later).StartDuePricesAsync();
+        _db.ChangeTracker.Clear();
+
+        PriceTierPrices now = (await _store.FindAsync(tier, null))!;
+        Assert.Equal(1, now.Tier.DriftedCount);
+        Assert.Equal((10m, 12m), (now.Prices[0].BasePriceWhenSet, now.Prices[0].Product.UnitPrice));
+    }
+
+    [Fact]
     public async Task Should_SaveNothing_When_AnyOfTheProductsCannotBeSaved()
     {
         int tier = await AddAsync("Tier A", 10m);
@@ -137,7 +196,7 @@ public sealed class PriceTierStoreTests : IAsyncLifetime
             .Select(i => CatalogItem.Create(Guid.NewGuid(), $"LONG-{i:000}", $"Item {i}", 5m)).ToArray();
         _db.CatalogItems.AddRange(items);
         _db.PriceTierProducts.AddRange(items.Select(
-            item => new PriceTierProduct { TierId = tier, ProductId = item.Id, FixedPrice = 4m }));
+            item => new PriceTierProduct { TierId = tier, ProductId = item.Id, FixedPrice = 4m, BasePriceWhenSet = 5m }));
         await _db.SaveChangesAsync();
 
         PriceTierPrices first = (await _store.FindAsync(tier, null))!;

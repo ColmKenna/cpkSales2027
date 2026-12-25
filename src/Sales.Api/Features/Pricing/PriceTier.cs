@@ -28,6 +28,12 @@ internal sealed class PriceTierProduct
     public decimal? PercentOff { get; set; }
 
     /// <summary>
+    ///     What the product's base price was when the fixed price was set. The fixed price has drifted while the base price
+    ///     is another one. Null without a fixed price, because a % off follows the base price.
+    /// </summary>
+    public decimal? BasePriceWhenSet { get; set; }
+
+    /// <summary>
     ///     The unit that the price was set for. A fixed price does not apply while the product is sold by another one,
     ///     because a price for one piece says nothing about a kilogram. A % off applies to any unit.
     /// </summary>
