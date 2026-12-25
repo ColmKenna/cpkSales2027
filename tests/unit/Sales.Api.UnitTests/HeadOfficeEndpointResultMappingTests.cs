@@ -96,6 +96,52 @@ public sealed class HeadOfficeEndpointResultMappingTests
     }
 
     [Fact]
+    public void Should_MapLinkContactStatus_When_KnownStatus()
+    {
+        var contact = new ContactSummary(5, "Aoife Murphy");
+
+        Ok<ContactSummary> ok = Assert.IsType<Ok<ContactSummary>>(
+            ContactEndpoints.ToResult(new LinkContactResult(LinkContactStatus.Linked, contact)));
+        Assert.Equal(contact, ok.Value);
+
+        Assert.IsType<NotFound>(
+            ContactEndpoints.ToResult(new LinkContactResult(LinkContactStatus.NotFound)));
+        Assert.IsType<Conflict>(
+            ContactEndpoints.ToResult(new LinkContactResult(LinkContactStatus.ContactInactive)));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_LinkContactStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ContactEndpoints.ToResult(new LinkContactResult((LinkContactStatus)999)));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
+    public void Should_MapSetContactActiveStatus_When_KnownStatus()
+    {
+        var contact = new ContactSummary(5, "Aoife Murphy");
+
+        Ok<ContactSummary> ok = Assert.IsType<Ok<ContactSummary>>(
+            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.Saved, contact)));
+        Assert.Equal(contact, ok.Value);
+
+        Assert.IsType<NotFound>(
+            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.NotFound)));
+        Assert.IsType<Conflict>(
+            ContactEndpoints.ToResult(new SetContactActiveResult(SetContactActiveStatus.IsMainContact)));
+    }
+
+    [Fact]
+    public void Should_ThrowUnreachableException_When_SetContactActiveStatusIsUnexpected()
+    {
+        UnreachableException ex = Assert.Throws<UnreachableException>(() =>
+            ContactEndpoints.ToResult(new SetContactActiveResult((SetContactActiveStatus)999)));
+        Assert.Contains("999", ex.Message);
+    }
+
+    [Fact]
     public void Should_MapReplaceMainContactStatus_When_KnownStatus()
     {
         var contact = new ContactSummary(6, "Liam Byrne");
@@ -108,6 +154,8 @@ public sealed class HeadOfficeEndpointResultMappingTests
             ContactEndpoints.ToResult(new ReplaceMainContactResult(ReplaceMainContactStatus.NotFound)));
         Assert.IsType<Conflict>(
             ContactEndpoints.ToResult(new ReplaceMainContactResult(ReplaceMainContactStatus.MainContactChanged)));
+        Assert.IsType<Conflict>(
+            ContactEndpoints.ToResult(new ReplaceMainContactResult(ReplaceMainContactStatus.ContactInactive)));
     }
 
     [Fact]

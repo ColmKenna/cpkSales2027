@@ -44,7 +44,7 @@ public sealed class RetiredProductTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains("will become Unavailable immediately, even though 2 active Ranges have it.", confirm);
         Assert.Contains("<strong>1 Location stocks it</strong>", confirm);
         Assert.Contains("0 Orders with it Accepted in the last 30 days", confirm);
-        Assert.Contains("1 open Order with it, Draft or Pending, will still be processed", confirm);
+        Assert.Contains("1 open Order with it, Draft or Pending, will still be processed, but without it", confirm);
         Assert.Contains($"It stays listed in Core {key}, Summer {key}.", confirm);
         Assert.Contains($@"action=""{retire}""", confirm);
         Assert.Contains($"Add to order: {key}", await ReadAsync(browser, $"{orders}?search={key}"));

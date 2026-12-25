@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -83,6 +84,92 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_TakeOffOnlyWhatIsOffSaleForGood_When_TheCutOffPasses()
+    {
+        Guid retired = await AddProductAsync("RETIRED"), leftRange = await AddProductAsync("LEFT"),
+            leftRunOut = await AddProductAsync("LEFT-RUN-OUT"), soldOut = await AddProductAsync("SOLD-OUT"),
+            comingBack = await AddProductAsync("COMING-BACK");
+        var products = new ProductStore(_db, _clock);
+        await products.SetRunOutAsync(soldOut, 5m, UnitOfMeasure.Each);
+        await products.SetRunOutAsync(leftRunOut, 5m, UnitOfMeasure.Each);
+        int order = await AddOrderAsync(
+            LocationOrderState.Pending, CutOff.AddMinutes(-30), _product, retired, leftRange, leftRunOut, soldOut, comingBack);
+        int other = await AddOrderAsync(LocationOrderState.Pending, CutOff.AddMinutes(-20), soldOut);
+        int late = await AddOrderAsync(LocationOrderState.Pending, CutOff, _product, retired);
+        int draft = await AddOrderAsync(LocationOrderState.Draft, null, _product, retired);
+        _db.OrderReplacements.AddRange(
+            new OrderReplacement { OrderId = order, ProductId = retired, ReplacementId = _product },
+            new OrderReplacement { OrderId = order, ProductId = _product, ReplacementId = leftRange });
+        await _db.SaveChangesAsync();
+        await MarkAsync(retired, ProductAvailability.Unavailable);
+        await MarkAsync(comingBack, ProductAvailability.TemporarilyUnavailable);
+        await _db.CatalogItems.Where(item => item.Id == leftRange || item.Id == leftRunOut)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true));
+
+        // The two orders asked for more than there was, so the product is unavailable now.
+        Assert.False(await _db.ListedItems().AnyAsync(item => item.Id == soldOut));
+
+        _clock.SetUtcNow(CutOff);
+        Assert.Equal(2, await AcceptDueAsync());
+        Assert.Equal(0, await AcceptDueAsync());
+
+        LocationOrder accepted = await ReadAsync(order);
+        Assert.Equal((LocationOrderState.Accepted, CutOff, 1),
+            (accepted.State, accepted.AcceptedAtUtc!.Value, accepted.Revision));
+        Assert.Equal(new[] { _product, soldOut, comingBack }.Order(), accepted.Lines.Select(line => line.ProductId).Order());
+        Assert.Equal(
+            new[]
+            {
+                (retired, NotSuppliedReason.Retired), (leftRange, NotSuppliedReason.NoActiveRange),
+                (leftRunOut, NotSuppliedReason.NoActiveRange)
+            }.Order(),
+            accepted.NotSuppliedLines.Select(line => (line.ProductId, line.Reason)).Order());
+        Assert.All(accepted.NotSuppliedLines, line => Assert.Equal((3m, UnitOfMeasure.Each, 2m, CutOff),
+            (line.Quantity, line.Unit, line.UnitPrice, line.RemovedAtUtc)));
+
+        // What was ordered instead of another product goes with its line.
+        Assert.Equal(_product, Assert.Single(await _db.OrderReplacements.AsNoTracking().ToListAsync()).ReplacementId);
+
+        LocationOrder whole = await ReadAsync(other);
+        Assert.Equal((LocationOrderState.Accepted, 1, 0), (whole.State, whole.Lines.Count, whole.NotSuppliedLines.Count));
+        foreach ((int id, LocationOrderState state) in new[]
+                 {
+                     (late, LocationOrderState.Pending), (draft, LocationOrderState.Draft)
+                 })
+        {
+            LocationOrder untouched = await ReadAsync(id);
+            Assert.Equal((state, 2, 0), (untouched.State, untouched.Lines.Count, untouched.NotSuppliedLines.Count));
+        }
+
+        // The product is back on sale before the next cut-off, so that order keeps it.
+        await MarkAsync(retired, ProductAvailability.Active);
+        _clock.SetUtcNow(CutOff.AddDays(1));
+        Assert.Equal(1, await AcceptDueAsync());
+        LocationOrder kept = await ReadAsync(late);
+        Assert.Equal((LocationOrderState.Accepted, 2, 0), (kept.State, kept.Lines.Count, kept.NotSuppliedLines.Count));
+    }
+
+    [Fact]
+    public async Task Should_CancelTheOrder_When_NothingOnItCanBeSupplied()
+    {
+        Guid retired = await AddProductAsync("RETIRED");
+        int empty = await AddOrderAsync(LocationOrderState.Pending, CutOff.AddMinutes(-30), retired);
+        int next = await AddOrderAsync(LocationOrderState.Pending, CutOff.AddMinutes(-20), _product, retired);
+        await MarkAsync(retired, ProductAvailability.Unavailable);
+        _clock.SetUtcNow(CutOff);
+
+        Assert.Equal(1, await AcceptDueAsync());
+        Assert.Equal(0, await AcceptDueAsync());
+
+        LocationOrder cancelled = await ReadAsync(empty);
+        Assert.Equal((LocationOrderState.Cancelled, null, 1),
+            (cancelled.State, cancelled.AcceptedAtUtc, cancelled.Revision));
+        Assert.Empty(cancelled.Lines);
+        Assert.Equal(CutOff, Assert.Single(cancelled.NotSuppliedLines).RemovedAtUtc);
+        Assert.Equal(LocationOrderState.Accepted, (await ReadAsync(next)).State);
+    }
+
+    [Fact]
     public async Task Should_RefuseTheRepsChanges_When_TheCutOffPassedButTheOrderIsNotMarkedYet()
     {
         int order = await AddOrderAsync(LocationOrderState.Pending, CutOff.AddMinutes(-30));
@@ -154,15 +241,29 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
     private Task<int> AcceptDueAsync() => new OrderAcceptanceStore(_db, _cutOff, _clock).AcceptDueAsync();
 
     private Task<LocationOrder> ReadAsync(int id) =>
-        _db.LocationOrders.AsNoTracking().Include(order => order.Lines).SingleAsync(order => order.Id == id);
+        _db.LocationOrders.AsNoTracking().Include(order => order.Lines).Include(order => order.NotSuppliedLines)
+            .SingleAsync(order => order.Id == id);
 
-    private async Task<int> AddOrderAsync(LocationOrderState state, DateTimeOffset? submittedAt)
+    private async Task<Guid> AddProductAsync(string sku) =>
+        (await new CatalogStore(_db, _clock).TryAddAsync(sku, sku, 2m)).Item!.Id;
+
+    private Task MarkAsync(Guid product, ProductAvailability availability) =>
+        _db.CatalogItems.Where(item => item.Id == product)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, availability));
+
+    /// <summary>Adds an order for 3 of each product, or of the usual one when none is given.</summary>
+    private async Task<int> AddOrderAsync(
+        LocationOrderState state, DateTimeOffset? submittedAt, params Guid[] products)
     {
         var order = new LocationOrder
         {
             LocationId = _shop, RepId = Colm, State = state, CapturedAtUtc = CutOff.AddDays(-4),
             SubmittedAtUtc = submittedAt,
-            Lines = [new LocationOrderLine { ProductId = _product, Quantity = 3, UnitPrice = 2m }]
+            Lines =
+            [
+                .. products.DefaultIfEmpty(_product)
+                    .Select(product => new LocationOrderLine { ProductId = product, Quantity = 3, UnitPrice = 2m })
+            ]
         };
         _db.LocationOrders.Add(order);
         await _db.SaveChangesAsync();

@@ -8,19 +8,65 @@
 <p class="eyebrow">Field salesperson</p>
 <h1>Rep home</h1>
 <p><a class="btn btn-primary" asp-page="./Locations">Find a Location</a></p>
+@if (Model.Home.NotSupplied.Length > 0)
+{
+    <section class="card">
+        <h2>Not supplied</h2>
+        <details class="not-supplied" open="@Model.ShowNotSupplied">
+            <summary>@Model.Home.NotSuppliedText</summary>
+            <p>These products were Unavailable at the order cut-off, so they were taken off the Orders. Recording a Call at the Location also clears its Orders from this list.</p>
+            <ul class="products" role="list">
+                @foreach (NotSuppliedOrderDto row in Model.Home.NotSupplied)
+                {
+                    <li id="not-supplied-@row.Order.Id" class="@(row.ToldAt is null ? null : "told")">
+                        <div>
+                            <h3><a asp-page="./LocationHub" asp-route-locationId="@row.LocationId">@row.Location</a></h3>
+                            <p>@row.Customer, @row.Town</p>
+                            <partial name="_RecordedOrder" model="new RecordedOrderRow(row.LocationId, row.Order, null)" />
+                            <ul class="counts">
+                                @foreach (NotSuppliedLineDto line in row.Lines)
+                                {
+                                    <li>
+                                        <partial name="_SavedProduct" model="line.Product" />
+                                        <div>@line.Text</div>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                        <form method="post">
+                            <input type="hidden" name="locationId" value="@row.LocationId" />
+                            <input type="hidden" name="orderId" value="@row.Order.Id" />
+                            @if (row.ToldAt is { } toldAt)
+                            {
+                                <span>Told them at <time datetime="@toldAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@toldAt.ToString("HH:mm", CultureInfo.InvariantCulture)</time></span>
+                                <button type="submit" class="btn btn-secondary" asp-page-handler="Undo"
+                                        aria-label="Undo Told them for Order @row.Order.Id">Undo</button>
+                            }
+                            else
+                            {
+                                <button type="submit" class="btn btn-primary" asp-page-handler="Told"
+                                        aria-label="Told them about Order @row.Order.Id">Told them</button>
+                            }
+                        </form>
+                    </li>
+                }
+            </ul>
+        </details>
+    </section>
+}
 <section class="card">
     <h2>Today</h2>
     <p>
-        <time datetime="@Model.Day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Day.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
+        <time datetime="@Model.Home.Today.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Home.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
     </p>
-    @if (Model.Day.Activities.Length == 0)
+    @if (Model.Home.Today.Activities.Length == 0)
     {
         <p>You have no Calls or Orders today.</p>
     }
     else
     {
         <ol class="day" role="list">
-            @foreach (RecordedActivityDto activity in Model.Day.Activities)
+            @foreach (RecordedActivityDto activity in Model.Home.Today.Activities)
             {
                 <li>
                     <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
@@ -47,6 +93,6 @@
     }
 </section>
 <section class="card">
-    <h2>Visits and exceptions</h2>
-    <p>Scheduled visits and order exceptions are not available yet.</p>
+    <h2>Visits</h2>
+    <p>Scheduled visits are not available yet.</p>
 </section>

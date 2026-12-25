@@ -178,6 +178,38 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_RememberWhatALowProductWasReplacedWith_While_ThatIsOnTheOrder()
+    {
+        await AddCallAsync(DateTimeOffset.UtcNow, (_plasters, true));
+        await MakeUnavailableAsync(_plasters);
+        Guid submission = Guid.NewGuid();
+        int order = 0;
+        for (int i = 0; i < 2; i++)
+            order = (await _store.StartAsync(_shop, Colm, submission, new OrderEntry(_gauze, 2), _plasters)).OrderId!.Value;
+        Assert.Equal([_gauze], await ReadReplacementsAsync());
+
+        // Changing the quantity on its own keeps it, and taking the replacement off forgets it.
+        await SetAsync(order, _gauze, 3);
+        Assert.Equal([_gauze], await ReadReplacementsAsync());
+        await _store.RemoveLineAsync(_shop, Colm, order, _gauze);
+        Assert.Empty(await ReadReplacementsAsync());
+        await SetAsync(order, _gauze, 3);
+        Assert.Empty(await ReadReplacementsAsync());
+
+        // A product does not replace itself, or one that does not exist.
+        foreach (Guid replaced in new[] { _gauze, Guid.NewGuid(), _plasters })
+            Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(
+                _shop, Colm, order, new OrderEntry(_gauze, 4), replaces: replaced)).Status);
+        Assert.Equal([_gauze], await ReadReplacementsAsync());
+        Assert.Equal(1, await _db.OrderReplacements.CountAsync());
+        await _store.DeleteAsync(_shop, Colm, order);
+        Assert.Equal(0, await _db.OrderReplacements.CountAsync());
+
+        async Task<IReadOnlyList<Guid>> ReadReplacementsAsync() =>
+            Assert.Single((await ReadAsync(order)).Low!.Items).ReplacementIds;
+    }
+
+    [Fact]
     public async Task Should_TakeLowProductsFromTheRightCall_When_ThereAreSeveral()
     {
         Assert.Null((await ReadAsync(null)).Low);

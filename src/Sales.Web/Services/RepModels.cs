@@ -48,6 +48,31 @@ public sealed record RecordedActivityDto(
 
 public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
 
+/// <summary>An order that lost products at its cut-off.</summary>
+/// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
+public sealed record NotSuppliedOrderDto(
+    RecordedOrderDto Order,
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    DateTimeOffset? ToldAt,
+    NotSuppliedLineDto[] Lines);
+
+/// <param name="NotSupplied">
+///     The orders that the rep has not told the customer about, and those that they told them about today.
+/// </param>
+public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSupplied)
+{
+    /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
+    public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
+    {
+        0 => "No Orders left to tell customers about",
+        1 => "1 Order to tell the customer about",
+        var count => $"{count} Orders to tell customers about"
+    };
+}
+
 public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
@@ -71,6 +96,9 @@ public sealed record RepLocationDto(
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
 /// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
 /// <param name="IsRetired">Whether Head Office retired the product, so that it is unavailable whatever its Ranges are.</param>
+/// <param name="IsRemovedAtCutOff">
+///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
+/// </param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -80,13 +108,26 @@ public sealed record RepProductDto(
     string Availability,
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
-    bool IsRetired = false)
+    bool IsRetired = false,
+    bool IsRemovedAtCutOff = false)
 {
     /// <summary>
-    ///     The names of the products that replace it, without those that are Unavailable or that the rep may not see.
-    ///     Empty while it is Active.
+    ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
+    ///     not Active either has its own.
     /// </summary>
-    public string[] ReplacedBy { get; init; } = [];
+    public RepProductDto[] Replacements { get; init; } = [];
+
+    /// <summary>The names of the products that replace it, without those that are Unavailable.</summary>
+    private string[] ReplacedBy =>
+    [
+        .. Replacements.Where(product => product.Availability != AvailabilityNames.Unavailable)
+            .Select(product => product.Name)
+    ];
+
+    /// <summary>Finds a product that replaces this one, or that replaces one that does.</summary>
+    internal RepProductDto? FindReplacement(Guid id) =>
+        Array.Find(Replacements, product => product.Id == id) ??
+        Replacements.Select(product => product.FindReplacement(id)).FirstOrDefault(product => product is not null);
 
     /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
@@ -95,8 +136,13 @@ public sealed record RepProductDto(
         : RunOutRemaining <= 0m ? "none left to order, and no restock"
         : "no longer in an active Range";
 
+    /// <summary><see cref="UnavailableReason" />, and what replaces the product.</summary>
+    public string UnavailableExplanation => UnavailableReason + AvailabilityNames.ReplacedBySentence(ReplacedBy);
+
     /// <summary>What to say on its own about a product that cannot be ordered.</summary>
-    public string UnavailableNotice => IsComingBack ? BackInStock : $"{AvailabilityText}: {UnavailableReason}";
+    public string UnavailableNotice => IsComingBack
+        ? BackInStock + AvailabilityNames.ReplacedBySentence(ReplacedBy)
+        : $"{AvailabilityText}: {UnavailableExplanation}";
 
     public string AvailabilityText => AvailabilityNames.Text(Availability);
 
@@ -169,7 +215,10 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced);
+
+/// <summary>Says that the rep orders one product instead of another.</summary>
+public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
 
 public sealed record SavedCallDto(int Id, string Channel);
 
@@ -212,7 +261,9 @@ public sealed record DraftOrderLineDto(
 
 /// <param name="Unit">What the count is in.</param>
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
-public sealed record LowProductDto(RepProductDto Product, decimal? Count, string Unit, bool WasRemoved)
+/// <param name="ReplacementIds">The products on this order that the rep ordered instead.</param>
+public sealed record LowProductDto(
+    RepProductDto Product, decimal? Count, string Unit, bool WasRemoved, Guid[] ReplacementIds)
 {
     public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, isLow: true);
 }
@@ -301,11 +352,17 @@ public sealed record OrderCallDto(int Id, string Channel)
     public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
 }
 
+/// <summary>What was taken off an order at its cut-off.</summary>
+/// <param name="ToldAt">When the rep who took the order said that they told the customer, or null.</param>
+/// <param name="SettledAt">When the first call at the location after the cut-off was, which settles it too, or null.</param>
+public sealed record SavedNotSuppliedDto(DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, NotSuppliedLineDto[] Lines);
+
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
+/// <param name="NotSupplied">Null when the order lost nothing at its cut-off.</param>
 public sealed record SavedOrderRecordDto(
     int Id,
     LocationDto Location,
@@ -317,10 +374,14 @@ public sealed record SavedOrderRecordDto(
     DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCallDto? Call,
+    SavedNotSuppliedDto? NotSupplied,
     SavedOrderLineDto[] Lines)
 {
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
+
+    /// <summary>Only the rep who took the order says whether they told the customer, until a call settles it.</summary>
+    public bool CanTell => RepName is null && NotSupplied is { SettledAt: null };
 
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
@@ -331,6 +392,8 @@ public sealed record SavedOrderRecordDto(
         (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
         (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
         ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
+        ("Cancelled", _) when NotSupplied is not null =>
+            "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
         ("Cancelled", _) => "Nothing on this Order will be supplied.",
         _ => null
     };

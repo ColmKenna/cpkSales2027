@@ -41,7 +41,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains($"Created {name} with 2 products.", details);
         Assert.Contains($"SUN-0-{key}</a>", details);
         Assert.DoesNotContain($"SUN-2-{key}", details);
-        Assert.Matches($@"href=""{range}"">{name} <span>2 products</span>", await ReadAsync(browser, List));
+        AssertCounts(await ReadAsync(browser, List), range, name, 2, 2, 0);
 
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         using HttpClient repBrowser = site.Browser(rep);
@@ -140,7 +140,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains($"{key}-2</a>", details);
         string list = await ReadAsync(browser, List);
         foreach ((string range, int year) in new[] { (source, 2026), (copy, 2027) })
-            Assert.Matches($@"href=""{range}"">Summer {year} {key} <span>2 products</span>", list);
+            AssertCounts(list, range, $"Summer {year} {key}", 2, 2, 0);
 
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         using HttpClient repBrowser = site.Browser(rep);
@@ -353,7 +353,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         string page = await ReadAsync(browser, archive);
         Assert.Contains("2 products become Unavailable", page);
         Assert.Contains("1 product stays on sale via other Ranges", page);
-        Assert.Contains("1 open Order will still be processed", page);
+        Assert.Contains("1 open Order will still be processed, without the products that are Unavailable", page);
         Assert.Contains($@"action=""{archive}""", page);
 
         // The one on an open order has the same rank as the other, so they are listed by code.
@@ -440,6 +440,40 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_ListRangesInOneStatusWithTheirCounts_When_Browsing()
+    {
+        string key = NewKey();
+        Guid[] products = await site.AddProductsAsync($"{key}-1", $"{key}-2", $"{key}-3");
+        using HttpClient browser = HeadOffice();
+        using HttpClient api = HeadOfficeApi();
+        int core = await CreateAsync(api, $"Core {key}", products[2]);
+        int summer = await CreateAsync(api, $"Summer {key}", products);
+        await AssertStatusAsync(HttpStatusCode.OK, api.PutAsJsonAsync(
+            $"/api/v1/staff/head-office/products/{products[2]}/availability", new { markedAs = "TemporarilyUnavailable" }));
+        const string archivedList = $"{List}?status=Archived";
+
+        string active = await ReadAsync(browser, List);
+        Assert.Contains($@"href=""{archivedList}"">Archived</a>", active);
+        Assert.Matches(@"<a [^>]*aria-current=""page""[^>]*>Active</a>", active);
+        AssertCounts(active, $"{List}/{core}", $"Core {key}", 1, 0, 1);
+        AssertCounts(active, $"{List}/{summer}", $"Summer {key}", 3, 2, 1);
+        Assert.DoesNotContain(key, await ReadAsync(browser, archivedList));
+
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(
+            $"{Api}/{summer}/archive", new { unavailable = 2, stayOnSale = 1 }));
+        active = await ReadAsync(browser, List);
+        Assert.DoesNotContain($"Summer {key}", active);
+        string archived = await ReadAsync(browser, archivedList);
+        AssertCounts(archived, $"{List}/{summer}", $"Summer {key}", 3, 0, 3);
+        Assert.DoesNotContain($"Core {key}", archived);
+        Assert.Contains($@"href=""{archivedList}"">Ranges</a>", await ReadAsync(browser, $"{List}/{summer}"));
+        Assert.Contains($@"href=""{List}"">Ranges</a>", await ReadAsync(browser, $"{List}/{core}"));
+
+        await AssertStatusAsync(HttpStatusCode.BadRequest, browser.GetAsync($"{List}?status=Deleted"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{Api}?archived=maybe"));
+    }
+
+    [Fact]
     public async Task Should_ListEveryProduct_When_TheRangeHasMoreThanOnePage()
     {
         string key = NewKey();
@@ -522,6 +556,11 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
                 otherApi.DeleteAsync($"{Api}/{id}/products/{product}?allowUnavailable=true"));
         }
     }
+
+    private static void AssertCounts(
+        string list, string range, string name, int products, int available, int unavailable) =>
+        Assert.Matches(
+            $@"href=""{range}"">{name}</a></td>\s*<td>{products}</td>\s*<td>{available}</td>\s*<td>{unavailable}</td>", list);
 
     private static string NewKey() => Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
 
