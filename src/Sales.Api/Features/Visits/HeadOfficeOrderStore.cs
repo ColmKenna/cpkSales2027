@@ -133,7 +133,13 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .Select(line => new
                     {
                         Ordered = new OrderedLine(
-                            line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice),
+                            line.ProductId,
+                            line.IsFree,
+                            line.Quantity,
+                            line.Unit,
+                            line.UnitPrice,
+                            line.PriceBeforeOverride,
+                            line.OverrideReason),
                         line.Product.Sku,
                         line.Product.Name
                     })
@@ -171,18 +177,15 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 : null,
             DespatchWindow.For(order.State, order.Despatched, order.AcceptedAtUtc, submittedAt, calendar.Today),
             [
-                // Submitting an order fixes the price of every line.
                 .. order.Lines
                     .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Sku, StringComparer.Ordinal)
                     .ThenBy(line => line.Ordered.IsFree)
-                    .Select(line => new SavedOrderLine(
-                        line.Ordered.ProductId,
+                    .Select(line => SavedOrderLine.From(
+                        line.Ordered,
                         new SavedProduct(line.Sku, line.Name),
-                        line.Ordered.Quantity,
-                        line.Ordered.Unit,
-                        line.Ordered.UnitPrice!.Value,
-                        DespatchStore.ShareOf(line.Ordered, order.Lines.Select(other => other.Ordered), despatches)))
+                        order.Lines.Select(other => other.Ordered),
+                        despatches))
             ],
             [
                 .. order.NotSupplied
