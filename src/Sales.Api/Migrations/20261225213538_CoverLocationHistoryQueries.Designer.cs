@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225204813_CoverLocationHistoryQueries")]
-partial class _20261225204813_CoverLocationHistoryQueries
+[Migration("20261225213538_CoverLocationHistoryQueries")]
+partial class _20261225213538_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -565,6 +565,12 @@ partial class _20261225204813_CoverLocationHistoryQueries
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("nvarchar(256)");
+
+                b.Property<int?>("TravelMinutes")
+                    .HasColumnType("int");
+
+                b.Property<int?>("WorkingDayMinutes")
+                    .HasColumnType("int");
 
                 b.HasKey("Id");
 
@@ -2027,6 +2033,9 @@ partial class _20261225204813_CoverLocationHistoryQueries
                     .HasColumnType("date");
 
                 b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
                     .HasColumnType("int");
 
                 b.Property<DateOnly?>("ScheduledOn")

@@ -7,6 +7,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
     private const string AllowancesPath = "/api/v1/staff/manager/allowances";
+    private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -42,6 +43,15 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         string repId, decimal percent, int freePerMonth, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<RepAllowanceDto>(
             $"{AllowancesPath}/{Uri.EscapeDataString(repId)}", new { percent, freePerMonth }, cancellationToken);
+
+    /// <summary>Reads every current rep with how much fits in their day.</summary>
+    internal Task<ApiCallResult<RepWorkingDayDto[]>> GetRepWorkingDaysAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepWorkingDayDto[]>(WorkingDaysPath, cancellationToken);
+
+    internal Task<ApiCallResult<RepWorkingDayDto>> SetRepWorkingDayAsync(
+        string repId, int minutes, int travelMinutes, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<RepWorkingDayDto>(
+            $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(

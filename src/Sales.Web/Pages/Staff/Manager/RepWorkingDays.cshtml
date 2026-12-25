@@ -1,0 +1,61 @@
+@page "/manager/working-days"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Manager.RepWorkingDaysModel
+@{
+    ViewData["Title"] = "Working days";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <span aria-current="page">Working days</span>
+</nav>
+<h1>Working days</h1>
+<p>A rep's planner adds up the visits on each day and says when they take longer than the Working Day. The rep can still
+    schedule more.</p>
+<p><strong>Working Day:</strong> how long the rep works on a day, such as 7.5 hours.</p>
+<p><strong>Travel for each visit:</strong> the minutes to add to every visit for getting there.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>Reps</h2>
+    @if (Model.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator adds one by giving a user the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @for (int i = 0; i < Model.Reps.Length; i++)
+            {
+                RepWorkingDayDto rep = Model.Reps[i];
+                bool isSent = !ViewData.ModelState.IsValid && rep.Id == Model.RepId;
+                <li>
+                    <div class="tier-product">
+                        <strong>@rep.Name</strong>
+                        <div class="source">@rep.Email</div>
+                    </div>
+                    <form method="post" class="form-row" asp-page="./RepWorkingDays">
+                        <input type="hidden" name="RepId" value="@rep.Id" />
+                        <div class="field">
+                            <label for="hours-@i">Working Day in hours<span class="sr-only"> for @rep.Name</span></label>
+                            <input id="hours-@i" name="Hours" value="@(isSent ? Model.Hours : rep.HoursText)" type="text"
+                                   inputmode="decimal" autocomplete="off" aria-describedby="hours-error-@i" aria-invalid="@(isSent ? InvalidField("Hours") : null)" />
+                            <span id="hours-error-@i">@if (isSent) { @Html.ValidationMessage("Hours") }</span>
+                        </div>
+                        <div class="field">
+                            <label for="travel-@i">Travel for each visit in minutes<span class="sr-only"> for @rep.Name</span></label>
+                            <input id="travel-@i" name="TravelMinutes" value="@(isSent ? Model.TravelMinutes : rep.TravelMinutes)" type="text"
+                                   inputmode="numeric" autocomplete="off" aria-describedby="travel-error-@i" aria-invalid="@(isSent ? InvalidField("TravelMinutes") : null)" />
+                            <span id="travel-error-@i">@if (isSent) { @Html.ValidationMessage("TravelMinutes") }</span>
+                        </div>
+                        <button class="btn btn-secondary" type="submit">Save<span class="sr-only">: @rep.Name</span></button>
+                    </form>
+                </li>
+            }
+        </ul>
+    }
+</section>

@@ -13,7 +13,7 @@ public sealed class PlannerModelTests
     [Fact]
     public void Should_PutTheMostUrgentTownFirst_When_LocationsWaitForADay()
     {
-        var planner = new PlannerDto(Today, Today.AddDays(-2),
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 15),
         [
             At(1, "Arklow", Visit(5, 11)),
             At(2, "Rathdrum", Visit(1, 8)),
@@ -57,8 +57,58 @@ public sealed class PlannerModelTests
         Assert.Equal("Not visited", location.DescribeResult(Today.AddDays(-1), Today));
         Assert.Null(location.DescribeResult(Today, Today));
         Assert.Equal("Visited", location.DescribeResult(Today.AddDays(1), Today));
-        Assert.Equal([Today.AddDays(-1), Today, Today.AddDays(1)], location.Days);
+        Assert.Equal([Today, Today.AddDays(1)], location.Days);
+        Assert.Equal(Today.AddDays(-1), location.MissedDay);
+        Assert.Equal([false, true, false], new[] { -1, 0, 1 }.Select(day => location.CanMove(Today.AddDays(day))));
+
+        // The missed visit comes first when the rep picks the Location.
+        Assert.Null(location.DayToMove);
+        Assert.Equal(Today, At(1, "Arklow", Visit(-9, 9, scheduledOn: 0)).DayToMove);
+        Assert.False(At(1, "Arklow", Visit(-9, 9, 0, "Done")).CanSchedule);
     }
+
+    [Fact]
+    public void Should_SayWhyADayIsNotOffered_When_TheVisitCannotBeMadeOnIt()
+    {
+        PlannedLocationDto location = At(1, "Arklow", Visit(2, 20), Visit(-5, 8, scheduledOn: 1)) with
+        {
+            Closure = new ClosedDaysDto(Today.AddDays(3), Today.AddDays(4))
+        };
+
+        Assert.Equal("The visit is not due yet on this day.", location.FindProblem(Today, Today, null));
+        Assert.Null(location.FindProblem(Today, Today, Today.AddDays(1)));
+        Assert.Null(location.FindProblem(Today.AddDays(2), Today, null));
+        Assert.Equal("The Location is temporarily closed on this day.", location.FindProblem(Today.AddDays(4), Today, null));
+    }
+
+    [Fact]
+    public void Should_AddTheVisitsAndTheirTravel_When_ADayIsPlanned()
+    {
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 20),
+        [
+            // One visit completes both, and takes as long as the longest that was asked for.
+            At(1, "Arklow", Visit(-20, -10, 1, minutes: 200), Visit(-9, 9, 1), Visit(-9, 9, 2, minutes: 10)) with { Minutes = 30 },
+            At(2, "Arklow", Visit(-9, 9, 1, "Done")) with { Minutes = 240 },
+            At(3, "Arklow", Visit(-9, 9, 3)),
+            At(4, "Arklow", Visit(-9, 9, scheduledOn: -1)) with { Minutes = 45 },
+            At(5, "Arklow", Visit(-9, 9)) with { Minutes = 45 }
+        ]);
+
+        Assert.Equal(new DayLoad(480, 480, 0), planner.LoadOn(Today.AddDays(1)));
+        Assert.Equal(new DayLoad(30, 480, 0), planner.LoadOn(Today.AddDays(2)));
+        Assert.Equal(new DayLoad(20, 480, 1), planner.LoadOn(Today.AddDays(3)));
+        Assert.Null(planner.LoadOn(Today));
+        Assert.Null(planner.LoadOn(Today.AddDays(-1)));
+        Assert.Equal((45, null), (planner.Locations[4].UnscheduledMinutes, planner.Locations[2].UnscheduledMinutes));
+    }
+
+    [Theory]
+    [InlineData(500, "8h 20m of 8h · Over by 20m")]
+    [InlineData(480, "8h of 8h")]
+    [InlineData(45, "45m of 8h")]
+    [InlineData(600, "10h of 8h · Over by 2h")]
+    public void Should_SayHowFarTheDayIsOver_When_ItsVisitsDoNotFit(int minutes, string text) =>
+        Assert.Equal(text, new DayLoad(minutes, 480, 0).Text);
 
     [Fact]
     public void Should_KeepShapeAndDistance_When_PositionsArePlaced()
@@ -104,9 +154,9 @@ public sealed class PlannerModelTests
 
     private static PlannedLocationDto At(int id, string town, params PlannedVisitDto[] visits) =>
         new(new LocationDto(id, $"Shop {id}", new TownDto(town[0], town, "Wicklow", "Leinster")),
-            "Murphy Group", null, null, null, visits);
+            "Murphy Group", null, null, null, null, visits);
 
-    private static PlannedVisitDto Visit(int starts, int ends, int? scheduledOn = null, string state = "Open") =>
+    private static PlannedVisitDto Visit(int starts, int ends, int? scheduledOn = null, string state = "Open", int? minutes = null) =>
         new(Today.AddDays(starts), Today.AddDays(ends), state, state == "Open" && ends < 0,
-            scheduledOn is { } day ? Today.AddDays(day) : null);
+            scheduledOn is { } day ? Today.AddDays(day) : null, state == "Open" && scheduledOn is null or < 0, minutes);
 }
