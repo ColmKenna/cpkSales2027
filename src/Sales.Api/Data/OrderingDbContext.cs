@@ -64,6 +64,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
     public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
+    public DbSet<VisitDue> VisitDues => Set<VisitDue>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
     public DbSet<BatchReversal> BatchReversals => Set<BatchReversal>();
@@ -241,6 +242,13 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(closure.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(closure.Property(c => c.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
             closure.Property(c => c.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<VisitDue>(due =>
+        {
+            due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
+            due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
+            due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique();
         });
 
         modelBuilder.Entity<TerritoryAssignment>(assignment =>

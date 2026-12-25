@@ -1,0 +1,211 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>
+///     Keeps the visits that are due in step with how often each location should be visited. Visits that are done,
+///     cancelled or overdue stay as they are, and no visit is made for a period that has already ended.
+/// </summary>
+internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvider)
+{
+    private const int LocationsPerRead = 500;
+
+    private readonly BusinessCalendar _calendar = new(timeProvider);
+
+    /// <summary>Lists a location's visits that are overdue, due now or still to come, first deadline first.</summary>
+    public async Task<IReadOnlyList<VisitDueSummary>> ListAsync(
+        int locationId, CancellationToken cancellationToken = default)
+    {
+        DateOnly today = _calendar.Today;
+        return await db.VisitDues.AsNoTracking()
+            .Where(due => due.LocationId == locationId && (due.State == VisitDueState.Open || due.EndsOn >= today))
+            .OrderBy(due => due.StartsOn)
+            .Select(due => new VisitDueSummary(
+                due.StartsOn, due.EndsOn, due.State, due.State == VisitDueState.Open && due.EndsOn < today))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     Brings every location up to date and returns how many of them needed it. Several servers can run it at once.
+    /// </summary>
+    public async Task<int> GenerateAsync(CancellationToken cancellationToken = default)
+    {
+        int updated = 0, last = 0;
+        while (true)
+        {
+            int[] locations = await db.Locations.Where(l => l.Id > last).OrderBy(l => l.Id).Select(l => l.Id)
+                .Take(LocationsPerRead)
+                .ToArrayAsync(cancellationToken);
+            if (locations.Length == 0)
+                return updated;
+
+            // Nearly always nothing has changed, so only locations that need it get a transaction.
+            List<Changes> outdated = await FindChangesAsync(locations[0], locations[^1], cancellationToken);
+            foreach (int locationId in outdated.Select(changes => changes.LocationId))
+                if (await db.InSerializableTransactionAsync(
+                        cancellation => UpdateAsync(locationId, cancellation), cancellationToken))
+                    updated++;
+            db.ChangeTracker.Clear();
+            last = locations[^1];
+        }
+    }
+
+    /// <summary>
+    ///     Brings one location up to date, in the caller's serializable transaction. Returns whether anything changed.
+    /// </summary>
+    public async Task<bool> UpdateAsync(int locationId, CancellationToken cancellationToken)
+    {
+        if (await FindChangesAsync(locationId, locationId, cancellationToken) is not [var changes])
+            return false;
+
+        db.VisitDues.RemoveRange(changes.Unwanted);
+        foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
+            due.EndsOn = endsOn;
+        foreach (CyclePeriod period in changes.Missing)
+        {
+            // A visit in the period may have come before the visit due, such as when the frequency has just changed.
+            DateTimeOffset startsAt = BusinessCalendar.StartOf(period.StartsOn);
+            int? callId = period.StartsOn > _calendar.Today
+                ? null
+                : await db.Calls
+                    .Where(call => call.LocationId == locationId && call.Channel == CallChannel.InPerson &&
+                        call.CapturedAtUtc >= startsAt)
+                    .OrderBy(call => call.CapturedAtUtc)
+                    .Select(call => (int?)call.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+            db.VisitDues.Add(new VisitDue
+            {
+                LocationId = locationId,
+                StartsOn = period.StartsOn,
+                EndsOn = period.EndsOn,
+                State = callId is null ? VisitDueState.Open : VisitDueState.Done,
+                CallId = callId
+            });
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    /// <param name="Unwanted">Visits that are not overdue and don't belong to the location's periods any more.</param>
+    /// <param name="Resized">Visits whose period now ends on another day.</param>
+    /// <param name="Missing">Periods that have no visit due yet.</param>
+    private sealed record Changes(
+        int LocationId,
+        IReadOnlyList<VisitDue> Unwanted,
+        IReadOnlyList<(VisitDue Due, DateOnly EndsOn)> Resized,
+        IReadOnlyList<CyclePeriod> Missing);
+
+    /// <summary>Compares locations with what they should have, and leaves out those that are up to date.</summary>
+    private async Task<List<Changes>> FindChangesAsync(
+        int firstLocationId, int lastLocationId, CancellationToken cancellationToken)
+    {
+        DateOnly today = _calendar.Today;
+        var locations = await db.Locations
+            .Where(l => l.Id >= firstLocationId && l.Id <= lastLocationId)
+            .Select(l => new
+            {
+                l.Id,
+                Own = db.LocationVisitPlans.Where(plan => plan.LocationId == l.Id)
+                    .Select(plan => new { plan.EveryWeeks, plan.CycleStart })
+                    .SingleOrDefault(),
+
+                // The most demanding, as MostDemanding.VisitEveryWeeks settles it.
+                ProfileEveryWeeks = db.LocationProfileLinks.Where(link => link.LocationId == l.Id)
+                    .Min(link => link.Profile.VisitEveryWeeks),
+                IsClosed = l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
+                ReopenedAtUtc = l.PermanentClosures.OrderByDescending(c => c.ReopenedAtUtc)
+                    .Select(c => c.ReopenedAtUtc)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken);
+        ILookup<int, TemporaryClosure> closures = (await db.TemporaryClosures.AsNoTracking()
+                .Where(c => c.LocationId >= firstLocationId && c.LocationId <= lastLocationId && c.EndsOn >= today)
+                .ToListAsync(cancellationToken))
+            .ToLookup(c => c.LocationId);
+
+        // No period is longer than the longest frequency, so this has every one that is not over.
+        DateOnly earliest = today.AddDays(-LocationProfileRules.MaxVisitEveryWeeks * 7);
+        ILookup<int, VisitDue> dues = (await db.VisitDues
+                .Where(due => due.LocationId >= firstLocationId && due.LocationId <= lastLocationId &&
+                    due.StartsOn >= earliest)
+                .ToListAsync(cancellationToken))
+            .ToLookup(due => due.LocationId);
+
+        List<Changes> all = [];
+        foreach (var location in locations)
+        {
+            // A location that was reopened waits for its next period.
+            DateOnly? reopenedOn = location.ReopenedAtUtc is { } reopenedAt
+                ? DateOnly.FromDateTime(BusinessCalendar.ToLocal(reopenedAt).DateTime)
+                : null;
+            int? everyWeeks = location.IsClosed ? null : location.Own?.EveryWeeks ?? location.ProfileEveryWeeks;
+            CyclePeriod[] wanted = everyWeeks is not { } weeks
+                ? []
+                :
+                [
+                    .. VisitCycle.PeriodsFrom(
+                            today, location.Own?.CycleStart ?? VisitPlanRules.UsualCycleStart, weeks)
+                        .Where(period => reopenedOn is null || period.StartsOn > reopenedOn)
+                        .Where(period => !closures[location.Id].Any(
+                            closure => closure.StartsOn <= period.StartsOn && closure.EndsOn >= period.EndsOn))
+                ];
+            Dictionary<DateOnly, VisitDue> saved = dues[location.Id].ToDictionary(due => due.StartsOn);
+            HashSet<DateOnly> starts = [.. wanted.Select(period => period.StartsOn)];
+            var changes = new Changes(
+                location.Id,
+                [
+                    .. saved.Values.Where(due =>
+                        due.State == VisitDueState.Open && due.EndsOn >= today && !starts.Contains(due.StartsOn))
+                ],
+                [
+                    .. wanted.Where(period => saved.TryGetValue(period.StartsOn, out VisitDue? due) &&
+                            due.State == VisitDueState.Open && due.EndsOn != period.EndsOn)
+                        .Select(period => (saved[period.StartsOn], period.EndsOn))
+                ],
+                [.. wanted.Where(period => !saved.ContainsKey(period.StartsOn))]);
+            if (changes is not { Unwanted: [], Resized: [], Missing: [] })
+                all.Add(changes);
+        }
+
+        return all;
+    }
+}
+
+/// <summary>
+///     Generates visits due as the days pass. It also looks every minute, which picks up locations whose profiles or
+///     closures have changed, and catches up after the application was stopped or the database could not be reached.
+/// </summary>
+internal sealed class VisitDueService(
+    IServiceScopeFactory scopeFactory,
+    TimeProvider timeProvider,
+    ILogger<VisitDueService> logger) : BackgroundService
+{
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await GenerateAsync(stoppingToken);
+            await Task.Delay(MaxWait, timeProvider, stoppingToken);
+        }
+    }
+
+    private async Task GenerateAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
+            int updated = await scope.ServiceProvider.GetRequiredService<VisitDueStore>().GenerateAsync(stoppingToken);
+            if (updated > 0)
+                logger.LogInformation("Updated the visits due at {Count} locations.", updated);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            // An unhandled error would stop the whole application. The next attempt does what is left.
+            logger.LogError(exception, "Visits due could not be generated. Trying again shortly.");
+        }
+    }
+}

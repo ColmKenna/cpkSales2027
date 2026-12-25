@@ -25,7 +25,8 @@ internal enum SetVisitPlanStatus
 internal readonly record struct SetVisitPlanResult(SetVisitPlanStatus Status, string? Problem = null);
 
 /// <summary>Reads and sets a location's own Visit Frequency, Visit Duration and Cycle Start, for Sales Managers.</summary>
-internal sealed class VisitPlanStore(OrderingDbContext db, LocationSetupStore setups, TimeProvider timeProvider)
+internal sealed class VisitPlanStore(
+    OrderingDbContext db, LocationSetupStore setups, VisitDueStore visitDues, TimeProvider timeProvider)
 {
     private readonly BusinessCalendar _calendar = new(timeProvider);
 
@@ -56,7 +57,7 @@ internal sealed class VisitPlanStore(OrderingDbContext db, LocationSetupStore se
     /// <summary>
     ///     Replaces all of it at once, where a null leaves that part to the location's profiles. Nothing is saved
     ///     unless the location still has the plan that the caller saw, so nobody's change is undone unseen. Saving what
-    ///     is there already always works.
+    ///     is there already always works. The visits that are due follow the new plan at once.
     /// </summary>
     public Task<SetVisitPlanResult> SetAsync(
         int locationId,
@@ -98,6 +99,7 @@ internal sealed class VisitPlanStore(OrderingDbContext db, LocationSetupStore se
             }
 
             await db.SaveChangesAsync(cancellation);
+            await visitDues.UpdateAsync(locationId, cancellation);
             return new SetVisitPlanResult(SetVisitPlanStatus.Saved);
         }, cancellationToken);
 }
