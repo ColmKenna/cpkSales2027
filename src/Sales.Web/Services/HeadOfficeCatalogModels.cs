@@ -50,6 +50,38 @@ public sealed record CategoryProductsDto(CategoryLinkDto[] Path, int Matching, C
 public sealed record BasePriceDto(decimal Price, string Unit, DateTimeOffset? EffectiveFromUtc);
 public sealed record ScheduledPriceDto(decimal Price, DateOnly StartsOn);
 public sealed record CancelledPriceDto(DateOnly StartsOn);
+
+/// <summary>
+///     A price that is not above a quantity break. With a quantity it is a break from fewer, with a tier's name it is
+///     that tier's price, and with neither it is the Base Price.
+/// </summary>
+/// <param name="OtherTiers">How many more tiers are not above the break either.</param>
+public sealed record PriceNotAboveDto(decimal Price, decimal? FromQuantity, string? TierName, int OtherTiers);
+
+/// <param name="IsInUse">Whether the product is sold by the break's unit now. Otherwise the break has no effect.</param>
+/// <param name="NotAbove">Why the break may never apply, or null when it can for every Customer.</param>
+public sealed record QuantityBreakDto(
+    decimal FromQuantity, decimal Price, string Unit, bool IsInUse, PriceNotAboveDto? NotAbove)
+{
+    public string QuantityText => Units.BreakQuantityText(FromQuantity, Unit);
+    public string PriceText => Units.PriceText(Price, Unit);
+    public string Text => Units.BreakText(FromQuantity, Price, Unit);
+
+    /// <summary>Warns that the break may never apply, or returns null.</summary>
+    public string? Warning => NotAbove switch
+    {
+        null => null,
+        { TierName: { } tier, OtherTiers: var others } =>
+            $"It may never apply to Customers with {tier}" +
+            $"{(others == 0 ? "" : others == 1 ? " or 1 other Price Tier" : $" or {others} other Price Tiers")}. " +
+            $"In {tier}, the price is {Units.PriceText(NotAbove.Price, Unit)} for any quantity.",
+        { FromQuantity: { } from } =>
+            $"It may never apply, because {Units.BreakText(from, NotAbove.Price, Unit)} is not more expensive.",
+        _ => $"It may never apply, because the Base Price of {Units.PriceText(NotAbove.Price, Unit)} is not more expensive."
+    };
+}
+
+public sealed record RemovedQuantityBreakDto(decimal FromQuantity, string Unit);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
 public sealed record ProductListItemDto(int Id, string Name, bool IsArchived);
 
@@ -86,6 +118,7 @@ public sealed record ProductDetailsDto(
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
+    QuantityBreakDto[] QuantityBreaks,
     int? RestrictionGroupId,
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,

@@ -9,7 +9,8 @@ public sealed record LocationDto(int Id, string Name, TownDto Town, bool IsClose
     public string FullName => $"{Name}, {Town.Name}, {Town.County}{(IsClosed ? " (closed)" : "")}";
 }
 
-public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);
+/// <param name="PriceTiers">The names of the Price Tiers that all its locations have.</param>
+public sealed record CustomerDetailsDto(CustomerDto Customer, string[] PriceTiers, LocationDto[] Locations, int? Next);
 
 /// <param name="Type">Their Contact Type, where the page needs it. Null also means that they have none.</param>
 public sealed record ContactDto(int Id, string Name, TypeChoiceDto? Type = null)

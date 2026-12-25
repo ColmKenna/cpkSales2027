@@ -95,6 +95,67 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
     }
 </section>
 <section class="card">
+    <h2 id="breaks-heading">Quantity breaks</h2>
+    <p>A larger quantity on one line can have a lower price@(unit == Units.Each ? " each" : Units.Per(unit)). The whole line then has that price. A Customer always pays the lowest of the Base Price, their Price Tiers and the breaks that the quantity reaches. Nothing is taken off twice. Changes apply at once, and Orders already submitted keep their prices.</p>
+    <form method="post" class="form-row" asp-page-handler="AddBreak" asp-route-productId="@Model.ProductId">
+        <input type="hidden" name="@nameof(Model.BreakUnit)" value="@unit" />
+        <div class="field">
+            <label for="BreakFrom">From quantity@(Units.LabelSuffix(unit))</label>
+            <input name="@nameof(Model.BreakFrom)" id="BreakFrom" value="@Model.BreakFrom" type="text" required
+                   inputmode="@Units.InputMode(unit)" autocomplete="off" aria-describedby="break-from-error"
+                   aria-invalid="@InvalidField(nameof(Model.BreakFrom))" />
+            <span id="break-from-error" asp-validation-for="BreakFrom"></span>
+        </div>
+        <div class="field">
+            <label asp-for="BreakPrice">Price@(unit == Units.Each ? " each" : Units.Per(unit)) without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
+            <input asp-for="BreakPrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
+                   aria-describedby="break-price-error" aria-invalid="@InvalidField(nameof(Model.BreakPrice))" />
+            <span id="break-price-error" asp-validation-for="BreakPrice"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add break</button>
+    </form>
+    @if (Model.Product.QuantityBreaks.Length > 0)
+    {
+        <div class="table-scroll" role="region" aria-labelledby="breaks-heading" tabindex="0">
+            <table class="table">
+                <caption class="sr-only">Quantity breaks, smallest quantity first</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Quantity</th>
+                        <th scope="col">Price</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (QuantityBreakDto quantityBreak in Model.Product.QuantityBreaks)
+                    {
+                        <tr>
+                            <td>@quantityBreak.QuantityText</td>
+                            <td class="cell-wrap">@quantityBreak.PriceText
+                                @if (!quantityBreak.IsInUse)
+                                {
+                                    <div class="notice">Not in use, because the product is now sold in another unit.</div>
+                                }
+                                else if (quantityBreak.Warning is not null)
+                                {
+                                    <div class="notice">@quantityBreak.Warning</div>
+                                }
+                            </td>
+                            <td class="cell-action">
+                                <form method="post" class="actions" asp-page-handler="RemoveBreak" asp-route-productId="@Model.ProductId">
+                                    <input type="hidden" name="@nameof(Model.BreakFrom)" value="@Units.Format(quantityBreak.FromQuantity)" />
+                                    <input type="hidden" name="@nameof(Model.BreakUnit)" value="@quantityBreak.Unit" />
+                                    <button class="btn btn-secondary" type="submit">Remove<span class="sr-only"> the break at @quantityBreak.QuantityText</span></button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<section class="card">
     <h2>Unit and quantity steps</h2>
     <p>Reps and customers can order this product @product.Measure.RuleText. A new unit, minimum or step applies at once. Orders already submitted keep the unit and quantities they had.</p>
     <p>A new unit does not convert the base price. The same amount becomes the price for one of the new unit, for scheduled prices too, so change the prices as well if they are different.</p>

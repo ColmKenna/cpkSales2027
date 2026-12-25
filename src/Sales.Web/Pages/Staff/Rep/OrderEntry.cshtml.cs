@@ -29,6 +29,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         public string? UnitPrice { get; set; }
     }
 
+    /// <summary>A quantity break as the popover showed it, as text with a decimal point.</summary>
+    public sealed class SeenBreak
+    {
+        public string? FromQuantity { get; set; }
+        public string? Price { get; set; }
+    }
+
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
     /// <summary>Null until the first product starts the order.</summary>
@@ -60,8 +67,11 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>Whether the page that the rep sent showed a pending order, so that it changes no other kind.</summary>
     [BindProperty] public bool WasPending { get; set; }
 
-    /// <summary>The price that the popover showed, as text with a decimal point.</summary>
+    /// <summary>The price for one that the popover showed, as text with a decimal point.</summary>
     [BindProperty] public string? SeenPrice { get; set; }
+
+    /// <summary>The quantity breaks that the popover showed, smallest quantity first.</summary>
+    [BindProperty] public List<SeenBreak> SeenBreaks { get; set; } = [];
 
     /// <summary>Sent with the first product, so that sending it twice starts one order.</summary>
     [BindProperty] public Guid SubmissionId { get; set; }
@@ -93,6 +103,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
 
+    internal const string FixedPriceKind = "fixed price";
+
     public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m);
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
@@ -113,7 +125,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
             ? api.SetOrderLineAsync(
-                new SeenOrder(LocationId, orderId, WasPending), line, ReadPrice(SeenPrice), Replaces, cancellationToken)
+                new SeenOrder(LocationId, orderId, WasPending), line, ReadSeenPrice(quantity), Replaces, cancellationToken)
             : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken));
         if (result.Value is { } changed)
             return ShowAgain(changed.Id, Replaces ?? productId);
@@ -273,6 +285,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         return values;
     }
 
+    /// <summary>The price that the popover showed for a quantity.</summary>
+    private decimal? ReadSeenPrice(decimal quantity) =>
+        ReadPrice(SeenBreaks.FindLast(step => Units.Read(step.FromQuantity) <= quantity)?.Price ?? SeenPrice);
+
     private static decimal? ReadPrice(string? text) =>
         decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal price)
             ? price
@@ -376,6 +392,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
             ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
+                LocationId,
                 Search,
                 CategoryId,
                 RangeId,
@@ -405,12 +422,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             // has one that can no longer be ordered, unless it is on the order already.
             if (product is not null && (line is not null || product.IsOrderable))
                 Popover = new QuantityPopover(
-                    line?.UnitPrice is { } price ? product with { UnitPrice = price } : product,
+                    Order.IsPending && line?.UnitPrice is { } price ? product with { UnitPrice = price } : product,
                     low?.StockText,
                     HttpMethods.IsPost(Request.Method)
                         ? OrderQuantity
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
-                    original);
+                    original,
+                    Order.IsPending && line is not null ? FixedPriceKind : null);
         }
 
         return Page();

@@ -177,7 +177,10 @@ public sealed record RepLocationDto(
     public bool CanRecord => IsAssigned && !Location.IsClosed;
 }
 
-/// <param name="UnitPrice">The base price now, without tax.</param>
+/// <summary>The price of one unit on a line with at least this quantity.</summary>
+public sealed record PriceStepDto(decimal FromQuantity, decimal Price);
+
+/// <param name="UnitPrice">What one costs now at the location that it was read for, without tax.</param>
 /// <param name="Availability">
 ///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
 ///     not ordered.
@@ -188,6 +191,7 @@ public sealed record RepLocationDto(
 /// <param name="IsRemovedAtCutOff">
 ///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
 /// </param>
+/// <param name="IsTierPrice">Whether one of the Customer's Price Tiers gives the price, because it is below the Base Price.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -198,8 +202,31 @@ public sealed record RepProductDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false)
+    bool IsRemovedAtCutOff = false,
+    bool IsTierPrice = false)
 {
+    /// <summary>Which price <see cref="UnitPrice" /> is.</summary>
+    public string PriceKind => IsTierPrice ? "tier price" : "base price";
+
+    /// <summary>
+    ///     The quantity breaks that make it cheaper than <see cref="UnitPrice" /> here, smallest quantity first. Each has
+    ///     a lower price than the ones before it.
+    /// </summary>
+    public PriceStepDto[] Breaks { get; init; } = [];
+
+    /// <summary>What the quantity breaks are, such as "10+ at €2.00, 30+ at €1.75".</summary>
+    public string BreaksText =>
+        string.Join(", ", Breaks.Select(step => Units.BreakText(step.FromQuantity, step.Price, Measure.Unit)));
+
+    /// <summary>What one costs on a line with this quantity.</summary>
+    public decimal PriceAt(decimal quantity) => FindBreak(quantity)?.Price ?? UnitPrice;
+
+    /// <summary>Which price <see cref="PriceAt" /> is.</summary>
+    public string PriceKindAt(decimal quantity) => FindBreak(quantity) is null ? PriceKind : "quantity break";
+
+    private PriceStepDto? FindBreak(decimal quantity) =>
+        Array.FindLast(Breaks, step => step.FromQuantity <= quantity);
+
     /// <summary>
     ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
     ///     not Active either has its own.
@@ -329,7 +356,7 @@ public sealed record CorrectCallDto(
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
 /// </param>
 /// <param name="Unit">What the quantity is in.</param>
-/// <param name="UnitPrice">Fixed on a submitted order. Today's on a draft, or null there without a product.</param>
+/// <param name="UnitPrice">Fixed on a submitted order. Today's for the quantity on a draft, or null there without a product.</param>
 /// <param name="UsualQuantity">What the location usually orders, given only when this is a lot more.</param>
 /// <param name="NeedsNewQuantity">Whether how the product is sold changed, so that a draft cannot be submitted as it is.</param>
 public sealed record DraftOrderLineDto(

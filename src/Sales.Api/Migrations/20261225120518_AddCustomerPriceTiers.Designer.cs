@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225120138_CoverLocationHistoryQueries")]
-partial class _20261225120138_CoverLocationHistoryQueries
+[Migration("20261225120518_AddCustomerPriceTiers")]
+partial class _20261225120518_AddCustomerPriceTiers
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1246,6 +1246,21 @@ partial class _20261225120138_CoverLocationHistoryQueries
                 b.ToTable("Orders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TierId")
+                    .HasColumnType("int");
+
+                b.HasKey("CustomerId", "TierId");
+
+                b.HasIndex("TierId");
+
+                b.ToTable("CustomerPriceTiers");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTier", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1353,14 +1368,12 @@ partial class _20261225120138_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1533,6 +1546,8 @@ partial class _20261225120138_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1540,10 +1555,6 @@ partial class _20261225120138_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -2201,6 +2212,25 @@ partial class _20261225120138_CoverLocationHistoryQueries
                 b.Navigation("FromCounty");
 
                 b.Navigation("Town");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.PriceTier", "Tier")
+                    .WithMany()
+                    .HasForeignKey("TierId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+
+                b.Navigation("Tier");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTierProduct", b =>

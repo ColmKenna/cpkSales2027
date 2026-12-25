@@ -11,7 +11,9 @@ internal sealed record CustomerList(IReadOnlyList<CustomerSummary> Items, string
 internal sealed record LocationSummary(int Id, string Name, TownSummary Town, bool IsClosed);
 
 /// <summary>A customer with one page of its locations. Next is the id of the last location shown.</summary>
-internal sealed record CustomerDetails(CustomerSummary Customer, IReadOnlyList<LocationSummary> Locations, int? Next);
+/// <param name="PriceTiers">The names of the Price Tiers that all its locations have.</param>
+internal sealed record CustomerDetails(
+    CustomerSummary Customer, IReadOnlyList<string> PriceTiers, IReadOnlyList<LocationSummary> Locations, int? Next);
 
 internal enum AddLocationStatus
 {
@@ -73,7 +75,12 @@ internal sealed class CustomerStore(OrderingDbContext db)
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
-        return new CustomerDetails(customer, rows, next);
+        List<string> priceTiers = await db.CustomerPriceTiers
+            .Where(link => link.CustomerId == customerId)
+            .OrderBy(link => link.Tier.NormalizedName)
+            .Select(link => link.Tier.Name)
+            .ToListAsync(cancellationToken);
+        return new CustomerDetails(customer, priceTiers, rows, next);
     }
 
     /// <summary>Returns null when another customer already has the name.</summary>

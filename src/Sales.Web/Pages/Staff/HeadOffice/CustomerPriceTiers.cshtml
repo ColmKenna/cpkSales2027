@@ -1,0 +1,81 @@
+@page "/head-office/customers/{customerId:int}/price-tiers"
+@model Sales.Web.Pages.Staff.HeadOffice.CustomerPriceTiersModel
+@{
+    CustomerPriceTiersDto details = Model.Details;
+    ViewData["Title"] = $"Price Tiers of {details.Customer.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Customers">Customers</a>
+    <a asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId">@details.Customer.Name</a>
+    <span aria-current="page">Price Tiers</span>
+</nav>
+<h1>Price Tiers of @details.Customer.Name</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>Choose Price Tiers</h2>
+    @if (details.Tiers.Length == 0)
+    {
+        <p>There are no Price Tiers yet. <a asp-page="./PriceTiers">Create one</a> first.</p>
+    }
+    else
+    {
+        <form method="post" asp-page="./CustomerPriceTiers" asp-route-customerId="@Model.CustomerId">
+            @foreach (int tierId in details.AssignedIds)
+            {
+                <input type="hidden" name="Replaces" value="@tierId" />
+            }
+            <fieldset class="choices" aria-describedby="tiers-help">
+                <legend>Price Tiers</legend>
+                <div class="options">
+                    @foreach (PriceTierDto tier in details.Tiers)
+                    {
+                        <label><input type="checkbox" name="TierIds" value="@tier.Id" checked="@details.AssignedIds.Contains(tier.Id)" /> @tier.Name (@tier.KindText)</label>
+                    }
+                </div>
+                <span id="tiers-help">@Model.LocationsText With several, each product is at the lowest price that any of
+                    them gives. Discounts are never added together.</span>
+            </fieldset>
+            <p>Saving changes the prices on Draft Orders at once. Submitted Orders keep the prices that they have.</p>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Save</button>
+                <a class="btn btn-secondary" asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId">Back to @details.Customer.Name</a>
+            </div>
+        </form>
+    }
+</section>
+@if (details.AssignedIds.Length > 0)
+{
+    <section class="card">
+        <h2 id="sample-heading">Sample prices</h2>
+        @if (details.Sample.Length == 0)
+        {
+            <p>There are no products on sale to show.</p>
+        }
+        else
+        {
+            <p>What some products cost @details.Customer.Name now, with the saved Price Tiers and without tax.</p>
+            <partial name="_DataTable" model='new DataTableModel(
+                "Sample prices",
+                ["Product", "Base Price", "Price in each tier", "Customer pays"],
+                details.Sample
+                    .Select(sample => (IReadOnlyList<string>)[
+                        $"{sample.Product.Name} ({sample.Product.Sku})",
+                        sample.Product.PriceText,
+                        sample.CandidatesText,
+                        sample.PriceText
+                    ])
+                    .ToArray(),
+                AriaLabelledBy: "sample-heading",
+                WrapColumnIndexes: new HashSet<int> { 0, 2, 3 })' />
+        }
+    </section>
+}
