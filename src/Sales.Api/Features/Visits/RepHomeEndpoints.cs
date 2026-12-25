@@ -23,6 +23,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<LocationGapStore>();
         services.AddScoped<RepProductStore>();
         services.AddScoped<StockSuggestionStore>();
+        services.AddScoped<LowStockLevelStore>();
         services.AddScoped<CallStore>();
         services.AddScoped<CallCorrectionStore>();
         services.AddScoped<DraftOrderStore>();

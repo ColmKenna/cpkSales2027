@@ -581,6 +581,18 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     flex: 0 0 6rem;
 }
 
+/* A line of its own beneath Low. It starts empty, and then neither takes room nor widens the line above it. */
+.low-hint {
+    flex: 0 0 100%;
+    contain: inline-size;
+    margin-right: -1rem; /* The gap before it. */
+    font-weight: 600;
+}
+
+.low-hint:empty {
+    flex-basis: 0;
+}
+
 .summary dt {
     font-weight: 600;
 }

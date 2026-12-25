@@ -264,6 +264,10 @@ public sealed record SuggestedProductDto(
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 
+/// <param name="Level">The count at or below which the location is low on the product.</param>
+/// <param name="Unit">What the level is in.</param>
+public sealed record LowStockLevelDto(Guid ProductId, decimal Level, string Unit);
+
 /// <summary>Another call that a call is linked to.</summary>
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>

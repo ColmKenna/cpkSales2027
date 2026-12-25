@@ -166,6 +166,9 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     /// <summary>The products on the call that the rep may see now.</summary>
     public Dictionary<Guid, RepProductDto> Products { get; private set; } = [];
 
+    /// <summary>The low-stock levels that apply here to the products in the stock list.</summary>
+    public Dictionary<Guid, LowStockLevelDto> LowStockLevels { get; private set; } = [];
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
@@ -595,6 +598,14 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
+        }
+
+        if (!IsReview && Stock.Count > 0)
+        {
+            // The hint is only a help, so the rep can carry on without it.
+            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
+                LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);
+            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
         }
 
         Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(Products.Keys)];

@@ -32,6 +32,9 @@ internal sealed record LocationSetupChoices(
 
 internal sealed record ResolvedThreshold(CatalogItemSummary Product, ResolvedDefault<decimal> Threshold);
 
+/// <summary>The Low Stock Threshold that applies to a product at a location, in the product's unit.</summary>
+internal sealed record AppliedThreshold(Guid ProductId, UnitOfMeasure Unit, ResolvedDefault<decimal> Threshold);
+
 /// <summary>A location's setup in words, with the defaults that its profiles settle on together.</summary>
 /// <param name="Thresholds">One page of the products that have a threshold here.</param>
 /// <param name="Next">The SKU of the last product shown, or null on the last page.</param>
@@ -238,12 +241,7 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
     private async Task<(IReadOnlyList<ResolvedThreshold> Thresholds, string? Next)> ResolveThresholdsAsync(
         int locationId, string? afterSku, CancellationToken cancellationToken)
     {
-        // A threshold in a unit that the product no longer has does not apply.
-        IQueryable<LocationProfileThreshold> applying = db.LocationProfileThresholds.AsNoTracking()
-            .Where(threshold => threshold.Unit == threshold.Product.Unit)
-            .Where(threshold => db.LocationProfileLinks.Any(
-                link => link.LocationId == locationId && link.ProfileId == threshold.ProfileId));
-
+        IQueryable<LocationProfileThreshold> applying = ApplyingThresholds(locationId);
         IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking()
             .Where(item => applying.Any(threshold => threshold.ProductId == item.Id));
         if (!string.IsNullOrEmpty(afterSku))
@@ -259,23 +257,47 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
             .ToListAsync(cancellationToken);
         string? next = CursorPagination.TrimLookahead(page, limit) ? page[^1].Sku : null;
 
-        List<Guid> shown = page.ConvertAll(product => product.Id);
-        var asked = await applying
-            .Where(threshold => shown.Contains(threshold.ProductId))
-            .OrderBy(threshold => threshold.Profile.NormalizedName)
-            .Select(threshold => new { threshold.ProductId, Profile = threshold.Profile.Name, threshold.Threshold })
-            .ToListAsync(cancellationToken);
-        ILookup<Guid, (string, decimal?)> byProduct =
-            asked.ToLookup(row => row.ProductId, row => (row.Profile, (decimal?)row.Threshold));
+        Dictionary<Guid, AppliedThreshold> byProduct =
+            (await ReadThresholdsAsync(locationId, page.ConvertAll(product => product.Id), cancellationToken))
+            .ToDictionary(applied => applied.ProductId);
 
         // Only a threshold that was taken away between the two reads leaves a product without one.
         return ([.. page
-            .Select(product => (
-                Product: product,
-                Threshold: MostDemanding.Resolve([.. byProduct[product.Id]], MostDemanding.Threshold)))
-            .Where(row => row.Threshold is not null)
-            .Select(row => new ResolvedThreshold(row.Product, row.Threshold!))], next);
+            .Where(product => byProduct.ContainsKey(product.Id))
+            .Select(product => new ResolvedThreshold(product, byProduct[product.Id].Threshold))], next);
     }
+
+    /// <summary>
+    ///     Settles the Low Stock Threshold of each of these products at a location. A product that has none there is
+    ///     left out.
+    /// </summary>
+    public async Task<IReadOnlyList<AppliedThreshold>> ReadThresholdsAsync(
+        int locationId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
+    {
+        var asked = await ApplyingThresholds(locationId)
+            .Where(threshold => productIds.Contains(threshold.ProductId))
+            .OrderBy(threshold => threshold.Profile.NormalizedName)
+            .Select(threshold => new
+            {
+                threshold.ProductId, threshold.Unit, Profile = threshold.Profile.Name, threshold.Threshold
+            })
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. asked.GroupBy(row => (row.ProductId, row.Unit)).Select(rows => new AppliedThreshold(
+                rows.Key.ProductId,
+                rows.Key.Unit,
+                MostDemanding.Resolve(
+                    [.. rows.Select(row => (row.Profile, (decimal?)row.Threshold))], MostDemanding.Threshold)!))
+        ];
+    }
+
+    // A threshold in a unit that the product no longer has does not apply.
+    private IQueryable<LocationProfileThreshold> ApplyingThresholds(int locationId) =>
+        db.LocationProfileThresholds.AsNoTracking()
+            .Where(threshold => threshold.Unit == threshold.Product.Unit)
+            .Where(threshold => db.LocationProfileLinks.Any(
+                link => link.LocationId == locationId && link.ProfileId == threshold.ProfileId));
 
     // Branches often share one name, so the town and then the id decide their order.
     private static IQueryable<LocationSummary> Summaries(IQueryable<Location> locations) =>
