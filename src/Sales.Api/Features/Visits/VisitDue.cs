@@ -42,6 +42,12 @@ internal sealed class VisitDue
 
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
+
+    /// <summary>
+    ///     Whether the rep still has to choose a day. They have to choose another when the day passed without a visit.
+    /// </summary>
+    public bool NeedsDay(DateOnly today) =>
+        State == VisitDueState.Open && (ScheduledOn is null || ScheduledOn < today);
 }
 
 /// <summary>A visit due as staff see it.</summary>

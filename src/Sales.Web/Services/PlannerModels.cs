@@ -5,11 +5,16 @@ namespace Sales.Web.Services;
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
 /// <param name="State">Open, Done or Cancelled.</param>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
+/// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
 public sealed record PlannedVisitDto(
-    DateOnly StartsOn, DateOnly EndsOn, string State, bool IsOverdue, DateOnly? ScheduledOn)
+    DateOnly StartsOn, DateOnly EndsOn, string State, bool IsOverdue, DateOnly? ScheduledOn, bool NeedsDay)
 {
     public bool IsDone => State == "Done";
 }
+
+/// <summary>What became of a visit that the rep scheduled.</summary>
+/// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
+public sealed record ScheduledVisitDto(string Location, DateOnly? DueBy);
 
 /// <summary>A location that the planner shows, with its visits, first deadline first.</summary>
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
@@ -23,14 +28,38 @@ public sealed record PlannedLocationDto(
     ClosedDaysDto? Closure,
     PlannedVisitDto[] Visits)
 {
-    /// <summary>The visits that have no day yet, first deadline first.</summary>
-    public IEnumerable<PlannedVisitDto> Unscheduled => Visits.Where(visit => visit.ScheduledOn is null);
-
-    /// <summary>The days of the week that it has a visit on, first day first. One Call can complete several visits.</summary>
-    public IEnumerable<DateOnly> Days => Visits.Select(visit => visit.ScheduledOn).OfType<DateOnly>().Distinct().Order();
+    /// <summary>The visits that need a day, first deadline first.</summary>
+    public IEnumerable<PlannedVisitDto> Unscheduled => Visits.Where(visit => visit.NeedsDay);
 
     /// <summary>
-    ///     The deadlines of the visits that have no day yet, such as "Overdue since Sun 1 Nov 2026 (3 visits)" and
+    ///     The days of the week that it has a visit on, first day first, without those that passed in vain. One Call can
+    ///     complete several visits.
+    /// </summary>
+    public IEnumerable<DateOnly> Days => Visits.Where(visit => !visit.NeedsDay)
+        .Select(visit => visit.ScheduledOn).OfType<DateOnly>().Distinct().Order();
+
+    /// <summary>The last day that passed without the visit that was scheduled on it, or null.</summary>
+    public DateOnly? MissedDay => Unscheduled.Max(visit => visit.ScheduledOn);
+
+    /// <summary>The day that a visit is moved from when the rep picks the location. Null when one needs a day.</summary>
+    public DateOnly? DayToMove => Unscheduled.Any() ? null : Days.Where(CanMove).Cast<DateOnly?>().FirstOrDefault();
+
+    /// <summary>Whether there is a visit that the rep can schedule or move.</summary>
+    public bool CanSchedule => Unscheduled.Any() || DayToMove is not null;
+
+    /// <summary>Whether a visit is still to be made on a day, so that the rep can choose another.</summary>
+    public bool CanMove(DateOnly day) => Visits.Any(visit => visit.ScheduledOn == day && !visit.NeedsDay && !visit.IsDone);
+
+    /// <summary>Says why a visit can't be scheduled on a day, or null when it can.</summary>
+    /// <param name="from">The day that it is moved from, or null when it needs a day.</param>
+    public string? FindProblem(DateOnly day, DateOnly today, DateOnly? from) =>
+        Visits.Where(visit => from is null ? visit.NeedsDay : visit.ScheduledOn == from)
+            .Select(visit => (DateOnly?)visit.StartsOn).Min() is { } startsOn
+            ? VisitDayRules.FindProblem(day, today, startsOn, Closure?.StartsOn, Closure?.EndsOn)
+            : null;
+
+    /// <summary>
+    ///     The deadlines of the visits that need a day, such as "Overdue since Sun 1 Nov 2026 (3 visits)" and
     ///     "By Sun 29 Nov 2026". One Call completes all the overdue ones, so they share a line.
     /// </summary>
     public IEnumerable<string> DescribeDeadlines(DateOnly today)
@@ -52,15 +81,12 @@ public sealed record PlannedLocationDto(
         : null;
 }
 
-/// <summary>What the planner says about a location beneath its name.</summary>
-public sealed record PlannedLocationDetails(PlannedLocationDto Location, DateOnly Today);
-
-/// <summary>A town with its locations that have a visit without a day, first deadline first.</summary>
+/// <summary>A town with its locations that have a visit that needs a day, first deadline first.</summary>
 public sealed record PlannerTown(TownDto Town, IReadOnlyList<PlannedLocationDto> Locations);
 
 /// <param name="Today">The day in Ireland that this was read on.</param>
 /// <param name="WeekStartsOn">The Monday of the week.</param>
-/// <param name="Locations">Those with a visit in the week, or one that has no day yet, in list order.</param>
+/// <param name="Locations">Those with a visit in the week, or one that needs a day, in list order.</param>
 public sealed record PlannerDto(DateOnly Today, DateOnly WeekStartsOn, PlannedLocationDto[] Locations)
 {
     public IEnumerable<DateOnly> Days => Enumerable.Range(0, 7).Select(WeekStartsOn.AddDays);

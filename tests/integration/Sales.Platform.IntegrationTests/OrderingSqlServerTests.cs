@@ -807,6 +807,26 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(today, planned.Single(p => p.Location.Id == shops[0]).Visits.Single(v => v.ScheduledOn != null).ScheduledOn);
         Assert.Equal(new GeoPosition(52.9, -6.2), planned.Single(p => p.Location.Id == shops[5]).Position);
 
+        // The rep schedules a visit on two devices while they also make it on a third.
+        Task<ScheduleVisitResult>[] scheduling = [ScheduleAsync(today), ScheduleAsync(today.AddDays(1))];
+        await Task.WhenAll([.. scheduling, VisitAsync(shops[5])]);
+        db.ChangeTracker.Clear();
+        VisitDue made = await db.VisitDues.SingleAsync(due => due.LocationId == shops[5] && due.StartsOn <= today);
+        Assert.Equal(VisitDueState.Done, made.State);
+        ScheduleVisitStatus[] outcomes = [.. scheduling.Select(task => task.Result.Status)];
+
+        // Whoever comes after the visit finds only later ones, which are not due yet.
+        Assert.All(outcomes, status => Assert.True(
+            status is ScheduleVisitStatus.Saved or ScheduleVisitStatus.VisitChanged or ScheduleVisitStatus.NotAllowed));
+        Assert.Equal(outcomes.Contains(ScheduleVisitStatus.Saved), made.ScheduledOn is not null);
+
+        async Task<ScheduleVisitResult> ScheduleAsync(DateOnly day)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new VisitScheduleStore(own, CoverageOn(own), TimeProvider.System)
+                .SetDayAsync(shops[5], "rep-a", null, day, isLateConfirmed: true);
+        }
+
         async Task<int> GenerateAsync()
         {
             await using OrderingDbContext own = CreateRetryingContext();

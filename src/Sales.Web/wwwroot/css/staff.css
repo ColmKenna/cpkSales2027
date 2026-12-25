@@ -947,6 +947,62 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-left-color: var(--accent);
 }
 
+/* Only the Location that is selected can be given a day, which keeps the lists short. */
+.visits > li:not([aria-current], :has(> [aria-current])) > .visit-day {
+    display: none;
+}
+
+.visit-day, .visit-day form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .5rem;
+}
+
+.visit-day {
+    padding-block: .5rem;
+}
+
+.visit-day label {
+    display: grid;
+    gap: .25rem;
+    font-weight: 600;
+}
+
+.visit-day label, .visit-day select {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.visit-day select {
+    padding: .5rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    background: var(--surface);
+    font: inherit;
+}
+
+#late-visit {
+    margin-top: 1rem;
+}
+
+.planner [draggable="true"] {
+    cursor: grab;
+}
+
+.drop-target {
+    outline: 3px dashed var(--accent);
+    outline-offset: -3px;
+}
+
+/* The list is long, and the page stays where the rep was. */
+.planner-message {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin-top: 1rem;
+}
+
 /* The colour and the letters of a day, in the week and on the map. */
 .day-mark {
     display: inline-flex;

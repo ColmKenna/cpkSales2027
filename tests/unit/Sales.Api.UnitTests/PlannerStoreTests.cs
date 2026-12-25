@@ -59,16 +59,16 @@ public sealed class PlannerStoreTests : IAsyncLifetime
             (location.Location.Name, location.Location.Town.Name, location.Customer));
         Assert.Equal(
             [
-                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null),
-                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13)),
-                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18))
+                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null, true),
+                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13), true),
+                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18), false)
             ],
             location.Visits);
 
-        // The next week has the visits that begin in it, and still the one that is overdue.
+        // The next week has the visits that begin in it, and still those that need a day.
         RepPlanner next = await _store.ReadAsync(Colm, Oct(25));
         Assert.Equal(Oct(19), next.WeekStartsOn);
-        Assert.Equal([Oct(1), Oct(19), Oct(26)], Assert.Single(next.Locations).Visits.Select(visit => visit.StartsOn));
+        Assert.Equal([Oct(1), Oct(8), Oct(19), Oct(26)], Assert.Single(next.Locations).Visits.Select(visit => visit.StartsOn));
     }
 
     [Fact]
