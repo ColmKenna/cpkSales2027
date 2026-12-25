@@ -52,6 +52,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
     public DbSet<Rep> Reps => Set<Rep>();
+    public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<Call> Calls => Set<Call>();
     public DbSet<CallStockLine> CallStockLines => Set<CallStockLine>();
@@ -88,6 +89,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(town.Property(t => t.NormalizedName).HasMaxLength(GeographyLevel.MaxNameLength));
             town.HasOne(t => t.County).WithMany().HasForeignKey(t => t.CountyId).OnDelete(DeleteBehavior.Restrict);
             town.HasIndex(t => new { t.CountyId, t.NormalizedName }).IsUnique();
+            town.Ignore(t => t.Position);
         });
 
         modelBuilder.Entity<Customer>(customer =>
@@ -171,6 +173,16 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
             rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
+        });
+
+        modelBuilder.Entity<LocationPosition>(position =>
+        {
+            position.HasOne(p => p.Location).WithMany().HasForeignKey(p => p.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            position.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(position.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
+            position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<TerritoryAssignment>(assignment =>

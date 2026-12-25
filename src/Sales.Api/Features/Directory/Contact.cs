@@ -11,7 +11,7 @@ internal sealed class Contact
 
     /// <summary>
     ///     False once they no longer deal with orders. It applies at every location they are linked to, and those
-    ///     links stay. A location's main contact is always active.
+    ///     links stay. A location whose main contact is inactive needs a replacement.
     /// </summary>
     public bool IsActive { get; set; } = true;
 }

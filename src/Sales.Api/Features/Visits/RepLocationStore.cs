@@ -22,19 +22,24 @@ internal sealed record LocationActivity(
     bool IsFollowUp,
     IReadOnlyList<RecordedOrder> Orders);
 
+/// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
+internal sealed record RepMainContact(string Name, bool IsActive);
+
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
-///     was theirs before but is not now.
+///     was theirs before but is not now. Positions has the location's position and then the one before it, as far as
+///     there are any, and nothing for a former owner.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
     string Customer,
-    string? MainContact,
+    RepMainContact? MainContact,
     bool IsAssigned,
+    IReadOnlyList<RepPosition> Positions,
     IReadOnlyList<LocationActivity> Recent);
 
 /// <summary>Finds and opens locations for the rep who owns them.</summary>
-internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage)
+internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage, LocationPositionStore positions)
 {
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
@@ -97,6 +102,8 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
         if (ownership == RepOwnership.Never && recent.Count == 0)
             return null;
 
+        IReadOnlyList<RepPosition> taken =
+            isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
         return await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new RepLocation(
@@ -105,8 +112,9 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                     l.Name,
                     new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
                 l.Customer.Name,
-                l.MainContact!.Name,
+                l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
+                taken,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }

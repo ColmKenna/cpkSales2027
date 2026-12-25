@@ -263,7 +263,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Should_NeverLeaveAnInactiveMainContact_When_MarkingInactiveRacesWithMakingMain()
+    public async Task Should_ReportEveryInactiveMainContact_When_MarkingInactiveRacesWithMakingMain()
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
@@ -282,13 +282,17 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             int main = (await contacts.AddAsync(customer, shop, $"Main {round}")).Contact!.Id;
             int next = (await contacts.AddAsync(customer, shop, $"Next {round}")).Contact!.Id;
 
+            SetContactActiveResult marked = default;
             await Task.WhenAll(
-                RunAsync(store => store.SetActiveAsync(customer, shop, next, false)),
+                RunAsync(async store => marked = await store.SetActiveAsync(customer, shop, next, false)),
                 round % 2 == 0
                     ? RunAsync(store => store.ReplaceMainAsync(customer, shop, next, main))
                     : RunAsync(store => store.LinkAsync(customer, empty, next)));
 
-            Assert.False(await db.Locations.AnyAsync(l => l.MainContactId != null && !l.MainContact!.IsActive));
+            // Either they became the main contact first, and Head Office is told, or they never did.
+            Assert.Equal(
+                await db.Locations.Where(l => l.MainContactId == next).Select(l => l.Id).ToListAsync(),
+                marked.Change!.NeedReplacement.Select(place => place.Id));
         }
 
         // The application retries this way when the database picks one of two requests to give up.
@@ -700,6 +704,58 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
                 .Options);
             return await change(new LocationProfileStore(own));
+        }
+    }
+
+    [Fact]
+    public async Task Should_SaveAndRevertAPositionOnce_When_TheSameRequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var rathdrum = new GeoPosition(52.9329, -6.2244);
+        Assert.Equal(rathdrum, (await geography.SetTownPositionAsync(town, rathdrum))!.Position);
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System)
+            .AssignAsync(new PlaceKey(CoverageLevel.Location, shop), new StaffMember("colm", "Colm", null), "manager",
+                [new ExpectedMove(null, 1)]));
+
+        // Only one of the same readings is saved, so going back twice leaves the earlier position in place.
+        await CaptureTwiceAsync(rathdrum);
+        await CaptureTwiceAsync(rathdrum with { Latitude = 52.9339 });
+        IReadOnlyList<RepPosition> positions = await RaceAsync(store => store.ReadAsync(shop, "colm"));
+        Assert.Equal([52.9339, 52.9329], positions.Select(position => position.Latitude));
+        RevertPositionStatus[] reverted = await Task.WhenAll(RevertAsync(), RevertAsync());
+
+        Assert.All(reverted, status => Assert.Equal(RevertPositionStatus.Reverted, status));
+        Assert.Equal(
+            positions[1].Id, Assert.Single(await RaceAsync(store => store.ReadAsync(shop, "colm"))).Id);
+        Assert.Equal(2, await db.LocationPositions.CountAsync());
+
+        Task<RevertPositionStatus> RevertAsync() =>
+            RaceAsync(store => store.RevertAsync(shop, "colm", positions[0].Id));
+
+        async Task CaptureTwiceAsync(GeoPosition position)
+        {
+            CapturePositionResult?[] results = await Task.WhenAll(CaptureAsync(), CaptureAsync());
+            Assert.All(results, result => Assert.Equal(new CapturePositionResult(Far: null), result));
+
+            Task<CapturePositionResult?> CaptureAsync() => RaceAsync(store =>
+                store.CaptureAsync(shop, "colm", new PositionReading(position, 10), isConfirmed: false));
+        }
+
+        async Task<T> RaceAsync<T>(Func<LocationPositionStore, Task<T>> change)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            return await change(new LocationPositionStore(own, coverage, TimeProvider.System));
         }
     }
 
@@ -1341,7 +1397,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
         await AssignAsync(new PlaceKey(CoverageLevel.County, county), "rep-a", new ExpectedMove(null, 2 * perTown));
         await AssignAsync(new PlaceKey(CoverageLevel.Town, arklow), "rep-b", new ExpectedMove("rep-a", perTown));
-        var store = new RepLocationStore(db, coverage);
+        var store = new RepLocationStore(db, coverage, new LocationPositionStore(db, coverage, TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
         await store.SearchAsync("rep-a", "murphy 0000", null);
@@ -1472,7 +1528,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             .UseSqlServer(_connectionString)
             .AddInterceptors(capture)
             .Options);
-        var store = new RepLocationStore(db, new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System));
+        var queryCoverage = new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System);
+        var store = new RepLocationStore(db, queryCoverage, new LocationPositionStore(db, queryCoverage, TimeProvider.System));
 
         RepLocationMatches first = (await store.SearchAsync("rep-a", null, null))!;
         RepLocationMatches second = (await store.SearchAsync("rep-a", null, first.Next))!;
