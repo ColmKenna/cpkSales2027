@@ -34,6 +34,12 @@ internal sealed class VisitDue
 
     public required VisitDueState State { get; set; }
 
+    /// <summary>
+    ///     The day in Ireland on which the rep plans to visit, which can be after <see cref="EndsOn" />. Null while they
+    ///     have not chosen one.
+    /// </summary>
+    public DateOnly? ScheduledOn { get; set; }
+
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
 }
