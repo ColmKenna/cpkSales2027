@@ -20,7 +20,11 @@ internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items,
 
 /// <summary>A line that was taken off an order at its cut-off, in the unit that it was ordered in.</summary>
 internal sealed record NotSuppliedOrderLine(
-    Guid ProductId, SavedProduct Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason);
+    Guid ProductId, SavedProduct Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason)
+{
+    /// <summary>Whether it was free of charge.</summary>
+    public bool IsFree { get; init; }
+}
 
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
@@ -128,7 +132,10 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 Lines = o.Lines
                     .Select(line => new
                     {
-                        line.ProductId, line.Product.Sku, line.Product.Name, line.Quantity, line.Unit, line.UnitPrice
+                        Ordered = new OrderedLine(
+                            line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice),
+                        line.Product.Sku,
+                        line.Product.Name
                     })
                     .ToList(),
                 NotSupplied = o.NotSuppliedLines
@@ -137,7 +144,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         new SavedProduct(line.Product.Sku, line.Product.Name),
                         line.Quantity,
                         line.Unit,
-                        line.Reason))
+                        line.Reason) { IsFree = line.IsFree })
                     .ToList()
             })
             .AsSplitQuery()
@@ -168,18 +175,20 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 .. order.Lines
                     .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Sku, StringComparer.Ordinal)
+                    .ThenBy(line => line.Ordered.IsFree)
                     .Select(line => new SavedOrderLine(
-                        line.ProductId,
+                        line.Ordered.ProductId,
                         new SavedProduct(line.Sku, line.Name),
-                        line.Quantity,
-                        line.Unit,
-                        line.UnitPrice!.Value,
-                        [.. despatches[line.ProductId]]))
+                        line.Ordered.Quantity,
+                        line.Ordered.Unit,
+                        line.Ordered.UnitPrice!.Value,
+                        DespatchStore.ShareOf(line.Ordered, order.Lines.Select(other => other.Ordered), despatches)))
             ],
             [
                 .. order.NotSupplied
                     .OrderBy(line => line.Product.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Product.Sku, StringComparer.Ordinal)
+                    .ThenBy(line => line.IsFree)
             ]);
     }
 

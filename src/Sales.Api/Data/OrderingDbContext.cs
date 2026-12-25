@@ -195,6 +195,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
             rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
             rep.Property(r => r.DiscountPercent).HasPrecision(4, 2);
+            rep.Property(r => r.FreeRevision).IsConcurrencyToken();
         });
 
         modelBuilder.Entity<LocationPosition>(position =>
@@ -392,7 +393,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<LocationOrderLine>(line =>
         {
-            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.OverridePrice).HasPrecision(18, 2);
@@ -413,7 +414,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<NotSuppliedLine>(line =>
         {
-            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);

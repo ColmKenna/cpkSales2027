@@ -4,6 +4,9 @@
 @{
     MeasureDto measure = Model.Product.Measure;
     bool isInvalid = ViewData.ModelState.GetFieldValidationState(QuantityPopover.FieldName) == ModelValidationState.Invalid;
+    decimal? quantity = Units.Read(Model.Quantity);
+    PriceStart[] prices = Model.IsFixed ? [] : PriceStart.ListFor(Model.Product, Model.Override);
+    BreakPrompt[] prompts = Model.IsFixed ? [] : BreakPrompt.ListFor(Model.Product);
 }
 <h2 id="quantity-title">@Model.Product.Name</h2>
 @if (Model.Replaces is not null)
@@ -15,10 +18,23 @@
 {
     <p>Stock: <strong>@Model.Stock</strong></p>
 }
-<p>Price: <strong>@Model.Product.UnitPrice.ToString("C")</strong>@(measure.IsEach ? " each" : Units.Per(measure.Unit)) (@(Model.PriceKind ?? Model.Product.PriceKind), without tax)</p>
+@if (Model.IsFixed)
+{
+    <p>Price without tax: <strong>@Units.RateText(Model.Product.UnitPrice, measure.Unit)</strong> — @OrderEntryModel.FixedPriceKind</p>
+}
+else
+{
+    PriceStart current = PriceStart.Find(prices, Model.Product, quantity);
+    <div id="quantity-prices" role="status">
+        @foreach (PriceStart price in prices)
+        {
+            <p hidden="@(price != current)" data-from="@Units.Format(price.From)">Price without tax: <strong>@Units.RateText(price.Price, measure.Unit)</strong> — @price.SourceText</p>
+        }
+    </div>
+}
 @if (Model.Product.Breaks.Length > 0)
 {
-    <p>@(Model.PriceKind == OrderEntryModel.FixedPriceKind
+    <p>@(Model.IsFixed
             ? "A new quantity doesn't change this price, because the Order is submitted."
             : $"Quantity breaks: {Model.Product.BreaksText}")</p>
 }
@@ -27,6 +43,7 @@
     <input type="hidden" name="@QuantityPopover.UnitFieldName" value="@measure.Unit" />
     <input name="@QuantityPopover.FieldName" id="@Model.FieldId" value="@Model.Quantity" type="text"
            inputmode="@Units.InputMode(measure.Unit)" autocomplete="off" autofocus
+           data-minimum="@Units.Format(measure.Minimum)" data-step="@Units.Format(measure.Step)"
            aria-describedby="@(measure.IsEach ? null : "order-quantity-rule ")order-quantity-error"
            aria-invalid="@(isInvalid ? "true" : null)" />
     @if (!measure.IsEach)
@@ -35,11 +52,10 @@
     }
     <span id="order-quantity-error">@Html.ValidationMessage(QuantityPopover.FieldName)</span>
 </div>
-@if (Model.PriceKind != OrderEntryModel.FixedPriceKind && BreakPrompt.ListFor(Model.Product) is { Length: > 0 } prompts)
+@if (prompts.Length > 0)
 {
-    decimal? quantity = Units.Read(Model.Quantity);
     BreakPrompt? shown = quantity is { } entered ? BreakPrompt.Find(Model.Product, entered) : null;
-    <div id="break-prompts" role="status" data-quantity="@Model.FieldId" data-minimum="@Units.Format(measure.Minimum)" data-step="@Units.Format(measure.Step)">
+    <div id="break-prompts" role="status">
         @foreach (BreakPrompt prompt in prompts)
         {
             <p class="break-prompt" hidden="@(prompt != shown)" data-from="@prompt.From.ToString(CultureInfo.InvariantCulture)"
@@ -47,5 +63,8 @@
                data-one="@Units.Suffix(1m, prompt.Unit)" data-many="@Units.Suffix(2m, prompt.Unit)"><span>@(prompt == shown ? prompt.MoreText(quantity!.Value) : null)</span> @prompt.OfferText</p>
         }
     </div>
-    <script src="~/js/break-prompt.js" asp-append-version="true" defer></script>
+}
+@if (prices.Length > 1 || prompts.Length > 0)
+{
+    <script src="~/js/quantity-popover.js" asp-append-version="true" defer></script>
 }
