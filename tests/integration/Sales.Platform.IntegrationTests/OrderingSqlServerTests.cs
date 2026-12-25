@@ -857,6 +857,68 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
     }
 
+    [Fact]
+    public async Task Should_KeepVisitsOffTheDaysOff_When_TwoManagersAndTheRepSaveAtTheSameTime()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        var rep = new StaffMember("rep-a", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await CoverageOn(db).AssignAsync(
+            new PlaceKey(CoverageLevel.County, county), rep, "manager", []));
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today, day = today.AddDays(3);
+        List<int> shops = [];
+        for (int i = 0; i < 6; i++)
+        {
+            shops.Add((await customers.AddLocationAsync(customer, $"Murphy's {i}", town)).Location!.Id);
+            db.VisitDues.Add(new VisitDue
+            {
+                LocationId = shops[i], StartsOn = today, EndsOn = today.AddDays(20), State = VisitDueState.Open,
+                ScheduledOn = i < 2 ? day : null
+            });
+        }
+
+        await db.SaveChangesAsync();
+
+        Task<RecordAbsenceResult>[] recording = [RecordAsync(3, 5), RecordAsync(2, 4)];
+        Task<ScheduleVisitResult>[] scheduling = [.. shops.Skip(2).Select(ScheduleAsync)];
+        RecordAbsenceResult[] recorded = await Task.WhenAll(recording);
+        ScheduleVisitResult[] scheduled = await Task.WhenAll(scheduling);
+
+        Assert.Equal(
+            [RecordAbsenceStatus.Recorded, RecordAbsenceStatus.Overlaps], recorded.Select(result => result.Status).Order());
+        PlannedAbsence saved = Assert.Single(await db.PlannedAbsences.AsNoTracking().ToListAsync());
+        Assert.Equal(recorded.Single(result => result.Days is not null).Days,
+            new AbsentDays(saved.StartsOn, saved.EndsOn, saved.MinutesOff));
+        Assert.All(scheduled, result => Assert.True(
+            result.Status is ScheduleVisitStatus.Saved or ScheduleVisitStatus.NotAllowed));
+        Assert.All(await db.VisitDues.AsNoTracking().ToListAsync(), due => Assert.Null(due.ScheduledOn));
+
+        async Task<RecordAbsenceResult> RecordAsync(int first, int last)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            var reps = new RepStore(own);
+            return await new PlannedAbsenceStore(
+                    own, CoverageOn(own), reps, new RepWorkingDayStore(own, reps), TimeProvider.System)
+                .RecordAsync(rep, new AbsentDays(today.AddDays(first), today.AddDays(last), null), null, "manager");
+        }
+
+        async Task<ScheduleVisitResult> ScheduleAsync(int shop)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new VisitScheduleStore(own, CoverageOn(own), TimeProvider.System)
+                .SetDayAsync(shop, "rep-a", null, day, isLateConfirmed: false);
+        }
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
     /// <summary>As the application connects, so that a change that lost a deadlock starts again.</summary>
     private OrderingDbContext CreateRetryingContext() =>
         new(new DbContextOptionsBuilder<OrderingDbContext>()

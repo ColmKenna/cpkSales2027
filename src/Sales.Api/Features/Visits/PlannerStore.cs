@@ -35,8 +35,13 @@ internal sealed record PlannedLocation(
 /// <param name="Today">The day in Ireland that this was read on.</param>
 /// <param name="WeekStartsOn">The Monday of the week.</param>
 /// <param name="WorkingDay">How much fits in each of the rep's days.</param>
+/// <param name="Absences">When the rep is off in the week. They can begin before it and end after it.</param>
 internal sealed record RepPlanner(
-    DateOnly Today, DateOnly WeekStartsOn, WorkingDay WorkingDay, IReadOnlyList<PlannedLocation> Locations);
+    DateOnly Today,
+    DateOnly WeekStartsOn,
+    WorkingDay WorkingDay,
+    IReadOnlyList<AbsentDays> Absences,
+    IReadOnlyList<PlannedLocation> Locations);
 
 /// <summary>Reads a week of a rep's planner.</summary>
 internal sealed class PlannerStore(
@@ -114,6 +119,11 @@ internal sealed class PlannerStore(
             today,
             monday,
             await workingDays.ReadAsync(repId, cancellationToken),
+            await db.PlannedAbsences.AsNoTracking()
+                .Where(a => a.RepId == repId && a.StartsOn <= sunday && a.EndsOn >= monday)
+                .OrderBy(a => a.StartsOn)
+                .Select(a => new AbsentDays(a.StartsOn, a.EndsOn, a.MinutesOff))
+                .ToListAsync(cancellationToken),
             locations.ConvertAll(l => new PlannedLocation(
                 l.Summary,
                 l.Customer,

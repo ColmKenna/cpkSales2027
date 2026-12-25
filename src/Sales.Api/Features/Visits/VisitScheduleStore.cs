@@ -71,8 +71,16 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                     .Where(c => c.LocationId == locationId && c.StartsOn <= newDay && c.EndsOn >= newDay)
                     .Select(c => new { c.StartsOn, c.EndsOn })
                     .FirstOrDefaultAsync(cancellation);
+                bool isOff = await db.PlannedAbsences.AnyAsync(
+                    a => a.RepId == repId && a.MinutesOff == null && a.StartsOn <= newDay && a.EndsOn >= newDay,
+                    cancellation);
                 if (VisitDayRules.FindProblem(
-                        newDay, today, chosen.Min(due => due.StartsOn), closure?.StartsOn, closure?.EndsOn) is { } problem)
+                        newDay,
+                        today,
+                        chosen.Min(due => due.StartsOn),
+                        isOff,
+                        closure?.StartsOn,
+                        closure?.EndsOn) is { } problem)
                     return new ScheduleVisitResult(ScheduleVisitStatus.NotAllowed, name, Problem: problem);
 
                 VisitDue[] covered =

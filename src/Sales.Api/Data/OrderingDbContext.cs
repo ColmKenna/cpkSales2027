@@ -64,6 +64,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
     public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
     public DbSet<TemporaryClosure> TemporaryClosures => Set<TemporaryClosure>();
+    public DbSet<PlannedAbsence> PlannedAbsences => Set<PlannedAbsence>();
     public DbSet<VisitDue> VisitDues => Set<VisitDue>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
@@ -242,6 +243,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(closure.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(closure.Property(c => c.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
             closure.Property(c => c.ChangedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<PlannedAbsence>(absence =>
+        {
+            absence.HasOne(a => a.Rep).WithMany().HasForeignKey(a => a.RepId).OnDelete(DeleteBehavior.Restrict);
+            absence.HasIndex(a => new { a.RepId, a.EndsOn });
+            UseCaseSensitiveCollation(absence.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(absence.Property(a => a.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
+            absence.Property(a => a.ChangedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<VisitDue>(due =>

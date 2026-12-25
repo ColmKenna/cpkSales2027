@@ -18,7 +18,7 @@
                     <option value="">Choose a day</option>
                     @foreach (DateOnly day in days)
                     {
-                        string? problem = location.FindProblem(day, planner.Today, Model.From);
+                        string? problem = location.FindProblem(day, planner.Today, Model.From, planner.IsOff(day));
                         <option value="@PlannerModel.Iso(day)" disabled="@(problem is not null)">@PlannerDto.Name(day)@(problem is null ? null : $": {problem}")</option>
                     }
                 </select>
