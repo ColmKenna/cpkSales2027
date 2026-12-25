@@ -40,12 +40,21 @@ internal enum SetContactActiveStatus
     Saved,
     NotFound,
 
-    /// <summary>They are the main contact of a location, which must have an active one.</summary>
-    IsMainContact
+    /// <summary>
+    ///     Someone else is the main contact by now, or the person to replace them with is inactive.
+    /// </summary>
+    NotReplaced
 }
 
+/// <summary>
+///     A contact who was marked active or inactive. NewMainContact is who replaced them at the location where that was
+///     done, if anyone. NeedReplacement lists the locations whose main contact they are while inactive.
+/// </summary>
+internal sealed record ContactActiveChange(
+    ContactSummary Contact, ContactSummary? NewMainContact, IReadOnlyList<LocationSummary> NeedReplacement);
+
 internal readonly record struct SetContactActiveResult(
-    SetContactActiveStatus Status, ContactSummary? Contact = null);
+    SetContactActiveStatus Status, ContactActiveChange? Change = null);
 
 internal enum ReplaceMainContactStatus
 {
@@ -156,12 +165,18 @@ internal sealed class ContactStore(OrderingDbContext db)
         }, cancellationToken);
 
     /// <summary>
-    ///     Marks one of the location's contacts active or inactive, at every location they are linked to. Changes
-    ///     nothing when they would leave a location with an inactive main contact.
+    ///     Marks one of the location's contacts active or inactive, at every location they are linked to. With a new
+    ///     main contact, that person replaces them at this location in the same step, or nothing changes. Any other
+    ///     location where they are the main contact keeps them, and needs a replacement.
     /// </summary>
     public Task<SetContactActiveResult> SetActiveAsync(
-        int customerId, int locationId, int contactId, bool isActive, CancellationToken cancellationToken = default) =>
-        // Nobody can make them a main contact between the check and the change.
+        int customerId,
+        int locationId,
+        int contactId,
+        bool isActive,
+        int? newMainContactId = null,
+        CancellationToken cancellationToken = default) =>
+        // Nobody can make them a main contact between the change and listing where they need a replacement.
         db.InSerializableTransactionAsync(async cancellation =>
         {
             Contact? contact = await db.LocationContacts
@@ -171,13 +186,37 @@ internal sealed class ContactStore(OrderingDbContext db)
                 .SingleOrDefaultAsync(cancellation);
             if (contact is null)
                 return new SetContactActiveResult(SetContactActiveStatus.NotFound);
-            if (!isActive && await db.Locations.AnyAsync(l => l.MainContactId == contactId, cancellation))
-                return new SetContactActiveResult(SetContactActiveStatus.IsMainContact);
+
+            ContactSummary? newMain = null;
+            if (newMainContactId is { } newMainId)
+            {
+                ReplaceMainContactResult replaced = await ReplaceMainInTransactionAsync(
+                    customerId, locationId, newMainId, contactId, cancellation);
+                if (replaced.Status == ReplaceMainContactStatus.NotFound)
+                    return new SetContactActiveResult(SetContactActiveStatus.NotFound);
+                if (replaced.Status != ReplaceMainContactStatus.Replaced)
+                    return new SetContactActiveResult(SetContactActiveStatus.NotReplaced);
+                newMain = replaced.Contact;
+            }
 
             contact.IsActive = isActive;
             await db.SaveChangesAsync(cancellation);
+
+            List<LocationSummary> needReplacement = isActive
+                ? []
+                : await db.Locations.AsNoTracking()
+                    .Where(l => l.MainContactId == contactId)
+                    .OrderBy(l => l.NormalizedName)
+                    .ThenBy(l => l.Town.NormalizedName)
+                    .ThenBy(l => l.Id)
+                    .Select(l => new LocationSummary(
+                        l.Id,
+                        l.Name,
+                        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                    .ToListAsync(cancellation);
             return new SetContactActiveResult(
-                SetContactActiveStatus.Saved, new ContactSummary(contact.Id, contact.Name));
+                SetContactActiveStatus.Saved,
+                new ContactActiveChange(new ContactSummary(contact.Id, contact.Name), newMain, needReplacement));
         }, cancellationToken);
 
     /// <summary>
@@ -191,35 +230,41 @@ internal sealed class ContactStore(OrderingDbContext db)
         int replacesContactId,
         CancellationToken cancellationToken = default) =>
         // Nobody can mark the new main contact inactive while this is being saved.
-        db.InSerializableTransactionAsync(async cancellation =>
-        {
-            await db.Locations
-                .Where(l => l.Id == locationId && l.CustomerId == customerId && l.MainContactId == replacesContactId)
-                .Where(l => db.LocationContacts.Any(
-                    link => link.LocationId == l.Id && link.ContactId == contactId && link.Contact.IsActive))
-                .ExecuteUpdateAsync(
-                    location => location.SetProperty(l => l.MainContactId, contactId), cancellation);
+        db.InSerializableTransactionAsync(
+            cancellation => ReplaceMainInTransactionAsync(
+                customerId, locationId, contactId, replacesContactId, cancellation),
+            cancellationToken);
 
-            // What is saved now decides the answer, so sending the same change twice also succeeds.
-            var saved = await db.LocationContacts.AsNoTracking()
-                .Where(link => link.LocationId == locationId && link.Location.CustomerId == customerId)
-                .Where(link => link.ContactId == contactId)
-                .Select(link => new
-                {
-                    link.Location.MainContactId,
-                    link.Contact.IsActive,
-                    Contact = new ContactSummary(link.ContactId, link.Contact.Name)
-                })
-                .SingleOrDefaultAsync(cancellation);
-            if (saved is null)
-                return new ReplaceMainContactResult(ReplaceMainContactStatus.NotFound);
-            if (saved.MainContactId == contactId)
-                return new ReplaceMainContactResult(ReplaceMainContactStatus.Replaced, saved.Contact);
+    private async Task<ReplaceMainContactResult> ReplaceMainInTransactionAsync(
+        int customerId, int locationId, int contactId, int replacesContactId, CancellationToken cancellationToken)
+    {
+        await db.Locations
+            .Where(l => l.Id == locationId && l.CustomerId == customerId && l.MainContactId == replacesContactId)
+            .Where(l => db.LocationContacts.Any(
+                link => link.LocationId == l.Id && link.ContactId == contactId && link.Contact.IsActive))
+            .ExecuteUpdateAsync(
+                location => location.SetProperty(l => l.MainContactId, contactId), cancellationToken);
 
-            return new ReplaceMainContactResult(saved.IsActive
-                ? ReplaceMainContactStatus.MainContactChanged
-                : ReplaceMainContactStatus.ContactInactive);
-        }, cancellationToken);
+        // What is saved now decides the answer, so sending the same change twice also succeeds.
+        var saved = await db.LocationContacts.AsNoTracking()
+            .Where(link => link.LocationId == locationId && link.Location.CustomerId == customerId)
+            .Where(link => link.ContactId == contactId)
+            .Select(link => new
+            {
+                link.Location.MainContactId,
+                link.Contact.IsActive,
+                Contact = new ContactSummary(link.ContactId, link.Contact.Name)
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (saved is null)
+            return new ReplaceMainContactResult(ReplaceMainContactStatus.NotFound);
+        if (saved.MainContactId == contactId && saved.IsActive)
+            return new ReplaceMainContactResult(ReplaceMainContactStatus.Replaced, saved.Contact);
+
+        return new ReplaceMainContactResult(saved.IsActive
+            ? ReplaceMainContactStatus.MainContactChanged
+            : ReplaceMainContactStatus.ContactInactive);
+    }
 
     private Task<Location?> FindTrackedLocationAsync(
         int customerId, int locationId, CancellationToken cancellationToken) =>
