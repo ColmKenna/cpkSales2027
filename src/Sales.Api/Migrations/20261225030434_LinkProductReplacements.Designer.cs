@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225024818_CoverRepProductSearch")]
-partial class _20261225024818_CoverRepProductSearch
+[Migration("20261225030434_LinkProductReplacements")]
+partial class _20261225030434_LinkProductReplacements
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -190,10 +190,6 @@ partial class _20261225024818_CoverRepProductSearch
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
 
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
-
                 b.ToTable("CatalogItems");
             });
 
@@ -339,6 +335,24 @@ partial class _20261225024818_CoverRepProductSearch
                     .HasFilter("IsArchived = 0");
 
                 b.ToTable("ProductRanges");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ReplacementId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("ProductId", "ReplacementId");
+
+                b.HasIndex("ReplacementId");
+
+                b.ToTable("ProductReplacements", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProductReplacements_NotItself", "ProductId <> ReplacementId");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.RangeProduct", b =>
@@ -1149,6 +1163,21 @@ partial class _20261225024818_CoverRepProductSearch
                     .WithMany()
                     .HasForeignKey("ProductId")
                     .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ReplacementId")
+                    .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });
 

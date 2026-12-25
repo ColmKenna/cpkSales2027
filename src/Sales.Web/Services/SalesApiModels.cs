@@ -35,13 +35,20 @@ public static class AvailabilityNames
 
     /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
     /// <param name="runOutRemaining">How much is left of a product in run-out, in the unit, when that is known.</param>
-    internal static string? Notice(string availability, decimal? runOutRemaining, string unit) => availability switch
+    /// <param name="replacedBy">The names of the products that replace it.</param>
+    internal static string? Notice(
+        string availability, decimal? runOutRemaining, string unit, string[] replacedBy) => availability switch
     {
-        Discontinuing => "Being discontinued",
+        Discontinuing => "Being discontinued" + (replacedBy.Length > 0 ? $" — replaced by {JoinNames(replacedBy)}" : null),
         RunOut => "Limited stock, no restock — not guaranteed until confirmed by head office" +
-            (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null),
+            (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null) +
+            (replacedBy.Length > 0 ? $". Replaced by {JoinNames(replacedBy)}" : null),
         _ => null
     };
+
+    /// <summary>Lists names that the reader can choose between, such as "A, B or C".</summary>
+    private static string JoinNames(string[] names) =>
+        names.Length == 1 ? names[0] : $"{string.Join(", ", names[..^1])} or {names[^1]}";
 }
 
 /// <summary>A product as the public catalogue shows it.</summary>
@@ -58,6 +65,9 @@ public sealed record PublicCatalogItemDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null)
 {
+    /// <summary>The names of the products that replace it. Empty while it is Active.</summary>
+    public string[] ReplacedBy { get; init; } = [];
+
     public bool IsOrderable => Availability != AvailabilityNames.TemporarilyUnavailable;
 
     public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
@@ -66,7 +76,7 @@ public sealed record PublicCatalogItemDto(
     public string Label => Notice is { } notice ? $"{Name} ({notice})" : Name;
 
     private string? Notice => IsOrderable
-        ? AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit)
+        ? AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy)
         : AvailabilityNames.BackInStock(ExpectedBack);
 }
 

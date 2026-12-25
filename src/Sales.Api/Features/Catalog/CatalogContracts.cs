@@ -20,7 +20,13 @@ public sealed record PublicCatalogItem(
     ProductMeasure Measure,
     ProductAvailability Availability,
     decimal? RunOutRemaining = null,
-    DateOnly? ExpectedBack = null);
+    DateOnly? ExpectedBack = null)
+{
+    /// <summary>
+    ///     The names of the items in the public catalog that replace this one. Empty while this one is active.
+    /// </summary>
+    public IReadOnlyList<string> ReplacedBy { get; init; } = [];
+}
 
 /// <param name="Measure">Each when it is left out.</param>
 public sealed record CreateCatalogItemRequest(
