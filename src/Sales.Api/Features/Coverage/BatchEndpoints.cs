@@ -1,0 +1,93 @@
+using System.Security.Claims;
+using Sales.Api.Auth;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.Features.Coverage;
+
+/// <summary>The endpoints a Sales Manager uses to reassign locations as a named batch and to see earlier batches.</summary>
+internal static class BatchEndpoints
+{
+    /// <summary>Who locations can come from and go to. Found is null until a rep who holds something is chosen.</summary>
+    private sealed record BatchForm(
+        IReadOnlyList<StaffMember> Holders,
+        IReadOnlyList<StaffMember> Reps,
+        StaffMember? From,
+        ReassignableLocations? Found);
+
+    private sealed record NewBatch(string? Name, string? FromRepId, string? ToRepId, int[]? LocationIds);
+
+    private sealed record SavedBatch(int Id, StaffMember To);
+
+    public static void MapBatchEndpoints(this RouteGroupBuilder manager)
+    {
+        RouteGroupBuilder batches = manager.MapGroup("/territories/batches");
+        batches.MapGet("/", ListAsync);
+        batches.MapGet("/{id:int}", FindAsync);
+        batches.MapGet("/new", FindLocationsAsync);
+        batches.MapPost("/", ReassignAsync);
+    }
+
+    private static async Task<IResult> ListAsync(int? after, BatchStore store, CancellationToken cancellationToken)
+    {
+        BatchPage page = await store.ListAsync(after, cancellationToken);
+        return Results.Ok(page with { Items = [.. page.Items.Select(ToLocal)] });
+    }
+
+    private static async Task<IResult> FindAsync(int id, BatchStore store, CancellationToken cancellationToken) =>
+        await store.FindAsync(id, cancellationToken) is { } details
+            ? Results.Ok(details with { Batch = ToLocal(details.Batch) })
+            : Results.NotFound();
+
+    private static async Task<IResult> FindLocationsAsync(
+        string? fromRepId,
+        [AsParameters] LocationFilter filter,
+        HttpContext context,
+        StaffRoleClient staff,
+        TransferStore transfers,
+        BatchStore store,
+        CancellationToken cancellationToken)
+    {
+        if (filter.Search?.Length > CustomerDirectory.MaxNameLength)
+            return Results.BadRequest();
+        if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        IReadOnlyList<StaffMember> holders = await TransferEndpoints.ReadHoldersAsync(transfers, reps, cancellationToken);
+        StaffMember? from = TransferEndpoints.Find(holders, fromRepId) ?? TransferEndpoints.Find(reps, fromRepId);
+        return Results.Ok(new BatchForm(
+            holders, reps, from,
+            from is null ? null : await store.FindLocationsAsync(from.Id, filter, cancellationToken)));
+    }
+
+    private static async Task<IResult> ReassignAsync(
+        NewBatch request,
+        HttpContext context,
+        StaffRoleClient staff,
+        BatchStore store,
+        CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, BatchLimits.MaxNameLength, out string name) is { } problem)
+            return problem;
+        if (request is not
+            {
+                FromRepId: { } fromRepId, LocationIds: { Length: > 0 and <= BatchLimits.MaxLocations } locationIds
+            } || fromRepId == request.ToRepId)
+            return Results.BadRequest();
+        if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (TransferEndpoints.Find(reps, request.ToRepId) is not { } to)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.ToRepId)] = ["Choose a current rep."]
+            });
+
+        return await store.ReassignAsync(
+            name, fromRepId, to, locationIds, context.User.FindFirstValue("sub")!, cancellationToken) is { } id
+            ? Results.Ok(new SavedBatch(id, to))
+            : Results.Conflict();
+    }
+
+    // Managers read the times as they were in Ireland.
+    private static BatchSummary ToLocal(BatchSummary batch) => batch with { At = BusinessCalendar.ToLocal(batch.At) };
+}

@@ -25,6 +25,7 @@
 </nav>
 <h1>@heading</h1>
 <p><a asp-page="./TransferAreas">Transfer areas from one rep to another</a></p>
+<p><a asp-page="./Batches">Reassign Locations as a named batch</a></p>
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -64,7 +65,7 @@
                             <td class="cell-wrap">
                                 @if (item.IsLocation)
                                 {
-                                    <text>@item.Name (@item.Customer)</text>
+                                    <a asp-page="./LocationCoverage" asp-route-id="@item.Id">@item.Name</a> <text>(@item.Customer)</text>
                                 }
                                 else
                                 {

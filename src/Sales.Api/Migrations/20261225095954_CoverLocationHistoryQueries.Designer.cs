@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225092535_CoverLocationHistoryQueries")]
-partial class _20261225092535_CoverLocationHistoryQueries
+[Migration("20261225095954_CoverLocationHistoryQueries")]
+partial class _20261225095954_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -430,6 +430,49 @@ partial class _20261225092535_CoverLocationHistoryQueries
                 b.ToTable("Suppliers");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("FromRepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("ToRepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("FromRepId");
+
+                b.HasIndex("ToRepId");
+
+                b.ToTable("AssignmentBatches");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Coverage.Rep", b =>
             {
                 b.Property<string>("Id")
@@ -484,6 +527,9 @@ partial class _20261225092535_CoverLocationHistoryQueries
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int?>("BatchId")
+                    .HasColumnType("int");
+
                 b.Property<int?>("CountyId")
                     .HasColumnType("int");
 
@@ -507,6 +553,8 @@ partial class _20261225092535_CoverLocationHistoryQueries
                     .HasColumnType("int");
 
                 b.HasKey("Id");
+
+                b.HasIndex("BatchId");
 
                 b.HasIndex("CountyId")
                     .IsUnique()
@@ -1569,6 +1617,25 @@ partial class _20261225092535_CoverLocationHistoryQueries
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "FromRep")
+                    .WithMany()
+                    .HasForeignKey("FromRepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "ToRep")
+                    .WithMany()
+                    .HasForeignKey("ToRepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("FromRep");
+
+                b.Navigation("ToRep");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>
             {
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
@@ -1590,6 +1657,11 @@ partial class _20261225092535_CoverLocationHistoryQueries
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.TerritoryAssignment", b =>
             {
+                b.HasOne("Sales.Api.Features.Coverage.AssignmentBatch", "Batch")
+                    .WithMany("Assignments")
+                    .HasForeignKey("BatchId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.County", "County")
                     .WithMany()
                     .HasForeignKey("CountyId")
@@ -1615,6 +1687,8 @@ partial class _20261225092535_CoverLocationHistoryQueries
                     .WithMany()
                     .HasForeignKey("TownId")
                     .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("Batch");
 
                 b.Navigation("County");
 
@@ -2034,6 +2108,11 @@ partial class _20261225092535_CoverLocationHistoryQueries
         modelBuilder.Entity("Sales.Api.Features.Catalog.ProductRange", b =>
             {
                 b.Navigation("Products");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>
+            {
+                b.Navigation("Assignments");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
