@@ -1369,6 +1369,52 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_TransferTheAreasOnce_When_ManagersRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int kildare = (await geography.AddAsync("Kildare", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, wicklow)).Place!.Id;
+        int customer = (await new CustomerStore(db).AddAsync("Murphy Group"))!.Id;
+        int shop = (await new CustomerStore(db).AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        PlaceKey[] places = [new(CoverageLevel.County, wicklow), new(CoverageLevel.County, kildare)];
+        CoverageStore coverage = CoverageOn(db);
+        var colm = new StaffMember("colm", "Colm", null);
+        foreach ((PlaceKey place, int moving) in new[]
+        {
+            (new PlaceKey(CoverageLevel.Region, region), 1), (places[0], 0), (new PlaceKey(CoverageLevel.Location, shop), 0)
+        })
+            Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+                place, colm, "manager", moving == 0 ? [] : [new ExpectedMove(null, moving)]));
+
+        TransferStatus[] results = await Task.WhenAll(Enumerable.Range(0, 6).Select(async rival =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new TransferStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System).TransferAsync(
+                "colm", new StaffMember($"rep-{rival}", $"Rep {rival}", null), places,
+                new AgreedTransfer(1, [region]), "manager");
+        }));
+
+        Assert.Single(results, TransferStatus.Transferred);
+        Assert.Equal(5, results.Count(result => result == TransferStatus.ImpactChanged));
+        List<TerritoryAssignment> current =
+            await db.TerritoryAssignments.AsNoTracking().Where(a => a.EndedAtUtc == null).ToListAsync();
+        Assert.Equal(3, current.Count);
+        string winner = Assert.Single(current.Select(a => a.RepId).Distinct());
+        Assert.StartsWith("rep-", winner);
+        Assert.Equal(1, await coverage.OwnedBy(winner).CountAsync());
+        Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    [Fact]
     public async Task Should_ReadEachRepsOwnDay_When_SubjectIdsDifferOnlyByCase()
     {
         await MigrateAsync();

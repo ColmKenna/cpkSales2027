@@ -135,6 +135,7 @@ headOffice.MapHeadOfficeOrderEndpoints();
 RouteGroupBuilder manager = staff.MapGroup("/manager").RequireStaffRole(StaffRoles.Manager);
 manager.MapRestrictionPermissionEndpoints();
 manager.MapCoverageEndpoints();
+manager.MapTransferEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapRepLocationEndpoints();

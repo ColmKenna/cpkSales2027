@@ -673,3 +673,70 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
         margin-top: 0;
     }
 }
+
+/* What a rep holds, with counties inside their region and towns inside their county. */
+.areas {
+    border: 0;
+    margin: 0 0 1.25rem;
+    padding: 0;
+}
+
+.areas legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.areas ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.areas details {
+    margin-left: 1.75rem;
+}
+
+.areas details ul {
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.areas label {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    overflow-wrap: anywhere;
+}
+
+.areas input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.areas summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.area-count, .held-by-other {
+    color: var(--muted);
+}
+
+.area-count {
+    margin-left: .75rem;
+}
+
+.held-by-other {
+    display: block;
+    min-height: 2.75rem;
+    align-content: center;
+}
+
+.transfer-offer {
+    margin-bottom: 1.25rem;
+}
