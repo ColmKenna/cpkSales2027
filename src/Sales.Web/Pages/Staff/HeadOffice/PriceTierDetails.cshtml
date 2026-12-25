@@ -1,0 +1,116 @@
+@page "/head-office/price-tiers/{tierId:int}"
+@model Sales.Web.Pages.Staff.HeadOffice.PriceTierDetailsModel
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@{
+    PriceTierDto tier = Model.Details.Tier;
+    ViewData["Title"] = tier.Name;
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./PriceTiers">Price Tiers</a>
+    <span aria-current="page">@tier.Name</span>
+</nav>
+<h1>@tier.Name</h1>
+<p>@(tier.PercentOff is { } current
+        ? $"Every product is {Units.Format(current)}% off its Base Price, except those listed below. Prices follow the Base Price when it changes."
+        : "The products listed below have a fixed price. Every other product is at its Base Price.")</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (!tier.IsPriceList)
+{
+    <section class="card">
+        <h2>Default discount</h2>
+        <form method="post" class="form-row" asp-page-handler="PercentOff" asp-route-tierId="@tier.Id">
+            <div class="field">
+                <label for="percent-off">% off Base Price</label>
+                <input id="percent-off" name="PercentOff" value="@Model.PercentOff" type="text" inputmode="decimal"
+                       required autocomplete="off" aria-describedby="percent-off-error" aria-invalid="@InvalidField("PercentOff")" />
+                <span id="percent-off-error" asp-validation-for="PercentOff"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Save discount</button>
+        </form>
+    </section>
+}
+<section class="card">
+    <h2 id="prices-heading">Products with their own price</h2>
+    <p>@(tier.ProductCount == 0
+            ? tier.IsPriceList ? "None yet, so this tier has no effect." : "None yet, so the default discount applies to every product."
+            : ProductCount.Describe(tier.ProductCount))</p>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./PriceTierProducts" asp-route-tierId="@tier.Id">Set prices for products</a>
+    </div>
+    @if (Model.Details.Prices.Length > 0)
+    {
+        <div class="table-scroll" role="region" aria-labelledby="prices-heading" tabindex="0">
+            <table class="table">
+                <caption class="sr-only">Products with their own price in this tier</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Code</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Base Price</th>
+                        <th scope="col">In this tier</th>
+                        <th scope="col">Tier price</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (TierPriceDto price in Model.Details.Prices)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./ProductDetails" asp-route-productId="@price.Product.Id">@price.Product.Sku</a></td>
+                            <td class="cell-wrap">@price.Product.Name</td>
+                            <td>@price.Product.PriceText</td>
+                            <td class="cell-wrap">@price.OwnText@(price.Problem is null ? "" : $". {price.Problem}")</td>
+                            <td>@price.PriceText</td>
+                            <td class="cell-action">
+                                <form method="post" class="actions" asp-page-handler="Remove" asp-route-tierId="@tier.Id">
+                                    <input type="hidden" name="ProductId" value="@price.Product.Id" />
+                                    <input type="hidden" name="SeenFixedPrice" value="@PriceTierProductsModel.Format(price.Own.FixedPrice)" />
+                                    <input type="hidden" name="SeenPercentOff" value="@PriceTierProductsModel.Format(price.Own.PercentOff)" />
+                                    <a class="btn btn-secondary" asp-page="./PriceTierProducts" asp-route-tierId="@tier.Id"
+                                       asp-route-search="@price.Product.Sku" asp-route-includeUnavailable="true">Change<span class="sr-only">: @price.Product.Name</span></a>
+                                    <button class="btn btn-secondary" type="submit">Remove<span class="sr-only">: @price.Product.Name</span></button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Model.After is not null || Model.Details.Next is not null)
+    {
+        <nav class="pagination" aria-label="Product pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./PriceTierDetails" asp-route-tierId="@tier.Id">First page</a>
+            }
+            @if (Model.Details.Next is not null)
+            {
+                <a asp-page="./PriceTierDetails" asp-route-tierId="@tier.Id" asp-route-after="@Model.Details.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>
+<section class="card">
+    <h2>Rename this Price Tier</h2>
+    <form method="post" class="form-row" asp-page-handler="Rename" asp-route-tierId="@tier.Id">
+        <div class="field">
+            <label asp-for="NewName">Price Tier name</label>
+            <input asp-for="NewName" required maxlength="@PriceTierRules.MaxNameLength"
+                   aria-describedby="new-name-error" aria-invalid="@InvalidField("NewName")" />
+            <span id="new-name-error" asp-validation-for="NewName"></span>
+        </div>
+        <button class="btn btn-secondary" type="submit">Rename</button>
+    </form>
+</section>

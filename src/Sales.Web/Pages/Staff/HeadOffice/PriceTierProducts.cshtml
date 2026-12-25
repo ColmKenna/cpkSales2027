@@ -1,0 +1,114 @@
+@page "/head-office/price-tiers/{tierId:int}/products"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@using Sales.Web.Pages.Staff.HeadOffice
+@model Sales.Web.Pages.Staff.HeadOffice.PriceTierProductsModel
+@{
+    PriceTierDto tier = Model.Tier;
+    ProductMatchesDto found = Model.Found;
+    ViewData["Title"] = $"Set prices in {tier.Name}";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./PriceTiers">Price Tiers</a>
+    <a asp-page="./PriceTierDetails" asp-route-tierId="@tier.Id">@tier.Name</a>
+    <span aria-current="page">Set prices</span>
+</nav>
+<h1>Set prices in @tier.Name</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>Find products</h2>
+    <form method="get" asp-page="./PriceTierProducts" asp-route-tierId="@tier.Id">
+        <partial name="_ProductFilterFields" model="new ProductFilterFields(Model.Search, Model.BrandId, Model.SupplierId, Model.CategoryId, Model.Choices)" />
+        <div class="choices">
+            <label><input type="checkbox" name="@nameof(Model.IncludeUnavailable)" value="true" checked="@Model.IncludeUnavailable" /> Include unavailable and archived-category products</label>
+        </div>
+        <div class="actions">
+            <button class="btn btn-secondary" type="submit">Find products</button>
+        </div>
+    </form>
+</section>
+<section class="card">
+    <h2>Prices</h2>
+    <p>@(tier.PercentOff is { } percent
+            ? $"Enter a fixed price or a different % off for the products that differ from {Units.Format(percent)}% off. Enter 0 for no discount. Leave both boxes empty for the default."
+            : "Enter a fixed price for the products on this price list. Leave a box empty to keep the product at its Base Price.")</p>
+    <p role="status">@(found.Matching == 0 ? "No product matches. Try fewer words, or leave out one of your choices."
+            : ProductCount.Describe(found.Matching))</p>
+    @if (Model.Prices.Length > 0)
+    {
+        @* A form with its own action gets no token unless it asks for one. *@
+        <form method="post" action="@Model.LinkTo(Model.After)" asp-antiforgery="true">
+            <ul class="products" role="list">
+                @for (int i = 0; i < Model.Prices.Length; i++)
+                {
+                    TierPriceDto price = Model.Prices[i];
+                    PriceTierProductsModel.EnteredTerms line = Model.Lines[i];
+                    string unit = price.Product.Measure.Unit;
+                    string availability = found.Items.First(match => match.Item.Id == price.Product.Id).Availability;
+                    <li>
+                        <div class="tier-product">
+                            <strong>@price.Product.Name</strong> @price.Product.Sku
+                            <div class="source" id="now-@i">Base Price @price.Product.PriceText · in this tier @price.PriceText@(availability == AvailabilityNames.Active ? "" : $" · {AvailabilityNames.Text(availability)}")</div>
+                            @if (price.Problem is not null)
+                            {
+                                <div class="notice">@price.OwnText. @price.Problem</div>
+                            }
+                        </div>
+                        <div class="stock-line">
+                            <input type="hidden" name="Lines[@i].ProductId" value="@line.ProductId" />
+                            <input type="hidden" name="Lines[@i].Unit" value="@line.Unit" />
+                            <input type="hidden" name="Lines[@i].SeenFixedPrice" value="@line.SeenFixedPrice" />
+                            <input type="hidden" name="Lines[@i].SeenPercentOff" value="@line.SeenPercentOff" />
+                            <input type="hidden" name="Lines[@i].IsOutOfUse" value="@(line.IsOutOfUse ? "true" : "false")" />
+                            <div class="field">
+                                <label for="fixed-@i">Fixed price@(Units.Per(unit))<span class="sr-only"> for @price.Product.Name</span></label>
+                                <input id="fixed-@i" name="@PriceTierProductsModel.FixedPriceField(i)" value="@line.FixedPrice" type="text"
+                                       inputmode="decimal" autocomplete="off" aria-describedby="now-@i error-@i"
+                                       aria-invalid="@InvalidField(PriceTierProductsModel.FixedPriceField(i))" />
+                            </div>
+                            @if (!tier.IsPriceList)
+                            {
+                                <div class="field">
+                                    <label for="percent-@i">or % off<span class="sr-only"> for @price.Product.Name</span></label>
+                                    <input id="percent-@i" name="@PriceTierProductsModel.PercentOffField(i)" value="@line.PercentOff" type="text"
+                                           inputmode="decimal" autocomplete="off" aria-describedby="now-@i error-percent-@i"
+                                           aria-invalid="@InvalidField(PriceTierProductsModel.PercentOffField(i))" />
+                                </div>
+                            }
+                        </div>
+                        <span id="error-@i" asp-validation-for="Lines[i].FixedPrice"></span>
+                        <span id="error-percent-@i" asp-validation-for="Lines[i].PercentOff"></span>
+                    </li>
+                }
+            </ul>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Save prices</button>
+                <a class="btn btn-secondary" asp-page="./PriceTierDetails" asp-route-tierId="@tier.Id">Back to @tier.Name</a>
+            </div>
+        </form>
+    }
+    @if (Model.After is not null || found.Next is not null)
+    {
+        <p>Save before you open another page.</p>
+        <nav class="pagination" aria-label="Product pages">
+            @if (Model.After is not null)
+            {
+                <a href="@Model.LinkTo(null)">First page</a>
+            }
+            @if (found.Next is not null)
+            {
+                <a href="@Model.LinkTo(found.Next)">Next page</a>
+            }
+        </nav>
+    }
+</section>
