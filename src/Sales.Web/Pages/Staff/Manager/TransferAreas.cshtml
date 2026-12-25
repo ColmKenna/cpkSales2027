@@ -1,0 +1,129 @@
+@page "/manager/territories/transfer"
+@model Sales.Web.Pages.Staff.Manager.TransferAreasModel
+@{
+    ViewData["Title"] = "Transfer areas";
+    TransferFormDto form = Model.Form;
+    bool hasTwoReps = form is { From: not null, To: not null } && form.From.Id != form.To.Id;
+    bool isToInvalid = ViewData.ModelState[nameof(Model.ToRepId)]?.Errors.Count > 0;
+    bool noneTicked = ViewData.ModelState[nameof(Model.Places)]?.Errors.Count > 0;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <span aria-current="page">Transfer areas</span>
+</nav>
+<h1>Transfer areas</h1>
+<p>Move what one rep holds to another. Nothing changes until you confirm.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>1. Choose the reps</h2>
+    @if (form.Holders.Length == 0)
+    {
+        <p>No rep holds any areas yet. <a asp-page="./Territories">Assign some</a> first.</p>
+    }
+    else
+    {
+        <form method="get" class="form-row" asp-page="./TransferAreas">
+            <div class="field">
+                <label for="from-rep">From</label>
+                <select id="from-rep" name="fromRepId" required>
+                    <option value="">Choose a rep</option>
+                    @if (form.From is { } emptied && !form.Holders.Any(rep => rep.Id == emptied.Id))
+                    {
+                        <option value="@emptied.Id" selected>@emptied.Label</option>
+                    }
+                    @foreach (RepDto rep in form.Holders)
+                    {
+                        <option value="@rep.Id" selected="@(rep.Id == form.From?.Id)">@rep.Label</option>
+                    }
+                </select>
+            </div>
+            <div class="field">
+                <label for="to-rep">To</label>
+                <select id="to-rep" name="toRepId" required aria-describedby="to-rep-error"
+                        aria-invalid="@(isToInvalid ? "true" : null)">
+                    <option value="">Choose a rep</option>
+                    @foreach (RepDto rep in form.Reps)
+                    {
+                        <option value="@rep.Id" selected="@(rep.Id == form.To?.Id)">@rep.Label</option>
+                    }
+                </select>
+                <span id="to-rep-error" asp-validation-for="ToRepId"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Show areas</button>
+        </form>
+    }
+</section>
+@if (hasTwoReps)
+{
+    string from = form.From!.Name;
+    string to = form.To!.Name;
+    <section class="card">
+        <h2>2. Choose what goes to @to</h2>
+        @if (form.Areas.Length == 0)
+        {
+            <p>@from holds no areas.</p>
+        }
+        else
+        {
+            <p>Tick an area to transfer everything that @from owns in it. Open a County to choose Towns instead. A Region
+                goes to @to by itself once the last of its Counties does.</p>
+            <form method="post" asp-page="./TransferAreas" asp-page-handler="Preview" asp-fragment="impact">
+                <input type="hidden" name="FromRepId" value="@form.From.Id" />
+                <input type="hidden" name="ToRepId" value="@form.To.Id" />
+                <fieldset class="areas" aria-describedby="places-error">
+                    <legend>Held by @from</legend>
+                    <partial name="_HeldAreas" model="form.Areas" view-data='new ViewDataDictionary(ViewData) { ["Page"] = Model }' />
+                    <span id="places-error" asp-validation-for="Places" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>
+                </fieldset>
+                <button class="btn btn-secondary" type="submit">Preview transfer</button>
+            </form>
+        }
+    </section>
+    @if (form.Impact is { } impact)
+    {
+        <section class="card" id="impact" aria-labelledby="impact-heading">
+            <h2 id="impact-heading">3. Transfer to @to?</h2>
+            <ul class="impact">
+                <li>
+                    <strong>@(impact.Locations == 0 ? "No Locations change owner now" : $"{TransferAreasModel.CountLocations(impact.Locations)} {(impact.Locations == 1 ? "moves" : "move")} from {from} to {to}")</strong>
+                </li>
+                @foreach (HeldAreaDto area in impact.Areas)
+                {
+                    <li>@area.Place.Level @area.Name@(area.Within is null ? null : $" ({area.Within})"): @TransferAreasModel.CountLocations(area.Locations)</li>
+                }
+                @foreach (FollowingRegionDto region in impact.Regions)
+                {
+                    <li>Region @region.Name goes too, because @from has no other County in it</li>
+                }
+                <li>@from keeps @TransferAreasModel.CountLocations(impact.Kept)</li>
+            </ul>
+            <p>Locations that belong to other reps stay with them. Calls and Orders already recorded stay with the rep who
+                recorded them. Locations added later to an area that goes to @to also go to @to. If only some Towns of a
+                County go, the County stays with @from.</p>
+            <form method="post" class="actions" asp-page="./TransferAreas">
+                <input type="hidden" name="FromRepId" value="@form.From.Id" />
+                <input type="hidden" name="ToRepId" value="@form.To.Id" />
+                @foreach (string place in Model.Places)
+                {
+                    <input type="hidden" name="Places" value="@place" />
+                }
+                <input type="hidden" name="AgreedLocations" value="@impact.Locations" />
+                @foreach (FollowingRegionDto region in impact.Regions)
+                {
+                    <input type="hidden" name="AgreedRegionIds" value="@region.Id" />
+                }
+                <button class="btn btn-primary" type="submit">Transfer to @to</button>
+                <a class="btn btn-secondary" asp-page="./Territories">Cancel</a>
+            </form>
+        </section>
+    }
+}
