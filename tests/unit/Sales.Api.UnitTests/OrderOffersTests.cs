@@ -87,6 +87,21 @@ public sealed class OrderOffersTests
     }
 
     [Fact]
+    public void Should_SayHowMuchOfEachLineAnOfferUses_When_ItApplies()
+    {
+        BuyXGetYCandidate range = Offer(1) with { TriggerIds = new HashSet<Guid> { Spf30, Spf50 } };
+        Assert.Equal([new(Spf30, 6m), new(Spf50, 4m)],
+            Assert.Single(OrderOffers.Find([Line(Spf30, 6), Line(Spf50, 5)], [range])).Used);
+
+        Assert.Equal([new(Spf30, 4m), new(Spf50, 2m)], Assert.Single(OrderOffers.Find(
+            [Line(Spf30, 5), Line(Spf50, 2, 8m)], [Bundle(1, 20m, (Spf30, 2m), (Spf50, 1m))])).Used);
+
+        // Ten are bought at the full price, and two of the same product at the lower one.
+        BuyXGetYCandidate same = Offer(1, price: 5m) with { TriggerIds = new HashSet<Guid> { Aftersun } };
+        Assert.Equal([new(Aftersun, 12m)], Assert.Single(OrderOffers.Find([Line(Aftersun, 13, 8m)], [same])).Used);
+    }
+
+    [Fact]
     public void Should_DoNothing_When_TheLineAlreadyCostsNoMore() =>
         Assert.Empty(OrderOffers.Find([Line(Spf30, 10), Line(Aftersun, 2, 5m)], [Offer(1, price: 5m)]));
 
@@ -210,6 +225,100 @@ public sealed class OrderOffersTests
             Assert.Empty(offer.ProductIds);
         }
     }
+
+    [Theory]
+    [InlineData(4, null, 0, 0)] // Less than half.
+    [InlineData(5, null, 5, 2)]
+    [InlineData(9, null, 1, 2)]
+    [InlineData(10, null, 0, 0)]
+    [InlineData(16, null, 4, 2)] // It has the reward once, and could have it again.
+    [InlineData(16, 1, 0, 0)]
+    public void Should_SayHowMuchMoreEarnsTheReward_When_HalfOfItIsThere(
+        int bought, int? maxRepeats, int missing, int gains)
+    {
+        OfferWithinReach? offer = Reach(
+            [Line(Spf30, bought)], [Offer(1, maxRepeats: maxRepeats) with { Reward = Sold(Aftersun, 8m) }]).SingleOrDefault();
+
+        Assert.Equal((missing, gains, gains * 8m),
+            (offer?.Missing.Single().Quantity ?? 0m, offer?.Gains ?? 0m, offer?.Saving ?? 0m));
+        Assert.Equal(offer is not null && bought >= 10, offer?.IsRepeat ?? false);
+    }
+
+    [Fact]
+    public void Should_CountARewardThatIsNotOnTheOrderYet_When_ItHasALowerPrice()
+    {
+        BuyXGetYCandidate offer = Offer(1, price: 5m) with { Reward = Sold(Aftersun, 8m) };
+
+        Assert.Equal(6m, Assert.Single(Reach([Line(Spf30, 8)], [offer])).Saving);
+        Assert.Empty(Reach([Line(Spf30, 8)], [offer with { Reward = Sold(Aftersun, 5m) }]));
+        Assert.Empty(Reach([Line(Spf30, 8)], [offer with { Reward = null }]));
+        Assert.Empty(Reach([Line(Spf30, 8)],
+            [offer with { Reward = Sold(Aftersun, 8m) with { Availability = ProductAvailability.TemporarilyUnavailable } }]));
+    }
+
+    [Fact]
+    public void Should_NameEveryMissingProduct_When_HalfOfABundleIsThere()
+    {
+        BundleCandidate bundle = Bundle(1, 30m, (Spf30, 2m), (Spf50, 1m), (Aftersun, 1m));
+
+        OfferWithinReach offer = Assert.Single(Reach([Line(Spf30, 1), Line(Spf50, 1)], [bundle]));
+        Assert.Equal([new(Spf30, 1m, UnitOfMeasure.Each), new(Aftersun, 1m, UnitOfMeasure.Each)], offer.Missing);
+        Assert.Equal((1m, 10m), (offer.Gains, offer.Saving));
+
+        Assert.Empty(Reach([Line(Spf50, 1)], [bundle]));
+        Assert.Empty(Reach([Line(Spf30, 2), Line(Spf50, 1), Line(Aftersun, 1)], [bundle]));
+        Assert.Empty(OrderOffers.FindWithinReach([Line(Spf30, 2), Line(Spf50, 1)], [bundle], (_, _) => null));
+    }
+
+    [Theory]
+    [InlineData(1, 12, 0)]
+    [InlineData(2, 12, 1)]
+    [InlineData(2, 6, 0)] // Three of these cost less than the offer.
+    [InlineData(3, 12, 0)]
+    [InlineData(5, 12, 1)]
+    public void Should_AskForOneMore_When_AMixIsNearlyFullAndWouldSaveSomething(int ordered, int price, int missing)
+    {
+        OfferWithinReach? offer = Reach([Line(Spf30, ordered, price)], [Mix(1, 3, 25m)]).SingleOrDefault();
+
+        Assert.Equal(missing, offer?.Missing.Single().Quantity ?? 0m);
+        if (offer is not null)
+            Assert.Equal((null, 1m), (offer.Missing[0].ProductId, offer.Gains));
+    }
+
+    [Fact]
+    public void Should_CountOnlyWhatOtherOffersLeave_When_TheyShareAProduct()
+    {
+        // The mix saves 11 with three of the four, which leaves one of the two that the bundle needs.
+        MixAndMatchCandidate mix = Mix(1, 3, 25m) with { ProductIds = new HashSet<Guid> { Spf30 } };
+        BundleCandidate bundle = Bundle(2, 28m, (Spf30, 2m), (Aftersun, 1m));
+
+        OfferWithinReach offer = Assert.Single(Reach([Line(Spf30, 4, 12m), Line(Aftersun, 1)], [mix, bundle]));
+
+        Assert.Equal((2, 6m), (offer.Candidate.Promotion.Id, offer.Saving));
+        Assert.Equal([new(Spf30, 1m, UnitOfMeasure.Each)], offer.Missing);
+    }
+
+    [Theory]
+    [InlineData(249.99, null, 0, 0)]
+    [InlineData(250, 1, 250, 0)]
+    [InlineData(460, 1, 40, 0)]
+    [InlineData(500, 2, 500, 25)]
+    [InlineData(999, 2, 1, 25)]
+    [InlineData(1000, null, 0, 0)]
+    public void Should_NameTheNextThreshold_When_TheSpendIsHalfWay(double spend, int? expected, int more, int insteadOf)
+    {
+        SpendWithinReach? next = OrderOffers.FindSpendWithinReach(
+            (decimal)spend, [Threshold(3, 1500m, 10m), Threshold(2, 1000m, 60m), Threshold(1, 500m, 25m)]);
+
+        Assert.Equal((expected, more, insteadOf), (next?.Promotion.Id, next?.MoreSpend ?? 0m, next?.InsteadOf ?? 0m));
+    }
+
+    /// <summary>Every product can be ordered in any whole quantity, and costs 10 when it is not on the order.</summary>
+    private static IReadOnlyList<OfferWithinReach> Reach(OfferLine[] lines, OfferCandidate[] candidates) =>
+        OrderOffers.FindWithinReach(lines, candidates, (id, quantity) =>
+            Array.Find(lines, line => line.ProductId == id) is { } line ? line with { Quantity = quantity } : Line(id, quantity));
+
+    private static RepProduct Sold(Guid id, decimal price) => new(id, "SKU", "Product", price, ProductMeasure.Each);
 
     private static SpendThresholdPromotion Threshold(int id, decimal spend, decimal discount) => new()
     {

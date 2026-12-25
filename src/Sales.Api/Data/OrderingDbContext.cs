@@ -59,6 +59,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
     public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
+    public DbSet<LocationVisitPlan> LocationVisitPlans => Set<LocationVisitPlan>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
     public DbSet<PermanentClosure> PermanentClosures => Set<PermanentClosure>();
@@ -190,6 +191,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasKey(l => new { l.LocationId, l.ProfileId });
             link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Cascade);
             link.HasOne(l => l.Profile).WithMany().HasForeignKey(l => l.ProfileId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LocationVisitPlan>(plan =>
+        {
+            plan.HasKey(p => p.LocationId);
+            plan.HasOne<Location>().WithOne().HasForeignKey<LocationVisitPlan>(p => p.LocationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            UseCaseSensitiveCollation(plan.Property(p => p.ChangedById).HasMaxLength(Order.MaxSubjectIdLength));
+            plan.Property(p => p.ChangedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<Rep>(rep =>

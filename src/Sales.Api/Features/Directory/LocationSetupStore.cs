@@ -36,6 +36,7 @@ internal sealed record ResolvedThreshold(CatalogItemSummary Product, ResolvedDef
 internal sealed record AppliedThreshold(Guid ProductId, UnitOfMeasure Unit, ResolvedDefault<decimal> Threshold);
 
 /// <summary>A location's setup in words, with the defaults that its profiles settle on together.</summary>
+/// <param name="Visits">Also has what a Sales Manager set for the location itself.</param>
 /// <param name="Thresholds">One page of the products that have a threshold here.</param>
 /// <param name="Next">The SKU of the last product shown, or null on the last page.</param>
 internal sealed record LocationOverview(
@@ -43,8 +44,7 @@ internal sealed record LocationOverview(
     IReadOnlyList<NamedChoice> Profiles,
     LocationSummary? MasterLocation,
     IReadOnlyList<LocationSummary> Branches,
-    ResolvedDefault<int>? VisitEveryWeeks,
-    ResolvedDefault<int>? VisitMinutes,
+    LocationVisits Visits,
     IReadOnlyList<ResolvedThreshold> Thresholds,
     string? Next);
 
@@ -124,13 +124,10 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         if (location is null)
             return null;
 
-        var profiles = await db.LocationProfileLinks.AsNoTracking()
+        List<NamedChoice> profiles = await db.LocationProfileLinks.AsNoTracking()
             .Where(link => link.LocationId == locationId)
             .OrderBy(link => link.Profile.NormalizedName)
-            .Select(link => new
-            {
-                link.ProfileId, link.Profile.Name, link.Profile.VisitEveryWeeks, link.Profile.VisitMinutes
-            })
+            .Select(link => new NamedChoice(link.ProfileId, link.Profile.Name))
             .ToListAsync(cancellationToken);
         LocationSummary? master = await Summaries(
                 db.Locations.AsNoTracking().Where(l => l.Id == location.MasterLocationId))
@@ -143,15 +140,32 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
 
         return new LocationOverview(
             location.Type,
-            profiles.ConvertAll(profile => new NamedChoice(profile.ProfileId, profile.Name)),
+            profiles,
             master,
             branches,
-            MostDemanding.Resolve(
-                profiles.ConvertAll(profile => (profile.Name, profile.VisitEveryWeeks)), MostDemanding.VisitEveryWeeks),
-            MostDemanding.Resolve(
-                profiles.ConvertAll(profile => (profile.Name, profile.VisitMinutes)), MostDemanding.VisitMinutes),
+            await ReadVisitsAsync(locationId, cancellationToken),
             thresholds,
             next);
+    }
+
+    /// <summary>Settles how often and for how long a location is visited. The caller knows that it exists.</summary>
+    public async Task<LocationVisits> ReadVisitsAsync(int locationId, CancellationToken cancellationToken = default)
+    {
+        var asked = await db.LocationProfileLinks.AsNoTracking()
+            .Where(link => link.LocationId == locationId)
+            .OrderBy(link => link.Profile.NormalizedName)
+            .Select(link => new { link.Profile.Name, link.Profile.VisitEveryWeeks, link.Profile.VisitMinutes })
+            .ToListAsync(cancellationToken);
+        VisitPlan? own = await db.LocationVisitPlans.AsNoTracking()
+            .Where(plan => plan.LocationId == locationId)
+            .Select(plan => new VisitPlan(plan.EveryWeeks, plan.Minutes, plan.CycleStart))
+            .SingleOrDefaultAsync(cancellationToken);
+        return new LocationVisits(
+            MostDemanding.Resolve(
+                asked.ConvertAll(profile => (profile.Name, profile.VisitEveryWeeks)), MostDemanding.VisitEveryWeeks),
+            MostDemanding.Resolve(
+                asked.ConvertAll(profile => (profile.Name, profile.VisitMinutes)), MostDemanding.VisitMinutes),
+            own ?? VisitPlan.None);
     }
 
     /// <summary>

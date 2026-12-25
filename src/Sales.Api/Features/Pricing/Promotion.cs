@@ -11,6 +11,13 @@ namespace Sales.Api.Features.Pricing;
 internal abstract class Promotion
 {
     public int Id { get; init; }
+
+    /// <summary>
+    ///     Puts promotions in the order in which they were created. The oldest goes first when several save the same. One
+    ///     that is not saved yet has no id and comes last.
+    /// </summary>
+    internal uint Age => unchecked((uint)Id - 1);
+
     public required string Name { get; init; }
 
     /// <summary>Unique among promotions that have not ended, so that a name can be used again.</summary>

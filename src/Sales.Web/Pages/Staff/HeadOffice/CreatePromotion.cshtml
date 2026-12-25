@@ -13,6 +13,7 @@
     <span aria-current="page">Create a promotion</span>
 </nav>
 <h1>Create a Buy X Get Y promotion</h1>
+<partial name="_PromotionOverlaps" model="Model.Overlaps" />
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -120,8 +121,7 @@
                 <span id="max-repeats-error" asp-validation-for="MaxRepeats"></span>
             </div>
             <partial name="_PromotionReach" model="Model.ReachFields" />
-            <p>The offer, its audience and its days can't be changed afterwards. You can always end it early.</p>
-            <button class="btn btn-primary" type="submit">Create promotion</button>
+            <partial name="_PromotionSubmit" model='new PromotionSubmit("Create promotion", Model.Overlaps)' />
         </form>
     </section>
 }

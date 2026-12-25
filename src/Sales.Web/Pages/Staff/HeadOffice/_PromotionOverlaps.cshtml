@@ -1,0 +1,28 @@
+@model PromotionOverlapDto[]
+@if (Model.Length > 0)
+{
+    <div class="alert alert-warning overlaps" role="alert">
+        <strong>@(Model.Length == 1 ? "Another promotion beats this one" : $"{Model.Length} other promotions beat this one")</strong>
+        <p>
+            Nothing is saved yet.
+            @(Model[0].Spend is null
+                ? "What a Customer buys counts towards one promotion only: the one that saves the most."
+                : "An Order gets one Spend Threshold only: the one that takes the most off.")
+        </p>
+        <ul>
+            @foreach (PromotionOverlapDto overlap in Model)
+            {
+                <li>
+                    @overlap.Text @overlap.OthersText
+                    <div class="source">@overlap.Promotion.Terms.Text. @overlap.Promotion.Terms.RepeatText.</div>
+                    <div class="source">@overlap.Promotion.AudienceText. @overlap.Promotion.PeriodText.</div>
+                </li>
+            }
+        </ul>
+        @if (Model[0].Spend is null)
+        {
+            <p>This compares the smallest Orders at Base Prices. Larger Orders, Price Tiers and quantity breaks can turn out differently.</p>
+        }
+        <p>Change this promotion, or choose <strong>Create it anyway</strong> at the end of the form.</p>
+    </div>
+}

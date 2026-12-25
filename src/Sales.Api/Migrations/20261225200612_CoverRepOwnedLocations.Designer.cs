@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225170305_CoverRepOwnedLocations")]
-partial class _20261225170305_CoverRepOwnedLocations
+[Migration("20261225200612_CoverRepOwnedLocations")]
+partial class _20261225200612_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1062,6 +1062,34 @@ partial class _20261225170305_CoverRepOwnedLocations
                     .IsUnique();
 
                 b.ToTable("LocationTypes");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly?>("CycleStart")
+                    .HasColumnType("date");
+
+                b.Property<int?>("EveryWeeks")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId");
+
+                b.ToTable("LocationVisitPlans");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>
@@ -2557,6 +2585,15 @@ partial class _20261225170305_CoverRepOwnedLocations
                 b.Navigation("Product");
 
                 b.Navigation("Profile");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.LocationVisitPlan", "LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>

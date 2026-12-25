@@ -1,0 +1,70 @@
+@page "/manager/territories/location/{id:int}/visits"
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Manager.VisitPlanModel
+@{
+    LocationDto location = Model.Details.Location;
+    LocationVisitsDto visits = Model.Details.Visits;
+    ViewData["Title"] = $"Visits to {location.Name}";
+    string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./LocationCoverage" asp-route-id="@Model.Id">@location.Name</a>
+    <span aria-current="page">Visits</span>
+</nav>
+<h1>Visits to @location.Name</h1>
+<p>@Model.Details.Customer.Name · @location.FullName</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>From its Location Profiles</h2>
+    <dl class="summary">
+        <dt>Visit Frequency</dt>
+        <dd>@visits.ProfileFrequencyText</dd>
+        <dt>Visit Duration</dt>
+        <dd>@visits.ProfileDurationText</dd>
+    </dl>
+</section>
+<section class="card">
+    <h2>For this Location</h2>
+    <p>What you enter here applies whatever its Location Profiles say, also when they change. Leave a box empty to
+        follow the Location Profiles.</p>
+    <form method="post">
+        <input type="hidden" name="Seen.EveryWeeks" value="@Model.Seen.EveryWeeks" />
+        <input type="hidden" name="Seen.Minutes" value="@Model.Seen.Minutes" />
+        <input type="hidden" name="Seen.CycleStart" value="@Iso(Model.Seen.CycleStart)" />
+        <div class="form-row">
+            <div class="field">
+                <label for="every-weeks">Visit Frequency (weeks)</label>
+                <input id="every-weeks" name="EveryWeeks" value="@Model.EveryWeeks" type="text" inputmode="numeric"
+                       autocomplete="off" aria-describedby="every-weeks-error" aria-invalid="@InvalidField("EveryWeeks")" />
+                <span id="every-weeks-error" asp-validation-for="EveryWeeks"></span>
+            </div>
+            <div class="field">
+                <label for="minutes">Visit Duration (minutes)</label>
+                <input id="minutes" name="Minutes" value="@Model.Minutes" type="text" inputmode="numeric"
+                       autocomplete="off" aria-describedby="minutes-error" aria-invalid="@InvalidField("Minutes")" />
+                <span id="minutes-error" asp-validation-for="Minutes"></span>
+            </div>
+            <div class="field">
+                <label for="cycle-start">Cycle Start</label>
+                <input id="cycle-start" name="CycleStart" value="@Iso(Model.CycleStart)" type="date"
+                       aria-describedby="cycle-start-help cycle-start-error" aria-invalid="@InvalidField("CycleStart")" />
+                <span id="cycle-start-error" asp-validation-for="CycleStart"></span>
+            </div>
+        </div>
+        <p id="cycle-start-help">The weeks between visits are counted from the Cycle Start, however early or late a visit
+            happens. You need one to set a Visit Frequency here.</p>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Save</button>
+            <a class="btn btn-secondary" asp-page="./LocationCoverage" asp-route-id="@Model.Id">Cancel</a>
+        </div>
+    </form>
+</section>

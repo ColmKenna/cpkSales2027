@@ -16,6 +16,9 @@ public sealed record QuantityPopover(
     decimal? Override = null,
     bool IsFixed = false)
 {
+    /// <summary>Whether an offer uses the line that the product has on the order.</summary>
+    public bool IsInOffer { get; init; }
+
     /// <summary>The id of the box.</summary>
     public string FieldId { get; init; } = $"order-{Product.Id}";
 
