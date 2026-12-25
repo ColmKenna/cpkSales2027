@@ -152,6 +152,31 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepTheScheduledDayAndItsDuration_When_ThePlanChanges()
+    {
+        await SetPlanAsync(4, CycleStart);
+        GoTo(2026, 10, 14);
+        await _db.VisitDues.Where(due => due.StartsOn == CycleStart).ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.ScheduledOn, new DateOnly(2026, 10, 21)).SetProperty(d => d.Minutes, 60),
+            TestContext.Current.CancellationToken);
+
+        // The periods begin a week later now, and then get shorter.
+        await SetPlanAsync(4, CycleStart.AddDays(7));
+        Assert.Equal(["12 Oct 60"], await ScheduledAsync());
+        await SetPlanAsync(1, CycleStart.AddDays(7));
+        Assert.Equal(["19 Oct 60"], await ScheduledAsync());
+        Assert.Single(await _db.VisitDues.Where(due => due.Minutes != null).ToListAsync(TestContext.Current.CancellationToken));
+        await SetPlanAsync(null, null);
+        Assert.Empty(await ScheduledAsync());
+
+        async Task<string[]> ScheduledAsync() =>
+        [
+            .. (await _db.VisitDues.AsNoTracking().Where(due => due.ScheduledOn == new DateOnly(2026, 10, 21)).ToListAsync())
+            .Select(due => FormattableString.Invariant($"{due.StartsOn:d MMM} {due.Minutes}"))
+        ];
+    }
+
+    [Fact]
     public async Task Should_CancelAndResumeFromTheNextPeriod_When_TheLocationIsClosedAndReopened()
     {
         await SetPlanAsync(4, CycleStart);

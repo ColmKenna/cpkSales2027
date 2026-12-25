@@ -34,7 +34,9 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
         _shop = await AddShopAsync("Murphy's");
         await AssignAsync(_shop, Colm);
-        _store = new PlannerStore(_db, _coverage, new BusinessCalendar(_clock));
+        _store = new PlannerStore(
+            _db, _coverage, new LocationSetupStore(_db), new RepWorkingDayStore(_db, new RepStore(_db)),
+            new BusinessCalendar(_clock));
     }
 
     public async ValueTask DisposeAsync()
@@ -47,7 +49,7 @@ public sealed class PlannerStoreTests : IAsyncLifetime
     public async Task Should_ShowWhatIsScheduledInTheWeekAndWhatCanStillBe_When_AWeekIsRead()
     {
         await AddVisitAsync(Oct(1), Oct(7));
-        await AddVisitAsync(Oct(8), Oct(14), scheduledOn: Oct(13));
+        await AddVisitAsync(Oct(8), Oct(14), scheduledOn: Oct(13), minutes: 25);
         await AddVisitAsync(Oct(15), Oct(18), scheduledOn: Oct(18), state: VisitDueState.Done);
         await AddVisitAsync(Oct(19), Oct(25));
         await AddVisitAsync(Oct(26), Oct(31), scheduledOn: Oct(19));
@@ -59,16 +61,16 @@ public sealed class PlannerStoreTests : IAsyncLifetime
             (location.Location.Name, location.Location.Town.Name, location.Customer));
         Assert.Equal(
             [
-                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null),
-                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13)),
-                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18))
+                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null, true, null),
+                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13), true, 25),
+                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18), false, null)
             ],
             location.Visits);
 
-        // The next week has the visits that begin in it, and still the one that is overdue.
+        // The next week has the visits that begin in it, and still those that need a day.
         RepPlanner next = await _store.ReadAsync(Colm, Oct(25));
         Assert.Equal(Oct(19), next.WeekStartsOn);
-        Assert.Equal([Oct(1), Oct(19), Oct(26)], Assert.Single(next.Locations).Visits.Select(visit => visit.StartsOn));
+        Assert.Equal([Oct(1), Oct(8), Oct(19), Oct(26)], Assert.Single(next.Locations).Visits.Select(visit => visit.StartsOn));
     }
 
     [Fact]
@@ -124,6 +126,50 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         };
     }
 
+    [Fact]
+    public async Task Should_GiveEachLocationsDurationAndTheRepsWorkingDay_When_TheyAreSetOrNot()
+    {
+        int own = await AddShopAsync("Own"), bare = await AddShopAsync("Bare");
+        foreach (int shop in new[] { own, bare })
+            await AssignAsync(shop, Colm);
+        foreach (int shop in new[] { _shop, own, bare })
+            await AddVisitAsync(Oct(12), Oct(18), shop: shop);
+        LocationProfile[] profiles =
+            [ProfileOf("Chain", 30), ProfileOf("Large pharmacy", 45), ProfileOf("Rural", null)];
+        _db.LocationProfiles.AddRange(profiles);
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        _db.LocationProfileLinks.AddRange(new[] { _shop, own }.SelectMany(shop => profiles.Select(
+            profile => new LocationProfileLink { LocationId = shop, ProfileId = profile.Id })));
+        _db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = bare, ProfileId = profiles[2].Id });
+        _db.LocationVisitPlans.AddRange(PlanFor(own, 20), PlanFor(_shop, null));
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        RepPlanner planner = await _store.ReadAsync(Colm, null);
+        Assert.Equal(new WorkingDay(480, 15), planner.WorkingDay);
+        Assert.Equal(
+            [("Bare", null), ("Murphy's", 45), ("Own", 20)],
+            planner.Locations.Select(l => (l.Location.Name, l.Minutes)).OrderBy(l => l.Name));
+        var setups = new LocationSetupStore(_db);
+        foreach (PlannedLocation location in planner.Locations)
+            Assert.Equal((await setups.ReadVisitsAsync(location.Location.Id)).Minutes, location.Minutes);
+
+        var workingDays = new RepWorkingDayStore(_db, new RepStore(_db));
+        await workingDays.SetAsync(new StaffMember(Colm, "Colm", null), new WorkingDay(450, 0));
+        await workingDays.SetAsync(new StaffMember("rep-new", "New", null), new WorkingDay(240, 30));
+        Assert.Equal(new WorkingDay(450, 0), (await _store.ReadAsync(Colm, null)).WorkingDay);
+        IReadOnlyDictionary<string, WorkingDay> all = await workingDays.ListAsync();
+        Assert.Equal((2, new WorkingDay(240, 30)), (all.Count, all["rep-new"]));
+
+        static LocationProfile ProfileOf(string name, int? minutes) =>
+            new() { Name = name, NormalizedName = name.ToUpperInvariant(), VisitMinutes = minutes };
+
+        LocationVisitPlan PlanFor(int shop, int? minutes) => new()
+        {
+            LocationId = shop, Minutes = minutes, CycleStart = Oct(12), ChangedById = "manager",
+            ChangedAtUtc = _clock.GetUtcNow()
+        };
+    }
+
     [Theory]
     [InlineData("0001-01-01", "2025-10-13")]
     [InlineData("2026-10-12", "2026-10-12")]
@@ -147,11 +193,13 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         DateOnly endsOn,
         DateOnly? scheduledOn = null,
         VisitDueState state = VisitDueState.Open,
-        int? shop = null)
+        int? shop = null,
+        int? minutes = null)
     {
         _db.VisitDues.Add(new VisitDue
         {
-            LocationId = shop ?? _shop, StartsOn = startsOn, EndsOn = endsOn, State = state, ScheduledOn = scheduledOn
+            LocationId = shop ?? _shop, StartsOn = startsOn, EndsOn = endsOn, State = state, ScheduledOn = scheduledOn,
+            Minutes = minutes
         });
         await _db.SaveChangesAsync();
     }

@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225204816_CoverRepOwnedLocations")]
-partial class _20261225204816_CoverRepOwnedLocations
+[Migration("20261225211717_AddWorkingDays")]
+partial class _20261225211717_AddWorkingDays
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -566,6 +566,12 @@ partial class _20261225204816_CoverRepOwnedLocations
                     .HasMaxLength(256)
                     .HasColumnType("nvarchar(256)");
 
+                b.Property<int?>("TravelMinutes")
+                    .HasColumnType("int");
+
+                b.Property<int?>("WorkingDayMinutes")
+                    .HasColumnType("int");
+
                 b.HasKey("Id");
 
                 b.ToTable("Reps");
@@ -748,10 +754,7 @@ partial class _20261225204816_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -932,16 +935,14 @@ partial class _20261225204816_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -2028,6 +2029,9 @@ partial class _20261225204816_CoverRepOwnedLocations
                     .HasColumnType("date");
 
                 b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
                     .HasColumnType("int");
 
                 b.Property<DateOnly?>("ScheduledOn")
