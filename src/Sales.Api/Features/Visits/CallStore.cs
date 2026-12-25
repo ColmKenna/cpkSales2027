@@ -12,6 +12,9 @@ internal sealed record StockEntry(
 /// <summary>How much of a product the location orders. Unit is what the rep saw the product in.</summary>
 internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
+/// <summary>Says that the location orders one product instead of another. See <see cref="OrderReplacement" />.</summary>
+internal readonly record struct ReplacedProduct(Guid ProductId, Guid ReplacementId);
+
 /// <summary>
 ///     A competitor note on a submitted call. ProductIds has products only when Link says so, and the same goes for
 ///     CategoryId.
@@ -39,6 +42,9 @@ internal sealed record CallSubmission(
 {
     /// <summary>In the order that the rep wrote them.</summary>
     public IReadOnlyList<CompetitorNoteEntry> CompetitorNotes { get; init; } = [];
+
+    /// <summary>What products on the order are ordered instead of. Each replacement is on the order.</summary>
+    public IReadOnlyList<ReplacedProduct> Replaced { get; init; } = [];
 }
 
 internal enum SaveCallStatus
@@ -102,6 +108,14 @@ internal sealed class CallStore(
             !await CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
 
+        // One that the rep may no longer see is left out, because the order no longer shows it either.
+        Guid[] replacedIds = [.. submission.Replaced.Select(replaced => replaced.ProductId).Distinct()];
+        List<Guid> visibleReplaced = replacedIds.Length == 0
+            ? []
+            : await products.VisibleTo(repId).Where(item => replacedIds.Contains(item.Id))
+                .Select(item => item.Id)
+                .ToListAsync(cancellationToken);
+
         DateTimeOffset now = timeProvider.GetUtcNow();
         LocationOrder[] orders = submission.Order.Count == 0
             ? []
@@ -119,6 +133,15 @@ internal sealed class CallStore(
                         {
                             ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit
                         })
+                    ],
+                    Replacements =
+                    [
+                        .. submission.Replaced.Distinct()
+                            .Where(replaced => visibleReplaced.Contains(replaced.ProductId))
+                            .Select(replaced => new OrderReplacement
+                            {
+                                ProductId = replaced.ProductId, ReplacementId = replaced.ReplacementId
+                            })
                     ]
                 }
             ];

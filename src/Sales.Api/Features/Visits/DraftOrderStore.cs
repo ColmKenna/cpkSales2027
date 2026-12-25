@@ -25,9 +25,10 @@ internal sealed record DraftOrderLine(
 
 /// <summary>
 ///     A product that was marked low. Unit is what the count is in. WasRemoved says that the rep took it off this
-///     order.
+///     order. ReplacementIds are the products on it that the rep ordered instead.
 /// </summary>
-internal sealed record LowProduct(RepProduct Product, decimal? Count, UnitOfMeasure Unit, bool WasRemoved);
+internal sealed record LowProduct(
+    RepProduct Product, decimal? Count, UnitOfMeasure Unit, bool WasRemoved, IReadOnlyList<Guid> ReplacementIds);
 
 /// <summary>
 ///     The low products of one call, or of a call and its follow-ups together. CalledAt is when the call was made, in
@@ -113,7 +114,7 @@ internal sealed class DraftOrderStore(
         if (orderId is not null)
         {
             order = await db.LocationOrders.AsNoTracking()
-                .Include(o => o.Lines).Include(o => o.RemovedLines).AsSplitQuery()
+                .Include(o => o.Lines).Include(o => o.RemovedLines).Include(o => o.Replacements).AsSplitQuery()
                 .SingleOrDefaultAsync(
                     o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
             if (order is null)
@@ -172,6 +173,7 @@ internal sealed class DraftOrderStore(
             ? await ReadUsualQuantitiesAsync(
                 locationId, orderId, [.. lines.Select(line => line.ProductId)], cancellationToken)
             : [];
+        ILookup<Guid, Guid> replacements = (order?.Replacements ?? []).ToLookup(r => r.ProductId, r => r.ReplacementId);
         HashSet<Guid> removed = [.. (order?.RemovedLines ?? []).Select(line => line.ProductId)];
 
         LocationSummary location = await db.Locations.AsNoTracking()
@@ -199,7 +201,11 @@ internal sealed class DraftOrderStore(
                         .. lowStock
                             .Where(line => visible.ContainsKey(line.ProductId))
                             .Select(line => new LowProduct(
-                                visible[line.ProductId], line.Count, line.Unit, removed.Contains(line.ProductId)))
+                                visible[line.ProductId],
+                                line.Count,
+                                line.Unit,
+                                removed.Contains(line.ProductId),
+                                [.. replacements[line.ProductId]]))
                             .OrderBy(low => low.Product.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
                     ]),
@@ -231,16 +237,18 @@ internal sealed class DraftOrderStore(
     ///     Starts an order without a call, with its first line. Starting it again with the same submission id
     ///     changes that line on the first one instead.
     /// </summary>
+    /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     public async Task<DraftOrderResult> StartAsync(
         int locationId,
         string repId,
         Guid submissionId,
         OrderEntry line,
+        Guid? replaces = null,
         CancellationToken cancellationToken = default)
     {
         if (await FindStartedAsync() is { } started)
             return await SetLineAsync(
-                locationId, repId, started, line, cancellationToken: cancellationToken);
+                locationId, repId, started, line, replaces: replaces, cancellationToken: cancellationToken);
         if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
             return new DraftOrderResult(DraftOrderStatus.Closed);
         RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
@@ -260,7 +268,10 @@ internal sealed class DraftOrderStore(
             Lines =
             [
                 new LocationOrderLine { ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit }
-            ]
+            ],
+            Replacements = await FindReplacedAsync(repId, line.ProductId, replaces, cancellationToken) is { } replaced
+                ? [replaced]
+                : []
         };
 
         // Two copies of one request can arrive together. The index lets one in, and the other finds it.
@@ -270,7 +281,7 @@ internal sealed class DraftOrderStore(
         return added
             ? new DraftOrderResult(DraftOrderStatus.Done, order.Id)
             : await SetLineAsync(
-                locationId, repId, other!.Value, line, cancellationToken: cancellationToken);
+                locationId, repId, other!.Value, line, replaces: replaces, cancellationToken: cancellationToken);
 
         Task<int?> FindStartedAsync() => db.LocationOrders
             .Where(o => o.RepId == repId && o.SubmissionId == submissionId)
@@ -285,6 +296,10 @@ internal sealed class DraftOrderStore(
     /// </summary>
     /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
     /// <param name="seenPrice">The price that the rep saw. A submitted order takes a new product only at that price.</param>
+    /// <param name="replaces">
+    ///     The product that the rep orders this one instead of, if any. It need not be linked to this one still, because
+    ///     the rep has chosen already.
+    /// </param>
     public Task<DraftOrderResult> SetLineAsync(
         int locationId,
         string repId,
@@ -292,6 +307,7 @@ internal sealed class DraftOrderStore(
         OrderEntry entry,
         LocationOrderState state = LocationOrderState.Draft,
         decimal? seenPrice = null,
+        Guid? replaces = null,
         CancellationToken cancellationToken = default) =>
         ChangeAsync(locationId, repId, orderId, state, async order =>
         {
@@ -326,6 +342,9 @@ internal sealed class DraftOrderStore(
 
             if (order.RemovedLines.SingleOrDefault(removed => removed.ProductId == entry.ProductId) is { } earlier)
                 order.RemovedLines.Remove(earlier);
+            if (order.Replacements.All(r => (r.ProductId, r.ReplacementId) != (replaces, entry.ProductId)) &&
+                await FindReplacedAsync(repId, entry.ProductId, replaces, cancellationToken) is { } replaced)
+                order.Replacements.Add(replaced);
             return DraftOrderStatus.Done;
         }, cancellationToken);
 
@@ -349,6 +368,8 @@ internal sealed class DraftOrderStore(
                     return Task.FromResult(DraftOrderStatus.LastLine);
                 order.Lines.Remove(line);
                 order.RemovedLines.Add(new RemovedOrderLine { ProductId = productId });
+                foreach (OrderReplacement replacement in order.Replacements.Where(r => r.ReplacementId == productId).ToArray())
+                    order.Replacements.Remove(replacement);
             }
 
             return Task.FromResult(DraftOrderStatus.Done);
@@ -433,7 +454,7 @@ internal sealed class DraftOrderStore(
         {
             db.ChangeTracker.Clear();
             LocationOrder? order = await db.LocationOrders
-                .Include(o => o.Lines).Include(o => o.RemovedLines).AsSplitQuery()
+                .Include(o => o.Lines).Include(o => o.RemovedLines).Include(o => o.Replacements).AsSplitQuery()
                 .SingleOrDefaultAsync(
                     o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
             if (order is null)
@@ -470,6 +491,17 @@ internal sealed class DraftOrderStore(
     private async Task<RepProduct?> FindVisibleAsync(
         string repId, Guid productId, CancellationToken cancellationToken) =>
         (await products.ReadAsync(repId, [productId], cancellationToken)).SingleOrDefault();
+
+    /// <summary>
+    ///     Describes what a product is ordered instead of. Returns null when that is nothing, or a product that the rep
+    ///     may no longer see. That is no reason to refuse the order, because it no longer shows that product.
+    /// </summary>
+    private async Task<OrderReplacement?> FindReplacedAsync(
+        string repId, Guid productId, Guid? replaces, CancellationToken cancellationToken) =>
+        replaces is { } originalId && originalId != productId &&
+        await products.VisibleTo(repId).AnyAsync(item => item.Id == originalId, cancellationToken)
+            ? new OrderReplacement { ProductId = originalId, ReplacementId = productId }
+            : null;
 
     private static DraftOrderStatus? CheckQuantity(OrderEntry entry, ProductMeasure measure) =>
         entry.Unit != measure.Unit ? DraftOrderStatus.Changed

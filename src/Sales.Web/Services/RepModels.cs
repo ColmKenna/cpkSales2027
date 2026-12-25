@@ -83,10 +83,22 @@ public sealed record RepProductDto(
     bool IsRetired = false)
 {
     /// <summary>
-    ///     The names of the products that replace it, without those that are Unavailable or that the rep may not see.
-    ///     Empty while it is Active.
+    ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
+    ///     not Active either has its own.
     /// </summary>
-    public string[] ReplacedBy { get; init; } = [];
+    public RepProductDto[] Replacements { get; init; } = [];
+
+    /// <summary>The names of the products that replace it, without those that are Unavailable.</summary>
+    private string[] ReplacedBy =>
+    [
+        .. Replacements.Where(product => product.Availability != AvailabilityNames.Unavailable)
+            .Select(product => product.Name)
+    ];
+
+    /// <summary>Finds a product that replaces this one, or that replaces one that does.</summary>
+    internal RepProductDto? FindReplacement(Guid id) =>
+        Array.Find(Replacements, product => product.Id == id) ??
+        Replacements.Select(product => product.FindReplacement(id)).FirstOrDefault(product => product is not null);
 
     /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
@@ -174,7 +186,10 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced);
+
+/// <summary>Says that the rep orders one product instead of another.</summary>
+public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
 
 public sealed record SavedCallDto(int Id, string Channel);
 
@@ -217,7 +232,9 @@ public sealed record DraftOrderLineDto(
 
 /// <param name="Unit">What the count is in.</param>
 /// <param name="WasRemoved">Whether the product was on this order and the rep took it off.</param>
-public sealed record LowProductDto(RepProductDto Product, decimal? Count, string Unit, bool WasRemoved)
+/// <param name="ReplacementIds">The products on this order that the rep ordered instead.</param>
+public sealed record LowProductDto(
+    RepProductDto Product, decimal? Count, string Unit, bool WasRemoved, Guid[] ReplacementIds)
 {
     public string StockText => SuggestedProductDto.DescribeStock(Count, Unit, isLow: true);
 }

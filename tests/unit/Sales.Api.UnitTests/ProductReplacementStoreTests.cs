@@ -102,14 +102,57 @@ public sealed class ProductReplacementStoreTests : IAsyncLifetime
         Assert.Equal(["SPF30 v2 200ml"], await ReadForRepAsync());
         Assert.Equal(["SPF30 v2 200ml"], (await _catalog.FindByIdAsync(_old))!.ReplacedBy);
 
+        // A rep still sees one that is Unavailable, because something may replace it in its turn.
         await new ProductRetirementStore(_db, TimeProvider.System).RetireAsync(_new);
-        Assert.Empty(await ReadForRepAsync());
+        Assert.Equal(["SPF30 v2 200ml"], await ReadForRepAsync());
         Assert.Empty((await _catalog.FindByIdAsync(_old))!.ReplacedBy);
 
         // Head Office sees every link, and what state the other product is in.
         Assert.Equal(
             [ProductAvailability.Active, ProductAvailability.Unavailable],
             (await _store.FindAsync(_old)).ReplacedBy.Select(product => product.Availability));
+    }
+
+    [Fact]
+    public async Task Should_FollowTheChainForReps_When_AReplacementIsNotActiveEither()
+    {
+        Guid last = (await _catalog.TryAddAsync("SUN-4", "SPF30 v3", 16m)).Item!.Id;
+        await LinkAsync(_old, _new);
+        await LinkAsync(_new, _other);
+        await LinkAsync(_new, last);
+        await LinkAsync(_other, _old);
+        await MarkAsync(_old, ProductAvailability.TemporarilyUnavailable);
+        await MarkAsync(_new, ProductAvailability.TemporarilyUnavailable);
+
+        RepProduct step = Assert.Single((await ReadOldAsync()).Replacements);
+        Assert.Equal((_new, false), (step.Id, step.IsOrderable));
+        Assert.Equal([_other, last], step.Replacements.Select(product => product.Id));
+
+        // What Active products are replaced by stays hidden, and a circle ends where it started.
+        Assert.Empty(step.Replacements[0].Replacements);
+        await MarkAsync(_other, ProductAvailability.Discontinuing);
+        step = Assert.Single((await ReadOldAsync()).Replacements);
+        Assert.Equal((ProductAvailability.Discontinuing, 0),
+            (step.Replacements[0].Availability, step.Replacements[0].Replacements.Count));
+    }
+
+    [Fact]
+    public async Task Should_StopAfterAFewSteps_When_AChainIsLong()
+    {
+        Guid previous = _old;
+        await MarkAsync(_old, ProductAvailability.TemporarilyUnavailable);
+        for (int i = 0; i <= RepProductStore.MaxReplacementSteps; i++)
+        {
+            Guid next = (await _catalog.TryAddAsync($"CHAIN-{i}", $"Chain {i}", 1m)).Item!.Id;
+            await LinkAsync(previous, next);
+            await MarkAsync(next, ProductAvailability.TemporarilyUnavailable);
+            previous = next;
+        }
+
+        int steps = 0;
+        for (RepProduct? product = await ReadOldAsync(); product.Replacements.Count > 0; product = product.Replacements[0])
+            steps++;
+        Assert.Equal(RepProductStore.MaxReplacementSteps, steps);
     }
 
     private async Task LinkAsync(Guid productId, Guid replacementId) =>
@@ -119,6 +162,9 @@ public sealed class ProductReplacementStoreTests : IAsyncLifetime
         Assert.Equal(MarkProductStatus.Marked,
             await new ProductStore(_db, TimeProvider.System).MarkAsync(productId, markedAs));
 
-    private async Task<IReadOnlyList<string>> ReadForRepAsync() =>
-        Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Rep, [_old])).ReplacedBy;
+    private async Task<IEnumerable<string>> ReadForRepAsync() =>
+        (await ReadOldAsync()).Replacements.Select(product => product.Name);
+
+    private async Task<RepProduct> ReadOldAsync() =>
+        Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Rep, [_old]));
 }

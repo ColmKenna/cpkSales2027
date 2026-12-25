@@ -74,6 +74,9 @@ internal sealed class LocationOrder
     /// <summary>Products that were on the order and that the rep took off again.</summary>
     public ICollection<RemovedOrderLine> RemovedLines { get; init; } = [];
 
+    /// <summary>What the rep ordered instead of another product.</summary>
+    public ICollection<OrderReplacement> Replacements { get; init; } = [];
+
     /// <summary>What the warehouse has sent. Only an accepted order has any.</summary>
     public ICollection<Despatch> Despatches { get; init; } = [];
 }
@@ -110,4 +113,18 @@ internal sealed class RemovedOrderLine
 {
     public int OrderId { get; init; }
     public required Guid ProductId { get; init; }
+}
+
+/// <summary>
+///     Says that a rep ordered one product instead of another, so that the Low tab can say so. The replacement is on
+///     the order. The original is there too when it was added before.
+/// </summary>
+internal sealed class OrderReplacement
+{
+    public int OrderId { get; init; }
+
+    /// <summary>The original product.</summary>
+    public required Guid ProductId { get; init; }
+
+    public required Guid ReplacementId { get; init; }
 }

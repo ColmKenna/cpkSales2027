@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225030434_LinkProductReplacements";
+    public override string LastMigrationId => "20261225034901_TrackOrderReplacements";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1066,6 +1066,26 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("LocationOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ReplacementId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("OrderId", "ProductId", "ReplacementId");
+
+                b.HasIndex("ProductId");
+
+                b.HasIndex("ReplacementId");
+
+                b.ToTable("OrderReplacements");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.Property<int>("OrderId")
@@ -1479,6 +1499,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("Replacements")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ReplacementId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -1530,6 +1571,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Lines");
 
                 b.Navigation("RemovedLines");
+
+                b.Navigation("Replacements");
             });
 #pragma warning restore 612, 618
     }
