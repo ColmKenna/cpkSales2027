@@ -10,7 +10,36 @@ public sealed record LocationDto(int Id, string Name, TownDto Town)
 
 public sealed record CustomerDetailsDto(CustomerDto Customer, LocationDto[] Locations, int? Next);
 
-public sealed record ContactDto(int Id, string Name);
+public sealed record ContactDto(int Id, string Name)
+{
+    /// <summary>What a location shows while its main contact is inactive, to Head Office and to reps alike.</summary>
+    public static string DescribeReplacementNeeded(string name) => $"{name} (inactive) — replacement needed";
+}
+
+/// <param name="NewMainContact">Who replaced them at the location where they were marked inactive, if anyone.</param>
+/// <param name="NeedReplacement">The locations whose main contact they are while inactive.</param>
+public sealed record ContactActiveChangeDto(
+    ContactDto Contact, ContactDto? NewMainContact, LocationDto[] NeedReplacement)
+{
+    private const int MaxNamedLocations = 5;
+
+    /// <summary>What changed when they were marked inactive.</summary>
+    public string InactiveText
+    {
+        get
+        {
+            string text = $"{Contact.Name} is now inactive at every location they are linked to.";
+            if (NewMainContact is not null)
+                text += $" {NewMainContact.Name} is now the main contact here.";
+            if (NeedReplacement.Length == 0)
+                return text;
+
+            string places = string.Join("; ", NeedReplacement.Take(MaxNamedLocations).Select(place => place.FullName));
+            int more = NeedReplacement.Length - MaxNamedLocations;
+            return $"{text} A new main contact is needed at {places}{(more > 0 ? $"; and {more} more" : "")}.";
+        }
+    }
+}
 
 /// <param name="Contacts">The active contacts of the location.</param>
 /// <param name="OtherContacts">The customer's active people who are not linked to the location yet.</param>

@@ -78,7 +78,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a {
+.path, .path a, .pagination a, .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -195,6 +195,10 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .alert-error a {
     color: inherit;
+}
+
+.card h2 + .alert {
+    margin-top: 1rem;
 }
 
 .alert-warning {

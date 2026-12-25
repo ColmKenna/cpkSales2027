@@ -7,7 +7,8 @@ internal static class ContactEndpoints
 {
     private sealed record CreateContact(string? Name);
 
-    private sealed record SetActive(bool IsActive);
+    /// <param name="NewMainContactId">Who replaces the location's main contact as they are marked inactive.</param>
+    private sealed record SetActive(bool IsActive, int? NewMainContactId);
 
     private sealed record ReplaceMainContact(int ContactId, int ReplacesContactId);
 
@@ -72,13 +73,16 @@ internal static class ContactEndpoints
         ContactStore store,
         CancellationToken cancellationToken)
     {
+        if (request.NewMainContactId is { } newMainId && (request.IsActive || newMainId == contactId))
+            return Results.BadRequest();
+
         SetContactActiveResult result = await store.SetActiveAsync(
-            customerId, locationId, contactId, request.IsActive, cancellationToken);
+            customerId, locationId, contactId, request.IsActive, request.NewMainContactId, cancellationToken);
         return result.Status switch
         {
             SetContactActiveStatus.NotFound => Results.NotFound(),
-            SetContactActiveStatus.IsMainContact => Results.Conflict(),
-            _ => Results.Ok(result.Contact)
+            SetContactActiveStatus.NotReplaced => Results.Conflict(),
+            _ => Results.Ok(result.Change)
         };
     }
 

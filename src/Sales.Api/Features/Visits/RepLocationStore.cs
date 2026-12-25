@@ -22,6 +22,9 @@ internal sealed record LocationActivity(
     bool IsFollowUp,
     IReadOnlyList<RecordedOrder> Orders);
 
+/// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
+internal sealed record RepMainContact(string Name, bool IsActive);
+
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
 ///     was theirs before but is not now.
@@ -29,7 +32,7 @@ internal sealed record LocationActivity(
 internal sealed record RepLocation(
     LocationSummary Location,
     string Customer,
-    string? MainContact,
+    RepMainContact? MainContact,
     bool IsAssigned,
     IReadOnlyList<LocationActivity> Recent);
 
@@ -105,7 +108,7 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                     l.Name,
                     new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
                 l.Customer.Name,
-                l.MainContact!.Name,
+                l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);

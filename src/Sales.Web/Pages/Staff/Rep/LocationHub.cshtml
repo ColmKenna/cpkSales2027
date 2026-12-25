@@ -38,7 +38,14 @@ else
 <section class="card">
     <h2>Details</h2>
     <p>Customer: <strong>@Model.Hub.Customer</strong></p>
-    <p>Main contact: <strong>@(Model.Hub.MainContact ?? "None yet")</strong></p>
+    @if (Model.Hub.MainContact is { IsActive: false } inactive)
+    {
+        <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
+    }
+    else
+    {
+        <p>Main contact: <strong>@(Model.Hub.MainContact?.Name ?? "None yet")</strong></p>
+    }
 </section>
 <section class="card">
     <h2>Recent Calls and Orders</h2>
