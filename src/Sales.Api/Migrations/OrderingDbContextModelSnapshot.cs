@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225051206_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261225055530_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -548,6 +548,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("CustomerId")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsActive")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -642,6 +645,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("MainContactId")
                     .HasColumnType("int");
 
+                b.Property<int?>("MasterLocationId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -656,9 +662,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("TownId")
                     .HasColumnType("int");
 
+                b.Property<int?>("TypeId")
+                    .HasColumnType("int");
+
                 b.HasKey("Id");
 
                 b.HasIndex("MainContactId");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
@@ -669,7 +682,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
-                b.ToTable("Locations");
+                b.ToTable("Locations", t =>
+                    {
+                        t.HasCheckConstraint("CK_Locations_NotOwnMaster", "MasterLocationId <> Id");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.LocationContact", b =>
@@ -755,6 +771,33 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProductId");
 
                 b.ToTable("LocationProfileThresholds");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationType", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("LocationTypes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
@@ -1421,17 +1464,31 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("MainContactId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
                     .HasForeignKey("TownId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.LocationType", "Type")
+                    .WithMany()
+                    .HasForeignKey("TypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Customer");
 
                 b.Navigation("MainContact");
 
+                b.Navigation("MasterLocation");
+
                 b.Navigation("Town");
+
+                b.Navigation("Type");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.LocationContact", b =>

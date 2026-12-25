@@ -191,6 +191,80 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     }
 
     [Fact]
+    public async Task Should_HideInactiveContactsBehindToggle_When_TwoAreActiveAndThreeAreNot()
+    {
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Hiding Group", "Hiding Shop", "Other Shop");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = LocationPage(customerId, locationIds[0]);
+        string html = "";
+        foreach (string name in new[] { "Mary Walsh", "John Byrne", "Aoife Nolan", "Brian Kelly", "Cara Doyle" })
+            html = await AddContactAsync(browser, page, name);
+        Assert.DoesNotContain("Show inactive", html);
+        Assert.DoesNotContain(ContactForm().Matches(html), form => form.Groups[4].Value == "Mary Walsh");
+
+        foreach (string name in new[] { "Aoife Nolan", "Brian Kelly", "Cara Doyle" })
+        {
+            using HttpResponseMessage marked = await MarkAsync(browser, html, "MarkInactive", name);
+            Assert.Equal(HttpStatusCode.Redirect, marked.StatusCode);
+            html = await ReadAsync(browser, page);
+            Assert.Contains($"{name} is now inactive at every location they are linked to.", html);
+        }
+
+        Match toggle = InactiveContacts().Match(html);
+        Assert.Equal("Show inactive (3)", toggle.Groups[1].Value);
+        Assert.Equal(["Aoife Nolan", "Brian Kelly", "Cara Doyle"], NamesIn(toggle.Value));
+        Assert.Equal(["John Byrne", "Mary Walsh"], NamesIn(html[..toggle.Index]));
+        string other = await browser.GetStringAsync(LocationPage(customerId, locationIds[1]));
+        Assert.DoesNotContain("Aoife Nolan", other);
+        Assert.Contains(">John Byrne</option>", other);
+
+        using HttpResponseMessage restored = await MarkAsync(browser, html, "MarkActive", "Brian Kelly");
+        Assert.Equal(HttpStatusCode.Redirect, restored.StatusCode);
+        html = await ReadAsync(browser, page);
+        Assert.Contains("Brian Kelly is active again at every location they are linked to.", html);
+        Assert.Contains("Show inactive (2)", html);
+        Assert.NotEmpty(MakeMainLink(html, "Brian Kelly"));
+    }
+
+    [Fact]
+    public async Task Should_ExplainAndChangeNothing_When_AnInactiveOrMainContactIsInTheWay()
+    {
+        (int customerId, int[] locationIds) = await AddLocationsAsync("Stale Group", "Stale Shop", "Next Shop");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = LocationPage(customerId, locationIds[0]);
+        string nextPage = LocationPage(customerId, locationIds[1]);
+        await AddContactAsync(browser, page, "Mary Walsh");
+        string contacts = await AddContactAsync(browser, page, "John Byrne");
+        string question = await ReadAsync(browser, MakeMainLink(contacts, "John Byrne"));
+        string next = await browser.GetStringAsync(nextPage);
+        using (HttpResponseMessage marked = await MarkAsync(browser, contacts, "MarkInactive", "John Byrne"))
+            Assert.Equal(HttpStatusCode.Redirect, marked.StatusCode);
+
+        using HttpResponseMessage replaced = await ConfirmReplacementAsync(browser, question);
+        string replacedHtml = await replaced.Content.ReadAsStringAsync();
+        Assert.Contains("marked that contact inactive, so nothing was replaced.", replacedHtml);
+        Assert.DoesNotContain("as main contact?", replacedHtml);
+        using HttpResponseMessage linked = await PostAsync(
+            browser, FormAction(next, "Link"), next, ("ContactId", OptionValue(next, "John Byrne")));
+        Assert.Contains(
+            "marked that contact inactive, so nobody was linked.", await linked.Content.ReadAsStringAsync());
+
+        using (HttpResponseMessage restored = await MarkAsync(
+            browser, await ReadAsync(browser, page), "MarkActive", "John Byrne"))
+            Assert.Equal(HttpStatusCode.Redirect, restored.StatusCode);
+        using (HttpResponseMessage main = await PostAsync(
+            browser, FormAction(next, "Link"), next, ("ContactId", OptionValue(next, "John Byrne"))))
+            Assert.Equal(HttpStatusCode.Redirect, main.StatusCode);
+        using HttpResponseMessage refused = await MarkAsync(browser, contacts, "MarkInactive", "John Byrne");
+        Assert.Contains(
+            "That person is the main contact of a location, so they stay active.",
+            await refused.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("Show inactive", await browser.GetStringAsync(page));
+        using HttpResponseMessage nobody = await PostAsync(browser, $"{page}?handler=MarkInactive", contacts);
+        Assert.Equal(HttpStatusCode.BadRequest, nobody.StatusCode);
+    }
+
+    [Fact]
     public async Task Should_PointToGeography_When_NoTownMatches()
     {
         using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
@@ -247,6 +321,8 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
             api.PostAsJsonAsync($"{locationPath}/contacts", new { name = refusedName }));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PutAsync($"{locationPath}/contacts/1", null));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PutAsJsonAsync($"{locationPath}/contacts/1/active", new { isActive = false }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
             api.PutAsJsonAsync($"{locationPath}/main-contact", new { contactId = 1, replacesContactId = 2 }));
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
@@ -280,6 +356,8 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         await AssertStatusAsync(HttpStatusCode.NotFound,
             api.PostAsJsonAsync($"{Customers}/{customerId}/locations/999999/contacts", new { name = "Mary" }));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.PutAsync($"{locationPath}/contacts/999999", null));
+        await AssertStatusAsync(HttpStatusCode.NotFound,
+            api.PutAsJsonAsync($"{locationPath}/contacts/999999/active", new { isActive = false }));
         await AssertStatusAsync(HttpStatusCode.NotFound,
             api.PutAsJsonAsync($"{locationPath}/main-contact", new { contactId = 999999, replacesContactId = 1 }));
     }
@@ -329,7 +407,7 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     [GeneratedRegex(@"<option[^>]*value=""(\d+)""[^>]*>([^<]*)</option>")]
     private static partial Regex TownOption();
 
-    [GeneratedRegex(@"<div>\s*([^<]*?)\s*<strong>Main contact</strong>")]
+    [GeneratedRegex(@"<span>([^<]*)</span>\s*<strong>Main contact</strong>")]
     private static partial Regex MainContact();
 
     [GeneratedRegex(@"<a href=""([^""]+)"">Make main contact<span class=""sr-only"">: ([^<]*)</span></a>")]
@@ -340,6 +418,28 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
 
     [GeneratedRegex(@"<form method=""post""[^>]*action=""([^""]*handler=(\w+))""")]
     private static partial Regex HandlerForm();
+
+    [GeneratedRegex(@"<details class=""inactive"">\s*<summary>([^<]*)</summary>.*?</details>", RegexOptions.Singleline)]
+    private static partial Regex InactiveContacts();
+
+    [GeneratedRegex(@"<li>\s*<div>\s*<span>([^<]*)</span>")]
+    private static partial Regex ContactName();
+
+    [GeneratedRegex(
+        @"<form method=""post""[^>]*action=""([^""]*handler=(MarkInactive|MarkActive))"">\s*<input type=""hidden"" name=""ContactId"" value=""(\d+)"" />.*?<button[^>]*>[^<]*<span class=""sr-only"">: ([^<]*)</span>",
+        RegexOptions.Singleline)]
+    private static partial Regex ContactForm();
+
+    private static string[] NamesIn(string html) =>
+        [.. ContactName().Matches(html).Select(name => name.Groups[1].Value)];
+
+    /// <summary>Sends the form beside a contact's name.</summary>
+    private static Task<HttpResponseMessage> MarkAsync(HttpClient browser, string html, string handler, string name)
+    {
+        Match form = Assert.Single(
+            ContactForm().Matches(html), form => form.Groups[2].Value == handler && form.Groups[4].Value == name);
+        return PostAsync(browser, form.Groups[1].Value, html, ("ContactId", form.Groups[3].Value));
+    }
 
     private static string LocationFormAction(string html)
     {
