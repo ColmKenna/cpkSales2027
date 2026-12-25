@@ -1,0 +1,371 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Visits;
+using Sales.Platform.IntegrationTests;
+
+namespace Sales.Api.UnitTests;
+
+public sealed class PromotionTests : IAsyncLifetime
+{
+    private const string Colm = "rep-colm";
+    private const LocationOrderState Pending = LocationOrderState.Pending;
+    private static readonly DateTimeOffset Start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+    private readonly FakeTimeProvider _clock = new(Start);
+    private OrderingTestDatabase _database = null!;
+    private OrderingDbContext _db = null!;
+    private DraftOrderStore _store = null!;
+    private PromotionStore _promotions = null!;
+    private int _shop;
+    private Guid _spf30;
+    private Guid _spf50;
+    private Guid _aftersun;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await OrderingTestDatabase.CreateAsync();
+        _db = _database.CreateContext();
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
+        var coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Location, _shop), new StaffMember(Colm, "Colm", null), "manager",
+            [new ExpectedMove(null, 1)]));
+        var catalog = new CatalogStore(_db, _clock);
+        _spf30 = (await catalog.TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
+        _spf50 = (await catalog.TryAddAsync("SPF-50", "SPF50", 12m)).Item!.Id;
+        _aftersun = (await catalog.TryAddAsync("AFT-1", "Aftersun", 8m)).Item!.Id;
+        _promotions = new PromotionStore(_db, _clock);
+        _store = new DraftOrderStore(
+            _db, coverage, new RepProductStore(_db, _clock), TestCutOff.At(17, _clock), _clock);
+        await new RepAllowanceStore(_db, new RepStore(_db))
+            .SetAsync(new StaffMember(Colm, "Colm", null), new Allowances(20m, 0));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_AddTheRewardAndFixItAtSubmission_When_AFreeOfferIsEarned()
+    {
+        int offer = await AddAsync();
+        int order = await StartAsync(9m);
+        Assert.Empty((await ReadAsync(order)).Offers);
+
+        await SetAsync(order, _spf30, 25m);
+        DraftOrder draft = await ReadAsync(order);
+        Assert.Equal([(_spf30, 25m, 10m, false, true), (_aftersun, 4m, 0m, true, false)],
+            draft.Lines.OrderBy(line => line.IsReward)
+                .Select(line => (line.ProductId, line.Quantity, line.UnitPrice!.Value, line.IsReward, line.IsInOffer)));
+        DraftOrderOffer earned = Assert.Single(draft.Offers);
+        Assert.Equal((offer, 4m, 4m, 0m), (earned.PromotionId, earned.Earned, earned.Quantity, earned.Discount));
+        Assert.Equal("Summer", earned.Terms!.Name);
+
+        // The rep has to have seen the offer.
+        ReviewedLine line = new(_spf30, 25m, 10m);
+        Assert.Equal(DraftOrderStatus.Changed, await SubmitAsync(order, [line]));
+        Assert.Equal(DraftOrderStatus.Changed, await SubmitAsync(order, [line], new ReviewedOffer(offer, 2m, 0m)));
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [line], new ReviewedOffer(offer, 4m, 0m)));
+        Assert.Equal([(_spf30, 25m, false), (_aftersun, 4m, true)], await ReadStoredAsync(order));
+    }
+
+    [Fact]
+    public async Task Should_KeepARewardBesideThePaidLine_When_TheCustomerAlsoBuysIt()
+    {
+        await AddAsync();
+        int order = await StartAsync(10m);
+        await SetAsync(order, _aftersun, 3m);
+
+        Assert.Equal([(_spf30, 10m, false), (_aftersun, 3m, false), (_aftersun, 2m, true)],
+            (await ReadAsync(order)).Lines.OrderBy(line => line.IsReward).ThenByDescending(line => line.Quantity)
+            .Select(line => (line.ProductId, line.Quantity, line.IsReward)));
+        await SubmitAsync(order);
+        await _store.RemoveLineAsync(_shop, Colm, order, _aftersun, Pending);
+        Assert.Equal([(_spf30, 10m, false), (_aftersun, 2m, true)], await ReadStoredAsync(order));
+
+        // The reward is not a line that the rep could be left with.
+        Assert.Equal(DraftOrderStatus.LastLine,
+            (await _store.RemoveLineAsync(_shop, Colm, order, _spf30, Pending)).Status);
+    }
+
+    [Fact]
+    public async Task Should_FollowTheQuantity_When_ASubmittedOrderChanges()
+    {
+        int offer = await AddAsync();
+        int order = await StartAsync(20m);
+        await SubmitAsync(order);
+        await _promotions.EndAsync(offer);
+
+        // The order keeps an offer that has ended since, for the quantity that it has.
+        await SetAsync(order, _spf30, 30m, Pending);
+        Assert.Equal([(_spf30, 30m, false), (_aftersun, 6m, true)], await ReadStoredAsync(order));
+        await MarkAsync(_aftersun, ProductAvailability.TemporarilyUnavailable);
+        await SetAsync(order, _spf30, 50m, Pending);
+        Assert.Equal((_aftersun, 6m, true), (await ReadStoredAsync(order))[1]);
+        await SetAsync(order, _spf30, 9m, Pending);
+        Assert.Equal([(_spf30, 9m, false)], await ReadStoredAsync(order));
+        Assert.Empty((await ReadAsync(order)).Offers);
+        Assert.False((await ReadAsync(order)).Lines[0].IsInOffer);
+
+        // Once it is gone it does not come back.
+        await SetAsync(order, _spf30, 20m, Pending);
+        Assert.Single(await ReadStoredAsync(order));
+    }
+
+    [Fact]
+    public async Task Should_StopAtOnce_When_HeadOfficeEndsIt()
+    {
+        int offer = await AddAsync();
+        int order = await StartAsync(10m);
+        Assert.True(await _promotions.EndAsync(offer));
+        Assert.True(await _promotions.EndAsync(offer));
+        Assert.False(await _promotions.EndAsync(999));
+
+        Assert.Single((await ReadAsync(order)).Lines);
+        Assert.Empty(await _promotions.ListAsync());
+        Assert.Equal(DraftOrderStatus.Changed,
+            await SubmitAsync(order, [new(_spf30, 10m, 10m)], new ReviewedOffer(offer, 2m, 0m)));
+        await AddAsync();
+    }
+
+    [Fact]
+    public async Task Should_TakeItOffTheTotal_When_TheRewardHasALowerPrice()
+    {
+        int offer = await AddAsync(price: 5m);
+        int order = await StartAsync(10m);
+        DraftOrder draft = await ReadAsync(order);
+        Assert.Single(draft.Lines);
+        Assert.Equal((2m, 0m, 0m), (draft.Offers[0].Earned, draft.Offers[0].Quantity, draft.Offers[0].Discount));
+        Assert.False(draft.Lines[0].IsInOffer);
+
+        await SetAsync(order, _aftersun, 5m);
+        draft = await ReadAsync(order);
+        Assert.Equal((2m, 2m, 6m), (draft.Offers[0].Earned, draft.Offers[0].Quantity, draft.Offers[0].Discount));
+        Assert.All(draft.Lines, line => Assert.True(line.IsInOffer));
+
+        ReviewedLine[] lines = [new(_spf30, 10m, 10m), new(_aftersun, 5m, 8m)];
+        Assert.Equal(DraftOrderStatus.Changed, await SubmitAsync(order, lines, new ReviewedOffer(offer, 2m, 5m)));
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, lines, new ReviewedOffer(offer, 2m, 6m)));
+        await SetAsync(order, _aftersun, 1m, Pending);
+        LocationOrderOffer stored = await _db.LocationOrderOffers.AsNoTracking().SingleAsync();
+        Assert.Equal((1m, 3m), (stored.Quantity, stored.Discount));
+    }
+
+    [Fact]
+    public async Task Should_TakeNoOtherDiscount_When_AnOfferUsesTheLine()
+    {
+        await AddAsync();
+        int order = await StartAsync(9m);
+        Assert.Equal(DraftOrderStatus.Done, await OverrideAsync(order, 9m));
+        await SetAsync(order, _spf30, 10m);
+
+        DraftOrderLine line = (await ReadAsync(order)).Lines.Single(l => !l.IsReward);
+        Assert.Equal((10m, true, false), (line.UnitPrice!.Value, line.IsInOffer, line.NeedsNewPrice));
+        Assert.Equal(DraftOrderStatus.InOffer, await OverrideAsync(order, 8.5m));
+
+        // Without the offer the rep's price counts again, and with it, it is gone once the order is submitted.
+        await SetAsync(order, _spf30, 9m);
+        Assert.Equal(9m, (await ReadAsync(order)).Lines[0].UnitPrice);
+        await SetAsync(order, _spf30, 10m);
+        await SubmitAsync(order);
+        LocationOrderLine stored = await _db.LocationOrderLines.AsNoTracking().SingleAsync(l => !l.IsReward);
+        Assert.Equal((10m, null, null), (stored.UnitPrice, stored.OverridePrice, stored.PriceBeforeOverride));
+        Assert.Equal(DraftOrderStatus.InOffer, await OverrideAsync(order, 9m, Pending));
+    }
+
+    [Fact]
+    public async Task Should_KeepAnAgreedPrice_When_ASubmittedLineReachesTheOffer()
+    {
+        await AddAsync();
+        int order = await StartAsync(9m);
+        await OverrideAsync(order, 9m);
+        await SubmitAsync(order);
+
+        await SetAsync(order, _spf30, 20m, Pending);
+
+        Assert.Equal([(_spf30, 20m, false)], await ReadStoredAsync(order));
+        Assert.Equal(9m, (await ReadAsync(order)).Lines[0].UnitPrice);
+    }
+
+    [Fact]
+    public async Task Should_CountEverythingInTheRange_When_TheTriggerIsARange()
+    {
+        int range = (await new ProductRangeStore(_db)
+            .CreateAsync("Suncare", new HashSet<Guid> { _spf30, _spf50 })).Range!.Id;
+        await AddAsync(range: range);
+        int order = await StartAsync(6m);
+        await SetAsync(order, _spf50, 4m);
+
+        DraftOrder draft = await ReadAsync(order);
+        Assert.Equal(("Suncare", true), (draft.Offers[0].Terms!.TriggerName, draft.Offers[0].Terms!.IsRange));
+        Assert.Equal(2m, draft.Lines.Single(line => line.IsReward).Quantity);
+
+        await _db.ProductRanges.ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
+        Assert.Empty((await ReadAsync(order)).Offers);
+        Assert.Equal(AddPromotionStatus.NotFound, (await _promotions.AddAsync(New("Late", range: range))).Status);
+    }
+
+    [Fact]
+    public async Task Should_OfferNothing_When_TheRepCannotOrderTheReward()
+    {
+        await AddAsync();
+        int order = await StartAsync(10m);
+
+        await MarkAsync(_aftersun, ProductAvailability.TemporarilyUnavailable);
+        Assert.Empty((await ReadAsync(order)).Offers);
+        await MarkAsync(_aftersun, ProductAvailability.Active);
+        Assert.Single((await ReadAsync(order)).Offers);
+
+        // The order keeps the offer once submitted, but does not name a product that is hidden from the rep.
+        await SubmitAsync(order);
+        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(_aftersun, group.Id);
+        Assert.Null(Assert.Single((await ReadAsync(order)).Offers).Terms);
+        Assert.Empty((await ReadAsync(await StartAsync(10m))).Offers);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheRewardUnlessItIsAllThatIsLeft_When_TheCutOffTakesTheTriggerOff()
+    {
+        await AddAsync();
+        int alone = await StartAsync(10m), withMore = await StartAsync(10m);
+        await SetAsync(withMore, _spf50, 1m);
+        await SubmitAsync(alone);
+        await SubmitAsync(withMore);
+        await MarkAsync(_spf30, ProductAvailability.Unavailable);
+        await AcceptAsync();
+
+        Assert.Empty(await ReadStoredAsync(alone));
+        Assert.Equal(LocationOrderState.Cancelled, await ReadStateAsync(alone));
+        Assert.Equal([(_aftersun, NotSuppliedReason.OnlyRewardLeft), (_spf30, NotSuppliedReason.Retired)],
+            (await _db.NotSuppliedLines.AsNoTracking().Where(line => line.OrderId == alone).ToListAsync())
+            .OrderByDescending(line => line.IsReward).Select(line => (line.ProductId, line.Reason)));
+        Assert.Equal(LocationOrderState.Accepted, await ReadStateAsync(withMore));
+        Assert.Equal([(_spf50, 1m, false), (_aftersun, 2m, true)], await ReadStoredAsync(withMore));
+        Assert.Equal(withMore, (await _db.LocationOrderOffers.AsNoTracking().SingleAsync()).OrderId);
+    }
+
+    [Fact]
+    public async Task Should_TakeNothingOffTheTotal_When_TheCutOffTakesTheCheaperRewardOff()
+    {
+        await AddAsync(price: 5m);
+        int order = await StartAsync(10m);
+        await SetAsync(order, _aftersun, 2m);
+        await SubmitAsync(order);
+        Assert.Equal(6m, (await _db.LocationOrderOffers.AsNoTracking().SingleAsync()).Discount);
+        await MarkAsync(_aftersun, ProductAvailability.Unavailable);
+        await AcceptAsync();
+
+        Assert.Equal([(_spf30, 10m, false)], await ReadStoredAsync(order));
+        Assert.False(await _db.LocationOrderOffers.AnyAsync());
+    }
+
+    [Fact]
+    public async Task Should_SendTheRewardLast_When_TheOrderAlsoHasThePaidProduct()
+    {
+        await AddAsync();
+        int order = await StartAsync(10m);
+        await SetAsync(order, _aftersun, 3m);
+        await SubmitAsync(order);
+        await AcceptAsync();
+        var calendar = new BusinessCalendar(_clock);
+        var orders = new HeadOfficeOrderStore(_db, TestCutOff.At(17, _clock), calendar);
+        HeadOfficeOrderDetails accepted = (await orders.FindAsync(order))!;
+        Assert.Equal("Summer", Assert.Single(accepted.Offers).Terms!.Name);
+
+        await new DespatchStore(_db, calendar, _clock).RecordAsync(order, "office",
+            new NewDespatch(Guid.NewGuid(), accepted.Revision, calendar.Today, [new(_aftersun, 4m)]));
+
+        Assert.Equal([(false, 3m), (true, 1m)], (await orders.FindAsync(order))!.Lines
+            .Where(line => line.Despatches.Count > 0)
+            .Select(line => (line.IsReward, line.Despatches.Sum(despatch => despatch.Quantity))));
+    }
+
+    [Fact]
+    public async Task Should_RefuseTerms_When_TheyDoNotFitTheProducts()
+    {
+        await AddAsync();
+        await AssertAsync(AddPromotionStatus.DuplicateName, New("SUMMER"));
+        await AssertAsync(AddPromotionStatus.NotFound, New("Other") with { RewardProductId = Guid.NewGuid() });
+        await AssertAsync(AddPromotionStatus.RewardPriceNotLower, New("Other", price: 8m));
+        await AssertAsync(AddPromotionStatus.RewardQuantityNotAllowed, New("Other") with { RewardQuantity = 1.5m });
+        await AssertAsync(AddPromotionStatus.UnitChanged, New("Other") with { TriggerUnit = UnitOfMeasure.Kilogram });
+        await AssertAsync(AddPromotionStatus.UnitChanged, New("Other") with { RewardUnit = UnitOfMeasure.Kilogram });
+        Assert.Equal("Summer", Assert.Single(await _promotions.ListAsync()).Terms.Name);
+
+        async Task AssertAsync(AddPromotionStatus expected, NewPromotion promotion) =>
+            Assert.Equal(expected, (await _promotions.AddAsync(promotion)).Status);
+    }
+
+    private NewPromotion New(string name, decimal price = 0m, int? range = null) => new(
+        name, range is null ? _spf30 : null, range, 10m, UnitOfMeasure.Each, _aftersun, 2m, UnitOfMeasure.Each, price, null);
+
+    private async Task<int> AddAsync(decimal price = 0m, int? range = null) =>
+        (await _promotions.AddAsync(New("Summer", price, range))).Id!.Value;
+
+    private Task MarkAsync(Guid product, ProductAvailability availability) => _db.CatalogItems
+        .Where(item => item.Id == product)
+        .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, availability));
+
+    private async Task AcceptAsync()
+    {
+        _clock.SetUtcNow(Start.AddHours(9));
+        await new OrderAcceptanceStore(_db, TestCutOff.At(17, _clock), _clock).AcceptDueAsync();
+    }
+
+    private async Task<int> StartAsync(decimal quantity) =>
+        (await _store.StartAsync(_shop, Colm, Guid.NewGuid(), new OrderEntry(_spf30, quantity))).OrderId!.Value;
+
+    private async Task SetAsync(
+        int order, Guid product, decimal quantity, LocationOrderState state = LocationOrderState.Draft) =>
+        Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(
+            _shop, Colm, order, new OrderEntry(product, quantity), state)).Status);
+
+    private async Task<DraftOrderStatus> OverrideAsync(
+        int order, decimal price, LocationOrderState state = LocationOrderState.Draft) =>
+        (await _store.OverridePriceAsync(_shop, Colm, order, _spf30, price, "Loyal customer", state)).Status;
+
+    private async Task<DraftOrderStatus> SubmitAsync(
+        int order, IReadOnlyCollection<ReviewedLine> lines, params ReviewedOffer[] offers) =>
+        (await _store.SubmitAsync(_shop, Colm, order, lines, offers)).Status;
+
+    /// <summary>Submits the order as it is.</summary>
+    private async Task SubmitAsync(int order)
+    {
+        DraftOrder draft = await ReadAsync(order);
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(
+            order,
+            [.. draft.Lines.Where(line => !line.IsReward)
+                .Select(line => new ReviewedLine(line.ProductId, line.Quantity, line.UnitPrice!.Value))],
+            [.. draft.Offers.Where(offer => offer.Quantity > 0m)
+                .Select(offer => new ReviewedOffer(offer.PromotionId, offer.Quantity, offer.Discount))]));
+    }
+
+    private async Task<DraftOrder> ReadAsync(int order) => (await _store.ReadAsync(_shop, Colm, order)).Order!;
+
+    private Task<LocationOrderState> ReadStateAsync(int order) =>
+        _db.LocationOrders.Where(o => o.Id == order).Select(o => o.State).SingleAsync();
+
+    private async Task<(Guid, decimal, bool)[]> ReadStoredAsync(int order) =>
+    [
+        .. (await _db.LocationOrderLines.AsNoTracking().Where(line => line.OrderId == order).ToListAsync())
+            .OrderBy(line => line.IsReward).Select(line => (line.ProductId, line.Quantity, line.IsReward))
+    ];
+}

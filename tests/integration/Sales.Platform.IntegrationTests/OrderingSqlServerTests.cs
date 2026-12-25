@@ -2288,6 +2288,63 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_AddTheRewardOnce_When_PromotionsAndSubmissionsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System).AssignAsync(
+            new PlaceKey(CoverageLevel.Location, location), new StaffMember("rep-a", "Colm", null), "manager",
+            [new ExpectedMove(null, 1)]);
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid spf30 = (await catalog.TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
+        Guid aftersun = (await catalog.TryAddAsync("AFT-1", "Aftersun", 8m)).Item!.Id;
+        int range = (await new ProductRangeStore(db).CreateAsync("Suncare", new HashSet<Guid> { spf30 })).Range!.Id;
+
+        // Two people create the same promotion, and only one of them can use its name.
+        AddPromotionResult[] added = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new PromotionStore(own, TimeProvider.System).AddAsync(new NewPromotion(
+                "Summer", null, range, 10m, UnitOfMeasure.Each, aftersun, 2m, UnitOfMeasure.Each, 0m, null));
+        }));
+        Assert.Equal([AddPromotionStatus.Added, AddPromotionStatus.DuplicateName], added.Select(result => result.Status).Order());
+        int promotion = added.Single(result => result.Id is not null).Id!.Value;
+
+        int order = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(spf30, 20m))).OrderId!.Value;
+        DraftOrderResult[] submitted = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await Store(own).SubmitAsync(
+                location, "rep-a", order, [new ReviewedLine(spf30, 20m, 10m)], [new ReviewedOffer(promotion, 4m, 0m)]);
+        }));
+
+        Assert.All(submitted, result => Assert.Equal(DraftOrderStatus.Done, result.Status));
+        LocationOrderLine reward = await db.LocationOrderLines.AsNoTracking().SingleAsync(line => line.IsReward);
+        Assert.Equal((aftersun, 4m, 0m), (reward.ProductId, reward.Quantity, reward.UnitPrice!.Value));
+        Assert.Equal(4m, (await db.LocationOrderOffers.AsNoTracking().SingleAsync()).Quantity);
+
+        // Once it has ended, the name can be used again.
+        var promotions = new PromotionStore(db, TimeProvider.System);
+        Assert.True(await promotions.EndAsync(promotion));
+        Assert.Equal(AddPromotionStatus.Added, (await promotions.AddAsync(new NewPromotion(
+            "Summer", spf30, null, 10m, UnitOfMeasure.Each, spf30, 1m, UnitOfMeasure.Each, 5m, 1))).Status);
+
+        static DraftOrderStore Store(OrderingDbContext own) => new(
+            own,
+            new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),
+            new RepProductStore(own, TimeProvider.System),
+            TestCutOff.FarAway(),
+            TimeProvider.System);
+    }
+
+    [Fact]
     public async Task Should_NeverChangeAnAcceptedOrder_When_EditsRaceTheCutOff()
     {
         await MigrateAsync();

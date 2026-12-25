@@ -24,6 +24,9 @@ internal sealed record NotSuppliedOrderLine(
 {
     /// <summary>Whether it was free of charge.</summary>
     public bool IsFree { get; init; }
+
+    /// <summary>Whether it was the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
 }
 
 /// <summary>
@@ -45,7 +48,8 @@ internal sealed record HeadOfficeOrderDetails(
     DateTimeOffset? CutOffAt,
     DespatchWindow? DespatchWindow,
     IReadOnlyList<SavedOrderLine> Lines,
-    IReadOnlyList<NotSuppliedOrderLine> NotSupplied);
+    IReadOnlyList<NotSuppliedOrderLine> NotSupplied,
+    IReadOnlyList<SavedOffer> Offers);
 
 /// <summary>
 ///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
@@ -139,7 +143,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                             line.Unit,
                             line.UnitPrice,
                             line.PriceBeforeOverride,
-                            line.OverrideReason),
+                            line.OverrideReason) { IsReward = line.IsReward },
                         line.Product.Sku,
                         line.Product.Name
                     })
@@ -150,7 +154,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         new SavedProduct(line.Product.Sku, line.Product.Name),
                         line.Quantity,
                         line.Unit,
-                        line.Reason) { IsFree = line.IsFree })
+                        line.Reason) { IsFree = line.IsFree, IsReward = line.IsReward })
                     .ToList()
             })
             .AsSplitQuery()
@@ -160,6 +164,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
 
         // The order was read first, so a despatch recorded since then makes its revision out of date.
         ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
+        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
         return new HeadOfficeOrderDetails(
             orderId,
@@ -180,7 +185,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 .. order.Lines
                     .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Sku, StringComparer.Ordinal)
-                    .ThenBy(line => line.Ordered.IsFree)
+                    .ThenBy(line => line.Ordered.DespatchOrder)
                     .Select(line => SavedOrderLine.From(
                         line.Ordered,
                         new SavedProduct(line.Sku, line.Name),
@@ -192,7 +197,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .OrderBy(line => line.Product.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Product.Sku, StringComparer.Ordinal)
                     .ThenBy(line => line.IsFree)
-            ]);
+                    .ThenBy(line => line.IsReward)
+            ],
+            offers.ConvertAll(offer => SavedOffer.From(offer, maySee: _ => true)));
     }
 
     private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()

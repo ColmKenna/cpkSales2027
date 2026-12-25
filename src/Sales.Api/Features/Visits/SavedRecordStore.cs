@@ -3,6 +3,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
@@ -62,6 +63,33 @@ internal sealed record SavedCallRecord(
 internal sealed record SavedOverride(decimal InsteadOf, string? Reason);
 
 /// <summary>
+///     An offer that applies to a submitted order. Terms is null when the reader may not see one of its products, because
+///     its name can give them away. Quantity is how much of the reward the order gets, and Discount what that takes off
+///     the total, which is zero for a free reward.
+/// </summary>
+internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decimal Discount)
+{
+    /// <summary>Describes an offer whose promotion was loaded <see cref="PromotionQueries.WithNames">with names</see>.</summary>
+    /// <param name="maySee">Whether the reader may see a product.</param>
+    public static SavedOffer From(LocationOrderOffer offer, Func<Guid, bool> maySee) => new(
+        MaySee(offer.Promotion, maySee) ? PromotionTerms.Of(offer.Promotion) : null, offer.Quantity, offer.Discount);
+
+    public static bool MaySee(Promotion promotion, Func<Guid, bool> maySee) =>
+        maySee(promotion.RewardProductId) && (promotion.TriggerProductId is not { } bought || maySee(bought));
+
+    /// <summary>Reads an order's offers with their promotions, in the order in which those were created.</summary>
+    public static Task<List<LocationOrderOffer>> ReadAsync(
+        OrderingDbContext db, int orderId, CancellationToken cancellationToken) =>
+        db.LocationOrderOffers.AsNoTracking()
+            .Include(offer => offer.Promotion.TriggerProduct)
+            .Include(offer => offer.Promotion.TriggerRange)
+            .Include(offer => offer.Promotion.RewardProduct)
+            .Where(offer => offer.OrderId == orderId)
+            .OrderBy(offer => offer.PromotionId)
+            .ToListAsync(cancellationToken);
+}
+
+/// <summary>
 ///     A line on a submitted order at its fixed price, in the unit that it was ordered in. Product is null when the
 ///     reader may not see it. Despatches are what was sent of it, earliest first.
 /// </summary>
@@ -75,6 +103,9 @@ internal sealed record SavedOrderLine(
 {
     /// <summary>Whether the rep gave it free of charge.</summary>
     public bool IsFree { get; init; }
+
+    /// <summary>Whether it is the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
 
     /// <summary>Null when the rep did not lower the price.</summary>
     public SavedOverride? Override { get; init; }
@@ -96,6 +127,7 @@ internal sealed record SavedOrderLine(
             DespatchStore.ShareOf(line, lines, despatches))
         {
             IsFree = line.IsFree,
+            IsReward = line.IsReward,
             Override = line.PriceBeforeOverride is { } before
                 ? new SavedOverride(before, product is null ? null : line.OverrideReason)
                 : null
@@ -130,7 +162,8 @@ internal sealed record SavedOrderRecord(
     string? RepName,
     OrderCall? Call,
     SavedNotSupplied? NotSupplied,
-    IReadOnlyList<SavedOrderLine> Lines);
+    IReadOnlyList<SavedOrderLine> Lines,
+    IReadOnlyList<SavedOffer> Offers);
 
 /// <summary>
 ///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
@@ -246,7 +279,14 @@ internal sealed class SavedRecordStore(
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
                 {
-                    line.ProductId, line.IsFree, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                    line.ProductId,
+                    line.IsFree,
+                    line.IsReward,
+                    line.Quantity,
+                    line.Unit,
+                    line.Reason,
+                    line.RemovedAtUtc,
+                    line.ToldAtUtc
                 }).ToList(),
                 Lines = o.Lines
                     .Select(line => new OrderedLine(
@@ -256,7 +296,7 @@ internal sealed class SavedRecordStore(
                         line.Unit,
                         line.UnitPrice,
                         line.PriceBeforeOverride,
-                        line.OverrideReason))
+                        line.OverrideReason) { IsReward = line.IsReward })
                     .ToList()
             })
             .AsSplitQuery()
@@ -264,9 +304,15 @@ internal sealed class SavedRecordStore(
         if (order is null)
             return null;
 
+        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
         Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
             repId,
-            [.. order.Lines.Select(line => line.ProductId).Union(order.NotSupplied.Select(line => line.ProductId))],
+            [
+                .. order.Lines.Select(line => line.ProductId)
+                    .Union(order.NotSupplied.Select(line => line.ProductId))
+                    .Union(offers.Select(offer => offer.Promotion.RewardProductId))
+                    .Union(offers.Select(offer => offer.Promotion.TriggerProductId).OfType<Guid>())
+            ],
             cancellationToken);
         SavedNotSupplied? notSupplied = null;
         if (order.NotSupplied.Count > 0)
@@ -281,12 +327,12 @@ internal sealed class SavedRecordStore(
                 settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
                 [
                     .. InNameOrder(
-                        order.NotSupplied.OrderBy(line => line.IsFree).Select(line => new RepNotSuppliedLine(
+                        order.NotSupplied.OrderBy(line => line.IsFree).ThenBy(line => line.IsReward).Select(line => new RepNotSuppliedLine(
                             line.ProductId,
                             visible.GetValueOrDefault(line.ProductId),
                             line.Quantity,
                             line.Unit,
-                            line.Reason) { IsFree = line.IsFree }),
+                            line.Reason) { IsFree = line.IsFree, IsReward = line.IsReward }),
                         line => line.Product)
                 ]);
         }
@@ -308,10 +354,11 @@ internal sealed class SavedRecordStore(
             notSupplied,
             [
                 .. InNameOrder(
-                    order.Lines.OrderBy(line => line.IsFree).Select(line => SavedOrderLine.From(
+                    order.Lines.OrderBy(line => line.DespatchOrder).Select(line => SavedOrderLine.From(
                         line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
-            ]);
+            ],
+            offers.ConvertAll(offer => SavedOffer.From(offer, visible.ContainsKey)));
     }
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
