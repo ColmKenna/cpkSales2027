@@ -38,7 +38,8 @@ internal static class DraftOrderEndpoints
     private sealed record OverridePrice(
         decimal Price, string? Reason, LocationOrderState State = LocationOrderState.Draft);
 
-    private sealed record SubmitOrder(ReviewedLine[]? Lines);
+    // Lines leaves out the free rewards of offers, which Offers says.
+    private sealed record SubmitOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
 
     private sealed record ChangedOrder(int Id);
 
@@ -190,7 +191,7 @@ internal static class DraftOrderEndpoints
         request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines || lines.Any(line => line is null)
             ? Problem(nameof(SubmitOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.")
             : Describe(await store.SubmitAsync(
-                locationId, user.FindFirstValue("sub")!, orderId, lines, cancellationToken));
+                locationId, user.FindFirstValue("sub")!, orderId, lines, request.Offers, cancellationToken));
 
     private static async Task<IResult> CancelAsync(
         int locationId,
@@ -226,6 +227,8 @@ internal static class DraftOrderEndpoints
             nameof(OverridePrice.Price), "Enter less than the line costs now. An override can only lower the price."),
         DraftOrderStatus.BelowFloor => Problem(
             nameof(OverridePrice.Price), "The price is lower than your discount allowance reaches."),
+        DraftOrderStatus.InOffer => Problem(
+            nameof(OverridePrice.Price), "The line is part of an offer, which can't be combined with another discount."),
         DraftOrderStatus.NotDiscontinuing => Problem(
             nameof(GiveFree.Quantity), "Only a product that is being discontinued can be given free of charge."),
         DraftOrderStatus.OverFreeAllowance => Problem(

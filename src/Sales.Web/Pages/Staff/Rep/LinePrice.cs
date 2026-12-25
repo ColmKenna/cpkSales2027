@@ -10,4 +10,10 @@ public sealed record LinePrice(RepProductDto Product, decimal? Line = null, deci
 {
     /// <summary>A product by itself has the price for the least that can be ordered.</summary>
     public PriceBreakdown Breakdown { get; } = PriceBreakdown.For(Product, Line ?? Product.Measure.Minimum, Override);
+
+    /// <summary>
+    ///     Shown instead of the breakdown for a line on a submitted order, whose price no longer follows today's. Null for
+    ///     every other price.
+    /// </summary>
+    public string? FixedText { get; init; }
 }

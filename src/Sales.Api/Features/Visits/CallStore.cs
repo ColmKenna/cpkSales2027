@@ -228,6 +228,7 @@ internal sealed class CallStore(
             call.CompetitorNotes.OrderBy(note => note.Number).Zip(submission.CompetitorNotes)
                 .All(pair => pair.Second.IsSavedAs(pair.First)) &&
             call.Orders.SelectMany(order => order.Lines)
+                .Where(line => !line.IsReward)
                 .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))
                 .ToHashSet().SetEquals(submission.Order);
         return isSame

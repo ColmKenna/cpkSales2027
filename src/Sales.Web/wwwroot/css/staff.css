@@ -333,6 +333,14 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+.promotion-form > * + * {
+    margin-top: 1rem;
+}
+
+.promotion-form:has([value="Free"]:checked) .discounted-only {
+    display: none;
+}
+
 /* Keeps the price boxes of every product in one column, beside names of any length. */
 .products .tier-product {
     flex: 1 1 16rem;

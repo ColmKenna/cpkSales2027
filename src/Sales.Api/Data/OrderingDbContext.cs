@@ -43,6 +43,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<PriceTierProduct> PriceTierProducts => Set<PriceTierProduct>();
     public DbSet<CustomerPriceTier> CustomerPriceTiers => Set<CustomerPriceTier>();
     public DbSet<QuantityBreak> QuantityBreaks => Set<QuantityBreak>();
+    public DbSet<Promotion> Promotions => Set<Promotion>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -75,6 +76,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<CompetitorNoteProduct> CompetitorNoteProducts => Set<CompetitorNoteProduct>();
     public DbSet<LocationOrder> LocationOrders => Set<LocationOrder>();
     public DbSet<LocationOrderLine> LocationOrderLines => Set<LocationOrderLine>();
+    public DbSet<LocationOrderOffer> LocationOrderOffers => Set<LocationOrderOffer>();
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
     public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
@@ -383,6 +385,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             order.Property(o => o.Revision).IsConcurrencyToken();
             order.HasIndex(o => new { o.RepId, o.SubmissionId }).IsUnique().HasFilter("SubmissionId IS NOT NULL");
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.Offers).WithOne().HasForeignKey(offer => offer.OrderId).OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.RemovedLines).WithOne().HasForeignKey(l => l.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.NotSuppliedLines).WithOne().HasForeignKey(l => l.OrderId)
@@ -393,7 +396,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<LocationOrderLine>(line =>
         {
-            line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree });
+            line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree, l.IsReward });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.OverridePrice).HasPrecision(18, 2);
@@ -406,6 +409,16 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.HasIndex(l => l.ProductId).IncludeProperties(l => new { l.Quantity, l.Unit, l.QuantityBeforeRunOut });
         });
 
+        modelBuilder.Entity<LocationOrderOffer>(offer =>
+        {
+            offer.HasKey(o => new { o.OrderId, o.PromotionId });
+            offer.HasOne(o => o.Promotion).WithMany().HasForeignKey(o => o.PromotionId).OnDelete(DeleteBehavior.Restrict);
+
+            // Several times one line's quantity can be earned, which needs more digits than a line has.
+            offer.Property(o => o.Quantity).HasPrecision(13, Quantities.MaxDecimals);
+            offer.Property(o => o.Discount).HasPrecision(18, 2);
+        });
+
         modelBuilder.Entity<RemovedOrderLine>(line =>
         {
             line.HasKey(l => new { l.OrderId, l.ProductId });
@@ -414,7 +427,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<NotSuppliedLine>(line =>
         {
-            line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree });
+            line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree, l.IsReward });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
             line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
@@ -605,6 +618,28 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Cascade);
             quantityBreak.Property(b => b.FromQuantity).HasPrecision(9, Quantities.MaxDecimals);
             quantityBreak.Property(b => b.Price).HasPrecision(18, 2);
+        });
+
+        modelBuilder.Entity<Promotion>(promotion =>
+        {
+            promotion.Property(p => p.Name).HasMaxLength(PromotionRules.MaxNameLength);
+            UseCaseSensitiveCollation(
+                promotion.Property(p => p.NormalizedName).HasMaxLength(PromotionRules.MaxNameLength));
+            promotion.HasIndex(p => p.NormalizedName).IsUnique().HasFilter("EndedAtUtc IS NULL");
+            promotion.HasOne(p => p.TriggerProduct).WithMany().HasForeignKey(p => p.TriggerProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            promotion.HasOne(p => p.TriggerRange).WithMany().HasForeignKey(p => p.TriggerRangeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            promotion.HasOne(p => p.RewardProduct).WithMany().HasForeignKey(p => p.RewardProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            promotion.Property(p => p.TriggerQuantity).HasPrecision(9, Quantities.MaxDecimals);
+            promotion.Property(p => p.RewardQuantity).HasPrecision(9, Quantities.MaxDecimals);
+            promotion.Property(p => p.RewardPrice).HasPrecision(18, 2);
+            promotion.Property(p => p.CreatedAtUtc).HasConversion(UtcDateTime);
+            promotion.Property(p => p.EndedAtUtc).HasConversion(UtcDateTime);
+            promotion.ToTable(table => table.HasCheckConstraint(
+                "CK_Promotions_OneTrigger",
+                "(TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)"));
         });
 
         modelBuilder.Entity<Order>(order =>
