@@ -1,0 +1,67 @@
+@page "/head-office/price-tiers"
+@model Sales.Web.Pages.Staff.HeadOffice.PriceTiersModel
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@{
+    ViewData["Title"] = "Price Tiers";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Price Tiers</span>
+</nav>
+<h1>Price Tiers</h1>
+<p>A Price Tier is a set of agreed prices to use for many Customers. Tiers can't be assigned to Customers yet, so they
+    don't change what anyone pays.</p>
+<section class="card">
+    <h2>Create a Price Tier</h2>
+    <form method="post" class="tier-form">
+        <fieldset class="choices">
+            <legend>What kind of tier is it?</legend>
+            <label><input type="radio" name="Kind" value="@PriceTiersModel.Percentage" checked="@(Model.Kind == PriceTiersModel.Percentage)" /> A % off every product's Base Price</label>
+            <label><input type="radio" name="Kind" value="@PriceTiersModel.PriceList" checked="@(Model.Kind == PriceTiersModel.PriceList)" /> A price list, with fixed prices for some products</label>
+        </fieldset>
+        <div class="form-row">
+            <div class="field">
+                <label for="name">Price Tier name</label>
+                <input id="name" name="Name" value="@Model.Name" required maxlength="@PriceTierRules.MaxNameLength"
+                       autocomplete="off" aria-describedby="name-error" aria-invalid="@InvalidField("Name")" />
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+            <div class="field percentage-only">
+                <label for="percent-off">% off Base Price</label>
+                <input id="percent-off" name="PercentOff" value="@Model.PercentOff" type="text" inputmode="decimal"
+                       autocomplete="off" aria-describedby="percent-off-error" aria-invalid="@InvalidField("PercentOff")" />
+                <span id="percent-off-error" asp-validation-for="PercentOff"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Create Price Tier</button>
+        </div>
+    </form>
+</section>
+<section class="card">
+    <h2 id="tiers-heading">All Price Tiers</h2>
+    @if (Model.Tiers.Length == 0)
+    {
+        <p>No Price Tiers yet.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Price Tiers",
+            ["Price Tier", "Default", "Products with their own price", "Drifted fixed prices"],
+            Model.Tiers
+                .Select(tier => (IReadOnlyList<string>)[
+                    tier.Name,
+                    tier.KindText,
+                    tier.ProductCount == 0 ? "None" : ProductCount.Describe(tier.ProductCount),
+                    tier.DriftedCount == 0 ? "None" : ProductCount.Describe(tier.DriftedCount)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "tiers-heading",
+            WrapColumnIndexes: new HashSet<int> { 0 },
+            RowLinks: Model.Tiers
+                .Select(tier => Url.Page("./PriceTierDetails", new { tierId = tier.Id }))
+                .ToArray())' />
+    }
+</section>
