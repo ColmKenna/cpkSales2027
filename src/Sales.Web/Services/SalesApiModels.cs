@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 
 namespace Sales.Web.Services;
@@ -13,10 +14,24 @@ public static class AvailabilityNames
     public const string Active = "Active";
     public const string Discontinuing = "Discontinuing";
     public const string RunOut = "RunOut";
+    public const string TemporarilyUnavailable = "TemporarilyUnavailable";
     public const string Unavailable = "Unavailable";
 
     /// <summary>What pages call a state.</summary>
-    public static string Text(string availability) => availability == RunOut ? "Run-out" : availability;
+    public static string Text(string availability) => availability switch
+    {
+        RunOut => "Run-out",
+        TemporarilyUnavailable => "Temporarily Unavailable",
+        _ => availability
+    };
+
+    /// <summary>What to say about a product that is temporarily unavailable.</summary>
+    /// <param name="expectedBack">
+    ///     Around when it should be back, if that is known. It is less than a year away, so it needs no year.
+    /// </param>
+    internal static string BackInStock(DateOnly? expectedBack) => expectedBack is { } day
+        ? $"Back in stock around {day.ToString("d MMMM", CultureInfo.InvariantCulture)}"
+        : "Temporarily out of stock";
 
     /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
     /// <param name="runOutRemaining">How much is left of a product in run-out, in the unit, when that is known.</param>
@@ -30,8 +45,9 @@ public static class AvailabilityNames
 }
 
 /// <summary>A product as the public catalogue shows it.</summary>
-/// <param name="Availability">Active, Discontinuing or RunOut.</param>
+/// <param name="Availability">Active, Discontinuing, RunOut or TemporarilyUnavailable.</param>
 /// <param name="RunOutRemaining">How much is left of a product in run-out. Null for any other.</param>
+/// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
 public sealed record PublicCatalogItemDto(
     Guid Id,
     string Sku,
@@ -39,14 +55,19 @@ public sealed record PublicCatalogItemDto(
     decimal UnitPrice,
     MeasureDto Measure,
     string Availability,
-    decimal? RunOutRemaining = null)
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null)
 {
+    public bool IsOrderable => Availability != AvailabilityNames.TemporarilyUnavailable;
+
     public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
 
     /// <summary>The name, and what customers should know before they order the product.</summary>
-    public string Label => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit) is { } notice
-        ? $"{Name} ({notice})"
-        : Name;
+    public string Label => Notice is { } notice ? $"{Name} ({notice})" : Name;
+
+    private string? Notice => IsOrderable
+        ? AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit)
+        : AvailabilityNames.BackInStock(ExpectedBack);
 }
 
 public sealed record OrderDto(

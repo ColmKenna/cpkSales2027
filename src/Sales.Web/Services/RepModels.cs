@@ -65,9 +65,11 @@ public sealed record RepLocationDto(
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
 /// <param name="Availability">
-///     Active, Discontinuing, RunOut, or Unavailable for a product that can be counted but not ordered.
+///     Active, Discontinuing or RunOut, or TemporarilyUnavailable or Unavailable for a product that can be counted but
+///     not ordered.
 /// </param>
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
+/// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -75,13 +77,25 @@ public sealed record RepProductDto(
     decimal UnitPrice,
     MeasureDto Measure,
     string Availability,
-    decimal? RunOutRemaining = null)
+    decimal? RunOutRemaining = null,
+    DateOnly? ExpectedBack = null)
 {
-    /// <summary>Why a product that is Unavailable cannot be ordered.</summary>
+    /// <summary>Why a product cannot be ordered, to follow <see cref="AvailabilityText" /> or other words.</summary>
     public string UnavailableReason =>
-        RunOutRemaining <= 0m ? "none left to order, and no restock" : "no longer in an active Range";
+        IsComingBack ? char.ToLowerInvariant(BackInStock[0]) + BackInStock[1..]
+        : RunOutRemaining <= 0m ? "none left to order, and no restock"
+        : "no longer in an active Range";
 
-    public bool IsOrderable => Availability != AvailabilityNames.Unavailable;
+    /// <summary>What to say on its own about a product that cannot be ordered.</summary>
+    public string UnavailableNotice => IsComingBack ? BackInStock : $"{AvailabilityText}: {UnavailableReason}";
+
+    public string AvailabilityText => AvailabilityNames.Text(Availability);
+
+    public bool IsOrderable => !IsComingBack && Availability != AvailabilityNames.Unavailable;
+
+    private bool IsComingBack => Availability == AvailabilityNames.TemporarilyUnavailable;
+
+    private string BackInStock => AvailabilityNames.BackInStock(ExpectedBack);
 
     /// <summary>What the rep should tell the customer about a product that can be ordered, or null.</summary>
     public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit);

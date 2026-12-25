@@ -74,17 +74,19 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
             cancellationToken);
 
     /// <summary>
-    ///     Marks a product as Active, Discontinuing or RunOut. RunOut needs the quantity that is left and its unit, and
-    ///     answers 412 when the product is sold in another one now.
+    ///     Marks a product as Active, Discontinuing, RunOut or TemporarilyUnavailable. RunOut needs the quantity that is
+    ///     left and its unit, and answers 412 when the product is sold in another one now. TemporarilyUnavailable can have
+    ///     the day it is expected back.
     /// </summary>
     internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
         Guid productId,
         string markedAs,
         decimal? runOutQuantity,
         string unit,
+        DateOnly? expectedBack,
         CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<MarkedProductDto>(
-            $"{ProductsPath}/{productId}/availability", new { markedAs, runOutQuantity, unit }, cancellationToken);
+            $"{ProductsPath}/{productId}/availability", new { markedAs, runOutQuantity, unit, expectedBack }, cancellationToken);
 
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
     internal Task<ApiCallResult<ProductRestrictionDto>> SetRestrictionGroupAsync(

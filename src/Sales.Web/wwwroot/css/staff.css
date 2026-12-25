@@ -305,8 +305,9 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
-/* The quantity is only for a product that is marked as Run-out. */
-form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out {
+/* The quantity is only for a product that is marked as Run-out, and the day for one that is Temporarily Unavailable. */
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out,
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:checked)) .for-temporarily-unavailable {
     display: none;
 }
 

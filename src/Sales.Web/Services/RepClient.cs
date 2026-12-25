@@ -134,14 +134,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     ///     Finds the products that the signed-in rep may see, by name or code, by category and by Range together.
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
-    /// <param name="orderableOnly">Whether to leave out products that cannot be ordered now.</param>
+    /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         string? search,
         int? categoryId,
         int? rangeId,
         int pages,
         CancellationToken cancellationToken,
-        bool orderableOnly = false) =>
+        bool excludeUnavailable = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -150,7 +150,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
-                    ["orderableOnly"] = orderableOnly ? "true" : "false",
+                    ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),
             cancellationToken);
