@@ -49,7 +49,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>
     ///     Saves what the signed-in rep's device read as the position of a location of theirs, or says why they must
-    ///     confirm it first. Sending the same reading again is safe.
+    ///     confirm it first. Sending the same reading again is safe. It is a conflict when the location is closed for
+    ///     good.
     /// </summary>
     internal Task<ApiCallResult<CapturedPositionDto>> CapturePositionAsync(
         int locationId, PositionReadingDto reading, CancellationToken cancellationToken) =>
@@ -57,7 +58,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>
     ///     Goes back to the position before the one that the rep saw. Sending it again is safe. It is a conflict when
-    ///     someone has taken another position since.
+    ///     someone has taken another position since, or the location is closed for good.
     /// </summary>
     internal Task<ApiCallResult<RevertedPositionDto>> RevertPositionAsync(
         int locationId, int positionId, CancellationToken cancellationToken) =>
