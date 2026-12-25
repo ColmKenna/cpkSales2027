@@ -709,6 +709,43 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneWholePlan_When_ManagersSetVisitsAtTheSameMoment()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
+        int large = (await new LocationProfileStore(db).AddAsync("Large pharmacy"))!.Id;
+        db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = shop, ProfileId = large });
+        await db.SaveChangesAsync();
+        DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        VisitPlan[] rivals = [.. Enumerable.Range(1, 5).Select(i => new VisitPlan(i, i * 10, today.AddDays(i)))];
+        SetVisitPlanResult[] results = await Task.WhenAll(rivals.Select(async rival =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new VisitPlanStore(own, new LocationSetupStore(own), TimeProvider.System)
+                .SetAsync(shop, rival, VisitPlan.None, "manager");
+        }));
+
+        // Whoever saves first wins, and the others are told that something else is set now.
+        int winner = Array.FindIndex(results, result => result.Status == SetVisitPlanStatus.Saved);
+        Assert.All(
+            results.Where((_, i) => i != winner),
+            result => Assert.Equal(SetVisitPlanStatus.PlanChanged, result.Status));
+        LocationVisits visits = await new LocationSetupStore(db).ReadVisitsAsync(shop);
+        Assert.Equal(rivals[winner], visits.Own);
+        Assert.Equal(new LocationProfileImpact(1, 0), await new LocationProfileStore(db).PreviewVisitsAsync(large, 6, 60));
+    }
+
+    [Fact]
     public async Task Should_StartFromTheBasePriceNow_When_AFixedPriceWasSavedBeforeDriftWasRecorded()
     {
         await using OrderingDbContext db = CreateContext();

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225164508_AddPromotionReach";
+    public override string LastMigrationId => "20261225195119_AddLocationVisitPlans";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1059,6 +1059,34 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("LocationTypes");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly?>("CycleStart")
+                    .HasColumnType("date");
+
+                b.Property<int?>("EveryWeeks")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId");
+
+                b.ToTable("LocationVisitPlans");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>
@@ -2554,6 +2582,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
 
                 b.Navigation("Profile");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.LocationVisitPlan", "LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>

@@ -77,6 +77,7 @@ public sealed record LocationSpecialistDto(int AssignmentId, string RepName, str
 /// <param name="Specialists">Who is attached to the location besides its owner.</param>
 public sealed record LocationCoverageDto(
     CoveredPlaceDto[] Path,
+    LocationVisitsDto Visits,
     LocationSpecialistDto[] Specialists,
     AssignmentPeriodDto[] Assignments,
     CountyChangeDto[] TownMoves);
