@@ -1,10 +1,15 @@
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Pricing;
 
 /// <summary>Promotion service registration and the endpoints Head Office uses to maintain promotions.</summary>
 internal static class PromotionEndpoints
 {
+    // Who a promotion is for and on which days. Without it, or with nothing in it, that is every customer from now on.
+    private sealed record Reach(DateOnly? StartsOn, DateOnly? EndsOn, int[]? PriceTierIds, int[]? CustomerIds);
+
     // Buys one product, or any products of a range. The units are the ones that the caller saw, and a range has none.
     // RewardPrice is null for a free reward.
     private sealed record AddPromotion(
@@ -17,16 +22,19 @@ internal static class PromotionEndpoints
         decimal? RewardPrice,
         int? MaxRepeats,
         UnitOfMeasure TriggerUnit = UnitOfMeasure.Each,
-        UnitOfMeasure RewardUnit = UnitOfMeasure.Each);
+        UnitOfMeasure RewardUnit = UnitOfMeasure.Each,
+        Reach? Reach = null);
 
     // The units are the ones that the caller saw.
-    private sealed record AddBundle(string? Name, decimal Price, AddBundleItem[]? Items);
+    private sealed record AddBundle(string? Name, decimal Price, AddBundleItem[]? Items, Reach? Reach);
 
     private sealed record AddBundleItem(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
     // Chooses from one range, one category or the products.
     private sealed record AddMixAndMatch(
-        string? Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[]? ProductIds);
+        string? Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[]? ProductIds, Reach? Reach);
+
+    private sealed record AddSpendThreshold(string? Name, decimal MinimumSpend, decimal Discount, Reach? Reach);
 
     private sealed record ChangedPromotion(int Id);
 
@@ -38,21 +46,31 @@ internal static class PromotionEndpoints
         RouteGroupBuilder promotions = headOffice.MapGroup("/promotions");
         promotions.MapGet("/", async (PromotionStore store, CancellationToken cancellationToken) =>
             Results.Ok(await store.ListAsync(cancellationToken)));
+        promotions.MapGet("/audience-choices", ReadChoicesAsync);
         promotions.MapPost("/", AddAsync);
         promotions.MapPost("/bundles", AddBundleAsync);
         promotions.MapPost("/mix-and-match", AddMixAndMatchAsync);
+        promotions.MapPost("/spend-thresholds", AddSpendThresholdAsync);
         promotions.MapPost("/{promotionId:int}/end", EndAsync);
     }
 
+    private static async Task<IResult> ReadChoicesAsync(
+        string? find, int[] customerIds, PromotionStore store, CancellationToken cancellationToken) =>
+        find?.Length > CustomerDirectory.MaxNameLength || customerIds.Length > PromotionRules.MaxCustomers
+            ? Results.BadRequest()
+            : Results.Ok(await store.ReadChoicesAsync(find, customerIds, cancellationToken));
+
     /// <summary>
-    ///     Answers 409 when a running promotion has the name, 404 when a product or the range is gone, and 412 when a
-    ///     product is sold by another unit now.
+    ///     Answers 409 when a live or scheduled promotion has the name, 404 when a product or the range is gone, and
+    ///     412 when a product is sold by another unit now.
     /// </summary>
     private static async Task<IResult> AddAsync(
-        AddPromotion request, PromotionStore store, CancellationToken cancellationToken)
+        AddPromotion request, PromotionStore store, TimeProvider timeProvider, CancellationToken cancellationToken)
     {
         if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
             return problem;
+        if (ReadReach(request.Reach, timeProvider, out NewReach reach) is { } reachProblem)
+            return reachProblem;
         if (request.TriggerProductId is null == request.TriggerRangeId is null)
             return Problem(nameof(request.TriggerProductId), "Choose either one product or one range to buy.");
         if (request.TriggerRangeId is not null && request.TriggerUnit != UnitOfMeasure.Each)
@@ -76,29 +94,29 @@ internal static class PromotionEndpoints
                 request.RewardUnit,
                 request.RewardPrice ?? 0m,
                 request.MaxRepeats),
+            reach,
             cancellationToken);
         return result.Status switch
         {
-            AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
-            AddPromotionStatus.NotFound => Results.NotFound(),
-            AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             AddPromotionStatus.QuantityNotAllowed => Problem(
                 nameof(request.RewardQuantity), "Enter a quantity that fits the product's minimum and step."),
             AddPromotionStatus.PriceNotLower => Problem(
                 nameof(request.RewardPrice), "Enter less than the product's base price."),
-            _ => Results.Conflict()
+            _ => Answer(result)
         };
     }
 
     /// <summary>
-    ///     Answers 409 when a running promotion has the name, 404 when a product is gone, and 412 when a product is sold by
-    ///     another unit now.
+    ///     Answers 409 when a live or scheduled promotion has the name, 404 when a product is gone, and 412 when a
+    ///     product is sold by another unit now.
     /// </summary>
     private static async Task<IResult> AddBundleAsync(
-        AddBundle request, PromotionStore store, CancellationToken cancellationToken)
+        AddBundle request, PromotionStore store, TimeProvider timeProvider, CancellationToken cancellationToken)
     {
         if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
             return problem;
+        if (ReadReach(request.Reach, timeProvider, out NewReach reach) is { } reachProblem)
+            return reachProblem;
         if (request.Items is not
                 { Length: >= PromotionRules.MinBundleProducts and <= PromotionRules.MaxBundleProducts } items ||
             items.Any(item => item is null) || items.DistinctBy(item => item.ProductId).Count() != items.Length)
@@ -111,29 +129,29 @@ internal static class PromotionEndpoints
             name,
             request.Price,
             [.. items.Select(item => new NewBundleItem(item.ProductId, item.Quantity, item.Unit))],
+            reach,
             cancellationToken);
         return result.Status switch
         {
-            AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
-            AddPromotionStatus.NotFound => Results.NotFound(),
-            AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             AddPromotionStatus.QuantityNotAllowed => Problem(
                 nameof(request.Items), "Enter quantities that fit each product's minimum and step."),
             AddPromotionStatus.PriceNotLower => Problem(
                 nameof(request.Price), "Enter less than the products cost together at their base prices."),
-            _ => Results.Conflict()
+            _ => Answer(result)
         };
     }
 
     /// <summary>
-    ///     Answers 409 when a running promotion has the name, 404 when the range, the category or a product is gone, and 412
-    ///     when a product is not sold as Each.
+    ///     Answers 409 when a live or scheduled promotion has the name, 404 when the range, the category or a product
+    ///     is gone, and 412 when a product is not sold as Each.
     /// </summary>
     private static async Task<IResult> AddMixAndMatchAsync(
-        AddMixAndMatch request, PromotionStore store, CancellationToken cancellationToken)
+        AddMixAndMatch request, PromotionStore store, TimeProvider timeProvider, CancellationToken cancellationToken)
     {
         if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
             return problem;
+        if (ReadReach(request.Reach, timeProvider, out NewReach reach) is { } reachProblem)
+            return reachProblem;
         Guid[] productIds = request.ProductIds ?? [];
         if (new[] { request.RangeId is not null, request.CategoryId is not null, productIds.Length > 0 }.Count(given => given) != 1)
             return Problem(nameof(request.ProductIds), "Choose either one range, one category or some products.");
@@ -150,16 +168,67 @@ internal static class PromotionEndpoints
 
         AddPromotionResult result = await store.AddMixAndMatchAsync(
             new NewMixAndMatch(name, request.Quantity, request.Price, request.RangeId, request.CategoryId, productIds),
+            reach,
             cancellationToken);
         return result.Status switch
         {
-            AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
-            AddPromotionStatus.NotFound => Results.NotFound(),
-            AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             AddPromotionStatus.PriceNotLower => Problem(
                 nameof(request.Price), "Enter less than that many of the dearest product cost at its base price."),
-            _ => Results.Conflict()
+            _ => Answer(result)
         };
+    }
+
+    /// <summary>Answers 409 when a live or scheduled promotion has the name.</summary>
+    private static async Task<IResult> AddSpendThresholdAsync(
+        AddSpendThreshold request, PromotionStore store, TimeProvider timeProvider, CancellationToken cancellationToken)
+    {
+        if (NameRules.Validate(request.Name, PromotionRules.MaxNameLength, out string name) is { } problem)
+            return problem;
+        if (ReadReach(request.Reach, timeProvider, out NewReach reach) is { } reachProblem)
+            return reachProblem;
+        if (!CatalogLimits.IsPrice(request.MinimumSpend))
+            return Problem(
+                nameof(request.MinimumSpend), "Enter an amount above zero, with at most two decimal places.");
+        if (!CatalogLimits.IsPrice(request.Discount) || request.Discount >= request.MinimumSpend)
+            return Problem(nameof(request.Discount),
+                "Enter an amount above zero and below what the order must come to, with at most two decimal places.");
+
+        AddPromotionResult result = await store.AddSpendThresholdAsync(
+            name, request.MinimumSpend, request.Discount, reach, cancellationToken);
+        return Answer(result);
+    }
+
+    /// <summary>Answers for the results that mean the same for every kind of promotion.</summary>
+    private static IResult Answer(AddPromotionResult result) => result.Status switch
+    {
+        AddPromotionStatus.Added => Results.Created((string?)null, new ChangedPromotion(result.Id!.Value)),
+        AddPromotionStatus.NotFound => Results.NotFound(),
+        AddPromotionStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+        AddPromotionStatus.DuplicateName => Results.Conflict(),
+        _ => throw new NotSupportedException($"{result.Status} needs an answer of its own.")
+    };
+
+    /// <summary>Returns the problem with who a promotion is for or with its days, or null.</summary>
+    private static IResult? ReadReach(Reach? request, TimeProvider timeProvider, out NewReach reach)
+    {
+        reach = request is null
+            ? NewReach.Everyone
+            : new NewReach(request.StartsOn, request.EndsOn, request.PriceTierIds ?? [], request.CustomerIds ?? []);
+        if (reach is { PriceTierIds.Count: > 0, CustomerIds.Count: > 0 })
+            return Problem(nameof(request.PriceTierIds), "Choose either price tiers or customers.");
+        if (reach.PriceTierIds.Distinct().Count() != reach.PriceTierIds.Count)
+            return Problem(nameof(request.PriceTierIds), "Send each price tier once.");
+        if (reach.CustomerIds.Count > PromotionRules.MaxCustomers ||
+            reach.CustomerIds.Distinct().Count() != reach.CustomerIds.Count)
+            return Problem(
+                nameof(request.CustomerIds), $"Send up to {PromotionRules.MaxCustomers} different customers.");
+
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
+        if (PromotionRules.FindStartProblem(reach.StartsOn, today) is { } startProblem)
+            return Problem(nameof(request.StartsOn), startProblem);
+        return PromotionRules.FindEndProblem(reach.StartsOn, reach.EndsOn, today) is { } endProblem
+            ? Problem(nameof(request.EndsOn), endProblem)
+            : null;
     }
 
     private static async Task<IResult> EndAsync(

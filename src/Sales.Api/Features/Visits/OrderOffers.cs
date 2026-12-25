@@ -24,20 +24,25 @@ internal sealed record BundleCandidate(BundlePromotion Terms) : OfferCandidate(T
 internal sealed record MixAndMatchCandidate(MixAndMatchPromotion Terms, IReadOnlySet<Guid> ProductIds)
     : OfferCandidate(Terms);
 
+internal sealed record SpendThresholdCandidate(SpendThresholdPromotion Terms) : OfferCandidate(Terms);
+
 /// <summary>How much of a line a mix and match uses.</summary>
 internal sealed record MatchedLine(Guid ProductId, decimal Quantity);
 
 /// <summary>What a promotion does for an order.</summary>
 /// <param name="Earned">
-///     How much of the reward the order has earned, or how many sets of a bundle or a mix and match it has.
+///     How much of the reward the order has earned, or how many sets of a bundle or a mix and match it has. It is 1 for
+///     a spend threshold.
 /// </param>
 /// <param name="Quantity">
 ///     How much of that it gets: all of a free reward, and as much of any other as is on the order. The offer does not
-///     apply while it is zero. A bundle and a mix and match apply to every set.
+///     apply while it is zero. A bundle and a mix and match apply to every set, and a spend threshold applies once.
 /// </param>
 /// <param name="Discount">What it takes off the order. Zero for a free reward, which has its own line.</param>
 /// <param name="Worth">What the customer saves, for choosing between offers.</param>
-/// <param name="ProductIds">The products whose lines it uses, when it applies. Those take no other discount.</param>
+/// <param name="ProductIds">
+///     The products whose lines it uses, when it applies. Those take no other discount. Empty for a spend threshold.
+/// </param>
 internal sealed record OrderOffer(
     OfferCandidate Candidate,
     decimal Earned,
@@ -55,7 +60,8 @@ internal sealed record OrderOffer(
 
 /// <summary>
 ///     Works out what promotions do for an order. What is bought counts towards one offer only, so offers are
-///     never added together: the one that saves the customer most goes first, and the others use what it leaves.
+///     never added together: the one that saves the customer most goes first, and the others use what it leaves. A spend
+///     threshold uses nothing that is bought, so it comes on top of them.
 /// </summary>
 internal static class OrderOffers
 {
@@ -79,6 +85,25 @@ internal static class OrderOffers
             offers.Add(best with { ProductIds = Use(best, lines, left) });
             waiting.Remove(best.Candidate);
         }
+    }
+
+    /// <summary>
+    ///     Finds the spend threshold that takes the most off an order, or null when it reaches none.
+    /// </summary>
+    /// <param name="spend">What the order comes to after its other offers, before the rep lowers any price.</param>
+    /// <param name="payable">What the customer would pay without the threshold. No more than that comes off.</param>
+    public static OrderOffer? FindSpendThreshold(
+        decimal spend, decimal payable, IEnumerable<SpendThresholdPromotion> promotions)
+    {
+        if (promotions.Where(promotion => promotion.MinimumSpend <= spend)
+                .OrderBy(promotion => promotion.Id)
+                .MaxBy(promotion => promotion.OrderDiscount) is not { } best)
+            return null;
+
+        decimal discount = Math.Min(best.OrderDiscount, payable);
+        return discount > 0m
+            ? new OrderOffer(new SpendThresholdCandidate(best), 1m, 1m, discount, discount, [])
+            : null;
     }
 
     /// <summary>Returns null when the order does not earn the offer, or already pays no more than it costs.</summary>

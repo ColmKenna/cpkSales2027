@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
@@ -12,7 +11,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     or a list of products, and the terms are asked for once that is known.
 /// </summary>
 public sealed class CreateMixAndMatchModel(
-    HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog, HeadOfficeRangeClient ranges) : StaffDataPageModel
+    HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog, HeadOfficeRangeClient ranges)
+    : PromotionFormModel(api)
 {
     private const int MaxFound = 20;
 
@@ -24,16 +24,10 @@ public sealed class CreateMixAndMatchModel(
 
     [BindProperty(SupportsGet = true)] public string? Find { get; set; }
 
-    [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(PromotionRules.MaxNameLength)]
-    public string? Name { get; set; }
-
     [BindProperty] public string? Quantity { get; set; }
 
     /// <summary>What the quantity costs together, as text with a decimal point.</summary>
     [BindProperty] public string? Price { get; set; }
-
-    /// <summary>Shown by the list of promotions.</summary>
-    [TempData] public string? StatusMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
 
@@ -69,8 +63,6 @@ public sealed class CreateMixAndMatchModel(
         : CategoryId is { } categoryId ? new() { [nameof(CategoryId)] = categoryId.ToString(CultureInfo.InvariantCulture) }
         : RouteWith([.. Chosen.Select(product => product.Id).Where(id => id != productId)]);
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
-
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         IActionResult page = await LoadAsync(cancellationToken);
@@ -83,6 +75,9 @@ public sealed class CreateMixAndMatchModel(
             return page;
         }
 
+        if (IsOnlySearching())
+            return page;
+
         decimal? quantity = Units.Read(Quantity), price = Units.Read(Price);
         bool isQuantity = quantity is { } many && PromotionRules.IsMixQuantity(many);
         if (!isQuantity)
@@ -94,13 +89,19 @@ public sealed class CreateMixAndMatchModel(
             return page;
 
         var mix = new NewMixAndMatchDto(
-            Name!, (int)quantity!.Value, price!.Value, RangeId, CategoryId, [.. Chosen.Select(product => product.Id)]);
+            Name!,
+            (int)quantity!.Value,
+            price!.Value,
+            RangeId,
+            CategoryId,
+            [.. Chosen.Select(product => product.Id)],
+            Reach.ToDto());
         ApiCallResult<ChangedPromotionDto> result =
-            await ReadAccessAsync(api.AddMixAndMatchAsync(mix, cancellationToken));
+            await ReadAccessAsync(Api.AddMixAndMatchAsync(mix, cancellationToken));
         switch (result.StatusCode)
         {
             case HttpStatusCode.Conflict:
-                ModelState.AddModelError(nameof(Name), "A live promotion already has this name.");
+                AddDuplicateNameError();
                 return page;
             case HttpStatusCode.BadRequest:
                 ModelState.AddModelError(nameof(Price),
@@ -114,8 +115,7 @@ public sealed class CreateMixAndMatchModel(
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"{mix.Name.Trim()} is live.";
-        return RedirectToPage("./Promotions");
+        return ShowCreated();
     }
 
     private static readonly string NotCountedMessage =
@@ -126,7 +126,7 @@ public sealed class CreateMixAndMatchModel(
     private static Dictionary<string, string> RouteWith(Guid[] productIds) =>
         productIds.Length == 0 ? [] : new() { [nameof(Products)] = string.Join(',', productIds) };
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)
     {
         List<Guid> productIds = [];
         foreach (string text in (Products ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
