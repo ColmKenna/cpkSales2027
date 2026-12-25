@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
@@ -41,12 +43,7 @@ internal static class ContactEndpoints
             return problem;
 
         AddContactResult result = await store.AddAsync(customerId, locationId, name, cancellationToken);
-        return result.Status switch
-        {
-            AddContactStatus.LocationNotFound => Results.NotFound(),
-            AddContactStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Created((string?)null, result.Contact)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> LinkAsync(
@@ -64,11 +61,24 @@ internal static class ContactEndpoints
     {
         ReplaceMainContactResult result = await store.ReplaceMainAsync(
             customerId, locationId, request.ContactId, request.ReplacesContactId, cancellationToken);
-        return result.Status switch
+        return ToResult(result);
+    }
+
+    internal static IResult ToResult(AddContactResult result) =>
+        result.Status switch
         {
+            AddContactStatus.Added => Results.Created((string?)null, result.Contact),
+            AddContactStatus.LocationNotFound => Results.NotFound(),
+            AddContactStatus.DuplicateName => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(AddContactStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(ReplaceMainContactResult result) =>
+        result.Status switch
+        {
+            ReplaceMainContactStatus.Replaced => Results.Ok(result.Contact),
             ReplaceMainContactStatus.NotFound => Results.NotFound(),
             ReplaceMainContactStatus.MainContactChanged => Results.Conflict(),
-            _ => Results.Ok(result.Contact)
+            _ => throw new UnreachableException($"Unexpected {nameof(ReplaceMainContactStatus)}: {result.Status}.")
         };
-    }
 }

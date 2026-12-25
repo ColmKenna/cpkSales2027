@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
@@ -46,11 +48,15 @@ internal static class GeographyEndpoints
             return Results.BadRequest();
 
         AddPlaceResult result = await store.AddAsync(name, request.RegionId, request.CountyId, cancellationToken);
-        return result.Status switch
+        return ToResult(result);
+    }
+
+    internal static IResult ToResult(AddPlaceResult result) =>
+        result.Status switch
         {
+            AddPlaceStatus.Added => Results.Created((string?)null, result.Place),
             AddPlaceStatus.ParentNotFound => Results.NotFound(),
             AddPlaceStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Created((string?)null, result.Place)
+            _ => throw new UnreachableException($"Unexpected {nameof(AddPlaceStatus)}: {result.Status}.")
         };
-    }
 }
