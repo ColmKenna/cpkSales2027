@@ -1468,6 +1468,28 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             batch.ToRepId, new LocationFilter("murphy’s 0999", county, town, null, null));
         Assert.Equal((shops.Length, 1), (found.Owned, found.Matching));
 
+        // Managers race to reverse it as well.
+        HashSet<string> reps = ["colm", batch.ToRepId];
+        BatchReturns returns = (await new BatchReversalStore(db, store, TimeProvider.System).PreviewAsync(saved, reps))!;
+        Assert.Equal(shops.Length, returns.Locations.Count(item => item.State == BatchReturnState.Unchanged));
+        IReadOnlyList<OwnedLocations>?[] reversals = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new BatchReversalStore(
+                    own, new BatchStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System), TimeProvider.System)
+                .ReverseAsync(saved, reps, [.. returns.Locations.Select(item => item.Key!)], "manager");
+        }));
+
+        Assert.Equal(
+            new OwnedLocations("colm", "Colm", shops.Length),
+            Assert.Single(Assert.Single(reversals, returned => returned is not null)!));
+        Assert.Equal(shops.Length, await coverage.OwnedBy("colm").CountAsync());
+        Assert.Equal(shops[0], (await db.TerritoryAssignments.AsNoTracking()
+            .SingleAsync(a => a.LocationId != null && a.EndedAtUtc == null)).LocationId);
+        Assert.Equal(shops.Length, (await db.BatchReversals.AsNoTracking().SingleAsync()).LocationCount);
+
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
     }
@@ -1717,7 +1739,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             db,
             coverage,
             new LocationPositionStore(db, coverage, TimeProvider.System),
-            new TemporaryClosureStore(db, coverage, TimeProvider.System));
+            new TemporaryClosureStore(db, coverage, TimeProvider.System),
+            new RepProductStore(db, TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
         await store.SearchAsync("rep-a", "murphy 0000", null);
@@ -1738,6 +1761,51 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.True(hub.IsAssigned);
         Assert.Empty(hub.Recent);
         Assert.Null(await store.FindAsync(hub.Location.Id, "rep-b"));
+
+        // A specialist finds what they are attached to as fast. Their scopes overlap, and one has every kind of condition.
+        var brand = new Brand { Name = "SunCo", NormalizedName = "SUNCO" };
+        var profile = new LocationProfile { Name = "Large", NormalizedName = "LARGE" };
+        db.AddRange(brand, profile);
+        await db.SaveChangesAsync();
+        db.LocationProfileLinks.Add(
+            new LocationProfileLink { LocationId = hub.Location.Id, ProfileId = profile.Id });
+        await db.SaveChangesAsync();
+        var specialists = new SpecialistStore(
+            db, new RepStore(db), new RepProductStore(db, TimeProvider.System), TimeProvider.System);
+        ScopeGroupEntry[] entries =
+        [
+            new("murphy group", new PlaceKey(CoverageLevel.County, county), "rathdrum", brand.Id, [profile.Id]),
+            new(null, new PlaceKey(CoverageLevel.Region, region), null, null, [])
+        ];
+        (IReadOnlyList<ScopeGroup> groups, IReadOnlyList<ScopeProblem> problems) =
+            await specialists.ResolveAsync(entries);
+        Assert.Empty(problems);
+        Assert.Equal(2 * perTown, (await specialists.PreviewAsync("rep-b", groups)).Locations);
+        Assert.Equal(1, (await specialists.PreviewAsync("rep-b", [groups[0]])).Locations);
+
+        // Managers who send the same scope at once make one assignment.
+        int[] saved = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new SpecialistStore(
+                    own, new RepStore(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System)
+                .AssignAsync(new StaffMember("rep-b", "rep-b", null), groups, "manager");
+        }));
+        Assert.Single(saved.Distinct());
+        Assert.Equal(2 * perTown, (await specialists.FindAsync(saved[0]))!.Matching);
+
+        await store.SearchAsync("rep-b", "murphy 0000", null);
+        started = TimeProvider.System.GetTimestamp();
+        RepLocationMatches attached = (await store.SearchAsync("rep-b", "murphy’s 2999", null))!;
+        Assert.NotNull((await store.SearchAsync("rep-b", null, null))!.Next);
+        elapsed = TimeProvider.System.GetElapsedTime(started);
+        Assert.Equal(
+            [("Arklow", false), ("Rathdrum", true)], attached.Items.Select(item => (item.Town, item.IsSpecialist)));
+        Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+        Assert.Equal("rep-a", (await store.FindAsync(hub.Location.Id, "rep-b"))!.Specialist!.PrimaryRep);
+        Assert.Null(await store.FindAsync(hub.Location.Id, "REP-B"));
 
         async Task AssignAsync(PlaceKey place, string repId, ExpectedMove move) => Assert.Equal(
             AssignStatus.Assigned,

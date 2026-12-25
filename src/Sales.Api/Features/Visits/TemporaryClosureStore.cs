@@ -83,7 +83,7 @@ internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore 
         CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(
             async cancellation =>
-                await coverage.OwnsAsync(locationId, repId, cancellation)
+                await coverage.IsAssignedAsync(locationId, repId, cancellation)
                     ? await SetAsync(locationId, days, replaces, repId, repId, cancellation)
                     : new SetClosureResult(SetClosureStatus.NotFound),
             cancellationToken);

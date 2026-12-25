@@ -92,7 +92,7 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
         CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync<CapturePositionResult?>(async cancellation =>
         {
-            if (!await coverage.OwnsAsync(locationId, repId, cancellation))
+            if (!await coverage.IsAssignedAsync(locationId, repId, cancellation))
                 return null;
 
             LocationPosition? current = await Standing(locationId).FirstOrDefaultAsync(cancellation);
@@ -126,7 +126,7 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
         int locationId, string repId, int positionId, CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(async cancellation =>
         {
-            if (!await coverage.OwnsAsync(locationId, repId, cancellation))
+            if (!await coverage.IsAssignedAsync(locationId, repId, cancellation))
                 return RevertPositionStatus.NotFound;
 
             LocationPosition? position = await db.LocationPositions

@@ -42,7 +42,8 @@ internal sealed record LowProducts(DateTimeOffset CalledAt, bool HasFollowUps, I
 ///     delete.
 ///     Low comes from the call that the order was taken on, or else from the location's latest call with the calls
 ///     that it is linked to, and is null when there is none. CutOffAt is when a pending order is accepted, or the
-///     next cut-off for one that is not submitted, in the reps' local time.
+///     next cut-off for one that is not submitted, in the reps' local time. SpecialistBrands are those that the rep is a
+///     specialist for at the location.
 /// </summary>
 internal sealed record DraftOrder(
     int? Id,
@@ -51,7 +52,8 @@ internal sealed record DraftOrder(
     LocationSummary Location,
     IReadOnlyList<DraftOrderLine> Lines,
     LowProducts? Low,
-    DateTimeOffset CutOffAt);
+    DateTimeOffset CutOffAt,
+    IReadOnlyList<RepBrand> SpecialistBrands);
 
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
 internal sealed record ReviewedLine(Guid ProductId, decimal Quantity, decimal UnitPrice);
@@ -126,13 +128,13 @@ internal sealed class DraftOrderStore(
         }
 
         LocationOrderState state = order?.State ?? LocationOrderState.Draft;
-        bool isAssigned = await coverage.OwnsAsync(locationId, repId, cancellationToken);
+        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         bool canDraft = isAssigned && !await db.IsClosedForGoodAsync(locationId, cancellationToken);
         if (order is null && !canDraft)
             return (DraftOrderStatus.Closed, null);
 
-        // An order taken without a call carries on from whatever the location's latest call found. A rep who does
-        // not own the location now sees only their own calls there.
+        // An order taken without a call carries on from whatever the location's latest call found. A rep who
+        // no longer has the location sees only their own calls there.
         int? callId = order?.CallId;
         var call = await db.Calls.AsNoTracking()
             .Where(c => callId != null
@@ -214,7 +216,8 @@ internal sealed class DraftOrderStore(
                             .OrderBy(low => low.Product.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
                     ]),
-            BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow()))));
+            BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow())),
+            await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken)));
 
         DraftOrderLine Describe(LocationOrderLine line, RepProduct? product) => new(
             line.ProductId,
@@ -262,7 +265,7 @@ internal sealed class DraftOrderStore(
         if (CheckQuantity(line, product.Measure) is { } refusal)
             return new DraftOrderResult(refusal);
 
-        // Owning the location means that the rep is saved already, because the assignment refers to them.
+        // The location is assigned to the rep, so they are saved already, because the assignment refers to them.
         var order = new LocationOrder
         {
             LocationId = locationId,
@@ -436,7 +439,7 @@ internal sealed class DraftOrderStore(
 
     /// <summary>Whether a rep can start, change and submit drafts at a location: it is theirs now, and open.</summary>
     private async Task<bool> CanDraftAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        await coverage.OwnsAsync(locationId, repId, cancellationToken) &&
+        await coverage.IsAssignedAsync(locationId, repId, cancellationToken) &&
         !await db.IsClosedForGoodAsync(locationId, cancellationToken);
 
     // An order stops being open at its cut-off, even if it takes a moment longer to be marked as accepted.

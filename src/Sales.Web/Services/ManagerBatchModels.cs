@@ -26,4 +26,27 @@ public sealed record SavedBatchDto(int Id, RepDto To);
 public sealed record BatchSummaryDto(
     int Id, string Name, string FromRep, string ToRep, DateTimeOffset At, int Locations);
 public sealed record BatchPageDto(BatchSummaryDto[] Items, int? Next);
-public sealed record BatchDetailsDto(BatchSummaryDto Batch, BatchLocationDto[] Locations);
+
+/// <param name="At">When the locations were returned, in Irish time.</param>
+public sealed record ReversalSummaryDto(DateTimeOffset At, int Locations);
+public sealed record BatchDetailsDto(
+    BatchSummaryDto Batch, BatchLocationDto[] Locations, ReversalSummaryDto[] Reversals);
+
+/// <summary>One location of a batch, and what returning it would do.</summary>
+/// <param name="State">Unchanged, ChangedSince, AreaChanged, SameOwner or NotARep.</param>
+/// <param name="Owner">Who owns it now, or null when it is unassigned.</param>
+/// <param name="ReturnsTo">Who would own it, or null when it would be unassigned.</param>
+/// <param name="Key">Sent back to return the location. Null when it cannot be returned.</param>
+public sealed record BatchReturnDto(
+    BatchLocationDto Item, string State, EffectiveOwnerDto? Owner, EffectiveOwnerDto? ReturnsTo, string? Key)
+{
+    public bool IsUnchanged => State == "Unchanged";
+    public string OwnerText => Describe(Owner);
+    public string ReturnsToText => Describe(ReturnsTo);
+
+    private static string Describe(EffectiveOwnerDto? owner) => owner is null ? "nobody"
+        : owner.ViaLevel == "Location" ? $"{owner.RepName} (assigned directly)"
+        : $"{owner.RepName} (via {owner.ViaName})";
+}
+
+public sealed record BatchReturnsDto(BatchSummaryDto Batch, BatchReturnDto[] Locations);
