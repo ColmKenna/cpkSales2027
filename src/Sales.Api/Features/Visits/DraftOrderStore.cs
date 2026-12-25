@@ -171,7 +171,7 @@ internal sealed class DraftOrderStore(
             [.. StockReadings.Combine(lowCalls.SelectMany(c => c.Stock)).Values.Where(line => line.IsLow)];
         LocationOrderLine[] lines = [.. order?.Lines ?? []];
         Guid[] productIds = [.. lines.Select(line => line.ProductId).Union(lowStock.Select(line => line.ProductId))];
-        Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
+        Dictionary<Guid, RepProduct> visible = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);
         Dictionary<(Guid, UnitOfMeasure), decimal> usual = isAssigned
             ? await ReadUsualQuantitiesAsync(
@@ -259,7 +259,7 @@ internal sealed class DraftOrderStore(
                 locationId, repId, started, line, replaces: replaces, cancellationToken: cancellationToken);
         if (!await CanDraftAsync(locationId, repId, cancellationToken))
             return new DraftOrderResult(DraftOrderStatus.Closed);
-        RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
+        RepProduct? product = await FindVisibleAsync(locationId, repId, line.ProductId, cancellationToken);
         if (product is not { IsOrderable: true })
             return new DraftOrderResult(DraftOrderStatus.ProductUnavailable);
         if (CheckQuantity(line, product.Measure) is { } refusal)
@@ -319,7 +319,7 @@ internal sealed class DraftOrderStore(
         CancellationToken cancellationToken = default) =>
         ChangeAsync(locationId, repId, orderId, state, async order =>
         {
-            RepProduct? product = await FindVisibleAsync(repId, entry.ProductId, cancellationToken);
+            RepProduct? product = await FindVisibleAsync(locationId, repId, entry.ProductId, cancellationToken);
             if (product is null)
                 return DraftOrderStatus.ProductUnavailable;
 
@@ -397,7 +397,7 @@ internal sealed class DraftOrderStore(
         ChangeAsync(locationId, repId, orderId, LocationOrderState.Draft, async order =>
         {
             Guid[] productIds = [.. order.Lines.Select(line => line.ProductId)];
-            Dictionary<Guid, RepProduct> sold = (await products.ReadAsync(repId, productIds, cancellationToken))
+            Dictionary<Guid, RepProduct> sold = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
                 .ToDictionary(product => product.Id);
             if (sold.Count != productIds.Length)
                 return DraftOrderStatus.ProductUnavailable;
@@ -436,6 +436,15 @@ internal sealed class DraftOrderStore(
             db.LocationOrders.Remove(order);
             return Task.FromResult(DraftOrderStatus.Done);
         }, cancellationToken, needsLocation: false);
+
+    /// <summary>
+    ///     Whether a rep may see what products cost at a location: it is theirs now, or they have an order there, which
+    ///     they can still change after the location is assigned to someone else.
+    /// </summary>
+    public async Task<bool> CanSeePricesAsync(
+        int locationId, string repId, CancellationToken cancellationToken = default) =>
+        await coverage.IsAssignedAsync(locationId, repId, cancellationToken) ||
+        await db.LocationOrders.AnyAsync(o => o.LocationId == locationId && o.RepId == repId, cancellationToken);
 
     /// <summary>Whether a rep can start, change and submit drafts at a location: it is theirs now, and open.</summary>
     private async Task<bool> CanDraftAsync(int locationId, string repId, CancellationToken cancellationToken) =>
@@ -502,8 +511,8 @@ internal sealed class DraftOrderStore(
     }
 
     private async Task<RepProduct?> FindVisibleAsync(
-        string repId, Guid productId, CancellationToken cancellationToken) =>
-        (await products.ReadAsync(repId, [productId], cancellationToken)).SingleOrDefault();
+        int locationId, string repId, Guid productId, CancellationToken cancellationToken) =>
+        (await products.ReadAtAsync(locationId, repId, [productId], cancellationToken)).SingleOrDefault();
 
     /// <summary>
     ///     Describes what a product is ordered instead of. Returns null when that is nothing, or a product that the rep

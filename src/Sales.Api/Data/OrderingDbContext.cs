@@ -41,6 +41,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
     public DbSet<PriceTier> PriceTiers => Set<PriceTier>();
     public DbSet<PriceTierProduct> PriceTierProducts => Set<PriceTierProduct>();
+    public DbSet<CustomerPriceTier> CustomerPriceTiers => Set<CustomerPriceTier>();
     public DbSet<RestrictionPermission> RestrictionPermissions => Set<RestrictionPermission>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<Region> Regions => Set<Region>();
@@ -577,6 +578,13 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                     "CK_PriceTierProducts_BasePriceWhenSet",
                     "(FixedPrice IS NULL AND BasePriceWhenSet IS NULL) OR (FixedPrice IS NOT NULL AND BasePriceWhenSet IS NOT NULL)");
             });
+        });
+
+        modelBuilder.Entity<CustomerPriceTier>(link =>
+        {
+            link.HasKey(l => new { l.CustomerId, l.TierId });
+            link.HasOne(l => l.Customer).WithMany().HasForeignKey(l => l.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            link.HasOne(l => l.Tier).WithMany().HasForeignKey(l => l.TierId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Order>(order =>

@@ -50,5 +50,21 @@ public sealed class HeadOfficePriceTierClient(HttpClient httpClient, ILogger<Hea
         int tierId, IReadOnlyCollection<TierTermsChangeDto> products, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<SavedTierTermsDto>($"{TierPath(tierId)}/prices", new { products }, cancellationToken);
 
+    /// <summary>Reads the tiers that a Customer has, with every tier to choose from and some prices.</summary>
+    public Task<ApiCallResult<CustomerPriceTiersDto>> GetCustomerTiersAsync(
+        int customerId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CustomerPriceTiersDto>(CustomerTiersPath(customerId), cancellationToken);
+
+    /// <summary>
+    ///     Replaces the tiers that a Customer has, for all its Locations. Answers 409 when the reader did not see the
+    ///     current ones.
+    /// </summary>
+    public Task<ApiCallResult<SetCustomerPriceTiersDto>> SetCustomerTiersAsync(
+        int customerId, SetCustomerPriceTiersDto tiers, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SetCustomerPriceTiersDto>(CustomerTiersPath(customerId), tiers, cancellationToken);
+
+    private static string CustomerTiersPath(int customerId) =>
+        string.Create(CultureInfo.InvariantCulture, $"/api/v1/staff/head-office/customers/{customerId}/price-tiers");
+
     private static string TierPath(int tierId) => string.Create(CultureInfo.InvariantCulture, $"{TiersPath}/{tierId}");
 }

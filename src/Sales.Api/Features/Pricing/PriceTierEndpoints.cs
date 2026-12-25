@@ -16,9 +16,13 @@ internal static class PriceTierEndpoints
 
     private sealed record SavedTerms(int Products);
 
+    /// <param name="Replaces">The tiers that the caller saw.</param>
+    private sealed record SetCustomerTiers(IReadOnlyList<int>? TierIds, IReadOnlyList<int>? Replaces);
+
     public static IServiceCollection AddPriceTierFeature(this IServiceCollection services)
     {
         services.AddScoped<PriceTierStore>();
+        services.AddScoped<CustomerPriceTierStore>();
         return services;
     }
 
@@ -33,6 +37,10 @@ internal static class PriceTierEndpoints
         tiers.MapPut("/{tierId:int}/percent-off", SetPercentOffAsync);
         tiers.MapGet("/{tierId:int}/prices", PriceAsync);
         tiers.MapPut("/{tierId:int}/prices", SetTermsAsync);
+
+        RouteGroupBuilder assigned = headOffice.MapGroup("/customers/{customerId:int}/price-tiers");
+        assigned.MapGet("/", FindForCustomerAsync);
+        assigned.MapPut("/", SetForCustomerAsync);
     }
 
     /// <summary>Answers 409 when another tier has the name.</summary>
@@ -119,6 +127,30 @@ internal static class PriceTierEndpoints
         return Answer(await store.SetTermsAsync(tierId, changes, cancellationToken), new SavedTerms(changes.Count));
     }
 
+    private static async Task<IResult> FindForCustomerAsync(
+        int customerId, CustomerPriceTierStore store, CancellationToken cancellationToken) =>
+        await store.FindAsync(customerId, cancellationToken) is { } customer
+            ? Results.Ok(customer)
+            : Results.NotFound();
+
+    /// <summary>
+    ///     Replaces the tiers that a customer has. Answers 409 when they are not the ones that the caller replaces.
+    /// </summary>
+    private static async Task<IResult> SetForCustomerAsync(
+        int customerId, SetCustomerTiers request, CustomerPriceTierStore store, CancellationToken cancellationToken)
+    {
+        if (request is not { TierIds: { } tierIds, Replaces: { } replaces })
+            return WrongTiers("Send the customer's tiers and the ones that they replace.");
+
+        return await store.SetAsync(customerId, tierIds, replaces, cancellationToken) switch
+        {
+            SetCustomerPriceTiersStatus.Saved => Results.Ok(new SetCustomerTiers(tierIds, replaces)),
+            SetCustomerPriceTiersStatus.CustomerNotFound => Results.NotFound(),
+            SetCustomerPriceTiersStatus.UnknownTier => WrongTiers("Choose tiers that exist."),
+            _ => Results.Conflict()
+        };
+    }
+
     private static IResult Answer(ChangePriceTierStatus status, object saved) => status switch
     {
         ChangePriceTierStatus.Saved => Results.Ok(saved),
@@ -135,6 +167,9 @@ internal static class PriceTierEndpoints
     {
         ["PercentOff"] = ["Enter a % above 0 and below 100, with at most two decimal places."]
     });
+
+    private static IResult WrongTiers(string problem) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { ["TierIds"] = [problem] });
 
     private static IResult WrongProducts(string problem) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { ["Products"] = [problem] });
