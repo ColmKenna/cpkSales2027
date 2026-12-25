@@ -160,7 +160,7 @@ internal sealed class LocationOrderLine
 
 /// <summary>
 ///     A promotion that applies to a submitted order. A free reward is on the order as a line. A reward at a lower price
-///     stays on the line that the customer pays for, whose own price does not change.
+///     and the products of a bundle stay on the lines that the customer pays for, whose own prices do not change.
 /// </summary>
 internal sealed class LocationOrderOffer
 {
@@ -168,7 +168,7 @@ internal sealed class LocationOrderOffer
     public required int PromotionId { get; init; }
     public Promotion Promotion { get; init; } = null!;
 
-    /// <summary>How much of the reward the order gets, in the promotion's unit.</summary>
+    /// <summary>How much of the reward the order gets, in the promotion's unit, or how many sets of a bundle.</summary>
     public required decimal Quantity { get; set; }
 
     /// <summary>What the offer takes off the order's total. Zero for a free reward.</summary>

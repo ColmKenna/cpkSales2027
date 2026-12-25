@@ -63,7 +63,7 @@ public sealed class OrderOffersTests
     [Fact]
     public void Should_CountAnyMix_When_TheTriggerIsARange()
     {
-        OfferCandidate range = Offer(1) with { TriggerIds = new HashSet<Guid> { Spf30, Spf50 } };
+        BuyXGetYCandidate range = Offer(1) with { TriggerIds = new HashSet<Guid> { Spf30, Spf50 } };
 
         OrderOffer offer = Assert.Single(OrderOffers.Find([Line(Spf30, 6), Line(Spf50, 5), Line(Aftersun, 90)], [range]));
 
@@ -77,7 +77,7 @@ public sealed class OrderOffersTests
     public void Should_GiveTheMostValuableFirstAndTheRestWhatIsLeft_When_OffersShareAProduct()
     {
         OfferLine[] lines = [Line(Spf30, 15), Line(Aftersun, 10, 8m)];
-        OfferCandidate small = Offer(1, buy: 5, get: 1, price: 7m), large = Offer(2, price: 1m);
+        BuyXGetYCandidate small = Offer(1, buy: 5, get: 1, price: 7m), large = Offer(2, price: 1m);
 
         OrderOffer[] both = [.. OrderOffers.Find(lines, [small, large])];
 
@@ -93,12 +93,66 @@ public sealed class OrderOffersTests
     public void Should_GiveOnlyWholeRewards_When_LittleOfItIsLeft() =>
         Assert.Equal(4m, Assert.Single(OrderOffers.Find([Line(Spf30, 50)], [Offer(1) with { MostFree = 5m }])).Quantity);
 
+    [Theory]
+    [InlineData(1, 1, 1, 1, 6)]
+    [InlineData(2, 5, 1, 1, 6)]
+    [InlineData(2, 2, 3, 2, 12)]
+    [InlineData(1, 1, 0, 0, 0)]
+    public void Should_TakeTheSavingOffForEveryFullSet_When_AnOrderHasTheWholeBundle(
+        int spf30, int spf50, int aftersun, int sets, int discount)
+    {
+        OfferLine[] lines = [Line(Spf30, spf30), Line(Spf50, spf50, 8m), .. aftersun > 0 ? [Line(Aftersun, aftersun, 6m)] : Array.Empty<OfferLine>()];
+
+        OrderOffer? offer = OrderOffers.Find(lines, [Bundle(1, 18m, (Spf30, 1m), (Spf50, 1m), (Aftersun, 1m))]).SingleOrDefault();
+
+        Assert.Equal((sets, discount), (offer?.Quantity ?? 0m, offer?.Discount ?? 0m));
+        if (offer is not null)
+            Assert.Equal([Spf30, Spf50, Aftersun], offer.ProductIds);
+    }
+
+    [Fact]
+    public void Should_NotApplyTheBundle_When_ItSavesNothingOrAProductHasAnotherUnit()
+    {
+        BundleCandidate bundle = Bundle(1, 18m, (Spf30, 1m), (Spf50, 1m));
+
+        Assert.Empty(OrderOffers.Find([Line(Spf30, 1), Line(Spf50, 1, 8m)], [bundle]));
+        Assert.Empty(OrderOffers.Find([Line(Spf30, 1), Line(Spf50, 1, 30m) with { Unit = UnitOfMeasure.Kilogram }], [bundle]));
+    }
+
+    [Fact]
+    public void Should_CountAProductTowardsOneOfferOnly_When_ABundleSharesItWithOthers()
+    {
+        // Each set saves 6 and needs 5. The reward needs 10 and is worth 14.
+        BundleCandidate bundle = Bundle(1, 60m, (Spf30, 5m), (Spf50, 2m));
+        OfferLine[] lines = [Line(Spf30, 15), Line(Spf50, 6, 8m), Line(Aftersun, 2, 8m)];
+
+        OrderOffer[] offers = [.. OrderOffers.Find(lines, [bundle, Offer(2, price: 1m)])];
+
+        // Three sets are worth 18 together, so they go first and leave nothing for the other.
+        Assert.Equal([(1, 3m, 18m)], offers.Select(offer => (offer.Promotion.Id, offer.Quantity, offer.Discount)));
+        offers = [.. OrderOffers.Find([lines[0], Line(Spf50, 2, 8m), lines[2]], [bundle, Offer(2, price: 1m)])];
+        Assert.Equal([(2, 2m, 14m), (1, 1m, 6m)], offers.Select(offer => (offer.Promotion.Id, offer.Quantity, offer.Discount)));
+    }
+
+    private static BundleCandidate Bundle(int id, decimal price, params (Guid Product, decimal Quantity)[] items) =>
+        new(new BundlePromotion
+        {
+            Id = id, Name = $"Bundle {id}", NormalizedName = $"BUNDLE {id}", BundlePrice = price, CreatedAtUtc = default,
+            Items =
+            [
+                .. items.Select(item => new BundleItem
+                {
+                    ProductId = item.Product, Quantity = item.Quantity, Unit = UnitOfMeasure.Each
+                })
+            ]
+        });
+
     private static OfferLine Line(Guid product, decimal quantity, decimal price = 10m) =>
         new(product, quantity, UnitOfMeasure.Each, price);
 
-    private static OfferCandidate Offer(
+    private static BuyXGetYCandidate Offer(
         int id, decimal buy = 10m, decimal get = 2m, Guid? reward = null, decimal price = 0m, int? maxRepeats = null) =>
-        new(new Promotion
+        new(new BuyXGetYPromotion
         {
             Id = id, Name = $"Offer {id}", NormalizedName = $"OFFER {id}", TriggerProductId = Spf30, TriggerQuantity = buy,
             TriggerUnit = UnitOfMeasure.Each, RewardProductId = reward ?? Aftersun, RewardQuantity = get,

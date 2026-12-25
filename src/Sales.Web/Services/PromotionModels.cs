@@ -1,10 +1,28 @@
+using System.Text.Json.Serialization;
+
 namespace Sales.Web.Services;
+
+/// <summary>What a promotion offers.</summary>
+[JsonDerivedType(typeof(BuyXGetYTermsDto), "BuyXGetY")]
+[JsonDerivedType(typeof(BundleTermsDto), "Bundle")]
+public abstract record PromotionTermsDto(string Name)
+{
+    /// <summary>The whole offer in one line.</summary>
+    [JsonIgnore] public abstract string Text { get; }
+
+    /// <summary>How often one Order can have it.</summary>
+    [JsonIgnore] public abstract string RepeatText { get; }
+
+    /// <summary>What an Order gets of it.</summary>
+    /// <param name="quantity">How much of a reward, or how many sets of a bundle.</param>
+    internal abstract string DescribeGets(decimal quantity);
+}
 
 /// <summary>What a Buy X Get Y promotion offers.</summary>
 /// <param name="TriggerName">The product to buy, or the Range when <paramref name="IsRange" /> is true.</param>
 /// <param name="RewardPrice">What one of the reward costs, without tax. Zero when it is free.</param>
 /// <param name="MaxRepeats">How often one Order can earn the reward, or null without a limit.</param>
-public sealed record PromotionTermsDto(
+public sealed record BuyXGetYTermsDto(
     string Name,
     string TriggerName,
     bool IsRange,
@@ -14,21 +32,21 @@ public sealed record PromotionTermsDto(
     decimal RewardQuantity,
     string RewardUnit,
     decimal RewardPrice,
-    int? MaxRepeats)
+    int? MaxRepeats) : PromotionTermsDto(Name)
 {
     public bool IsFree => RewardPrice == 0m;
 
     /// <summary>Such as "Buy 10 SPF30, get 2 Aftersun free" or "Buy 10 from Suncare, get 2 Aftersun at €5.00 each".</summary>
-    public string Text =>
+    public override string Text =>
         $"Buy {Units.Describe(TriggerQuantity, TriggerUnit)}{(IsRange ? " from" : null)} {TriggerName}, " +
-        $"get {DescribeReward(RewardQuantity)}";
+        $"get {DescribeGets(RewardQuantity)}";
 
-    /// <summary>Some of the reward, such as "4 Aftersun free".</summary>
-    internal string DescribeReward(decimal quantity) =>
+    /// <summary>Such as "4 Aftersun free".</summary>
+    internal override string DescribeGets(decimal quantity) =>
         $"{Units.Describe(quantity, RewardUnit)} {RewardName} {(IsFree ? "free" : $"at {Units.RateText(RewardPrice, RewardUnit)}")}";
 
     /// <summary>Such as "At most 3 times on one Order".</summary>
-    public string RepeatText => MaxRepeats switch
+    public override string RepeatText => MaxRepeats switch
     {
         null => "As often as an Order earns it",
         1 => "Once on one Order",
@@ -36,15 +54,38 @@ public sealed record PromotionTermsDto(
     };
 }
 
+/// <summary>What a Bundle promotion offers.</summary>
+/// <param name="Price">What one set of the items costs, without tax.</param>
+public sealed record BundleTermsDto(string Name, decimal Price, BundleItemTermsDto[] Items) : PromotionTermsDto(Name)
+{
+    /// <summary>Such as "1 Aftersun + 1 Lip Balm + 1 SPF30 for €18.00".</summary>
+    public override string Text =>
+        $"{string.Join(" + ", Items.Select(item => $"{Units.Describe(item.Quantity, item.Unit)} {item.ProductName}"))} for {Price:C}";
+
+    public override string RepeatText => "For every full set on an Order";
+
+    /// <summary>Such as "1 set for €18.00" or "2 sets at €18.00 each".</summary>
+    internal override string DescribeGets(decimal quantity) =>
+        quantity == 1m ? $"1 set for {Price:C}" : $"{Units.Format(quantity)} sets at {Price:C} each";
+}
+
+public sealed record BundleItemTermsDto(string ProductName, decimal Quantity, string Unit);
+
 /// <summary>A promotion that applies to an Order, or that the Order has earned.</summary>
 /// <param name="Terms">Null when the signed-in rep may not see one of its products.</param>
-/// <param name="Quantity">How much of the reward the Order gets.</param>
+/// <param name="Quantity">How much of the reward the Order gets, or how many sets of a bundle.</param>
 /// <param name="Discount">What that takes off the total. Zero for a free reward, which has a line of its own.</param>
 public record OrderOfferDto(PromotionTermsDto? Terms, decimal Quantity, decimal Discount)
 {
+    /// <summary>Whether some of a bundle was taken off the Order at its cut-off. Discount is then for what is left of it.</summary>
+    public bool IsPartial { get; init; }
+
     /// <summary>What to call the offer.</summary>
     public string Name => Terms?.Name ?? "An offer on a product that is no longer available to you";
 
-    /// <summary>What the Order gets, such as "2 Aftersun free" or "2 Aftersun at €5.00 each". Null without the terms.</summary>
-    public string? GetsText => Quantity == 0m ? null : Terms?.DescribeReward(Quantity);
+    /// <summary>What the Order gets, such as "2 Aftersun free" or "1 set for €18.00". Null without the terms.</summary>
+    public string? GetsText =>
+        Quantity == 0m ? null
+        : IsPartial ? "Its share for what could be supplied"
+        : Terms?.DescribeGets(Quantity);
 }

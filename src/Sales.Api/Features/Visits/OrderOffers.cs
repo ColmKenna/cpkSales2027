@@ -7,19 +7,25 @@ namespace Sales.Api.Features.Visits;
 internal sealed record OfferLine(Guid ProductId, decimal Quantity, UnitOfMeasure Unit, decimal Price);
 
 /// <summary>A promotion that may apply to an order.</summary>
+internal abstract record OfferCandidate(Promotion Promotion);
+
+/// <param name="Terms">The promotion.</param>
 /// <param name="TriggerIds">The products that count towards it.</param>
 /// <param name="Reward">The reward product, or null when the rep may not see it now.</param>
 /// <param name="MostFree">The most that it can give of a free reward.</param>
-internal sealed record OfferCandidate(
-    Promotion Promotion, IReadOnlySet<Guid> TriggerIds, RepProduct? Reward, decimal MostFree);
+internal sealed record BuyXGetYCandidate(
+    BuyXGetYPromotion Terms, IReadOnlySet<Guid> TriggerIds, RepProduct? Reward, decimal MostFree)
+    : OfferCandidate(Terms);
+
+internal sealed record BundleCandidate(BundlePromotion Terms) : OfferCandidate(Terms);
 
 /// <summary>What a promotion does for an order.</summary>
-/// <param name="Earned">How much of the reward the order has earned.</param>
+/// <param name="Earned">How much of the reward the order has earned, or how many sets of a bundle it has.</param>
 /// <param name="Quantity">
 ///     How much of that it gets: all of a free reward, and as much of any other as is on the order. The offer does not
-///     apply while it is zero.
+///     apply while it is zero. A bundle applies to every set.
 /// </param>
-/// <param name="Discount">What a reward at a lower price takes off the order. Zero for a free one, which has its own line.</param>
+/// <param name="Discount">What it takes off the order. Zero for a free reward, which has its own line.</param>
 /// <param name="Worth">What the customer saves, for choosing between offers.</param>
 /// <param name="ProductIds">The products whose lines it uses, when it applies. Those take no other discount.</param>
 internal sealed record OrderOffer(
@@ -35,7 +41,7 @@ internal sealed record OrderOffer(
 }
 
 /// <summary>
-///     Works out what Buy X Get Y promotions do for an order. What is bought counts towards one offer only, so offers are
+///     Works out what promotions do for an order. What is bought counts towards one offer only, so offers are
 ///     never added together: the one that saves the customer most goes first, and the others use what it leaves.
 /// </summary>
 internal static class OrderOffers
@@ -62,11 +68,39 @@ internal static class OrderOffers
         }
     }
 
-    /// <summary>Returns null when the order does not earn the reward, or already pays no more than it costs.</summary>
+    /// <summary>Returns null when the order does not earn the offer, or already pays no more than it costs.</summary>
     private static OrderOffer? WorkOut(
-        OfferCandidate candidate, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
+        OfferCandidate candidate, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left) => candidate switch
+        {
+            BuyXGetYCandidate reward => WorkOutReward(reward, lines, left),
+            BundleCandidate bundle => WorkOutBundle(bundle, lines, left),
+            _ => throw NotSupported(candidate)
+        };
+
+    private static OrderOffer? WorkOutBundle(
+        BundleCandidate candidate, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
     {
-        Promotion terms = candidate.Promotion;
+        BundlePromotion terms = candidate.Terms;
+        decimal sets = decimal.MaxValue;
+        List<(decimal Quantity, decimal Price)> items = [];
+        foreach (BundleItem item in terms.Items)
+        {
+            if (lines.FirstOrDefault(line => line.ProductId == item.ProductId && line.Unit == item.Unit) is not { } line)
+                return null;
+            sets = Math.Min(sets, Math.Floor(left[item.ProductId] / item.Quantity));
+            items.Add((item.Quantity, line.Price));
+        }
+
+        decimal saved = sets == 0m
+            ? 0m
+            : items.Sum(item => Quantities.Cost(sets * item.Quantity, item.Price)) - sets * terms.BundlePrice;
+        return saved > 0m ? new OrderOffer(candidate, sets, sets, saved, saved, []) : null;
+    }
+
+    private static OrderOffer? WorkOutReward(
+        BuyXGetYCandidate candidate, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
+    {
+        BuyXGetYPromotion terms = candidate.Terms;
         decimal bought = Triggers(candidate, lines).Sum(line => left[line.ProductId]);
         decimal most = terms.MaxRepeats ?? decimal.MaxValue;
         if (terms.IsFree)
@@ -113,16 +147,32 @@ internal static class OrderOffers
     private static IReadOnlyList<Guid> Use(
         OrderOffer offer, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
     {
-        Promotion terms = offer.Promotion;
+        switch (offer.Candidate)
+        {
+            case BuyXGetYCandidate reward:
+                return UseReward(reward, offer.Quantity, lines, left);
+            case BundleCandidate { Terms.Items: var items }:
+                foreach (BundleItem item in items)
+                    left[item.ProductId] -= offer.Quantity * item.Quantity;
+                return [.. items.Select(item => item.ProductId)];
+            default:
+                throw NotSupported(offer.Candidate);
+        }
+    }
+
+    private static IReadOnlyList<Guid> UseReward(
+        BuyXGetYCandidate candidate, decimal quantity, IReadOnlyList<OfferLine> lines, Dictionary<Guid, decimal> left)
+    {
+        BuyXGetYPromotion terms = candidate.Terms;
         HashSet<Guid> used = [];
         if (!terms.IsFree)
         {
-            left[terms.RewardProductId] -= offer.Quantity;
+            left[terms.RewardProductId] -= quantity;
             used.Add(terms.RewardProductId);
         }
 
-        decimal needed = Math.Ceiling(offer.Quantity / terms.RewardQuantity) * terms.TriggerQuantity;
-        foreach (OfferLine line in Triggers(offer.Candidate, lines))
+        decimal needed = Math.Ceiling(quantity / terms.RewardQuantity) * terms.TriggerQuantity;
+        foreach (OfferLine line in Triggers(candidate, lines))
         {
             decimal taken = Math.Min(needed, left[line.ProductId]);
             if (taken == 0m)
@@ -135,7 +185,10 @@ internal static class OrderOffers
         return [.. used];
     }
 
-    private static IEnumerable<OfferLine> Triggers(OfferCandidate candidate, IReadOnlyList<OfferLine> lines) =>
+    private static IEnumerable<OfferLine> Triggers(BuyXGetYCandidate candidate, IReadOnlyList<OfferLine> lines) =>
         lines.Where(line =>
-            line.Unit == candidate.Promotion.TriggerUnit && candidate.TriggerIds.Contains(line.ProductId));
+            line.Unit == candidate.Terms.TriggerUnit && candidate.TriggerIds.Contains(line.ProductId));
+
+    private static NotSupportedException NotSupported(OfferCandidate candidate) =>
+        new($"{candidate.GetType().Name} cannot be worked out.");
 }

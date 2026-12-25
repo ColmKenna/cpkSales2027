@@ -1,6 +1,6 @@
 @model Sales.Web.Pages.Staff.HeadOffice.PromotionProductSearch
 @using Sales.Web.Pages.Staff.HeadOffice
-<form method="get" role="search" class="form-row" asp-page="./CreatePromotion">
+<form method="get" role="search" class="form-row" asp-page="@Model.Page">
     @foreach ((string field, string value) in Model.Route)
     {
         <input type="hidden" name="@field" value="@value" />
@@ -25,8 +25,15 @@
                     <strong>@match.Item.Name</strong> @match.Item.Sku
                     <div class="source">Base Price @match.Item.PriceText</div>
                 </div>
-                <a class="btn btn-secondary" asp-page="./CreatePromotion" aria-label="Choose @match.Item.Name"
-                   asp-all-route-data="@(new Dictionary<string, string>(Model.Route) { [Model.ChosenField] = $"{match.Item.Id}" })">Choose</a>
+                @if (Model.Choose(match.Item.Id) is { } chosen)
+                {
+                    <a class="btn btn-secondary" asp-page="@Model.Page" aria-label="Choose @match.Item.Name"
+                       asp-all-route-data="chosen">Choose</a>
+                }
+                else
+                {
+                    <span>Chosen</span>
+                }
             </li>
         }
     </ul>

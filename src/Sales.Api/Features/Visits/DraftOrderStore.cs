@@ -61,7 +61,7 @@ internal sealed record DraftOrderLine(
 
 /// <summary>
 ///     A promotion on an order. Quantity is how much of the reward the order gets, and Earned how much it could have: a
-///     reward that is not free counts only as far as it is on the order. Discount is what that takes off the total, which
+///     reward that is not free counts only as far as it is on the order. For a bundle, both are the number of sets. Discount is what that takes off the total, which
 ///     is zero for a free reward. Terms is null when the rep may not see one of the products.
 /// </summary>
 internal sealed record DraftOrderOffer(
@@ -259,7 +259,8 @@ internal sealed class DraftOrderStore(
             : [];
         HashSet<Guid> inOffer = [.. earned.SelectMany(offer => offer.ProductIds)];
         lines = [.. lines, .. RewardLinesOf(earned)];
-        foreach (RepProduct reward in earned.Select(offer => offer.Candidate.Reward).OfType<RepProduct>())
+        foreach (RepProduct reward in
+                 earned.Select(offer => (offer.Candidate as BuyXGetYCandidate)?.Reward).OfType<RepProduct>())
             visible.TryAdd(reward.Id, reward);
         IReadOnlyList<DraftOrderOffer> offers = order is { Offers.Count: > 0 }
             ? await DescribeOffersAsync(order, repId, cancellationToken)
@@ -919,26 +920,32 @@ internal sealed class DraftOrderStore(
         Guid[] productIds = [.. lines.Select(line => line.ProductId)];
         int[] keptIds = [.. order.Offers.Select(offer => offer.PromotionId)];
         var promotions = await db.Promotions.AsNoTracking().WithNames()
-            .Where(p => (keptIds.Contains(p.Id) || (p.EndedAtUtc == null && (p.TriggerRange == null || !p.TriggerRange.IsArchived))) &&
-                (productIds.Contains(p.TriggerProductId!.Value) ||
-                 db.RangeProducts.Any(link => link.RangeId == p.TriggerRangeId && productIds.Contains(link.ProductId))))
+            .Where(p => (keptIds.Contains(p.Id) || (p.EndedAtUtc == null && (((BuyXGetYPromotion)p).TriggerRange == null || !((BuyXGetYPromotion)p).TriggerRange!.IsArchived))) &&
+                (productIds.Contains(((BuyXGetYPromotion)p).TriggerProductId!.Value) ||
+                 db.RangeProducts.Any(link => link.RangeId == ((BuyXGetYPromotion)p).TriggerRangeId &&
+                     productIds.Contains(link.ProductId)) ||
+                 (p is BundlePromotion && ((BundlePromotion)p).Items.All(item => productIds.Contains(item.ProductId)))))
             .ToListAsync(cancellationToken);
         if (promotions.Count == 0)
             return [];
 
-        int?[] rangeIds = [.. promotions.Select(p => p.TriggerRangeId).Where(id => id is not null).Distinct()];
+        BuyXGetYPromotion[] rewarding = [.. promotions.OfType<BuyXGetYPromotion>()];
+        int?[] rangeIds = [.. rewarding.Select(p => p.TriggerRangeId).Where(id => id is not null).Distinct()];
         ILookup<int, Guid> inRanges = (await db.RangeProducts.AsNoTracking()
                 .Where(link => rangeIds.Contains(link.RangeId) && productIds.Contains(link.ProductId))
                 .ToListAsync(cancellationToken))
             .ToLookup(link => link.RangeId, link => link.ProductId);
         Dictionary<Guid, RepProduct> rewards = (await products.ReadAtAsync(
-                order.LocationId, order.RepId, [.. promotions.Select(p => p.RewardProductId).Distinct()], cancellationToken))
+                order.LocationId, order.RepId, [.. rewarding.Select(p => p.RewardProductId).Distinct()], cancellationToken))
             .ToDictionary(product => product.Id);
-        return OrderOffers.Find(lines, promotions.Select(Describe).OfType<OfferCandidate>());
+        return OrderOffers.Find(lines, [
+            .. rewarding.Select(Describe).OfType<BuyXGetYCandidate>(),
+            .. promotions.OfType<BundlePromotion>().Select(bundle => new BundleCandidate(bundle))
+        ]);
 
         // A new offer needs a reward that the rep can order. One that the order has already keeps its reward, which can
         // only go down once the product is off sale.
-        OfferCandidate? Describe(Promotion promotion)
+        BuyXGetYCandidate? Describe(BuyXGetYPromotion promotion)
         {
             RepProduct? reward = rewards.GetValueOrDefault(promotion.RewardProductId);
             bool isOnSale = reward is { IsOrderable: true } && reward.Measure.Unit == promotion.RewardUnit;
@@ -951,7 +958,7 @@ internal sealed class DraftOrderStore(
                 order.Lines.Any(line => line.ProductId == promotion.RewardProductId && line.Unit != promotion.RewardUnit))
                 return null;
 
-            return new OfferCandidate(
+            return new BuyXGetYCandidate(
                 promotion,
                 promotion.TriggerProductId is { } bought ? new HashSet<Guid> { bought } : inRanges[promotion.TriggerRangeId!.Value].ToHashSet(),
                 reward,
@@ -1006,8 +1013,10 @@ internal sealed class DraftOrderStore(
 
     /// <summary>What offers give free, with one line for each product however many offers give it.</summary>
     private static IEnumerable<LocationOrderLine> RewardLinesOf(IEnumerable<OrderOffer> offers) => offers
-        .Where(offer => offer.Applies && offer.Promotion.IsFree)
-        .GroupBy(offer => (offer.Promotion.RewardProductId, offer.Promotion.RewardUnit), offer => offer.Quantity)
+        .Where(offer => offer.Applies)
+        .Select(offer => (offer.Quantity, Terms: offer.Promotion as BuyXGetYPromotion))
+        .Where(offer => offer.Terms is { IsFree: true })
+        .GroupBy(offer => (offer.Terms!.RewardProductId, offer.Terms.RewardUnit), offer => offer.Quantity)
         .Select(reward => new LocationOrderLine
         {
             ProductId = reward.Key.RewardProductId,
@@ -1022,11 +1031,7 @@ internal sealed class DraftOrderStore(
         LocationOrder order, string repId, CancellationToken cancellationToken)
     {
         List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, order.Id, cancellationToken);
-        Guid[] productIds =
-        [
-            .. offers.Select(offer => offer.Promotion.RewardProductId)
-                .Union(offers.Select(offer => offer.Promotion.TriggerProductId).OfType<Guid>())
-        ];
+        Guid[] productIds = [.. offers.SelectMany(offer => offer.Promotion.NamedProductIds).Distinct()];
         HashSet<Guid> visible = await products.VisibleTo(repId)
             .Where(item => productIds.Contains(item.Id))
             .Select(item => item.Id)
