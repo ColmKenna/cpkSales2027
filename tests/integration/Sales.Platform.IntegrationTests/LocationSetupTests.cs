@@ -45,7 +45,7 @@ public sealed class LocationSetupTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains("None yet. They come from the Location Profiles of this location.", before);
         string html = await ReadAsync(browser, form);
         Assert.Contains($@"<option value=""{locations[1]}"">Murphy's Arklow, Murphy Group town, County</option>", html);
-        Assert.DoesNotContain($@"<option value=""{locations[0]}""", html);
+        Assert.DoesNotContain(">Murphy's Rathdrum, Murphy Group town, County</option>", html);
 
         using HttpResponseMessage saved = await PostAsync(browser, form, html,
             ("Chosen.TypeId", $"{type}"), ("Chosen.ProfileIds", $"{large}"), ("Chosen.ProfileIds", $"{rural}"),
