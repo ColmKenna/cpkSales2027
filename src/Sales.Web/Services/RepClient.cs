@@ -160,6 +160,18 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/suggested-stock"),
             cancellationToken);
 
+    /// <summary>
+    ///     Reads the counts at or below which these products are low at a location that the signed-in rep owns or has
+    ///     owned. Products without one are missing from the answer.
+    /// </summary>
+    internal Task<ApiCallResult<LowStockLevelDto[]>> GetLowStockLevelsAsync(
+        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LowStockLevelDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/low-stock-levels"),
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+            cancellationToken);
+
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
         int locationId, int callId, CancellationToken cancellationToken) =>
