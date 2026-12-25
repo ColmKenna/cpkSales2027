@@ -1,0 +1,55 @@
+@page "/head-office/location-profiles"
+@model Sales.Web.Pages.Staff.HeadOffice.LocationProfilesModel
+@using System.Globalization
+@{
+    ViewData["Title"] = "Location Profiles";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Location Profiles</span>
+</nav>
+<h1>Location Profiles</h1>
+<p>A Location Profile is a kind of shop, such as "Large pharmacy". It says how often and for how long to visit its
+    Locations, and when they are low on a product.</p>
+<section class="card">
+    <h2>Add a Location Profile</h2>
+    <p>To describe a product instead, use the profiles under
+        <a asp-page="./ProductLists" asp-route-list="profiles">brands and other lists</a>.</p>
+    <form method="post" class="form-row">
+        <div class="field">
+            <label asp-for="Name">New Location Profile name</label>
+            <input asp-for="Name" required maxlength="@LocationProfileRules.MaxNameLength" aria-describedby="name-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add Location Profile</button>
+    </form>
+</section>
+<section class="card">
+    <h2 id="profiles-heading">All Location Profiles</h2>
+    @if (Model.Profiles.Length == 0)
+    {
+        <p>No Location Profiles yet.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Location Profiles",
+            ["Location Profile", "Visit Frequency", "Visit Duration", "Low Stock Thresholds", "Locations"],
+            Model.Profiles
+                .Select(profile => (IReadOnlyList<string>)[
+                    profile.Name,
+                    profile.FrequencyText,
+                    profile.DurationText,
+                    profile.ThresholdCount == 0 ? "None" : ProductCount.Describe(profile.ThresholdCount),
+                    profile.LocationCount.ToString(CultureInfo.InvariantCulture)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "profiles-heading",
+            WrapColumnIndexes: new HashSet<int> { 0 },
+            RowLinks: Model.Profiles
+                .Select(profile => Url.Page("./LocationProfileDetails", new { profileId = profile.Id }))
+                .ToArray())' />
+    }
+</section>
