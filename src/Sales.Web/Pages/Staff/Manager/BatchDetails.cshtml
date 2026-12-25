@@ -1,0 +1,52 @@
+@page "/manager/territories/batches/{id:int}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.BatchDetailsModel
+@{
+    BatchSummaryDto batch = Model.Details.Batch;
+    ViewData["Title"] = batch.Name;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./Batches">Batches</a>
+    <span aria-current="page">@batch.Name</span>
+</nav>
+<h1>@batch.Name</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<p>@TransferAreasModel.CountLocations(batch.Locations) went from @batch.FromRep to @batch.ToRep on
+    <time datetime="@batch.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@batch.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>.</p>
+@foreach (ReversalSummaryDto reversal in Model.Details.Reversals)
+{
+    <p>@TransferAreasModel.CountLocations(reversal.Locations) @(reversal.Locations == 1 ? "was" : "were") returned on
+        <time datetime="@reversal.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@reversal.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>.</p>
+}
+<section class="card">
+    <h2 id="locations-heading">Locations in this batch</h2>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./ReverseBatch" asp-route-id="@batch.Id">Reverse</a>
+    </div>
+    <p>Open a Location to see who owns it now.</p>
+    <div class="table-scroll" role="region" aria-labelledby="locations-heading" tabindex="0">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th scope="col">Location</th>
+                    <th scope="col">Customer</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (BatchLocationDto item in Model.Details.Locations)
+                {
+                    <tr>
+                        <td class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@item.Location.Id">@item.Location.FullName</a></td>
+                        <td class="cell-wrap">@item.Customer.Name</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>

@@ -6,8 +6,14 @@ namespace Sales.Web.Services;
 public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> logger)
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
+    private const string AllowancesPath = "/api/v1/staff/manager/discount-allowances";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
+    private const string BatchesPath = $"{TerritoriesPath}/batches";
+    private const string UnassignedPath = $"{TerritoriesPath}/unassigned";
+    private const string RepsPath = $"{TerritoriesPath}/reps";
+    private const string AreaPath = "/api/v1/staff/manager/area";
+    private const string SpecialistsPath = $"{TerritoriesPath}/specialists";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
@@ -27,6 +33,15 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             ? _sender.PutAsync<PermissionChangeDto>(path, cancellationToken)
             : _sender.DeleteAsync<PermissionChangeDto>(path, cancellationToken);
     }
+
+    /// <summary>Reads every current rep with how far they may lower prices.</summary>
+    internal Task<ApiCallResult<DiscountAllowanceDto[]>> GetDiscountAllowancesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<DiscountAllowanceDto[]>(AllowancesPath, cancellationToken);
+
+    internal Task<ApiCallResult<DiscountAllowanceDto>> SetDiscountAllowanceAsync(
+        string repId, decimal percent, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<DiscountAllowanceDto>(
+            $"{AllowancesPath}/{Uri.EscapeDataString(repId)}", new { percent }, cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(
@@ -48,6 +63,13 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.GetAfterAsync<TerritoryPageDto>(
             string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/towns/{townId}/locations"),
             after,
+            cancellationToken);
+
+    /// <summary>Reads who owns a location, why, and every assignment that has reached it.</summary>
+    internal Task<ApiCallResult<LocationCoverageDto>> GetLocationCoverageAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationCoverageDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/coverage"),
             cancellationToken);
 
     /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
@@ -80,6 +102,108 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         AgreedTransferDto agreed,
         CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<RepDto>(TransfersPath, new { fromRepId, toRepId, places, agreed }, cancellationToken);
+
+    /// <summary>Reads who locations can go between, and which of the first rep's the filter lets through.</summary>
+    internal Task<ApiCallResult<BatchFormDto>> FindBatchLocationsAsync(
+        string? fromRepId, LocationFilterDto filter, CancellationToken cancellationToken) =>
+        _sender.GetAsync<BatchFormDto>(
+            QueryHelpers.AddQueryString(
+                $"{BatchesPath}/new",
+                new Dictionary<string, string?>
+                {
+                    ["fromRepId"] = fromRepId,
+                    ["search"] = filter.Search,
+                    ["countyId"] = filter.CountyId?.ToString(CultureInfo.InvariantCulture),
+                    ["townId"] = filter.TownId?.ToString(CultureInfo.InvariantCulture),
+                    ["profileId"] = filter.ProfileId?.ToString(CultureInfo.InvariantCulture),
+                    ["typeId"] = filter.TypeId?.ToString(CultureInfo.InvariantCulture)
+                }),
+            cancellationToken);
+
+    /// <summary>Reassigns the locations, or none of them when the first rep does not own them all: a conflict.</summary>
+    internal Task<ApiCallResult<SavedBatchDto>> ReassignAsBatchAsync(
+        string name,
+        string fromRepId,
+        string toRepId,
+        IReadOnlyList<int> locationIds,
+        CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedBatchDto>(
+            BatchesPath, new { name, fromRepId, toRepId, locationIds }, cancellationToken);
+
+    /// <summary>Reads the batches, latest first.</summary>
+    internal Task<ApiCallResult<BatchPageDto>> GetBatchesAsync(int? after, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<BatchPageDto>(
+            BatchesPath, after?.ToString(CultureInfo.InvariantCulture), cancellationToken);
+
+    internal Task<ApiCallResult<BatchDetailsDto>> GetBatchAsync(int id, CancellationToken cancellationToken) =>
+        _sender.GetAsync<BatchDetailsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{id}"), cancellationToken);
+
+    /// <summary>Reads what returning each location of a batch would do.</summary>
+    internal Task<ApiCallResult<BatchReturnsDto>> PreviewReversalAsync(int id, CancellationToken cancellationToken) =>
+        _sender.GetAsync<BatchReturnsDto>(ReversalPath(id), cancellationToken);
+
+    /// <summary>Returns the locations, or none of them when any has changed since it was read: a conflict.</summary>
+    /// <returns>How many went to whom.</returns>
+    internal Task<ApiCallResult<OwnedLocationsDto[]>> ReverseBatchAsync(
+        int id, IReadOnlyList<string> keys, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys }, cancellationToken);
+
+    /// <summary>Reads the locations that nobody owns, by town.</summary>
+    /// <param name="everywhere">Whether to include those outside the manager's own area.</param>
+    internal Task<ApiCallResult<UnassignedLocationPageDto>> GetUnassignedLocationsAsync(
+        bool everywhere, int? afterLocationId, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<UnassignedLocationPageDto>(
+            everywhere ? $"{UnassignedPath}?everywhere=true" : UnassignedPath,
+            afterLocationId?.ToString(CultureInfo.InvariantCulture),
+            cancellationToken);
+
+    /// <summary>Reads the regions and counties, and which of them the manager looks after.</summary>
+    internal Task<ApiCallResult<ManagedAreaChoicesDto>> GetManagedAreaAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<ManagedAreaChoicesDto>(AreaPath, cancellationToken);
+
+    /// <summary>Replaces what the manager looks after. No places at all goes back to having no area.</summary>
+    internal Task<ApiCallResult<ManagedAreaChoicesDto>> SetManagedAreaAsync(
+        IReadOnlyList<PlaceKeyDto> places, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ManagedAreaChoicesDto>(AreaPath, new { places }, cancellationToken);
+
+    /// <summary>Lists the reps, and everyone else who has ever been assigned to anything.</summary>
+    internal Task<ApiCallResult<RepListItemDto[]>> GetRepsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepListItemDto[]>(RepsPath, cancellationToken);
+
+    /// <summary>Reads what a rep covers, and what they gained and lost.</summary>
+    /// <param name="allChanges">Whether to read every change instead of the latest.</param>
+    internal Task<ApiCallResult<RepCoverageDetailsDto>> GetRepCoverageAsync(
+        string repId, bool allChanges, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepCoverageDetailsDto>(
+            $"{RepsPath}/{Uri.EscapeDataString(repId)}{(allChanges ? "?allChanges=true" : null)}", cancellationToken);
+
+    /// <summary>Lists the current specialist assignments.</summary>
+    internal Task<ApiCallResult<SpecialistSummaryDto[]>> GetSpecialistsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<SpecialistSummaryDto[]>(SpecialistsPath, cancellationToken);
+
+    internal Task<ApiCallResult<SpecialistDetailsDto>> GetSpecialistAsync(int id, CancellationToken cancellationToken) =>
+        _sender.GetAsync<SpecialistDetailsDto>(SpecialistPath(id), cancellationToken);
+
+    /// <summary>Reads what there is to choose from, and what the entered scope would cover once it has no problems.</summary>
+    internal Task<ApiCallResult<SpecialistFormDto>> PreviewSpecialistAsync(
+        string? repId, IReadOnlyList<EnteredGroupDto> groups, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SpecialistFormDto>($"{SpecialistsPath}/preview", new { repId, groups }, cancellationToken);
+
+    /// <summary>Attaches a rep. It is a conflict when the preview would show a problem. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<SavedSpecialistDto>> AttachSpecialistAsync(
+        string repId, IReadOnlyList<EnteredGroupDto> groups, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedSpecialistDto>(SpecialistsPath, new { repId, groups }, cancellationToken);
+
+    /// <summary>Ends an assignment. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<SpecialistSummaryDto>> EndSpecialistAsync(int id, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<SpecialistSummaryDto>(SpecialistPath(id), cancellationToken);
+
+    private static string SpecialistPath(int id) =>
+        string.Create(CultureInfo.InvariantCulture, $"{SpecialistsPath}/{id}");
+
+    private static string ReversalPath(int batchId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{batchId}/reversal");
 
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 

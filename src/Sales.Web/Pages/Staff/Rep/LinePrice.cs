@@ -1,0 +1,13 @@
+using Sales.Web.Services;
+
+namespace Sales.Web.Pages.Staff.Rep;
+
+/// <summary>What _LinePrice shows: a price with its source, which opens every price that it was chosen from.</summary>
+/// <param name="Line">How much is ordered, or null for a product by itself.</param>
+/// <param name="Total">What the line costs, where the page shows that.</param>
+/// <param name="Override">The lower price that the rep gave on the line, or null.</param>
+public sealed record LinePrice(RepProductDto Product, decimal? Line = null, decimal? Total = null, decimal? Override = null)
+{
+    /// <summary>A product by itself has the price for the least that can be ordered.</summary>
+    public PriceBreakdown Breakdown { get; } = PriceBreakdown.For(Product, Line ?? Product.Measure.Minimum, Override);
+}

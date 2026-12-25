@@ -69,20 +69,17 @@ internal sealed class LocationGapStore(OrderingDbContext db, CoverageStore cover
 
     private IQueryable<Location> With(LocationGap gap)
     {
-        IQueryable<Location> locations = Open(db.Locations.AsNoTracking());
+        // Nobody visits a location that is closed for good, so it can wait until it is reopened.
+        IQueryable<Location> locations = db.Locations.AsNoTracking().NotClosedForGood();
         return gap switch
         {
             LocationGap.InactiveMainContact => locations.Where(l => l.MainContact != null && !l.MainContact.IsActive),
             LocationGap.NoProfile => locations.Where(
                 l => !db.LocationProfileLinks.Any(link => link.LocationId == l.Id)),
-            LocationGap.NoRep => Open(coverage.Unassigned()),
+            LocationGap.NoRep => coverage.Unassigned().NotClosedForGood(),
             LocationGap.UnconfirmedPosition => locations.Where(
                 l => !db.LocationPositions.Any(p => p.LocationId == l.Id && p.RevertedAtUtc == null)),
             _ => throw new ArgumentOutOfRangeException(nameof(gap), gap, null)
         };
-
-        // Nobody visits a location that is closed for good, so it can wait until it is reopened.
-        static IQueryable<Location> Open(IQueryable<Location> all) =>
-            all.Where(l => !l.PermanentClosures.Any(c => c.ReopenedAtUtc == null));
     }
 }

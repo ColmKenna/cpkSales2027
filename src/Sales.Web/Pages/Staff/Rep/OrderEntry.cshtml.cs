@@ -29,6 +29,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         public string? UnitPrice { get; set; }
     }
 
+    /// <summary>A quantity break as the popover showed it, as text with a decimal point.</summary>
+    public sealed class SeenBreak
+    {
+        public string? FromQuantity { get; set; }
+        public string? Price { get; set; }
+    }
+
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
     /// <summary>Null until the first product starts the order.</summary>
@@ -41,6 +48,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The Range that the order pad is narrowed to.</summary>
     [BindProperty(SupportsGet = true)] public int? RangeId { get; set; }
 
+    /// <summary>The Specialist brand that the order pad is narrowed to.</summary>
+    [BindProperty(SupportsGet = true)] public int? BrandId { get; set; }
+
     /// <summary>How many pages of the products found are shown.</summary>
     [BindProperty(SupportsGet = true)]
     public int Pages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
@@ -51,14 +61,20 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The product that the popover's one is ordered instead of, when the rep chose it as a Replacement.</summary>
     [BindProperty(SupportsGet = true)] public Guid? Replaces { get; set; }
 
+    /// <summary>The product on the order whose Price Override is open, under Review order.</summary>
+    [BindProperty(SupportsGet = true)] public Guid? PriceFor { get; set; }
+
     /// <summary>Whether the rep is asked to confirm that the order should be deleted or cancelled.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
     /// <summary>Whether the page that the rep sent showed a pending order, so that it changes no other kind.</summary>
     [BindProperty] public bool WasPending { get; set; }
 
-    /// <summary>The price that the popover showed, as text with a decimal point.</summary>
+    /// <summary>The price for one that the popover showed, as text with a decimal point.</summary>
     [BindProperty] public string? SeenPrice { get; set; }
+
+    /// <summary>The quantity breaks that the popover showed, smallest quantity first.</summary>
+    [BindProperty] public List<SeenBreak> SeenBreaks { get; set; } = [];
 
     /// <summary>Sent with the first product, so that sending it twice starts one order.</summary>
     [BindProperty] public Guid SubmissionId { get; set; }
@@ -67,6 +83,11 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     /// <summary>The unit that the popover asked for the quantity in.</summary>
     [BindProperty] public string? OrderUnit { get; set; }
+
+    /// <summary>The Price Override that the rep entered, as they typed it.</summary>
+    [BindProperty] public string? OverridePrice { get; set; }
+
+    [BindProperty] public string? OverrideReason { get; set; }
 
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
@@ -90,6 +111,11 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
 
+    /// <summary>The line whose Price Override is open, or null when none is.</summary>
+    public DraftOrderLineDto? PriceLine { get; private set; }
+
+    internal const string FixedPriceKind = "fixed price";
+
     public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m);
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
@@ -110,7 +136,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
             ? api.SetOrderLineAsync(
-                new SeenOrder(LocationId, orderId, WasPending), line, ReadPrice(SeenPrice), Replaces, cancellationToken)
+                new SeenOrder(LocationId, orderId, WasPending), line, ReadSeenPrice(quantity), Replaces, cancellationToken)
             : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken));
         if (result.Value is { } changed)
             return ShowAgain(changed.Id, Replaces ?? productId);
@@ -159,6 +185,44 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The product was not removed.", cancellationToken)
+            : ShowAgain(orderId, productId);
+    }
+
+    /// <summary>Gives a product on the order the lower price that the rep entered. It applies at once.</summary>
+    public async Task<IActionResult> OnPostOverrideAsync(CancellationToken cancellationToken)
+    {
+        if (PriceFor is not { } productId || OrderId is not { } orderId)
+            return BadRequest();
+
+        string reason = OverrideReason?.Trim() ?? string.Empty;
+        if (Units.Read(OverridePrice) is not { } price || !CatalogLimits.IsPrice(price) ||
+            reason.Length is 0 or > CallLimits.MaxOverrideReasonLength)
+            return await ShowOverrideProblemsAsync(cancellationToken) ?? Page();
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(api.OverridePriceAsync(
+            new SeenOrder(LocationId, orderId, WasPending), productId, price, reason, cancellationToken));
+        if (result.Value is not null)
+            return ShowAgain(orderId, productId);
+
+        // The API compares the price with what the line costs and with the allowance now, and so does the page.
+        if (result.StatusCode == HttpStatusCode.BadRequest &&
+            await ShowOverrideProblemsAsync(cancellationToken) is { } page)
+            return page;
+        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
+            ErrorMessage = "The price was not changed, because the product was taken off the Order or is sold differently now.";
+        return await ShowFailureAsync(result.StatusCode, "The price was not changed.", cancellationToken);
+    }
+
+    /// <summary>Gives a product on the order back the price that it has without the rep's lower one.</summary>
+    public async Task<IActionResult> OnPostRemoveOverrideAsync(CancellationToken cancellationToken)
+    {
+        if (PriceFor is not { } productId || OrderId is not { } orderId)
+            return BadRequest();
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(api.RemoveOverrideAsync(
+            new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
+        return result.Value is null
+            ? await ShowFailureAsync(result.StatusCode, "The Price Override was not removed.", cancellationToken)
             : ShowAgain(orderId, productId);
     }
 
@@ -218,6 +282,19 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     internal DraftOrderLineDto? FindLine(Guid productId) =>
         Array.Find(Order.Lines, line => line.ProductId == productId);
 
+    /// <summary>
+    ///     The price of a product for how much of it is on the order. It is for the product alone when it is not on the
+    ///     order, was added in another unit, or has a price that a new quantity no longer changes. A Price Override counts
+    ///     as the price of one, so that a quantity break is compared with what the customer pays.
+    /// </summary>
+    internal LinePrice PriceDraftLine(RepProductDto product) =>
+        !Order.IsPending && FindLine(product.Id) is { } line && line.Unit == product.Measure.Unit
+            ? new LinePrice(ApplyOverride(product, line), line.Quantity)
+            : new LinePrice(product);
+
+    private static RepProductDto ApplyOverride(RepProductDto product, DraftOrderLineDto line) =>
+        line.Override is { } lower && line.Unit == product.Measure.Unit ? product.WithOverride(lower.Price) : product;
+
     /// <summary>What replaces a product on the page, ready to order.</summary>
     internal ReplacementList ListReplacements(RepProductDto product) => new(
         product,
@@ -247,6 +324,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
         if (RangeId is { } rangeId)
             values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
+        if (BrandId is { } brandId)
+            values["brandId"] = brandId.ToString(CultureInfo.InvariantCulture);
         if ((pages ?? Pages) is > 1 and var shown)
             values["pages"] = shown.ToString(CultureInfo.InvariantCulture);
         if (productId is { } id)
@@ -268,6 +347,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         return values;
     }
 
+    /// <summary>The price that the popover showed for a quantity.</summary>
+    private decimal? ReadSeenPrice(decimal quantity) =>
+        ReadPrice(SeenBreaks.FindLast(step => Units.Read(step.FromQuantity) <= quantity)?.Price ?? SeenPrice);
+
     private static decimal? ReadPrice(string? text) =>
         decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal price)
             ? price
@@ -287,6 +370,28 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         ModelState.AddModelError(nameof(OrderQuantity), problem);
         return page;
+    }
+
+    /// <summary>
+    ///     Shows the open Price Override again with what is wrong with it. Returns null when nothing is, or when it can no
+    ///     longer be open.
+    /// </summary>
+    private async Task<IActionResult?> ShowOverrideProblemsAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await ShowAsync(cancellationToken);
+        if (page is not PageResult)
+            return page;
+        if (PriceLine is not { } line)
+            return null;
+
+        if (line.FindPriceProblem(Units.Read(OverridePrice)) is { } problem)
+            ModelState.AddModelError(nameof(OverridePrice), problem);
+        if (string.IsNullOrWhiteSpace(OverrideReason))
+            ModelState.AddModelError(nameof(OverrideReason), "Give a reason, such as \"Match local competitor\".");
+        else if (OverrideReason.Trim().Length > CallLimits.MaxOverrideReasonLength)
+            ModelState.AddModelError(
+                nameof(OverrideReason), $"Shorten the reason to {CallLimits.MaxOverrideReasonLength} characters.");
+        return ModelState.IsValid ? null : page;
     }
 
     private RedirectToPageResult Leave(string message)
@@ -317,6 +422,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ? $"{whatFailed} Something on this page is no longer available to you."
             : $"{whatFailed} Try again. Doing it twice is safe.";
         ProductId = null;
+        PriceFor = null;
         return await ShowAsync(cancellationToken);
     }
 
@@ -352,6 +458,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
 
+        // The rep may have stopped being a Specialist for the brand since the page opened.
+        if (!Order.SpecialistBrands.Any(brand => brand.Id == BrandId))
+        {
+            BrandId = null;
+            ModelState.Remove(nameof(BrandId));
+        }
+
         // A rep who cannot edit the order came to delete it.
         if (!Order.CanEdit)
         {
@@ -364,12 +477,14 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
             ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
+                LocationId,
                 Search,
                 CategoryId,
                 RangeId,
                 Pages,
                 cancellationToken,
-                excludeUnavailable: string.IsNullOrWhiteSpace(Search));
+                excludeUnavailable: string.IsNullOrWhiteSpace(Search),
+                brandId: BrandId);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)
@@ -391,13 +506,28 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             // A product that is not on this tab has no popover, for example after its permission was removed. Neither
             // has one that can no longer be ordered, unless it is on the order already.
             if (product is not null && (line is not null || product.IsOrderable))
+            {
+                RepProductDto priced = line is null ? product
+                    : !Order.IsPending ? ApplyOverride(product, line)
+                    : line.UnitPrice is { } price ? product with { UnitPrice = price }
+                    : product;
                 Popover = new QuantityPopover(
-                    line?.UnitPrice is { } price ? product with { UnitPrice = price } : product,
+                    priced,
                     low?.StockText,
                     HttpMethods.IsPost(Request.Method)
                         ? OrderQuantity
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
-                    original);
+                    original,
+                    Order.IsPending && line is not null ? FixedPriceKind
+                    : priced.UnitPrice < product.UnitPrice ? "your Price Override"
+                    : null);
+            }
+        }
+        else if (PriceFor is { } priceFor && Tab == ReviewTab && FindLine(priceFor) is { CanOverride: true } priceLine)
+        {
+            PriceLine = priceLine;
+            if (HttpMethods.IsGet(Request.Method) && priceLine.Override is { } current)
+                (OverridePrice, OverrideReason) = (current.Price.ToString("0.00", CultureInfo.InvariantCulture), current.Reason);
         }
 
         return Page();
