@@ -72,6 +72,17 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/coverage"),
             cancellationToken);
 
+    /// <summary>Reads how often and for how long a location is visited, and what decides that.</summary>
+    internal Task<ApiCallResult<VisitPlanDetailsDto>> GetVisitPlanAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<VisitPlanDetailsDto>(VisitsPath(locationId), cancellationToken);
+
+    /// <param name="replaces">What the manager was shown. It is a conflict when something else is set now.</param>
+    internal Task<ApiCallResult<VisitPlanDto>> SetVisitPlanAsync(
+        int locationId, VisitPlanDto plan, VisitPlanDto replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<VisitPlanDto>(
+            VisitsPath(locationId), new { plan.EveryWeeks, plan.Minutes, plan.CycleStart, replaces }, cancellationToken);
+
     /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
     internal Task<ApiCallResult<AssignmentFormDto>> GetAssignmentAsync(
         string level, int id, string? repId, CancellationToken cancellationToken)
@@ -198,6 +209,9 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     /// <summary>Ends an assignment. Sending it again is safe.</summary>
     internal Task<ApiCallResult<SpecialistSummaryDto>> EndSpecialistAsync(int id, CancellationToken cancellationToken) =>
         _sender.DeleteAsync<SpecialistSummaryDto>(SpecialistPath(id), cancellationToken);
+
+    private static string VisitsPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/visits");
 
     private static string SpecialistPath(int id) =>
         string.Create(CultureInfo.InvariantCulture, $"{SpecialistsPath}/{id}");
