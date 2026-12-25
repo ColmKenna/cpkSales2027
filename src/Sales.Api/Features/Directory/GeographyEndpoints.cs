@@ -10,6 +10,8 @@ internal static class GeographyEndpoints
     /// <param name="Position">Null for a town whose position is not known.</param>
     private sealed record SetTownPosition(PositionInDegrees? Position);
 
+    private sealed record SetTownArchived(bool IsArchived);
+
     private sealed record PositionInDegrees(double? Latitude, double? Longitude);
 
     public static IServiceCollection AddGeographyFeature(this IServiceCollection services)
@@ -25,6 +27,8 @@ internal static class GeographyEndpoints
         geography.MapGet("/towns", FindTownsAsync);
         geography.MapGet("/towns/{townId:int}", FindTownAsync);
         geography.MapPut("/towns/{townId:int}/position", SetTownPositionAsync);
+        geography.MapPut("/towns/{townId:int}/archived", SetTownArchivedAsync);
+        geography.MapDelete("/towns/{townId:int}", DeleteTownAsync);
         geography.MapPost("/{level}", CreateAsync);
     }
 
@@ -62,6 +66,24 @@ internal static class GeographyEndpoints
         return await store.SetTownPositionAsync(townId, position, cancellationToken) is { } town
             ? Results.Ok(town)
             : Results.NotFound();
+    }
+
+    private static async Task<IResult> SetTownArchivedAsync(
+        int townId, SetTownArchived request, GeographyStore store, CancellationToken cancellationToken) =>
+        await store.SetTownArchivedAsync(townId, request.IsArchived, cancellationToken) is { } town
+            ? Results.Ok(town)
+            : Results.NotFound();
+
+    private static async Task<IResult> DeleteTownAsync(
+        int townId, GeographyStore store, CancellationToken cancellationToken)
+    {
+        DeleteTownResult result = await store.DeleteTownAsync(townId, cancellationToken);
+        return result.Status switch
+        {
+            DeleteTownStatus.NotFound => Results.NotFound(),
+            DeleteTownStatus.InUse => Results.Conflict(),
+            _ => Results.Ok(result.Town)
+        };
     }
 
     private static async Task<IResult> CreateAsync(
