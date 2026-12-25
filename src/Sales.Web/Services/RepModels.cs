@@ -398,6 +398,9 @@ public sealed record DraftOrderLineDto(
     /// <summary>Whether an offer uses the line, so that it takes no other discount and an override has no effect.</summary>
     public bool IsInOffer { get; init; }
 
+    /// <summary>The offers that use the line. Can be empty on a submitted order even if IsInOffer is true.</summary>
+    public LineOfferDto[] Offers { get; init; } = [];
+
     /// <summary>The override that the line has the price of, unless it costs no more without it.</summary>
     internal PriceOverrideDto? ActiveOverride => IsInOffer ? null : Override;
 
@@ -442,6 +445,9 @@ public sealed record DraftOrderLineDto(
         ? Quantities.Cost(Quantity, price)
         : null;
 }
+
+/// <summary>One of the order's offers that uses a line, and how much of the line it uses.</summary>
+public sealed record LineOfferDto(int PromotionId, decimal Quantity);
 
 /// <summary>A lower price that a rep gave a customer for one line, and why.</summary>
 public sealed record PriceOverrideDto(decimal Price, string Reason);

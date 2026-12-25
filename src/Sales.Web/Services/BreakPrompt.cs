@@ -15,8 +15,12 @@ public sealed record BreakPrompt(decimal From, decimal Below, decimal Target, de
     public string MoreText(decimal quantity) => Units.Describe(Target - quantity, Unit);
 
     /// <summary>What follows <see cref="MoreText" />, such as "more for €2.00 each — save €4.00 on 10".</summary>
-    public string OfferText =>
-        $"more for {Units.RateText(Price, Unit)} — save {Saving:C} on {Units.Describe(Target, Unit)}";
+    /// <param name="isInOffer">
+    ///     Whether an offer uses the line. The customer then pays less than the line's price already, and the break can
+    ///     change the offer, so no saving is promised.
+    /// </param>
+    public string OfferText(bool isInOffer) => $"more for {Units.RateText(Price, Unit)}" +
+        (isInOffer ? null : $" — save {Saving:C} on {Units.Describe(Target, Unit)}");
 
     /// <summary>
     ///     Every prompt that a line with this product can have, smallest quantity first. At most one of them is for

@@ -53,11 +53,20 @@ internal sealed record DraftOrderLine(
     public bool IsInOffer { get; init; }
 
     /// <summary>
+    ///     The offers that use the line. It can be empty while IsInOffer is true, on a submitted order whose offers cannot
+    ///     be told from its lines any more, for example because a product has left the range that earned one.
+    /// </summary>
+    public IReadOnlyList<LineOffer> Offers { get; init; } = [];
+
+    /// <summary>
     ///     The most that a free line can have now. It is no more than the line has when the product is not being
     ///     discontinued any more, or when the rep's allowance for this month is used up. Null on a line that is paid for.
     /// </summary>
     public decimal? MostFree { get; init; }
 }
+
+/// <summary>One of the order's offers that uses a line, and how much of the line it uses.</summary>
+internal sealed record LineOffer(int PromotionId, decimal Quantity);
 
 /// <summary>
 ///     A promotion on an order. Quantity is how much of the reward the order gets, and Earned how much it could have: a
@@ -306,7 +315,9 @@ internal sealed class DraftOrderStore(
         IReadOnlyList<DraftOfferWithinReach> withinReach = input is not null && canEdit
             ? await FindWithinReachAsync(input, visible, cancellationToken)
             : [];
-        HashSet<Guid> inOffer = [.. earned.SelectMany(offer => offer.ProductIds)];
+        ILookup<Guid, LineOffer> lineOffers = (input is null || state == LocationOrderState.Draft ? earned : FindFixedOffers(input))
+            .SelectMany(offer => offer.Used.Select(used => (used.ProductId, Offer: new LineOffer(offer.Promotion.Id, used.Quantity))))
+            .ToLookup(used => used.ProductId, used => used.Offer);
         lines = [.. lines, .. RewardLinesOf(earned)];
         foreach (RepProduct reward in
                  earned.Select(offer => (offer.Candidate as BuyXGetYCandidate)?.Reward).OfType<RepProduct>())
@@ -377,7 +388,7 @@ internal sealed class DraftOrderStore(
         DraftOrderLine Describe(LocationOrderLine line, RepProduct? product)
         {
             bool isDraft = state == LocationOrderState.Draft;
-            bool isPaid = IsPaid(line), isInOffer = isPaid && (line.IsInOffer || inOffer.Contains(line.ProductId));
+            bool isPaid = IsPaid(line), isInOffer = isPaid && (line.IsInOffer || lineOffers.Contains(line.ProductId));
             decimal? resolved = !isPaid
                 ? 0m
                 : line.PriceBeforeOverride ?? line.UnitPrice ?? product?.PriceAt(line.Quantity);
@@ -414,6 +425,7 @@ internal sealed class DraftOrderStore(
                 IsFree = line.IsFree,
                 IsReward = line.IsReward,
                 IsInOffer = isInOffer,
+                Offers = isInOffer ? [.. lineOffers[line.ProductId]] : [],
                 MostFree = line.IsFree ? MostFreeOf(line, product) : null
             };
         }
@@ -1002,6 +1014,18 @@ internal sealed class DraftOrderStore(
     {
         IReadOnlyList<OrderOffer> offers = OrderOffers.Find(input.Lines, input.Candidates);
         return FindSpendThreshold(input, offers) is { } spend ? [.. offers, spend] : offers;
+    }
+
+    /// <summary>
+    ///     Finds the offers that a submitted order has, with what they use of its lines, which is not stored for every kind.
+    ///     One that would not come out as it was fixed is left out.
+    /// </summary>
+    private static IEnumerable<OrderOffer> FindFixedOffers(OfferInput input)
+    {
+        Dictionary<int, LocationOrderOffer> stored = input.Order.Offers.ToDictionary(offer => offer.PromotionId);
+        return OrderOffers.Find(input.Lines, input.Candidates.Where(candidate => stored.ContainsKey(candidate.Promotion.Id)))
+            .Where(offer => stored[offer.Promotion.Id] is var kept &&
+                (kept.Quantity, kept.Discount) == (offer.Quantity, offer.Discount));
     }
 
     /// <summary>What an order's offers depend on.</summary>

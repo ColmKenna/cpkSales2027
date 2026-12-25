@@ -62,6 +62,8 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Offers on this Order", draft);
         Assert.Contains("4 Free offer Aftersun free", draft);
         Assert.Contains($"4 free with an offer: <strong>{0m:C}</strong>", draft);
+        Assert.Contains(@"<div class=""source"">Offer: Summer Aftersun</div>", draft);
+        Assert.Contains("Buy 10 Free offer SPF30, get 2 Free offer Aftersun free. This offer counts for the whole Order", draft);
         Assert.Contains("Review order (1)", draft);
         Assert.Contains($"Total without tax: <strong>{200m:C}</strong>", draft);
         Assert.Contains("Submitting fixes these prices and offers", draft);
@@ -88,6 +90,10 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Contains($"4 free with an offer: <strong>{0m:C}</strong>", saved);
             Assert.Contains("Summer Aftersun", saved);
         }
+
+        // The rep still sees it while they can change the submitted order.
+        foreach (string tab in new[] { "review", "pad" })
+            Assert.Contains("Offer: Summer Aftersun", await ReadAsync(browser, $"{order}?tab={tab}"));
 
         // Ending it asks first, and leaves the submitted order alone.
         Assert.Contains("You can't undo this", await ReadAsync(office, $"{PromotionsPage}?end={promotion}"));
@@ -179,6 +185,36 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_PromiseNoSavingFromAQuantityBreak_When_AnOfferUsesTheLine()
+    {
+        Guid product = await AddProductAsync("Prompted SPF30", 10m), reward = await AddProductAsync("Prompted Aftersun", 8m);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            db.Add(new QuantityBreak { ProductId = product, Unit = UnitOfMeasure.Each, FromQuantity = 10m, Price = 8m });
+            await db.SaveChangesAsync();
+        }
+
+        await CreateAsync(new
+        {
+            name = "Prompted", triggerProductId = product, triggerQuantity = 6, rewardProductId = reward, rewardQuantity = 1
+        });
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, product, "5"), review = $"{order}?tab=review";
+        string prompt = $"more for {8m:C} each", saving = $"{prompt} — save {20m:C} on 10";
+        string page = await ReadAsync(browser, review);
+        Assert.Contains($"5 {saving}", page);
+
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{order}?handler=Set&tab=review&productId={product}", page, ("OrderQuantity", "6")));
+        page = await ReadAsync(browser, $"{review}&productId={product}");
+        Assert.Contains($"4 {prompt}", page);
+        Assert.Contains(@"id=""break-prompts""", page);
+        Assert.DoesNotContain(saving, page);
+    }
+
+    [Fact]
     public async Task Should_BuyFromARange_When_HeadOfficeChoosesOne()
     {
         Guid reward = await AddProductAsync("Range reward", 8m), member = await AddProductAsync("Range member", 8m);
@@ -251,6 +287,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
 
         Assert.Contains($"1 set for {18m:C}: <strong>{6m:C} off</strong>", draft);
         Assert.Contains($"Total without tax: <strong>{28m:C}</strong>", draft);
+        Assert.Contains("Offer: Summer Starter, on 1 of 2", draft);
 
         string offers = draft[draft.IndexOf("ReviewedOffers[0].PromotionId", StringComparison.Ordinal)..];
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", draft, [
