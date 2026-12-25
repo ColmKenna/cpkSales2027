@@ -72,8 +72,9 @@ internal sealed record OrderCall(int Id, CallChannel Channel);
 
 /// <summary>
 ///     A submitted order and its state now. RepName is who took it, or null when the reader did. Call is null when
-///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. The times are
-///     in the reps' local time.
+///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. LostAllLines says
+///     that the order was cancelled at its cut-off, because none of its products could be supplied. The times are in the
+///     reps' local time.
 /// </summary>
 internal sealed record SavedOrderRecord(
     int Id,
@@ -86,6 +87,7 @@ internal sealed record SavedOrderRecord(
     DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCall? Call,
+    bool LostAllLines,
     IReadOnlyList<SavedOrderLine> Lines);
 
 /// <summary>
@@ -200,6 +202,7 @@ internal sealed class SavedRecordStore(
                 o.RepId,
                 RepName = o.Rep.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
+                LostAllLines = o.State == LocationOrderState.Cancelled && o.NotSuppliedLines.Any(),
                 Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.Unit, line.UnitPrice }).ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -222,6 +225,7 @@ internal sealed class SavedRecordStore(
                 : null,
             order.RepId == repId ? null : order.RepName,
             order.Call,
+            order.LostAllLines,
             [
                 // Submitting an order fixes the price of every line.
                 .. InNameOrder(

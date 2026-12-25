@@ -9,6 +9,8 @@ namespace Sales.Api.Features.Visits;
 ///     good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
 ///     has passed. IsRetired tells an unavailable one that Head Office retired from one that left its ranges or ran out.
+///     IsRemovedAtCutOff says that the order cut-off would take it off a pending order now, which is so when Head Office
+///     took it off sale, but not when it only ran out.
 /// </summary>
 internal sealed record RepProduct(
     Guid Id,
@@ -19,7 +21,8 @@ internal sealed record RepProduct(
     ProductAvailability Availability = ProductAvailability.Active,
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
-    bool IsRetired = false)
+    bool IsRetired = false,
+    bool IsRemovedAtCutOff = false)
 {
     /// <summary>
     ///     The products that replace this one, without those that the rep may not see. Empty while this one is active.
@@ -218,6 +221,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         IQueryable<CatalogItem> products, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
+        IQueryable<CatalogItem> kept = db.KeptItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         return products.Select(item => new RepProduct(
@@ -233,7 +237,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                 : null,
             item.ExpectedBack >= today ? item.ExpectedBack : null,
-            item.MarkedAs == ProductAvailability.Unavailable)).ToListAsync(cancellationToken);
+            item.MarkedAs == ProductAvailability.Unavailable,
+            !kept.Any(other => other.Id == item.Id))).ToListAsync(cancellationToken);
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

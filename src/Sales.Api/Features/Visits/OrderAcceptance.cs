@@ -1,27 +1,107 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>Accepts the pending orders whose cut-off has passed, which releases them to the warehouse.</summary>
+/// <summary>
+///     Accepts the pending orders whose cut-off has passed, which releases them to the warehouse. It first takes off the
+///     lines whose product Head Office has taken off sale since. Products that are temporarily unavailable, and those in
+///     run-out with nothing left, stay on: the first come back, and these orders took the last of the others.
+/// </summary>
 internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cutOff, TimeProvider timeProvider)
 {
     /// <summary>
-    ///     Returns how many orders it accepted. It is one statement, so several servers can run it at once, and a
-    ///     rep's change that is being saved meanwhile either comes first or is refused by the higher revision.
+    ///     Returns how many orders it accepted. Several servers can run it at once, and a rep's change that is being saved
+    ///     meanwhile either comes first or is refused by the higher revision.
     /// </summary>
-    public Task<int> AcceptDueAsync(CancellationToken cancellationToken = default)
+    public async Task<int> AcceptDueAsync(CancellationToken cancellationToken = default)
     {
         DateTimeOffset due = cutOff.LatestUtc;
         DateTimeOffset now = timeProvider.GetUtcNow();
-        return db.LocationOrders
-            .Where(order => order.State == LocationOrderState.Pending && order.SubmittedAtUtc < due)
+        IQueryable<LocationOrder> dueOrders = db.LocationOrders
+            .Where(order => order.State == LocationOrderState.Pending && order.SubmittedAtUtc < due);
+        IQueryable<CatalogItem> kept = db.KeptItems();
+
+        // Most orders lose nothing, so one statement accepts those.
+        int accepted = await dueOrders
+            .Where(order => order.Lines.All(line => kept.Any(item => item.Id == line.ProductId)))
             .ExecuteUpdateAsync(
                 order => order
                     .SetProperty(o => o.State, LocationOrderState.Accepted)
                     .SetProperty(o => o.AcceptedAtUtc, now)
                     .SetProperty(o => o.Revision, o => o.Revision + 1),
                 cancellationToken);
+
+        int[] others = await dueOrders.OrderBy(order => order.Id).Select(order => order.Id)
+            .ToArrayAsync(cancellationToken);
+        foreach (int orderId in others)
+            if (await RemoveAndAcceptAsync(orderId, now, cancellationToken))
+                accepted++;
+        return accepted;
+    }
+
+    /// <summary>
+    ///     Takes the lines that cannot be supplied off one order and accepts the rest, or cancels it when nothing is
+    ///     left. Returns false when it was cancelled, or when another request dealt with it first.
+    /// </summary>
+    private async Task<bool> RemoveAndAcceptAsync(int orderId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            db.ChangeTracker.Clear();
+            LocationOrder? order = await db.LocationOrders
+                .Include(o => o.Lines).ThenInclude(line => line.Product)
+                .Include(o => o.Replacements)
+                .AsSplitQuery()
+                .SingleOrDefaultAsync(
+                    o => o.Id == orderId && o.State == LocationOrderState.Pending, cancellationToken);
+            if (order is null)
+                return false;
+
+            Guid[] productIds = [.. order.Lines.Select(line => line.ProductId)];
+            HashSet<Guid> kept = await db.KeptItems()
+                .Where(item => productIds.Contains(item.Id))
+                .Select(item => item.Id)
+                .ToHashSetAsync(cancellationToken);
+            foreach (LocationOrderLine line in order.Lines.Where(line => !kept.Contains(line.ProductId)).ToArray())
+            {
+                order.Lines.Remove(line);
+                order.NotSuppliedLines.Add(new NotSuppliedLine
+                {
+                    ProductId = line.ProductId,
+                    Quantity = line.Quantity,
+                    Unit = line.Unit,
+
+                    // Submitting an order fixes the price of every line.
+                    UnitPrice = line.UnitPrice!.Value,
+                    Reason = line.Product.MarkedAs == ProductAvailability.Unavailable
+                        ? NotSuppliedReason.Retired
+                        : NotSuppliedReason.NoActiveRange,
+                    RemovedAtUtc = now
+                });
+                foreach (OrderReplacement replacement in
+                         order.Replacements.Where(r => r.ReplacementId == line.ProductId).ToArray())
+                    order.Replacements.Remove(replacement);
+            }
+
+            bool isAccepted = order.Lines.Count > 0;
+            order.State = isAccepted ? LocationOrderState.Accepted : LocationOrderState.Cancelled;
+            order.AcceptedAtUtc = isAccepted ? now : null;
+            int revision = order.Revision++;
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return isAccepted;
+            }
+            catch (DbUpdateException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Another server or a rep's last change came first. Without one, trying again would fail again.
+                if (await db.LocationOrders.Where(o => o.Id == orderId).Select(o => o.Revision)
+                        .SingleAsync(cancellationToken) == revision)
+                    throw;
+            }
+        }
     }
 }
 

@@ -71,6 +71,9 @@ public sealed record RepLocationDto(
 /// <param name="RunOutRemaining">How much is left of a product that Head Office put in run-out, when that is known.</param>
 /// <param name="ExpectedBack">Around when a product that is temporarily unavailable should be back, when that is known.</param>
 /// <param name="IsRetired">Whether Head Office retired the product, so that it is unavailable whatever its Ranges are.</param>
+/// <param name="IsRemovedAtCutOff">
+///     Whether the order cut-off would take the product off a pending order now. One that only ran out stays on.
+/// </param>
 public sealed record RepProductDto(
     Guid Id,
     string Sku,
@@ -80,7 +83,8 @@ public sealed record RepProductDto(
     string Availability,
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
-    bool IsRetired = false)
+    bool IsRetired = false,
+    bool IsRemovedAtCutOff = false)
 {
     /// <summary>
     ///     The products that replace it, without those that the rep may not see. Empty while it is Active. One that is
@@ -328,6 +332,7 @@ public sealed record OrderCallDto(int Id, string Channel)
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
+/// <param name="LostAllLines">Whether it was cancelled at its cut-off, because none of its products could be supplied.</param>
 public sealed record SavedOrderRecordDto(
     int Id,
     LocationDto Location,
@@ -339,6 +344,7 @@ public sealed record SavedOrderRecordDto(
     DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCallDto? Call,
+    bool LostAllLines,
     SavedOrderLineDto[] Lines)
 {
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
@@ -353,6 +359,8 @@ public sealed record SavedOrderRecordDto(
         (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
         (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
         ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
+        ("Cancelled", _) when LostAllLines =>
+            "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
         ("Cancelled", _) => "Nothing on this Order will be supplied.",
         _ => null
     };
