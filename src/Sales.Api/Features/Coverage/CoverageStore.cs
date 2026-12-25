@@ -153,7 +153,8 @@ internal sealed class CoverageStore(
                 a.RepId,
                 a.Rep.Name,
                 a.AssignedAtUtc,
-                a.EndedAtUtc))
+                a.EndedAtUtc,
+                a.Batch == null ? null : new BatchLink(a.Batch.Id, a.Batch.Name)))
             .ToListAsync(cancellationToken);
         return LocationHistory.Create(location.Area, [.. moves.Select(m => (m.From, m.MovedAtUtc))], rows);
     }

@@ -66,7 +66,13 @@
                                     @period.EffectText
                                 }
                             </td>
-                            <td class="cell-wrap">@period.PlaceText</td>
+                            <td class="cell-wrap">
+                                @period.PlaceText@(period.Batch is null ? null : ", in batch")
+                                @if (period.Batch is { } batch)
+                                {
+                                    <a asp-page="./BatchDetails" asp-route-id="@batch.Id">@batch.Name</a>
+                                }
+                            </td>
                             <td>@{ await WriteTime(period.From); }</td>
                             <td>
                                 @if (period.Until is { } until)

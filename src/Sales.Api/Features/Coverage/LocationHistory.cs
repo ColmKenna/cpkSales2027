@@ -11,11 +11,15 @@ internal enum AssignmentEffect
     OwnerNow
 }
 
+/// <summary>The id and name of an <see cref="AssignmentBatch" />.</summary>
+internal sealed record BatchLink(int Id, string Name);
+
 /// <summary>
 ///     The time in which an assignment of a location, or of a place around it, reached that location. That is
 ///     shorter than the assignment itself when the town moved into or out of the place meanwhile.
 /// </summary>
 /// <param name="Until">When it stopped reaching the location, or null while it still does.</param>
+/// <param name="Batch">The batch that made the assignment, if any.</param>
 internal sealed record AssignmentPeriod(
     string RepId,
     string RepName,
@@ -23,7 +27,8 @@ internal sealed record AssignmentPeriod(
     string Place,
     DateTimeOffset From,
     DateTimeOffset? Until,
-    AssignmentEffect Effect)
+    AssignmentEffect Effect,
+    BatchLink? Batch = null)
 {
     public bool Includes(DateTimeOffset moment) => From <= moment && !(Until <= moment);
 }
@@ -42,7 +47,8 @@ internal sealed record AssignmentRow(
     string RepId,
     string RepName,
     DateTimeOffset AssignedAt,
-    DateTimeOffset? EndedAt);
+    DateTimeOffset? EndedAt,
+    BatchLink? Batch = null);
 
 /// <summary>Who covers a location now, by the path from its region down to itself, and who was assigned before.</summary>
 internal sealed record LocationCoverage(IReadOnlyList<CoveredPlace> Path, LocationHistory History);
@@ -126,7 +132,7 @@ internal sealed record LocationHistory(
             DateTimeOffset? end = until is null || row.EndedAt < until ? row.EndedAt : until;
             if (end is null || start < end)
                 yield return new AssignmentPeriod(
-                    row.RepId, row.RepName, row.Level, row.Place, start, end, AssignmentEffect.NeverOwner);
+                    row.RepId, row.RepName, row.Level, row.Place, start, end, AssignmentEffect.NeverOwner, row.Batch);
         }
     }
 }
