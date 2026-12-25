@@ -2391,6 +2391,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         // 20 of the 28 that saved 10 is left.
         Assert.Equal(7.14m, (await db.LocationOrderOffers.AsNoTracking().SingleAsync(offer => offer.OrderId == third)).Discount);
 
+        // A spend threshold is in the same table too, and needs no products.
+        int threshold = (await promotions.AddSpendThresholdAsync("Spend 20", 20m, 2.5m)).Id!.Value;
+        int fourth = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(spf30, 2m))).OrderId!.Value;
+        Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
+            location, "rep-a", fourth, [new(spf30, 2m, 10m)], [new(threshold, 1m, 2.5m)])).Status);
+        LocationOrderOffer spend = Assert.Single(await SavedOffer.ReadAsync(db, fourth, TestContext.Current.CancellationToken));
+        Assert.Equal((20m, 2.5m), (Assert.IsType<SpendThresholdPromotion>(spend.Promotion).MinimumSpend, spend.Discount));
+
         static DraftOrderStore Store(OrderingDbContext own) => new(
             own,
             new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),

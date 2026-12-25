@@ -199,8 +199,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .ThenBy(line => line.IsFree)
                     .ThenBy(line => line.IsReward)
             ],
-            offers.ConvertAll(offer => SavedOffer.From(
-                offer, maySee: _ => true, order.Lines.Select(line => line.Ordered))));
+            SavedOffer.FromAll(offers, maySee: _ => true, [.. order.Lines.Select(line => line.Ordered)]));
     }
 
     private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()

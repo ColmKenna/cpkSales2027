@@ -638,7 +638,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             promotion.HasDiscriminator<string>("Shape")
                 .HasValue<BuyXGetYPromotion>("BuyXGetY")
                 .HasValue<BundlePromotion>("Bundle")
-                .HasValue<MixAndMatchPromotion>("MixAndMatch");
+                .HasValue<MixAndMatchPromotion>("MixAndMatch")
+                .HasValue<SpendThresholdPromotion>("SpendThreshold");
             promotion.Property("Shape").HasMaxLength(20);
 
             // Every shape shares the table, so the database lets the columns of each one be empty.
@@ -651,6 +652,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 table.HasCheckConstraint(
                     "CK_Promotions_MixAndMatch",
                     "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+                table.HasCheckConstraint(
+                    "CK_Promotions_SpendThreshold",
+                    "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
             });
         });
 
@@ -697,6 +701,12 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             product.ToTable("MixAndMatchProducts");
             product.HasKey(p => new { p.PromotionId, p.ProductId });
             product.HasOne(p => p.Product).WithMany().HasForeignKey(p => p.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SpendThresholdPromotion>(promotion =>
+        {
+            promotion.Property(p => p.MinimumSpend).HasPrecision(18, 2);
+            promotion.Property(p => p.OrderDiscount).HasPrecision(18, 2);
         });
 
         modelBuilder.Entity<Order>(order =>

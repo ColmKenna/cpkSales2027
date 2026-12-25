@@ -31,6 +31,9 @@ public sealed record NewBundleItemDto(Guid ProductId, decimal Quantity, string U
 public sealed record NewMixAndMatchDto(
     string Name, int Quantity, decimal Price, int? RangeId, int? CategoryId, Guid[] ProductIds);
 
+/// <summary>A Spend Threshold promotion to create. Both amounts are without tax.</summary>
+public sealed record NewSpendThresholdDto(string Name, decimal MinimumSpend, decimal Discount);
+
 public sealed record PromotionDto(int Id, PromotionTermsDto Terms);
 
 public sealed record ChangedPromotionDto(int Id);
@@ -68,6 +71,11 @@ public sealed class HeadOfficePromotionClient(HttpClient httpClient, ILogger<Hea
     public Task<ApiCallResult<ChangedPromotionDto>> AddMixAndMatchAsync(
         NewMixAndMatchDto mix, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/mix-and-match", mix, cancellationToken);
+
+    /// <summary>Answers 409 when a running promotion has the name.</summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddSpendThresholdAsync(
+        NewSpendThresholdDto threshold, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>($"{PromotionsPath}/spend-thresholds", threshold, cancellationToken);
 
     /// <summary>Ends a promotion now. Doing it twice is safe.</summary>
     public Task<ApiCallResult<ChangedPromotionDto>> EndPromotionAsync(

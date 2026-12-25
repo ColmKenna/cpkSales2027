@@ -1,0 +1,47 @@
+@page "/head-office/promotions/new-spend-threshold"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.CreateSpendThresholdModel
+@{
+    ViewData["Title"] = "Create a Spend Threshold";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Promotions">Promotions</a>
+    <span aria-current="page">Create a Spend Threshold</span>
+</nav>
+<h1>Create a Spend Threshold promotion</h1>
+<section class="card">
+    <h2>The offer</h2>
+    <form method="post" class="promotion-form">
+        <div class="field">
+            <label for="name">Promotion name</label>
+            <input id="name" name="Name" value="@Model.Name" required maxlength="@PromotionRules.MaxNameLength"
+                   autocomplete="off" aria-describedby="name-help name-error" aria-invalid="@InvalidField("Name")" />
+            <span id="name-help" class="source">Reps see it on the Order, such as "€25 off €500".</span>
+            <span id="name-error" asp-validation-for="Name"></span>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="minimum-spend">Spend at least, without tax</label>
+                <input id="minimum-spend" name="MinimumSpend" value="@Model.MinimumSpend" type="text" required
+                       inputmode="decimal" autocomplete="off" aria-describedby="minimum-spend-error"
+                       aria-invalid="@InvalidField("MinimumSpend")" />
+                <span id="minimum-spend-error" asp-validation-for="MinimumSpend"></span>
+            </div>
+            <div class="field">
+                <label for="discount">Amount off the Order, without tax</label>
+                <input id="discount" name="Discount" value="@Model.Discount" type="text" required inputmode="decimal"
+                       autocomplete="off" aria-describedby="discount-error" aria-invalid="@InvalidField("Discount")" />
+                <span id="discount-error" asp-validation-for="Discount"></span>
+            </div>
+        </div>
+        <p class="source">What the Order comes to counts after its other offers, but before any price that the rep lowers.
+            The amount comes off once. If an Order reaches several Spend Thresholds, it gets the one that takes the most
+            off. The products keep their own prices.</p>
+        <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
+        <button class="btn btn-primary" type="submit">Create Spend Threshold</button>
+    </form>
+</section>
