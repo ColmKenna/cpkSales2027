@@ -1,0 +1,49 @@
+using System.Globalization;
+
+namespace Sales.Web.Services;
+
+/// <summary>A Buy X Get Y promotion to create.</summary>
+/// <param name="TriggerProductId">The product to buy, or null when it is any product of a Range.</param>
+/// <param name="TriggerUnit">What the quantity to buy is in, as Head Office saw it. Each for a Range.</param>
+/// <param name="RewardPrice">Null for a free reward.</param>
+/// <param name="MaxRepeats">How often one Order can earn the reward, or null without a limit.</param>
+public sealed record NewPromotionDto(
+    string Name,
+    Guid? TriggerProductId,
+    int? TriggerRangeId,
+    decimal TriggerQuantity,
+    string TriggerUnit,
+    Guid RewardProductId,
+    decimal RewardQuantity,
+    string RewardUnit,
+    decimal? RewardPrice,
+    int? MaxRepeats);
+
+public sealed record PromotionDto(int Id, PromotionTermsDto Terms);
+
+public sealed record ChangedPromotionDto(int Id);
+
+public sealed class HeadOfficePromotionClient(HttpClient httpClient, ILogger<HeadOfficePromotionClient> logger)
+{
+    private const string PromotionsPath = "/api/v1/staff/head-office/promotions";
+
+    private readonly SalesApiSender _sender = new(httpClient, logger);
+
+    /// <summary>Lists the promotions that run now.</summary>
+    public Task<ApiCallResult<PromotionDto[]>> GetPromotionsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<PromotionDto[]>(PromotionsPath, cancellationToken);
+
+    /// <summary>
+    ///     Answers 409 when a running promotion has the name, 404 when a product or the Range is gone, and 412 when a
+    ///     product is sold by another unit now.
+    /// </summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> AddPromotionAsync(
+        NewPromotionDto promotion, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedPromotionDto>(PromotionsPath, promotion, cancellationToken);
+
+    /// <summary>Ends a promotion now. Doing it twice is safe.</summary>
+    public Task<ApiCallResult<ChangedPromotionDto>> EndPromotionAsync(
+        int promotionId, CancellationToken cancellationToken) =>
+        _sender.PostAsync<ChangedPromotionDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{PromotionsPath}/{promotionId}/end"), cancellationToken);
+}

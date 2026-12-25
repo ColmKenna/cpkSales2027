@@ -1,0 +1,31 @@
+@model Sales.Web.Pages.Staff.Rep.OrderEntryModel
+@if (Model.Order.Offers.Length == 0)
+{
+    return;
+}
+<section class="card" id="offers" aria-labelledby="offers-heading">
+    <h2 id="offers-heading">Offers on this Order</h2>
+    <ul class="products" role="list">
+        @foreach (DraftOrderOfferDto offer in Model.Order.Offers)
+        {
+            <li>
+                <div>
+                    <strong>@offer.Name</strong>
+                    @if (offer.Terms is { } terms)
+                    {
+                        <div class="source">@terms.Text</div>
+                    }
+                    @if (offer.MoreText is { } more)
+                    {
+                        <div class="notice">@more</div>
+                    }
+                </div>
+                @if (offer.GetsText is { } gets)
+                {
+                    <span>@gets@if (offer.Discount > 0m)
+                        {<text>: <strong>@offer.Discount.ToString("C") off</strong></text>}</span>
+                }
+            </li>
+        }
+    </ul>
+</section>

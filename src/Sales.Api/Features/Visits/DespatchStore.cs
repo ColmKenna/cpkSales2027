@@ -79,7 +79,14 @@ internal sealed record OrderedLine(
     UnitOfMeasure Unit,
     decimal? UnitPrice,
     decimal? PriceBeforeOverride,
-    string? OverrideReason);
+    string? OverrideReason)
+{
+    /// <summary>Whether it is the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Where the line comes when a product has several and only some of it was sent.</summary>
+    internal int DespatchOrder => IsReward ? 2 : IsFree ? 1 : 0;
+}
 
 /// <summary>Records what the warehouse reports that it sent of accepted orders.</summary>
 internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calendar, TimeProvider timeProvider)
@@ -169,15 +176,16 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
 
     /// <summary>
     ///     Says what was sent of one line, from <see cref="ReadAsync" />. The warehouse reports each product as a whole, so
-    ///     when an order also has some of it free of charge, what was sent first counts for the line that is paid for.
+    ///     when an order also has some of it free, what was sent first counts for the line that is paid for, and the
+    ///     reward of an offer comes last.
     /// </summary>
     /// <param name="lines">Every line of the order.</param>
     public static IReadOnlyList<LineDespatch> ShareOf(
         OrderedLine line, IEnumerable<OrderedLine> lines, ILookup<Guid, LineDespatch> despatches)
     {
-        decimal ahead = line.IsFree
-            ? lines.Where(other => other.ProductId == line.ProductId && !other.IsFree).Sum(other => other.Quantity)
-            : 0m;
+        decimal ahead = lines
+            .Where(other => other.ProductId == line.ProductId && other.DespatchOrder < line.DespatchOrder)
+            .Sum(other => other.Quantity);
         decimal room = line.Quantity;
         List<LineDespatch> share = [];
         foreach (LineDespatch despatch in despatches[line.ProductId])

@@ -29,6 +29,18 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         public string? UnitPrice { get; set; }
     }
 
+    /// <summary>An offer as it was on the page that the rep submitted.</summary>
+    public sealed class ReviewedOffer
+    {
+        public int PromotionId { get; set; }
+
+        /// <summary>Text with a decimal point, whatever the server's language is.</summary>
+        public string? Quantity { get; set; }
+
+        /// <summary>Text with a decimal point, whatever the server's language is.</summary>
+        public string? Discount { get; set; }
+    }
+
     /// <summary>A quantity break as the popover showed it, as text with a decimal point.</summary>
     public sealed class SeenBreak
     {
@@ -94,6 +106,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
+    /// <summary>The offers that applied on the page that the rep submitted.</summary>
+    [BindProperty] public List<ReviewedOffer> ReviewedOffers { get; set; } = [];
+
     /// <summary>Shown on the location's page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
@@ -125,7 +140,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     private const string UnfinishedMessage = "Saving did not finish. Try again. The product will be added only once.";
     private static readonly string FullMessage = $"An Order can have up to {CallLimits.MaxOrderLines} products.";
 
-    public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m);
+    public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m) - Order.Offers.Sum(offer => offer.Discount);
+
+    /// <summary>The offers that apply, which are what the rep reviews and submits.</summary>
+    internal DraftOrderOfferDto[] AppliedOffers => [.. Order.Offers.Where(offer => offer.Quantity > 0m)];
+
+    /// <summary>The lines that the rep put on the order, without what offers give free.</summary>
+    internal DraftOrderLineDto[] OwnLines => [.. Order.Lines.Where(line => !line.IsReward)];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -258,6 +279,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (result.StatusCode == HttpStatusCode.BadRequest &&
             await ShowOverrideProblemsAsync(cancellationToken) is { } page)
             return page;
+        if (result.StatusCode == HttpStatusCode.BadRequest && FindLine(productId) is { IsInOffer: true })
+            ErrorMessage = $"The price was not changed. {DraftOrderLineDto.InOfferText}";
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
             ErrorMessage = "The price was not changed, because the product was taken off the Order or is sold differently now.";
         return await ShowFailureAsync(result.StatusCode, "The price was not changed.", cancellationToken);
@@ -289,8 +312,16 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             lines.Add(new ReviewedLineDto(line.ProductId, quantity, price));
         }
 
+        List<ReviewedOfferDto> offers = [];
+        foreach (ReviewedOffer offer in ReviewedOffers)
+        {
+            if (Units.Read(offer.Quantity) is not { } quantity || ReadPrice(offer.Discount) is not { } discount)
+                return BadRequest();
+            offers.Add(new ReviewedOfferDto(offer.PromotionId, quantity, discount));
+        }
+
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
-            api.SubmitOrderAsync(LocationId, orderId, lines, cancellationToken));
+            api.SubmitOrderAsync(LocationId, orderId, lines, offers, cancellationToken));
         if (result.Value is not null)
         {
             StatusMessage = $"Order {orderId} submitted. It is Pending until the next order cut-off, and you can edit or cancel it until then.";
@@ -298,7 +329,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         }
 
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
-            ErrorMessage = "The Order was not submitted, because it or its prices changed after this page opened. " +
+            ErrorMessage = "The Order was not submitted, because it, its prices or its offers changed after this page opened. " +
                 "Check it as it is now, then submit it.";
         return await ShowFailureAsync(result.StatusCode, "The Order was not submitted.", cancellationToken);
     }
@@ -331,7 +362,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     /// <summary>Finds the line of a product that the customer pays for.</summary>
     internal DraftOrderLineDto? FindLine(Guid productId) =>
-        Array.Find(Order.Lines, line => line.ProductId == productId && !line.IsFree);
+        Array.Find(Order.Lines, line => line.ProductId == productId && line is { IsFree: false, IsReward: false });
 
     /// <summary>Finds the line of a product that is free of charge.</summary>
     internal DraftOrderLineDto? FindFreeLine(Guid productId) =>
@@ -370,7 +401,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     {
         { Total: { } total } line when Order.IsPending =>
             new LinePrice(product, line.Quantity, total) { FixedText = DescribeFixedPrice(line) },
-        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.Override?.Price),
+        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.ActiveOverride?.Price),
         _ => new LinePrice(product)
     };
 
@@ -384,7 +415,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     }
 
     private static RepProductDto ApplyOverride(RepProductDto product, DraftOrderLineDto line) =>
-        line.Override is { } lower && line.Unit == product.Measure.Unit ? product.WithOverride(lower.Price) : product;
+        line.ActiveOverride is { } lower && line.Unit == product.Measure.Unit ? product.WithOverride(lower.Price) : product;
 
     /// <summary>What replaces a product on the page, ready to order.</summary>
     internal ReplacementList ListReplacements(RepProductDto product) => new(

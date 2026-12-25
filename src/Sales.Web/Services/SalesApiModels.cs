@@ -161,6 +161,9 @@ public sealed record SavedOrderLineDto(
     /// <summary>Whether the rep gave it free of charge.</summary>
     public bool IsFree { get; init; }
 
+    /// <summary>Whether it is the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
+
     /// <summary>Null when the rep did not lower the price.</summary>
     public SavedOverrideDto? Override { get; init; }
 
@@ -173,7 +176,9 @@ public sealed record SavedOrderLineDto(
     ///     What was ordered at which price, such as "2.5 kg at €4.80 per kg", "4 free of charge" or "6 at €9.25 each
     ///     (Price Override, instead of €10.00)".
     /// </summary>
-    public string OrderedText => IsFree
+    public string OrderedText => IsReward
+        ? $"{Units.Describe(Quantity, Unit)} free with an offer"
+        : IsFree
         ? $"{Units.Describe(Quantity, Unit)} free of charge"
         : $"{Units.Describe(Quantity, Unit)} at {Units.RateText(UnitPrice, Unit)}" +
             (Override is { } lowered ? $" (Price Override, instead of {lowered.InsteadOf:C})" : null);

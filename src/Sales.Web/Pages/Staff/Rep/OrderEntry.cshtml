@@ -10,7 +10,7 @@
     [
         (OrderEntryModel.PadTab, "Order Pad"),
         (OrderEntryModel.LowTab, $"Low ({lowCount})"),
-        (OrderEntryModel.ReviewTab, $"Review order ({Model.Order.Lines.Length})")
+        (OrderEntryModel.ReviewTab, $"Review order ({Model.OwnLines.Length})")
     ];
     bool isPending = Model.Order.IsPending;
     bool isEmpty = Model.Order.Lines.Length == 0;
@@ -102,6 +102,7 @@
            aria-current="@(Model.Tab == id ? "page" : null)">@text</a>
     }
 </nav>
+<partial name="_DraftOffers" model="Model" />
 @if (Model.Found is { } found)
 {
     <section class="card">
@@ -241,6 +242,16 @@ else if (!isEmpty || !isConfirming)
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
                 {
                     string name = line.Product?.Name ?? "Unavailable product";
+                    if (line.IsReward)
+                    {
+                        <li id="reward-@line.ProductId">
+                            <div>
+                                <strong>@name</strong> @line.Product?.Sku
+                                <div class="source">@line.QuantityText free with an offer: <strong>@(0m.ToString("C"))</strong></div>
+                            </div>
+                        </li>
+                        continue;
+                    }
                     <li id="@(line.IsFree ? "free" : "product")-@line.ProductId">
                         <div>
                             <strong>@name</strong> @line.Product?.Sku
@@ -263,7 +274,11 @@ else if (!isEmpty || !isConfirming)
                             }
                             @if (line.Override is { } lower)
                             {
-                                <div class="source override-reason">Reason for @lower.Price.ToString("C"): @lower.Reason@(lower.Price >= line.ResolvedPrice ? ". Not used, because the price is no higher without it." : null)</div>
+                                <div class="source override-reason">Reason for @lower.Price.ToString("C"): @lower.Reason@(line.IsInOffer ? ". Not used while the product is part of an offer." : lower.Price >= line.ResolvedPrice ? ". Not used, because the price is no higher without it." : null)</div>
+                            }
+                            @if (line.IsInOffer && Model.Order.DiscountPercent > 0m)
+                            {
+                                <div class="source">@DraftOrderLineDto.InOfferText</div>
                             }
                             @if (line is { NeedsNewPrice: true, CanLowerPrice: true })
                             {
@@ -368,6 +383,10 @@ else if (!isEmpty || !isConfirming)
             }
             else
             {
+                @if (Model.AppliedOffers.Sum(offer => offer.Discount) is > 0m and var discount)
+                {
+                    <p>Taken off by offers: <strong>@discount.ToString("C")</strong></p>
+                }
                 <p class="order-total">Total without tax: <strong>@Model.Total.ToString("C")</strong></p>
             }
             @if (Model.Order.DiscountPercent == 0m)
@@ -384,14 +403,21 @@ else if (!isEmpty || !isConfirming)
             }
             @if (!isBlocked && !isPending)
             {
-                <p>Submitting fixes these prices. The Order is then Pending, and you can edit or cancel it until the next order cut-off, on @Model.Order.CutOffText.</p>
+                <p>Submitting fixes these prices@(Model.AppliedOffers.Length > 0 ? " and offers" : null). The Order is then Pending, and you can edit or cancel it until the next order cut-off, on @Model.Order.CutOffText.</p>
                 <form method="post" asp-page="./OrderEntry" asp-page-handler="Submit" asp-all-route-data="Model.Here()">
-                    @for (int i = 0; i < Model.Order.Lines.Length; i++)
+                    @for (int i = 0; i < Model.OwnLines.Length; i++)
                     {
-                        DraftOrderLineDto line = Model.Order.Lines[i];
+                        DraftOrderLineDto line = Model.OwnLines[i];
                         <input type="hidden" name="Reviewed[@i].ProductId" value="@line.ProductId" />
                         <input type="hidden" name="Reviewed[@i].Quantity" value="@Units.Format(line.Quantity)" />
                         <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.UnitPrice!.Value.ToString(CultureInfo.InvariantCulture)" />
+                    }
+                    @for (int i = 0; i < Model.AppliedOffers.Length; i++)
+                    {
+                        DraftOrderOfferDto offer = Model.AppliedOffers[i];
+                        <input type="hidden" name="ReviewedOffers[@i].PromotionId" value="@offer.PromotionId" />
+                        <input type="hidden" name="ReviewedOffers[@i].Quantity" value="@Units.Format(offer.Quantity)" />
+                        <input type="hidden" name="ReviewedOffers[@i].Discount" value="@offer.Discount.ToString(CultureInfo.InvariantCulture)" />
                     }
                     <button class="btn btn-primary" type="submit">Submit Order</button>
                 </form>
