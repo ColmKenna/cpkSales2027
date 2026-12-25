@@ -29,6 +29,10 @@
                 <span id="override-reason-error">@Html.ValidationMessage("OverrideReason")</span>
             </div>
         }
+        else if (line.IsInOffer)
+        {
+            <p>@DraftOrderLineDto.InOfferText The price that you gave isn't used meanwhile.</p>
+        }
         else
         {
             <p>Your discount allowance leaves no room for a lower price now.@(Model.Order.IsPending ? " The price that you gave stays unless you remove it." : null)</p>
