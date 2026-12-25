@@ -5,7 +5,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Shows which products would go off sale with a Range, and archives it once the reader confirms.</summary>
-public sealed class ArchiveRangeModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ArchiveRangeModel(HeadOfficeRangeClient api) : StaffDataPageModel
 {
     [FromRoute] public int RangeId { get; set; }
 

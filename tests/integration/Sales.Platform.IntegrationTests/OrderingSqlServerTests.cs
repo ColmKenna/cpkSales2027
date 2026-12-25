@@ -61,6 +61,8 @@ public sealed class OrderingSqlServerFixture : IAsyncLifetime
 public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     : IClassFixture<OrderingSqlServerFixture>, IAsyncLifetime
 {
+    private static readonly DateTimeOffset FixedUtcNow = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
     private readonly string _connectionString = sqlServer.ConnectionStringFor($"Ordering_{Guid.NewGuid():N}");
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
@@ -163,7 +165,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         foreach (string sku in skus)
             await catalog.TryAddAsync(sku, "Item", 1m);
 
-        var orders = new OrderStore(db, new FixedTimeProvider());
+        var orders = new OrderStore(db, new FakeTimeProvider(FixedUtcNow));
         List<Guid> created = [];
         for (int i = 0; i < 5; i++)
             created.Add((await orders.CreateAsync("alice", Guid.NewGuid(), "Item", 1, 1m)).Id);
@@ -414,11 +416,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         await db.Database.MigrateAsync();
 
-        var products = new ProductStore(db, new FixedTimeProvider());
+        var products = new ProductStore(db, new FakeTimeProvider(FixedUtcNow));
         Assert.Equal([new BasePriceEntry(12m, UnitOfMeasure.Each, null)], (await products.FindAsync(product))!.Prices);
         await products.ChangeBasePriceAsync(product, 12.50m, replacesPrice: 12m);
         Assert.Equal(
-            [new BasePriceEntry(12.50m, UnitOfMeasure.Each, new FixedTimeProvider().GetUtcNow()), new BasePriceEntry(12m, UnitOfMeasure.Each, null)],
+            [new BasePriceEntry(12.50m, UnitOfMeasure.Each, FixedUtcNow), new BasePriceEntry(12m, UnitOfMeasure.Each, null)],
             (await products.FindAsync(product))!.Prices);
     }
 
@@ -684,7 +686,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
         Assert.Equal(6, (await new ProductSearchStore(db).SearchAsync(
             new ProductSearch(InRangeId: range.Id), null, tree)).Matching);
-        var repProducts = new RepProductStore(db);
+        var repProducts = new RepProductStore(db, TimeProvider.System);
         Assert.Equal([new RepRange(range.Id, range.Name)], await repProducts.ReadRangesAsync("rep-a"));
         Assert.Equal(6, (await repProducts.SearchAsync("rep-a", "lotion", rangeId: range.Id)).Items.Count);
 
@@ -793,9 +795,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         Assert.True((await ranges.RemoveProductAsync(last, product, allowUnavailable: true)).Range!.IsUnavailable);
         Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
-        var repProducts = new RepProductStore(db);
+        var repProducts = new RepProductStore(db, TimeProvider.System);
         Assert.False(Assert.Single((await repProducts.SearchAsync("rep-a", "spf30")).Items).IsOrderable);
-        Assert.Empty((await repProducts.SearchAsync("rep-a", null, orderableOnly: true)).Items);
+        Assert.Empty((await repProducts.SearchAsync("rep-a", null, excludeUnavailable: true)).Items);
         CategoryTree tree = await new CategoryStore(db).LoadTreeAsync(CancellationToken.None);
         Assert.Equal(0, (await new ProductSearchStore(db).SearchAsync(new ProductSearch("spf30"), null, tree)).Matching);
     }
@@ -961,7 +963,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             [new ExpectedMove(null, 1)]));
         await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Fabric Plasters", 2m);
         RepProduct product = Assert.Single(
-            (await new RepProductStore(db).SearchAsync("rep-a", "pla-1 PLASTERS")).Items);
+            (await new RepProductStore(db, TimeProvider.System).SearchAsync("rep-a", "pla-1 PLASTERS")).Items);
         var submission = new CallSubmission(
             Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product.Id, null, true)],
             [new OrderEntry(product.Id, 4)]);
@@ -969,7 +971,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         SaveCallResult[] results = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
             await using OrderingDbContext own = CreateContext();
-            return await new CallStore(own, CoverageOn(own), new RepProductStore(own), TimeProvider.System)
+            return await new CallStore(own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System)
                 .SaveAsync(location, "rep-a", submission);
         }));
 
@@ -1028,7 +1030,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.NotNull((await StoreOn(db).ReadAsync(location, "rep-a", starts[0].OrderId)).Order);
 
         // What was saved reads back, with the state that each order settled in.
-        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db), TestCutOff.FarAway());
+        var records = new SavedRecordStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System), TestCutOff.FarAway());
         SavedCallRecord savedCall = (await records.ReadCallAsync(location, "rep-a", call.Id))!;
         Assert.Equal("New range", savedCall.PitchNotes);
         Assert.Equal([new RecordedOrder(draft, settled.State)], savedCall.Orders);
@@ -1058,7 +1060,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.SaveChangesAsync();
         int category = (await new CategoryStore(db).AddAsync("First aid", null)).Category!.Id;
         await db.CatalogItems.ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
-        var products = new RepProductStore(db);
+        var products = new RepProductStore(db, TimeProvider.System);
         SuggestedStock suggested = (await new StockSuggestionStore(db, CoverageOn(db), products)
             .ReadAsync(location, "rep-a"))!;
         Assert.Equal(
@@ -1076,9 +1078,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 new CompetitorNoteEntry("New stand", CompetitorNoteLink.Category, [], category)
             ]
         };
-        var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db), TimeProvider.System);
+        var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System), TimeProvider.System);
         int visited = (await calls.SaveAsync(location, "rep-a", visit)).CallId!.Value;
-        var suggestions = new StockSuggestionStore(db, CoverageOn(db), new RepProductStore(db));
+        var suggestions = new StockSuggestionStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System));
         Assert.Single((await suggestions.ReadFollowUpAsync(location, "rep-a", visited))!.NotChecked);
         int added = (await calls.SaveAsync(location, "rep-a", new CallSubmission(
             Guid.NewGuid(), CallChannel.Phone, null, [new StockEntry(product.Id, 3, true)], [], visited))).CallId!.Value;
@@ -1091,7 +1093,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(["Cheaper", "New stand"], followedUp.CompetitorNotes.Select(note => note.Text));
         Assert.Equal(product.Name, Assert.Single(followedUp.CompetitorNotes[0].Products)!.Name);
         Assert.Equal(["First aid"], followedUp.CompetitorNotes[1].CategoryPath);
-        Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, new RepProductStore(db)).CorrectAsync(
+        Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, new RepProductStore(db, TimeProvider.System)).CorrectAsync(
             location, "rep-a", visited, new CallCorrection(0, CallChannel.InPerson, "Visit", [])
             {
                 CompetitorNotes = [new CompetitorNoteText(2, "Bigger stand")]
@@ -1102,7 +1104,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         CorrectCallStatus[] corrections = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
         {
             await using OrderingDbContext own = CreateContext();
-            return await new CallCorrectionStore(own, new RepProductStore(own)).CorrectAsync(
+            return await new CallCorrectionStore(own, new RepProductStore(own, TimeProvider.System)).CorrectAsync(
                 location,
                 "rep-a",
                 call.Id,
@@ -1116,7 +1118,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(winner % 2 == 0 ? [] : [winner], corrected.StockLines.Select(line => line.Count!.Value));
 
         static DraftOrderStore StoreOn(OrderingDbContext context) =>
-            new(context, CoverageOn(context), new RepProductStore(context), TestCutOff.FarAway(), TimeProvider.System);
+            new(context, CoverageOn(context), new RepProductStore(context, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System);
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
@@ -1415,6 +1417,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
             UPDATE CatalogItems SET MarkedAs = 3, RunOutQuantity = 1000, RunOutSinceUtc = '2026-01-01' WHERE Sku LIKE '%50';
 
+            UPDATE CatalogItems SET MarkedAs = 4, ExpectedBack = '2099-01-01' WHERE Sku LIKE '%60';
+
             UPDATE STATISTICS CatalogItems WITH FULLSCAN;
             UPDATE STATISTICS RangeProducts WITH FULLSCAN;
             UPDATE STATISTICS LocationOrders WITH FULLSCAN;
@@ -1486,7 +1490,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         static DraftOrderStore StoreOn(OrderingDbContext own) => new(
             own,
             new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),
-            new RepProductStore(own),
+            new RepProductStore(own, TimeProvider.System),
             TestCutOff.FarAway(),
             TimeProvider.System);
 
@@ -1527,7 +1531,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await using OrderingDbContext own = CreateContext();
             var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
             return await new DraftOrderStore(
-                    own, coverage, new RepProductStore(own), TestCutOff.FarAway(), TimeProvider.System)
+                    own, coverage, new RepProductStore(own, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System)
                 .SetLineAsync(location, "rep-a", raced, new OrderEntry(product, 10 + i), LocationOrderState.Pending);
         }));
 
@@ -1627,11 +1631,6 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         HttpClient client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, identity);
         return client;
-    }
-
-    private sealed class FixedTimeProvider : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
     }
 
     private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor

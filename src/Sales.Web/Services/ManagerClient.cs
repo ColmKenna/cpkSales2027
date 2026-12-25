@@ -1,0 +1,71 @@
+using System.Globalization;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace Sales.Web.Services;
+
+public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> logger)
+{
+    private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
+    private const string TerritoriesPath = "/api/v1/staff/manager/territories";
+
+    private readonly SalesApiSender _sender = new(httpClient, logger);
+
+    internal Task<ApiCallResult<RepPermissionsDto[]>> GetRepPermissionsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepPermissionsDto[]>(PermissionsPath, cancellationToken);
+
+    internal Task<ApiCallResult<RepPermissionDetailsDto>> GetRepPermissionsAsync(
+        string repId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepPermissionDetailsDto>(RepPermissionsPath(repId), cancellationToken);
+
+    /// <summary>Grants a rep permission for a restriction group, or removes it.</summary>
+    internal Task<ApiCallResult<PermissionChangeDto>> SetRepPermissionAsync(
+        string repId, int groupId, bool isGranted, CancellationToken cancellationToken)
+    {
+        string path = string.Create(CultureInfo.InvariantCulture, $"{RepPermissionsPath(repId)}/{groupId}");
+        return isGranted
+            ? _sender.PutAsync<PermissionChangeDto>(path, cancellationToken)
+            : _sender.DeleteAsync<PermissionChangeDto>(path, cancellationToken);
+    }
+
+    /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
+    internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(
+        int? regionId, int? countyId, string? after, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TerritoryPageDto>(
+            QueryHelpers.AddQueryString(
+                TerritoriesPath,
+                new Dictionary<string, string?>
+                {
+                    ["regionId"] = regionId?.ToString(CultureInfo.InvariantCulture),
+                    ["countyId"] = countyId?.ToString(CultureInfo.InvariantCulture),
+                    ["after"] = after
+                }),
+            cancellationToken);
+
+    /// <summary>Reads a town's locations, with who owns each.</summary>
+    internal Task<ApiCallResult<TerritoryPageDto>> GetTownCoverageAsync(
+        int townId, string? after, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<TerritoryPageDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/towns/{townId}/locations"),
+            after,
+            cancellationToken);
+
+    /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
+    internal Task<ApiCallResult<AssignmentFormDto>> GetAssignmentAsync(
+        string level, int id, string? repId, CancellationToken cancellationToken)
+    {
+        string path = AssignmentPath(level, id);
+        if (repId is not null)
+            path = QueryHelpers.AddQueryString(path, "repId", repId);
+        return _sender.GetAsync<AssignmentFormDto>(path, cancellationToken);
+    }
+
+    /// <param name="moving">The moves that the manager was shown. Others are refused as a conflict.</param>
+    internal Task<ApiCallResult<AssignedPlaceDto>> AssignTerritoryAsync(
+        string level, int id, string repId, IReadOnlyList<ExpectedMoveDto> moving, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<AssignedPlaceDto>(AssignmentPath(level, id), new { repId, moving }, cancellationToken);
+
+    private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
+
+    private static string AssignmentPath(string level, int id) =>
+        string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/{Uri.EscapeDataString(level)}/{id}/assignment");
+}

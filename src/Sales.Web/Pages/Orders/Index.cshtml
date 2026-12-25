@@ -41,7 +41,7 @@
                     }
                     @foreach (PublicCatalogItemDto item in Model.CatalogItems)
                     {
-                        <option value="@item.Id">@item.Sku - @item.Label (@item.PriceText@(item.Measure.IsEach ? null : $", {item.Measure.RuleText}"))</option>
+                        <option value="@item.Id" disabled="@(!item.IsOrderable)">@item.Sku - @item.Label (@item.PriceText@(item.Measure.IsEach ? null : $", {item.Measure.RuleText}"))</option>
                     }
                 </select>
                 <span asp-validation-for="SelectedCatalogItemId" id="SelectedCatalogItemId-error"></span>

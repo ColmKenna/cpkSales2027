@@ -11,7 +11,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     accepted. Each change is stored at once, and the first one starts the draft. The address says which tab,
 ///     search and popover are open.
 /// </summary>
-public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 {
     public const string PadTab = "pad";
     public const string LowTab = "low";
@@ -79,8 +79,8 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
     public RepRangeDto[] Ranges { get; private set; } = [];
 
     /// <summary>
-    ///     What the order pad lists, or null on the other tabs. Only a search by name or code finds products that cannot
-    ///     be ordered now, so that the rep learns why.
+    ///     What the order pad lists, or null on the other tabs. Only a search by name or code finds Unavailable
+    ///     products, so that the rep learns why. Those that are coming back are always listed.
     /// </summary>
     public RepProductMatchesDto? Found { get; private set; }
 
@@ -133,7 +133,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
         IActionResult failure = await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
         if (failure is PageResult && result.StatusCode == HttpStatusCode.UnprocessableEntity &&
             FindLine(productId)?.Product is { IsOrderable: false } product)
-            ErrorMessage = $"Nothing was saved. {product.Name} is Unavailable: {product.UnavailableReason}. " +
+            ErrorMessage = $"Nothing was saved. {product.Name} is {product.AvailabilityText}: {product.UnavailableReason}. " +
                 "You can lower its quantity but not raise it.";
         return failure;
     }
@@ -345,7 +345,7 @@ public sealed class OrderEntryModel(SalesAuthorizedApiClient api) : StaffDataPag
                 RangeId,
                 Pages,
                 cancellationToken,
-                orderableOnly: string.IsNullOrWhiteSpace(Search));
+                excludeUnavailable: string.IsNullOrWhiteSpace(Search));
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -26,7 +27,7 @@ public sealed class RangeArchiveStoreTests : IAsyncLifetime
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _ranges = new ProductRangeStore(_db);
-        _store = new RangeArchiveStore(_db, new FixedTimeProvider());
+        _store = new RangeArchiveStore(_db, new FakeTimeProvider(Now));
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
@@ -229,10 +230,5 @@ public sealed class RangeArchiveStoreTests : IAsyncLifetime
             Lines = [.. products.Select(name => new LocationOrderLine { ProductId = _products[name], Quantity = 1 })]
         });
         await _db.SaveChangesAsync();
-    }
-
-    private sealed class FixedTimeProvider : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

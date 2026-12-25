@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225010914_CoverRepOwnedLocations")]
-partial class _20261225010914_CoverRepOwnedLocations
+[Migration("20261225024727_CoverRepOwnedLocations")]
+partial class _20261225024727_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -114,6 +114,9 @@ partial class _20261225010914_CoverRepOwnedLocations
                 b.Property<int?>("CategoryId")
                     .HasColumnType("int");
 
+                b.Property<DateOnly?>("ExpectedBack")
+                    .HasColumnType("date");
+
                 b.Property<bool>("HasLeftRange")
                     .HasColumnType("bit");
 
@@ -179,7 +182,7 @@ partial class _20261225010914_CoverRepOwnedLocations
                 var index = b.HasIndex("Sku")
                     .IsUnique();
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId", "HasLeftRange", "MarkedAs" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.HasIndex("SupplierId");
 

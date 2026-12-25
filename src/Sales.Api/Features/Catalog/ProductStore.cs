@@ -12,11 +12,15 @@ internal sealed record ScheduledPrice(decimal Price, DateOnly StartsOn);
 /// <param name="Remaining">What has not been ordered since run-out began. Below zero when more was ordered than there was.</param>
 internal sealed record RunOutDetails(decimal Quantity, decimal Remaining, DateTimeOffset Since);
 
+/// <param name="HasPassed">Whether the day is over, so that reps and customers no longer see it.</param>
+internal sealed record ExpectedBackDetails(DateOnly Day, bool HasPassed);
+
 /// <summary>
 ///     A product with every base price it has had, newest first, and the ones that are still to start, soonest first.
 /// </summary>
-/// <param name="MarkedAs">What Head Office has marked it as, which shows only while the product can be ordered.</param>
+/// <param name="MarkedAs">What Head Office has marked it as, which shows only while the product is not unavailable.</param>
 /// <param name="RunOut">Null unless the product is marked as in run-out.</param>
+/// <param name="ExpectedBack">Null unless the product is marked as temporarily unavailable with a day.</param>
 internal sealed record ProductRecord(
     CatalogItemSummary Item,
     int? CategoryId,
@@ -24,6 +28,7 @@ internal sealed record ProductRecord(
     ProductAvailability Availability,
     ProductAvailability MarkedAs,
     RunOutDetails? RunOut,
+    ExpectedBackDetails? ExpectedBack,
     IReadOnlyList<BasePriceEntry> Prices,
     IReadOnlyList<ScheduledPrice> ScheduledPrices);
 
@@ -79,7 +84,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
 {
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
     {
-        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         var product = await db.CatalogItems.AsNoTracking()
             .Where(item => item.Id == productId)
@@ -90,11 +95,12 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 item.CategoryId,
                 item.RestrictionGroupId,
                 item.MarkedAs,
-                Availability = orderable.Any(other => other.Id == item.Id)
+                Availability = listed.Any(other => other.Id == item.Id)
                     ? item.MarkedAs
                     : ProductAvailability.Unavailable,
                 item.RunOutQuantity,
                 item.RunOutSinceUtc,
+                item.ExpectedBack,
                 RunOutRemaining = item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                     : null
@@ -119,6 +125,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             product.RunOutRemaining is { } remaining
                 ? new RunOutDetails(
                     product.RunOutQuantity!.Value, remaining, BusinessCalendar.ToLocal(product.RunOutSinceUtc!.Value))
+                : null,
+            product.ExpectedBack is { } day
+                ? new ExpectedBackDetails(day, HasPassed: day < new BusinessCalendar(timeProvider).Today)
                 : null,
             [
                 .. prices.Where(price => !price.IsScheduled).Select(price => new BasePriceEntry(
@@ -289,16 +298,21 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
     }
 
     /// <summary>
-    ///     Marks a product as active or discontinuing, which shows at once while it can be ordered, and ends its
-    ///     run-out. Returns false when there is no such product.
+    ///     Marks a product as active, discontinuing or temporarily unavailable, which shows at once unless it is
+    ///     unavailable, and ends its run-out. Returns false when there is no such product.
     /// </summary>
+    /// <param name="expectedBack">Around when a temporarily unavailable product should be back, if that is known.</param>
     public async Task<bool> MarkAsync(
-        Guid productId, ProductAvailability markedAs, CancellationToken cancellationToken = default) =>
+        Guid productId,
+        ProductAvailability markedAs,
+        DateOnly? expectedBack = null,
+        CancellationToken cancellationToken = default) =>
         await db.CatalogItems
             .Where(item => item.Id == productId)
             .ExecuteUpdateAsync(
                 item => item
                     .SetProperty(i => i.MarkedAs, markedAs)
+                    .SetProperty(i => i.ExpectedBack, expectedBack)
                     .SetProperty(i => i.RunOutQuantity, (decimal?)null)
                     .SetProperty(i => i.RunOutSinceUtc, (DateTimeOffset?)null),
                 cancellationToken) > 0;
@@ -335,7 +349,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                     await stored.ExecuteUpdateAsync(
                         item => item
                             .SetProperty(i => i.MarkedAs, ProductAvailability.RunOut)
-                            .SetProperty(i => i.RunOutSinceUtc, now),
+                            .SetProperty(i => i.RunOutSinceUtc, now)
+                            .SetProperty(i => i.ExpectedBack, (DateOnly?)null),
                         cancellation);
                 }
 
