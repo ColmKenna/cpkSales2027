@@ -580,6 +580,19 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     overflow-wrap: anywhere;
 }
 
+.offers h3 {
+    margin: 1.5rem 0 .5rem;
+    font-size: 1rem;
+}
+
+.offers .alert p {
+    margin: 0;
+}
+
+.offers li {
+    overflow-wrap: anywhere;
+}
+
 .break-prompt {
     margin: .25rem 0;
     font-weight: 600;

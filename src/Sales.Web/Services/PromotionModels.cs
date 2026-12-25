@@ -82,7 +82,7 @@ public sealed record MixAndMatchTermsDto(
     string Name, int Quantity, decimal Price, string? SourceName, string[] ProductNames) : PromotionTermsDto(Name)
 {
     /// <summary>Such as "Any 3 from Suncare for €25.00" or "Any 3 from Aftersun, Lip Balm or SPF30 for €25.00".</summary>
-    public override string Text => $"Any {Quantity} from {SourceName ?? ListedNames} for {Price:C}";
+    public override string Text => $"Any {Quantity} from {ChoiceText} for {Price:C}";
 
     public override string RepeatText => $"For every {Quantity} on an Order, starting with the highest prices";
 
@@ -90,6 +90,9 @@ public sealed record MixAndMatchTermsDto(
     internal override string DescribeGets(decimal quantity) => quantity == 1m
         ? $"{Quantity} for {Price:C}"
         : $"{Units.Format(quantity)} sets of {Quantity} at {Price:C} each";
+
+    /// <summary>What to choose from, such as "Suncare" or "Aftersun, Lip Balm or SPF30".</summary>
+    internal string ChoiceText => SourceName ?? ListedNames;
 
     private string ListedNames => ProductNames.Length > 1
         ? $"{string.Join(", ", ProductNames[..^1])} or {ProductNames[^1]}"
