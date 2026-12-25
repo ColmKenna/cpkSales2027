@@ -225,7 +225,7 @@ public sealed class LocationProfileTests(StaffSite site) : IClassFixture<StaffSi
 
     private static int IdOf(string profilePage) => int.Parse(profilePage.Split('/')[^1]);
 
-    /// <summary>Adds one Location for each list of profiles. No page gives a Location its profiles before CD-002.</summary>
+    /// <summary>Adds one Location for each list of profiles.</summary>
     private async Task AddLocationsAsync(params int[][] profiles)
     {
         foreach (int[] held in profiles)

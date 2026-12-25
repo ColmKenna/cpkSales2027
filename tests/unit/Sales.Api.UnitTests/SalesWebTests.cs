@@ -545,6 +545,32 @@ public class SalesWebTests
         Assert.Equal(34, result.Value!.Id);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_SendJsonPut_When_SetContactActiveAsync(bool isActive)
+    {
+        (HttpMethod? Method, string? Path, string? Body) captured = default;
+        using var http = new HttpClient(new AsyncDelegateHandler(async (request, cancellationToken) =>
+        {
+            captured = (request.Method, request.RequestUri?.PathAndQuery,
+                await request.Content!.ReadAsStringAsync(cancellationToken));
+            return JsonResponse("""{"id":34,"name":"Pat"}""");
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        ApiCallResult<ContactDto> result = await CustomerClient(http)
+            .SetContactActiveAsync(7, 12, 34, isActive, CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(HttpMethod.Put, captured.Method);
+        Assert.Equal("/api/v1/staff/head-office/customers/7/locations/12/contacts/34/active", captured.Path);
+        using JsonDocument body = JsonDocument.Parse(captured.Body!);
+        Assert.Equal(isActive, body.RootElement.GetProperty("isActive").GetBoolean());
+    }
+
     [Fact]
     public async Task Should_SendJsonPut_When_ReplaceMainContactAsyncAndChangeBasePriceAsync()
     {

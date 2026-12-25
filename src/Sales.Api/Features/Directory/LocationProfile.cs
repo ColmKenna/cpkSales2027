@@ -58,4 +58,16 @@ internal static class MostDemanding
 
     public static decimal? Threshold(decimal? one, decimal? other) =>
         one is { } a && other is { } b ? Math.Max(a, b) : one ?? other;
+
+    /// <summary>Settles one default, or returns null when no profile sets it.</summary>
+    /// <param name="asked">What each of the location's profiles asks for.</param>
+    /// <param name="most">The rule for this default, which is one of the methods above.</param>
+    public static ResolvedDefault<T>? Resolve<T>(
+        IReadOnlyCollection<(string Profile, T? Value)> asked, Func<T?, T?, T?> most) where T : struct =>
+        asked.Select(profile => profile.Value).Aggregate((T?)null, most) is { } value
+            ? new ResolvedDefault<T>(value, [.. asked.Where(p => value.Equals(p.Value)).Select(p => p.Profile)])
+            : null;
 }
+
+/// <summary>A default that applies to a location, with the names of the profiles that ask for exactly this.</summary>
+internal sealed record ResolvedDefault<T>(T Value, IReadOnlyList<string> From) where T : struct;

@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225051222_CoverLocationHistoryQueries")]
-partial class _20261225051222_CoverLocationHistoryQueries
+[Migration("20261225055513_CoverLocationHistoryQueries")]
+partial class _20261225055513_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -543,6 +543,9 @@ partial class _20261225051222_CoverLocationHistoryQueries
                 b.Property<int>("CustomerId")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsActive")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -637,6 +640,9 @@ partial class _20261225051222_CoverLocationHistoryQueries
                 b.Property<int?>("MainContactId")
                     .HasColumnType("int");
 
+                b.Property<int?>("MasterLocationId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -651,18 +657,28 @@ partial class _20261225051222_CoverLocationHistoryQueries
                 b.Property<int>("TownId")
                     .HasColumnType("int");
 
+                b.Property<int?>("TypeId")
+                    .HasColumnType("int");
+
                 b.HasKey("Id");
 
                 b.HasIndex("MainContactId");
 
+                b.HasIndex("MasterLocationId");
+
                 b.HasIndex("TownId");
+
+                b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
-                b.ToTable("Locations");
+                b.ToTable("Locations", t =>
+                    {
+                        t.HasCheckConstraint("CK_Locations_NotOwnMaster", "MasterLocationId <> Id");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.LocationContact", b =>
@@ -748,6 +764,33 @@ partial class _20261225051222_CoverLocationHistoryQueries
                 b.HasIndex("ProductId");
 
                 b.ToTable("LocationProfileThresholds");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationType", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("LocationTypes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
@@ -1418,17 +1461,31 @@ partial class _20261225051222_CoverLocationHistoryQueries
                     .HasForeignKey("MainContactId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
                     .HasForeignKey("TownId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.LocationType", "Type")
+                    .WithMany()
+                    .HasForeignKey("TypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Customer");
 
                 b.Navigation("MainContact");
 
+                b.Navigation("MasterLocation");
+
                 b.Navigation("Town");
+
+                b.Navigation("Type");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.LocationContact", b =>
