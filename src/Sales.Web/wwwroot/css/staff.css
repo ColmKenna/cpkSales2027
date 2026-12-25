@@ -74,11 +74,15 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
+form + #impact {
+    margin-top: 1.5rem;
+}
+
 h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .table a, .places div a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }

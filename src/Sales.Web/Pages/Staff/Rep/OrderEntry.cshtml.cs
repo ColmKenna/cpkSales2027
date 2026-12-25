@@ -41,6 +41,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The Range that the order pad is narrowed to.</summary>
     [BindProperty(SupportsGet = true)] public int? RangeId { get; set; }
 
+    /// <summary>The Specialist brand that the order pad is narrowed to.</summary>
+    [BindProperty(SupportsGet = true)] public int? BrandId { get; set; }
+
     /// <summary>The last product on the previous page, as an opaque cursor.</summary>
     [BindProperty(SupportsGet = true)] public string? Cursor { get; set; }
 
@@ -250,6 +253,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
         if (RangeId is { } rangeId)
             values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
+        if (BrandId is { } brandId)
+            values["brandId"] = brandId.ToString(CultureInfo.InvariantCulture);
         if (!string.IsNullOrEmpty(cursor))
             values["cursor"] = cursor;
         if (productId is { } id)
@@ -355,6 +360,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
 
+        // The rep may have stopped being a Specialist for the brand since the page opened.
+        if (!Order.SpecialistBrands.Any(brand => brand.Id == BrandId))
+        {
+            BrandId = null;
+            ModelState.Remove(nameof(BrandId));
+        }
+
         // A rep who cannot edit the order came to delete it.
         if (!Order.CanEdit)
         {
@@ -372,7 +384,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 RangeId,
                 Cursor,
                 cancellationToken,
-                excludeUnavailable: string.IsNullOrWhiteSpace(Search));
+                excludeUnavailable: string.IsNullOrWhiteSpace(Search),
+                brandId: BrandId);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)

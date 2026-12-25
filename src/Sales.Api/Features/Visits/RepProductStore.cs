@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 
 namespace Sales.Api.Features.Visits;
 
@@ -43,6 +44,9 @@ internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string
 /// <summary>An active range that a rep can look at on the order pad.</summary>
 internal sealed record RepRange(int Id, string Name);
 
+/// <summary>A brand that a rep is a specialist for.</summary>
+internal sealed record RepBrand(int Id, string Name);
+
 /// <summary>Finds products for a rep. Restricted products that the rep has no permission for are never included.</summary>
 internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
@@ -68,7 +72,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Lists one page of products by name and code: those whose name and code together contain every word of the search, that are
-    ///     in the category or beneath it when one is given, and that are in the active range when one is given.
+    ///     in the category or beneath it when one is given, that are in the active range when one is given, and that have the brand when one is given.
     /// </summary>
     /// <param name="cursor">Opaque cursor from the previous page's <see cref="RepProductMatches.Next" />, or null for the first page.</param>
     /// <param name="excludeUnavailable">Whether to leave out unavailable products. Those that are coming back stay in.</param>
@@ -77,6 +81,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         string? search,
         int? categoryId = null,
         int? rangeId = null,
+        int? brandId = null,
         string? cursor = null,
         bool excludeUnavailable = false,
         CancellationToken cancellationToken = default)
@@ -107,6 +112,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         if (rangeId is { } range)
             products = products.Where(item => db.ProductRanges.Any(r =>
                 r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
+
+        if (brandId is { } brand)
+            products = products.WithAnyBrand(db, [brand]);
 
         if (excludeUnavailable)
         {
@@ -212,6 +220,32 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .OrderBy(range => range.NormalizedName)
             .Select(range => new RepRange(range.Id, range.Name))
             .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     Lists the brands that the rep is a specialist for at a location now. One that has only restricted products is
+    ///     left out, like a range.
+    /// </summary>
+    public async Task<IReadOnlyList<RepBrand>> ReadSpecialistBrandsAsync(
+        string repId, int locationId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<SpecialistMatch> matches =
+            db.SpecialistMatchesNow().Where(match => match.RepId == repId && match.LocationId == locationId);
+        List<RepBrand> brands = await db.Brands.AsNoTracking()
+            .Where(brand => matches.Any(match => match.BrandId == brand.Id))
+            .OrderBy(brand => brand.NormalizedName)
+            .Select(brand => new RepBrand(brand.Id, brand.Name))
+            .ToListAsync(cancellationToken);
+
+        // A specialist is there for a few brands at most.
+        List<RepBrand> visible = [];
+        foreach (RepBrand brand in brands)
+        {
+            if (await VisibleTo(repId).WithAnyBrand(db, [brand.Id]).AnyAsync(cancellationToken))
+                visible.Add(brand);
+        }
+
+        return visible;
     }
 
     /// <summary>

@@ -165,7 +165,11 @@ public sealed class PermanentClosureStoreTests : IAsyncLifetime
         await SetAsync(true);
         var temporary = new TemporaryClosureStore(_db, _coverage, _clock);
         var locations = new RepLocationStore(
-            _db, _coverage, new LocationPositionStore(_db, _coverage, _clock), temporary);
+            _db,
+            _coverage,
+            new LocationPositionStore(_db, _coverage, _clock),
+            temporary,
+            new RepProductStore(_db, _clock));
 
         Assert.True(Assert.Single((await locations.SearchAsync(Colm, "rathdrum", null))!.Items).IsClosed);
         RepLocation hub = (await locations.FindAsync(_shop, Colm))!;

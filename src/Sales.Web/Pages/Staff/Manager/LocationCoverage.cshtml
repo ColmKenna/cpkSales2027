@@ -29,6 +29,20 @@
     <p>Effective owner: <strong>@location.OwnerText</strong></p>
     <a class="btn btn-secondary" asp-page="./AssignTerritory" asp-route-level="location"
        asp-route-id="@location.Id">Assign @location.Name</a>
+    <h3>Specialists</h3>
+    @if (Model.Coverage.Specialists.Length == 0)
+    {
+        <p>No Specialist covers this Location.</p>
+    }
+    else
+    {
+        <ul class="impact">
+            @foreach (LocationSpecialistDto specialist in Model.Coverage.Specialists)
+            {
+                <li><a asp-page="./SpecialistDetails" asp-route-id="@specialist.AssignmentId">@specialist.RepName</a>: @specialist.Text</li>
+            }
+        </ul>
+    }
 </section>
 <section class="card">
     <h2 id="history-heading">Assignment history</h2>

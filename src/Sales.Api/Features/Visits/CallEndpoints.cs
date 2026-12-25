@@ -245,6 +245,7 @@ internal static class CallEndpoints
         string? search,
         int? categoryId,
         int? rangeId,
+        int? brandId,
         string? cursor,
         ClaimsPrincipal user,
         RepProductStore store,
@@ -254,7 +255,8 @@ internal static class CallEndpoints
         (cursor is not null && !RepProductStore.TryParseCursor(cursor, out _))
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, cursor, excludeUnavailable, cancellationToken));
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, cursor, excludeUnavailable,
+                cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

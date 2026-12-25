@@ -63,8 +63,19 @@ public sealed record AssignmentPeriodDto(
 }
 
 public sealed record CountyChangeDto(string FromCounty, string ToCounty, DateTimeOffset At);
+
+/// <param name="Brands">The brands that they are there for. Empty when the scope names none.</param>
+public sealed record LocationSpecialistDto(int AssignmentId, string RepName, string[] Brands)
+{
+    public string Text => Brands.Length == 0 ? "Specialist" : $"Specialist for {string.Join(", ", Brands)}";
+}
+
+/// <param name="Specialists">Who is attached to the location besides its owner.</param>
 public sealed record LocationCoverageDto(
-    CoveredPlaceDto[] Path, AssignmentPeriodDto[] Assignments, CountyChangeDto[] TownMoves);
+    CoveredPlaceDto[] Path,
+    LocationSpecialistDto[] Specialists,
+    AssignmentPeriodDto[] Assignments,
+    CountyChangeDto[] TownMoves);
 
 /// <summary>Any region, county, town or location.</summary>
 public sealed record PlaceKeyDto(string Level, int Id)

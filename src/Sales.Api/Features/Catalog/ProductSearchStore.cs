@@ -86,8 +86,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
     {
         IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking().Matching(search.Text);
         if (search.BrandId is { } brandId)
-            products = products.Where(item => item.PrimaryBrandId == brandId ||
-                db.AlternativeBrands.Any(link => link.ProductId == item.Id && link.BrandId == brandId));
+            products = products.WithAnyBrand(db, [brandId]);
         if (search.SupplierId is { } supplierId)
             products = products.Where(item => item.SupplierId == supplierId);
         if (search.CategoryId is { } categoryId)

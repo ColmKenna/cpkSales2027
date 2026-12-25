@@ -3,7 +3,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Manager;
 
-/// <summary>Who owns one location, through which assignment, and who was assigned before.</summary>
+/// <summary>Who owns one location, through which assignment, who is a specialist there, and who was assigned before.</summary>
 public sealed class LocationCoverageModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int Id { get; set; }

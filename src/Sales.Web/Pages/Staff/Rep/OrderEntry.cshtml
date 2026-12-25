@@ -123,6 +123,19 @@
                     </select>
                 </div>
             }
+            @if (Model.Order.SpecialistBrands.Length > 0)
+            {
+                <div class="field">
+                    <label asp-for="BrandId">Your Specialist brands</label>
+                    <select asp-for="BrandId" name="brandId">
+                        <option value="">All products</option>
+                        @foreach (RepBrandDto brand in Model.Order.SpecialistBrands)
+                        {
+                            <option value="@brand.Id">@brand.Name</option>
+                        }
+                    </select>
+                </div>
+            }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
         <p role="status">@(found.Items.Length == 0

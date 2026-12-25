@@ -74,7 +74,9 @@ public sealed record RepHomeDto(RepDayDto Today, NotSuppliedOrderDto[] NotSuppli
 }
 
 /// <param name="IsClosed">Whether it is closed for good.</param>
-public sealed record RepLocationMatchDto(int Id, string Name, string Customer, string Town, bool IsClosed);
+/// <param name="IsSpecialist">Whether the rep is only a Specialist there, and not its Primary Rep.</param>
+public sealed record RepLocationMatchDto(
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist);
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -141,7 +143,20 @@ public sealed record CapturedPositionDto(FarReadingDto? Far);
 
 public sealed record RevertedPositionDto(int Id);
 
-/// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
+public sealed record RepBrandDto(int Id, string Name);
+
+/// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
+/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
+/// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>
+public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep, bool IsPrimaryRep)
+{
+    public string Text => Brands.Length == 0
+        ? "You are a Specialist here"
+        : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
+}
+
+/// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
+/// <param name="Specialist">Null unless the rep is a Specialist there.</param>
 /// <param name="Positions">
 ///     The location's position and then the one before it, as far as there are any. Empty for a former owner.
 /// </param>
@@ -152,6 +167,7 @@ public sealed record RepLocationDto(
     string Customer,
     RepMainContactDto? MainContact,
     bool IsAssigned,
+    SpecialistRoleDto? Specialist,
     RepPositionDto[] Positions,
     ClosureStateDto? Closure,
     DateTimeOffset? ClosedAt,
@@ -352,6 +368,7 @@ public sealed record LowProductsDto(DateTimeOffset CalledAt, bool HasFollowUps, 
 /// <param name="State">Draft or Pending. Orders in other states cannot be opened here.</param>
 /// <param name="CanEdit">False for a draft at a location that is no longer the rep's or is closed for good, which they can only delete.</param>
 /// <param name="Low">What the order's call, or else the location's latest one with those it is linked to, marked low. Null without a call.</param>
+/// <param name="SpecialistBrands">The brands that the rep is a Specialist for at the location.</param>
 public sealed record DraftOrderDto(
     int? Id,
     string State,
@@ -359,7 +376,8 @@ public sealed record DraftOrderDto(
     LocationDto Location,
     DraftOrderLineDto[] Lines,
     LowProductsDto? Low,
-    DateTimeOffset CutOffAt)
+    DateTimeOffset CutOffAt,
+    RepBrandDto[] SpecialistBrands)
 {
     public bool IsPending => State == "Pending";
 
