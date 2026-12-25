@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225043140_CoverRepProductSearch")]
-partial class _20261225043140_CoverRepProductSearch
+[Migration("20261225044751_AddLocationProfiles")]
+partial class _20261225044751_AddLocationProfiles
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261225043140_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -682,6 +678,76 @@ partial class _20261225043140_CoverRepProductSearch
                 b.HasIndex("ContactId");
 
                 b.ToTable("LocationContacts");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfile", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("VisitEveryWeeks")
+                    .HasColumnType("int");
+
+                b.Property<int?>("VisitMinutes")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("LocationProfiles");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileLink", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ProfileId")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId", "ProfileId");
+
+                b.HasIndex("ProfileId");
+
+                b.ToTable("LocationProfileLinks");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileThreshold", b =>
+            {
+                b.Property<int>("ProfileId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Threshold")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("ProfileId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("LocationProfileThresholds");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Region", b =>
@@ -1378,6 +1444,44 @@ partial class _20261225043140_CoverRepProductSearch
                 b.Navigation("Contact");
 
                 b.Navigation("Location");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileLink", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.LocationProfile", "Profile")
+                    .WithMany()
+                    .HasForeignKey("ProfileId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
+
+                b.Navigation("Profile");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationProfileThreshold", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.LocationProfile", "Profile")
+                    .WithMany()
+                    .HasForeignKey("ProfileId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+
+                b.Navigation("Profile");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Town", b =>

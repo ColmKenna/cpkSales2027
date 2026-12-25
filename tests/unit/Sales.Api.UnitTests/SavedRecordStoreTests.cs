@@ -158,6 +158,41 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhatWasNotSupplied_When_AnOrderLostProductsAtItsCutOff()
+    {
+        DateTimeOffset cutOff = Morning.AddHours(7);
+        int whole = await AddOrderAsync(LocationOrderState.Accepted, null);
+        int order = await AddOrderAsync(LocationOrderState.Accepted, null);
+        _db.NotSuppliedLines.AddRange(new[] { _codeine, _gauze }.Select(product => new NotSuppliedLine
+        {
+            OrderId = order, ProductId = product, Quantity = 3, Unit = UnitOfMeasure.Each, UnitPrice = 2m,
+            Reason = NotSuppliedReason.NoActiveRange, RemovedAtUtc = cutOff
+        }));
+        await _db.SaveChangesAsync();
+        await AddCallAsync();
+        Assert.Null((await _store.ReadOrderAsync(_shop, Colm, whole))!.NotSupplied);
+
+        SavedOrderRecord saved = (await _store.ReadOrderAsync(_shop, Colm, order))!;
+        Assert.Equal((null, null), (saved.NotSupplied!.ToldAt, saved.NotSupplied.SettledAt));
+        Assert.Equal(
+            [
+                new RepNotSuppliedLine(
+                    _gauze, new SavedProduct("GAU-1", "Gauze"), 3, UnitOfMeasure.Each, NotSuppliedReason.NoActiveRange),
+                new RepNotSuppliedLine(_codeine, null, 3, UnitOfMeasure.Each, NotSuppliedReason.NoActiveRange)
+            ],
+            saved.NotSupplied.Lines);
+        Assert.Equal(2, saved.Lines.Count);
+
+        // The location's rep now sees what the other one said, and the first call after the cut-off settles it.
+        await _db.NotSuppliedLines.ExecuteUpdateAsync(line => line.SetProperty(l => l.ToldAtUtc, cutOff.AddHours(1)));
+        await AddCallAsync(cutOff.AddDays(2));
+        await AddCallAsync(cutOff.AddDays(1));
+        SavedNotSupplied settled = (await _store.ReadOrderAsync(_shop, Aoife, order))!.NotSupplied!;
+        Assert.Equal((cutOff.AddHours(1), cutOff.AddDays(1)), (settled.ToldAt!.Value, settled.SettledAt!.Value));
+        Assert.Equal(TimeSpan.FromHours(1), settled.SettledAt.Value.Offset);
+    }
+
+    [Fact]
     public async Task Should_FindNothing_When_TheRecordIsNotTheReadersToSee()
     {
         int call = await AddCallAsync();
@@ -188,7 +223,7 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
             [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
     }
 
-    private async Task<int> AddCallAsync()
+    private async Task<int> AddCallAsync(DateTimeOffset? at = null)
     {
         var call = new Call
         {
@@ -196,7 +231,7 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
             LocationId = _shop,
             RepId = Colm,
             Channel = CallChannel.InPerson,
-            CapturedAtUtc = Morning,
+            CapturedAtUtc = at ?? Morning,
             PitchNotes = "Spring range",
             StockLines =
             [

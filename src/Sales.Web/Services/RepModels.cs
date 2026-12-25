@@ -352,12 +352,17 @@ public sealed record OrderCallDto(int Id, string Channel)
     public string CallText => RecordedActivityDto.DescribeCall(Channel)!;
 }
 
+/// <summary>What was taken off an order at its cut-off.</summary>
+/// <param name="ToldAt">When the rep who took the order said that they told the customer, or null.</param>
+/// <param name="SettledAt">When the first call at the location after the cut-off was, which settles it too, or null.</param>
+public sealed record SavedNotSuppliedDto(DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, NotSuppliedLineDto[] Lines);
+
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
-/// <param name="LostAllLines">Whether it was cancelled at its cut-off, because none of its products could be supplied.</param>
+/// <param name="NotSupplied">Null when the order lost nothing at its cut-off.</param>
 public sealed record SavedOrderRecordDto(
     int Id,
     LocationDto Location,
@@ -369,11 +374,14 @@ public sealed record SavedOrderRecordDto(
     DateTimeOffset? CutOffAt,
     string? RepName,
     OrderCallDto? Call,
-    bool LostAllLines,
+    SavedNotSuppliedDto? NotSupplied,
     SavedOrderLineDto[] Lines)
 {
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
+
+    /// <summary>Only the rep who took the order says whether they told the customer, until a call settles it.</summary>
+    public bool CanTell => RepName is null && NotSupplied is { SettledAt: null };
 
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
@@ -384,7 +392,7 @@ public sealed record SavedOrderRecordDto(
         (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
         (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
         ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
-        ("Cancelled", _) when LostAllLines =>
+        ("Cancelled", _) when NotSupplied is not null =>
             "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
         ("Cancelled", _) => "Nothing on this Order will be supplied.",
         _ => null
