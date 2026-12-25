@@ -36,7 +36,7 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
         var profiles = new LocationProfileStore(_db);
         _large = (await profiles.AddAsync("Large pharmacy"))!.Id;
         _rural = (await profiles.AddAsync("Rural"))!.Id;
-        _pharmacy = (await new LocationTypeStore(_db).AddAsync("Pharmacy"))!.Id;
+        _pharmacy = (await new DirectoryTypeStore(_db).AddAsync(DirectoryTypeKind.Locations, "Pharmacy"))!.Id;
     }
 
     public async ValueTask DisposeAsync()
@@ -48,14 +48,14 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_KeepTypeNamesUniqueAndCountLocations_When_Listing()
     {
-        var types = new LocationTypeStore(_db);
-        Assert.Null(await types.AddAsync("PHARMACY"));
-        await types.AddAsync("Department store");
+        var types = new DirectoryTypeStore(_db);
+        Assert.Null(await types.AddAsync(DirectoryTypeKind.Locations, "PHARMACY"));
+        await types.AddAsync(DirectoryTypeKind.Locations, "Department store");
         await SetAsync(_rathdrum, Empty with { TypeId = _pharmacy });
 
         Assert.Equal(
             [("Department store", 0), ("Pharmacy", 1)],
-            (await types.ListAsync()).Select(type => (type.Name, type.LocationCount)));
+            (await types.ListAsync(DirectoryTypeKind.Locations)).Select(type => (type.Name, type.UseCount)));
     }
 
     [Fact]
@@ -182,10 +182,24 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepAnArchivedTypeButOfferItNowhereElse_When_ALocationHasIt()
+    {
+        await SetAsync(_rathdrum, Empty with { TypeId = _pharmacy });
+        await new DirectoryTypeStore(_db).SetArchivedAsync(DirectoryTypeKind.Locations, _pharmacy, true);
+
+        Assert.Equal([new TypeChoice(_pharmacy, "Pharmacy", true)], (await FindAsync(_rathdrum)).Types);
+        Assert.Empty((await FindAsync(_arklow)).Types);
+        await SetAsync(_rathdrum, new LocationSetup(_pharmacy, [_large], null));
+        Assert.Equal(
+            SetLocationSetupStatus.TypeNotAvailable,
+            await _store.SetAsync(_murphy, _arklow, Empty with { TypeId = _pharmacy }, Empty));
+    }
+
+    [Fact]
     public async Task Should_SaveNothing_When_AnIdIsUnknown()
     {
         Assert.Equal(
-            SetLocationSetupStatus.UnknownType,
+            SetLocationSetupStatus.TypeNotAvailable,
             await _store.SetAsync(_murphy, _rathdrum, Empty with { TypeId = 999 }, Empty));
         Assert.Equal(
             SetLocationSetupStatus.UnknownProfile,

@@ -1,0 +1,8 @@
+@using System.Globalization
+@model LowStockHint?
+@if (Model is { } hint)
+{
+    @* It is there before it says anything, so that screen readers read it out when low-stock.js fills it in. *@
+    <div class="low-hint" id="@hint.Id" role="status" data-count="@hint.CountId" data-text="@hint.Text"
+         data-level="@hint.Level.ToString(CultureInfo.InvariantCulture)" data-whole="@(hint.Unit == Units.Each ? "true" : "false")">@(hint.IsShown ? hint.Text : null)</div>
+}

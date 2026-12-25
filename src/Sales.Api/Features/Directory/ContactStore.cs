@@ -5,26 +5,44 @@ namespace Sales.Api.Features.Directory;
 
 internal sealed record ContactSummary(int Id, string Name);
 
+/// <param name="Type">Their Contact Type, which may be archived by now, or null while nobody has said.</param>
+internal sealed record ContactWithType(int Id, string Name, TypeChoice? Type);
+
 /// <summary>
 ///     A location with its contacts. Contacts are the active ones. OtherContacts are the customer's active people who
-///     are not linked to it yet.
+///     are not linked to it yet. ContactTypes are the active ones, to choose from.
 /// </summary>
 internal sealed record LocationDetails(
     CustomerSummary Customer,
     LocationSummary Location,
     int? MainContactId,
-    IReadOnlyList<ContactSummary> Contacts,
-    IReadOnlyList<ContactSummary> InactiveContacts,
-    IReadOnlyList<ContactSummary> OtherContacts);
+    IReadOnlyList<ContactWithType> Contacts,
+    IReadOnlyList<ContactWithType> InactiveContacts,
+    IReadOnlyList<ContactSummary> OtherContacts,
+    IReadOnlyList<TypeChoice> ContactTypes);
 
 internal enum AddContactStatus
 {
     Added,
     LocationNotFound,
-    DuplicateName
+    DuplicateName,
+
+    /// <summary>The Contact Type does not exist or is archived.</summary>
+    TypeNotAvailable
 }
 
 internal readonly record struct AddContactResult(AddContactStatus Status, ContactSummary? Contact = null);
+
+internal enum SetContactTypeStatus
+{
+    Saved,
+    NotFound,
+
+    /// <summary>The Contact Type does not exist, or is archived and not the one that the contact has.</summary>
+    TypeNotAvailable
+}
+
+internal readonly record struct SetContactTypeResult(SetContactTypeStatus Status, ContactWithType? Contact = null);
 
 internal enum LinkContactStatus
 {
@@ -68,8 +86,8 @@ internal readonly record struct ReplaceMainContactResult(
     ReplaceMainContactStatus Status, ContactSummary? Contact = null);
 
 /// <summary>
-///     Adds contacts, links them to their customer's locations, chooses each location's main contact and marks
-///     contacts inactive. A contact's name is unique within its customer, ignoring case.
+///     Adds contacts, links them to their customer's locations, chooses each location's main contact, sets
+///     contacts' types and marks contacts inactive. A contact's name is unique within its customer, ignoring case.
 /// </summary>
 internal sealed class ContactStore(OrderingDbContext db)
 {
@@ -85,7 +103,8 @@ internal sealed class ContactStore(OrderingDbContext db)
                 Location = new LocationSummary(
                     l.Id,
                     l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
+                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                    l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
                 l.MainContactId
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -98,10 +117,16 @@ internal sealed class ContactStore(OrderingDbContext db)
             .OrderBy(c => c.NormalizedName)
             .Select(c => new
             {
-                Contact = new ContactSummary(c.Id, c.Name),
+                Contact = new ContactWithType(
+                    c.Id, c.Name, c.Type == null ? null : new TypeChoice(c.Type.Id, c.Type.Name, c.Type.IsArchived)),
                 c.IsActive,
                 IsLinked = db.LocationContacts.Any(link => link.LocationId == locationId && link.ContactId == c.Id)
             })
+            .ToListAsync(cancellationToken);
+        List<TypeChoice> types = await db.ContactTypes.AsNoTracking()
+            .Where(type => !type.IsArchived)
+            .OrderBy(type => type.NormalizedName)
+            .Select(type => new TypeChoice(type.Id, type.Name, type.IsArchived))
             .ToListAsync(cancellationToken);
 
         return new LocationDetails(
@@ -110,33 +135,75 @@ internal sealed class ContactStore(OrderingDbContext db)
             found.MainContactId,
             [.. people.Where(person => person.IsLinked && person.IsActive).Select(person => person.Contact)],
             [.. people.Where(person => person.IsLinked && !person.IsActive).Select(person => person.Contact)],
-            [.. people.Where(person => !person.IsLinked && person.IsActive).Select(person => person.Contact)]);
+            [.. people.Where(person => !person.IsLinked && person.IsActive)
+                .Select(person => new ContactSummary(person.Contact.Id, person.Contact.Name))],
+            types);
     }
 
     /// <summary>Adds a person to the customer and links them to the location.</summary>
+    /// <param name="typeId">Their Contact Type, or null to leave it out.</param>
     public async Task<AddContactResult> AddAsync(
-        int customerId, int locationId, string name, CancellationToken cancellationToken = default)
+        int customerId,
+        int locationId,
+        string name,
+        int? typeId = null,
+        CancellationToken cancellationToken = default)
     {
         if (await FindTrackedLocationAsync(customerId, locationId, cancellationToken) is not { } location)
             return new AddContactResult(AddContactStatus.LocationNotFound);
+        if (!await CanChooseTypeAsync(typeId, cancellationToken))
+            return new AddContactResult(AddContactStatus.TypeNotAvailable);
 
         var contact = new Contact
         {
             CustomerId = customerId,
             Name = name,
-            NormalizedName = NameRules.Normalize(name)
+            NormalizedName = NameRules.Normalize(name),
+            TypeId = typeId
         };
+
+        // The foreign key also refuses a type that is deleted after it was checked.
+        bool typeIsGone = false;
         bool added = await TryLinkAsync(
             location,
             contact,
-            () => db.Contacts.AnyAsync(
-                c => c.CustomerId == customerId && c.NormalizedName == contact.NormalizedName, cancellationToken),
+            async () =>
+            {
+                typeIsGone = !await CanChooseTypeAsync(typeId, cancellationToken);
+                return typeIsGone || await db.Contacts.AnyAsync(
+                    c => c.CustomerId == customerId && c.NormalizedName == contact.NormalizedName, cancellationToken);
+            },
             cancellationToken);
 
-        return added
-            ? new AddContactResult(AddContactStatus.Added, new ContactSummary(contact.Id, contact.Name))
-            : new AddContactResult(AddContactStatus.DuplicateName);
+        if (added)
+            return new AddContactResult(AddContactStatus.Added, new ContactSummary(contact.Id, contact.Name));
+        return new AddContactResult(typeIsGone ? AddContactStatus.TypeNotAvailable : AddContactStatus.DuplicateName);
     }
+
+    /// <summary>
+    ///     Sets or removes the Contact Type of one of the location's contacts, at every location they are linked to.
+    ///     They can keep an archived type that they have.
+    /// </summary>
+    public Task<SetContactTypeResult> SetTypeAsync(
+        int customerId, int locationId, int contactId, int? typeId, CancellationToken cancellationToken = default) =>
+        // Nobody can archive or delete the type before they have it.
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            Contact? contact = await FindTrackedContactAsync(customerId, locationId, contactId, cancellation);
+            if (contact is null)
+                return new SetContactTypeResult(SetContactTypeStatus.NotFound);
+            if (typeId != contact.TypeId && !await CanChooseTypeAsync(typeId, cancellation))
+                return new SetContactTypeResult(SetContactTypeStatus.TypeNotAvailable);
+
+            contact.TypeId = typeId;
+            await db.SaveChangesAsync(cancellation);
+            TypeChoice? type = await db.ContactTypes.AsNoTracking()
+                .Where(t => t.Id == typeId)
+                .Select(t => new TypeChoice(t.Id, t.Name, t.IsArchived))
+                .SingleOrDefaultAsync(cancellation);
+            return new SetContactTypeResult(
+                SetContactTypeStatus.Saved, new ContactWithType(contact.Id, contact.Name, type));
+        }, cancellationToken);
 
     /// <summary>
     ///     Links one of the customer's active people to the location. Linking them again changes nothing. Not found
@@ -179,11 +246,7 @@ internal sealed class ContactStore(OrderingDbContext db)
         // Nobody can make them a main contact between the change and listing where they need a replacement.
         db.InSerializableTransactionAsync(async cancellation =>
         {
-            Contact? contact = await db.LocationContacts
-                .Where(link => link.LocationId == locationId && link.Location.CustomerId == customerId)
-                .Where(link => link.ContactId == contactId)
-                .Select(link => link.Contact)
-                .SingleOrDefaultAsync(cancellation);
+            Contact? contact = await FindTrackedContactAsync(customerId, locationId, contactId, cancellation);
             if (contact is null)
                 return new SetContactActiveResult(SetContactActiveStatus.NotFound);
 
@@ -212,7 +275,8 @@ internal sealed class ContactStore(OrderingDbContext db)
                     .Select(l => new LocationSummary(
                         l.Id,
                         l.Name,
-                        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                        new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                        l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
                     .ToListAsync(cancellation);
             return new SetContactActiveResult(
                 SetContactActiveStatus.Saved,
@@ -269,6 +333,19 @@ internal sealed class ContactStore(OrderingDbContext db)
     private Task<Location?> FindTrackedLocationAsync(
         int customerId, int locationId, CancellationToken cancellationToken) =>
         db.Locations.SingleOrDefaultAsync(l => l.Id == locationId && l.CustomerId == customerId, cancellationToken);
+
+    /// <summary>Returns null when the customer has no such location, or the location no such contact.</summary>
+    private Task<Contact?> FindTrackedContactAsync(
+        int customerId, int locationId, int contactId, CancellationToken cancellationToken) =>
+        db.LocationContacts
+            .Where(link => link.LocationId == locationId && link.Location.CustomerId == customerId)
+            .Where(link => link.ContactId == contactId)
+            .Select(link => link.Contact)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    private async Task<bool> CanChooseTypeAsync(int? typeId, CancellationToken cancellationToken) =>
+        typeId is null ||
+        await db.ContactTypes.AnyAsync(type => type.Id == typeId && !type.IsArchived, cancellationToken);
 
     private Task<bool> TryLinkAsync(
         Location location, Contact contact, Func<Task<bool>> isDuplicateAsync, CancellationToken cancellationToken)

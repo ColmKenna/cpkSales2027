@@ -41,14 +41,14 @@
         <dt>Pitch notes</dt>
         <dd class="typed">@(call.PitchNotes ?? "None")</dd>
     </dl>
-    @if (call.CanEdit || call.IsAssigned)
+    @if (call.CanEdit || call.CanRecord)
     {
         <p class="actions">
             @if (call.CanEdit)
             {
                 <a class="btn btn-secondary" asp-page="./EditCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Edit Call</a>
             }
-            @if (call.IsAssigned)
+            @if (call.CanRecord)
             {
                 <a class="btn btn-secondary" asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@call.Id">Record follow-up Call</a>
             }
@@ -115,6 +115,6 @@
     @foreach (RecordedOrderDto order in call.Orders)
     {
         <partial name="_RecordedOrder"
-                 model="new RecordedOrderRow(location.Id, order, call.RepName is null ? order.DescribeAction(call.IsAssigned) : null)" />
+                 model="new RecordedOrderRow(location.Id, order, call.RepName is null ? order.DescribeAction(call.CanRecord) : null)" />
     }
 </section>
