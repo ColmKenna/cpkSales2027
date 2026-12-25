@@ -3,6 +3,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
@@ -21,7 +22,26 @@ internal sealed record DraftOrderLine(
     UnitOfMeasure Unit,
     decimal? UnitPrice,
     decimal? UsualQuantity,
-    bool NeedsNewQuantity);
+    bool NeedsNewQuantity)
+{
+    /// <summary>The lower price that the rep gave, or null. UnitPrice is this one, unless the line costs no more without it.</summary>
+    public PriceOverride? Override { get; init; }
+
+    /// <summary>What one costs without the override: fixed on a submitted order, and today's on a draft.</summary>
+    public decimal? ResolvedPrice { get; init; }
+
+    /// <summary>The lowest price that the rep's discount allowance reaches now. It is ResolvedPrice without an allowance.</summary>
+    public decimal? FloorPrice { get; init; }
+
+    /// <summary>
+    ///     Says that the override on a draft is below FloorPrice, because prices, the quantity or the allowance changed. The
+    ///     rep must change or remove it before the draft can be submitted.
+    /// </summary>
+    public bool NeedsNewPrice { get; init; }
+}
+
+/// <summary>A lower price that a rep gave a customer for one line, and why.</summary>
+internal sealed record PriceOverride(decimal Price, string Reason);
 
 /// <summary>
 ///     A product that was marked low. Unit is what the count is in. WasRemoved says that the rep took it off this
@@ -53,7 +73,11 @@ internal sealed record DraftOrder(
     IReadOnlyList<DraftOrderLine> Lines,
     LowProducts? Low,
     DateTimeOffset CutOffAt,
-    IReadOnlyList<RepBrand> SpecialistBrands);
+    IReadOnlyList<RepBrand> SpecialistBrands)
+{
+    /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
+    public decimal DiscountPercent { get; init; }
+}
 
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
 internal sealed record ReviewedLine(Guid ProductId, decimal Quantity, decimal UnitPrice);
@@ -87,7 +111,13 @@ internal enum DraftOrderStatus
     Changed,
 
     /// <summary>A submitted order cannot be left without lines. The rep can cancel it instead.</summary>
-    LastLine
+    LastLine,
+
+    /// <summary>The price that the rep entered is not below what the line costs without it.</summary>
+    PriceNotLower,
+
+    /// <summary>The price that the rep entered is lower than their discount allowance reaches.</summary>
+    BelowFloor
 }
 
 internal readonly record struct DraftOrderResult(DraftOrderStatus Status, int? OrderId = null);
@@ -180,6 +210,8 @@ internal sealed class DraftOrderStore(
         ILookup<Guid, Guid> replacements = (order?.Replacements ?? []).ToLookup(r => r.ProductId, r => r.ReplacementId);
         HashSet<Guid> removed = [.. (order?.RemovedLines ?? []).Select(line => line.ProductId)];
 
+        decimal discountPercent = await ReadDiscountPercentAsync(repId, cancellationToken);
+
         LocationSummary location = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new LocationSummary(
@@ -217,28 +249,45 @@ internal sealed class DraftOrderStore(
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
                     ]),
             BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow())),
-            await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken)));
+            await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
+        {
+            DiscountPercent = discountPercent
+        });
 
-        DraftOrderLine Describe(LocationOrderLine line, RepProduct? product) => new(
-            line.ProductId,
-            state == LocationOrderState.Draft || product is null
-                ? product
-                : product with
-                {
-                    Measure = MeasureOf(line, product),
+        DraftOrderLine Describe(LocationOrderLine line, RepProduct? product)
+        {
+            bool isDraft = state == LocationOrderState.Draft;
+            decimal? resolved = line.PriceBeforeOverride ?? line.UnitPrice ?? product?.PriceAt(line.Quantity);
+            decimal? floor = resolved is { } price ? DiscountAllowance.FloorFor(price, discountPercent) : null;
+            return new DraftOrderLine(
+                line.ProductId,
+                isDraft || product is null
+                    ? product
+                    : product with
+                    {
+                        Measure = MeasureOf(line, product),
 
-                    // What is left is in the product's unit now, which would be wrong beside a line in an older one.
-                    RunOutRemaining = product.RunOutRemaining > 0m && line.Unit != product.Measure.Unit
-                        ? null
-                        : product.RunOutRemaining
-                },
-            line.Quantity,
-            line.Unit,
-            line.UnitPrice ?? product?.PriceAt(line.Quantity),
-            usual.TryGetValue((line.ProductId, line.Unit), out decimal quantity) && line.Quantity > 2 * quantity
-                ? quantity
-                : null,
-            state == LocationOrderState.Draft && product is not null && !IsSoldLike(line, product));
+                        // What is left is in the product's unit now, which would be wrong beside a line in an older one.
+                        RunOutRemaining = product.RunOutRemaining > 0m && line.Unit != product.Measure.Unit
+                            ? null
+                            : product.RunOutRemaining
+                    },
+                line.Quantity,
+                line.Unit,
+                line.UnitPrice ?? LowerOf(line.OverridePrice, resolved),
+                usual.TryGetValue((line.ProductId, line.Unit), out decimal quantity) && line.Quantity > 2 * quantity
+                    ? quantity
+                    : null,
+                isDraft && product is not null && !IsSoldLike(line, product))
+            {
+                Override = line.OverridePrice is { } overridden
+                    ? new PriceOverride(overridden, line.OverrideReason!)
+                    : null,
+                ResolvedPrice = resolved,
+                FloorPrice = floor,
+                NeedsNewPrice = isDraft && line.Unit == product?.Measure.Unit && line.OverridePrice < floor
+            };
+        }
     }
 
     /// <summary>
@@ -334,7 +383,12 @@ internal sealed class DraftOrderStore(
                 return refusal;
 
             if (line is not null)
+            {
+                // A price for another unit says nothing about this one.
+                if (line.Unit != entry.Unit)
+                    ClearOverride(line);
                 (line.Quantity, line.Unit) = (entry.Quantity, entry.Unit);
+            }
             else if (order.Lines.Count >= CallLimits.MaxOrderLines)
                 return DraftOrderStatus.Full;
             else if (isSubmitted && seenPrice != product.PriceAt(entry.Quantity))
@@ -384,6 +438,64 @@ internal sealed class DraftOrderStore(
         }, cancellationToken);
 
     /// <summary>
+    ///     Gives a line a lower price than it has, for one of its unit, within the rep's discount allowance. It applies at
+    ///     once, and replaces an earlier one. A submitted line goes down from its fixed price.
+    /// </summary>
+    /// <param name="price">Already checked with <see cref="CatalogLimits.IsPrice" />.</param>
+    /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
+    public Task<DraftOrderResult> OverridePriceAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        Guid productId,
+        decimal price,
+        string reason,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, repId, orderId, state, async order =>
+        {
+            if (order.Lines.SingleOrDefault(l => l.ProductId == productId) is not { } line)
+                return DraftOrderStatus.Changed;
+            if (await FindVisibleAsync(locationId, repId, productId, cancellationToken) is not { } product)
+                return DraftOrderStatus.ProductUnavailable;
+            if (state == LocationOrderState.Draft && line.Unit != product.Measure.Unit)
+                return DraftOrderStatus.Changed;
+
+            decimal resolved = line.PriceBeforeOverride ?? line.UnitPrice ?? product.PriceAt(line.Quantity);
+            if (price >= resolved)
+                return DraftOrderStatus.PriceNotLower;
+            if (price < DiscountAllowance.FloorFor(resolved, await ReadDiscountPercentAsync(repId, cancellationToken)))
+                return DraftOrderStatus.BelowFloor;
+
+            (line.OverridePrice, line.OverrideReason) = (price, reason);
+            if (state == LocationOrderState.Pending)
+                (line.UnitPrice, line.PriceBeforeOverride) = (price, resolved);
+            return DraftOrderStatus.Done;
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Gives a line back the price that it has without the rep's lower one. Doing it again changes nothing.
+    /// </summary>
+    /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
+    public Task<DraftOrderResult> RemoveOverrideAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        Guid productId,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, repId, orderId, state, order =>
+        {
+            if (order.Lines.SingleOrDefault(l => l.ProductId == productId) is { } line)
+            {
+                line.UnitPrice = line.PriceBeforeOverride ?? line.UnitPrice;
+                ClearOverride(line);
+            }
+
+            return Task.FromResult(DraftOrderStatus.Done);
+        }, cancellationToken);
+
+    /// <summary>
     ///     Submits a draft and fixes its prices and units, provided that it still is what the rep reviewed. A product
     ///     that has become unavailable since it was added goes through, because it was on sale then. Submitting the
     ///     same order again succeeds without changing it.
@@ -403,12 +515,29 @@ internal sealed class DraftOrderStore(
                 return DraftOrderStatus.ProductUnavailable;
             if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
                 return DraftOrderStatus.Changed;
-            if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line =>
-                    new ReviewedLine(line.ProductId, line.Quantity, sold[line.ProductId].PriceAt(line.Quantity)))))
+
+            decimal discountPercent = await ReadDiscountPercentAsync(repId, cancellationToken);
+            Dictionary<Guid, decimal> resolved =
+                order.Lines.ToDictionary(line => line.ProductId, line => sold[line.ProductId].PriceAt(line.Quantity));
+            if (order.Lines.Any(line =>
+                    line.OverridePrice < DiscountAllowance.FloorFor(resolved[line.ProductId], discountPercent)))
+                return DraftOrderStatus.Changed;
+            if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line => new ReviewedLine(
+                    line.ProductId, line.Quantity, LowerOf(line.OverridePrice, resolved[line.ProductId])!.Value))))
                 return DraftOrderStatus.Changed;
 
             foreach (LocationOrderLine line in order.Lines)
-                line.UnitPrice = sold[line.ProductId].PriceAt(line.Quantity);
+            {
+                decimal price = resolved[line.ProductId];
+                if (line.OverridePrice < price)
+                    (line.UnitPrice, line.PriceBeforeOverride) = (line.OverridePrice, price);
+                else
+                {
+                    line.UnitPrice = price;
+                    ClearOverride(line);
+                }
+            }
+
             order.State = LocationOrderState.Pending;
             order.SubmittedAtUtc = timeProvider.GetUtcNow();
             return DraftOrderStatus.Done;
@@ -513,6 +642,15 @@ internal sealed class DraftOrderStore(
     private async Task<RepProduct?> FindVisibleAsync(
         int locationId, string repId, Guid productId, CancellationToken cancellationToken) =>
         (await products.ReadAtAsync(locationId, repId, [productId], cancellationToken)).SingleOrDefault();
+
+    private Task<decimal> ReadDiscountPercentAsync(string repId, CancellationToken cancellationToken) =>
+        db.Reps.Where(rep => rep.Id == repId).Select(rep => rep.DiscountPercent).SingleOrDefaultAsync(cancellationToken);
+
+    private static decimal? LowerOf(decimal? overridePrice, decimal? resolved) =>
+        overridePrice < resolved ? overridePrice : resolved;
+
+    private static void ClearOverride(LocationOrderLine line) =>
+        (line.OverridePrice, line.OverrideReason, line.PriceBeforeOverride) = (null, null, null);
 
     /// <summary>
     ///     Describes what a product is ordered instead of. Returns null when that is nothing, or a product that the rep

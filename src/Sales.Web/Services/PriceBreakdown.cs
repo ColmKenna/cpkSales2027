@@ -11,7 +11,10 @@ public sealed record PriceCandidate(string Name, string ComparedName, decimal Pr
 }
 
 /// <summary>Why a line has its price: every price that it could have, and which of them is the lowest.</summary>
-/// <param name="Candidates">The Base Price, then the Customer's Price Tiers, then the quantity breaks.</param>
+/// <param name="Candidates">
+///     The Base Price, then the Customer's Price Tiers, then the quantity breaks, then the rep's Price Override if there is
+///     one.
+/// </param>
 /// <param name="Winner">The price that the line has. The first one listed wins a tie.</param>
 /// <param name="RunnerUp">The next lowest price that applies, or null when every other one is the same or there is none.</param>
 public sealed record PriceBreakdown(PriceCandidate[] Candidates, PriceCandidate Winner, PriceCandidate? RunnerUp)
@@ -33,7 +36,8 @@ public sealed record PriceBreakdown(PriceCandidate[] Candidates, PriceCandidate 
     }
 
     /// <summary>Explains the price of one unit on a line with this quantity.</summary>
-    public static PriceBreakdown For(RepProductDto product, decimal quantity)
+    /// <param name="overridePrice">The lower price that the rep gave, or null.</param>
+    public static PriceBreakdown For(RepProductDto product, decimal quantity, decimal? overridePrice = null)
     {
         string unit = product.Measure.Unit;
         PriceCandidate[] candidates =
@@ -48,7 +52,10 @@ public sealed record PriceBreakdown(PriceCandidate[] Candidates, PriceCandidate 
                     $"the {from} price",
                     step.Price,
                     step.FromQuantity <= quantity ? null : $"{Units.Describe(step.FromQuantity, unit)} or more");
-            })
+            }),
+            .. overridePrice is { } price
+                ? [new PriceCandidate("your Price Override", "your Price Override", price)]
+                : Array.Empty<PriceCandidate>()
         ];
 
         // Sorting keeps the order of equal prices, so the first one listed comes first here too.

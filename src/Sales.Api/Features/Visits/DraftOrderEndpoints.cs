@@ -27,6 +27,10 @@ internal static class DraftOrderEndpoints
         decimal? UnitPrice = null,
         Guid? Replaces = null);
 
+    // State is the one that the rep saw, as for a quantity.
+    private sealed record OverridePrice(
+        decimal Price, string? Reason, LocationOrderState State = LocationOrderState.Draft);
+
     private sealed record SubmitOrder(ReviewedLine[]? Lines);
 
     private sealed record ChangedOrder(int Id);
@@ -38,6 +42,8 @@ internal static class DraftOrderEndpoints
         orders.MapPost("/", StartAsync);
         orders.MapPut("/{orderId:int}/lines/{productId:guid}", SetLineAsync);
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}", RemoveLineAsync);
+        orders.MapPut("/{orderId:int}/lines/{productId:guid}/override", OverridePriceAsync);
+        orders.MapDelete("/{orderId:int}/lines/{productId:guid}/override", RemoveOverrideAsync);
         orders.MapPost("/{orderId:int}/submission", SubmitAsync);
         orders.MapPost("/{orderId:int}/cancellation", CancelAsync);
         orders.MapDelete("/{orderId:int}", DeleteAsync);
@@ -100,6 +106,42 @@ internal static class DraftOrderEndpoints
         Describe(await store.RemoveLineAsync(
             locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
 
+    private static async Task<IResult> OverridePriceAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        OverridePrice request,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken)
+    {
+        if (!CatalogLimits.IsPrice(request.Price))
+            return Problem(nameof(OverridePrice.Price), "Enter a price above zero, with at most two decimal places.");
+        if (request.Reason?.Trim() is not { Length: > 0 and <= CallLimits.MaxOverrideReasonLength } reason)
+            return Problem(
+                nameof(OverridePrice.Reason), $"Give a reason of up to {CallLimits.MaxOverrideReasonLength} characters.");
+        return Describe(await store.OverridePriceAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            orderId,
+            productId,
+            request.Price,
+            reason,
+            request.State,
+            cancellationToken));
+    }
+
+    private static async Task<IResult> RemoveOverrideAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken,
+        LocationOrderState state = LocationOrderState.Draft) =>
+        Describe(await store.RemoveOverrideAsync(
+            locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
+
     private static async Task<IResult> SubmitAsync(
         int locationId,
         int orderId,
@@ -142,6 +184,10 @@ internal static class DraftOrderEndpoints
             $"Enter a quantity up to {CallLimits.MaxOrderQuantity} that fits the product's minimum and step."),
         DraftOrderStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
         DraftOrderStatus.LastLine => Problem("Lines", "A submitted order needs at least one product. Cancel it instead."),
+        DraftOrderStatus.PriceNotLower => Problem(
+            nameof(OverridePrice.Price), "Enter less than the line costs now. An override can only lower the price."),
+        DraftOrderStatus.BelowFloor => Problem(
+            nameof(OverridePrice.Price), "The price is lower than your discount allowance reaches."),
         _ => Results.UnprocessableEntity()
     };
 }

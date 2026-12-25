@@ -382,6 +382,14 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     overflow-wrap: anywhere;
 }
 
+.popover .field + .field {
+    margin-top: 1rem;
+}
+
+.override-reason {
+    overflow-wrap: anywhere;
+}
+
 .popover .actions {
     margin-top: 1.25rem;
 }
