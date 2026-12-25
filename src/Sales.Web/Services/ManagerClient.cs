@@ -6,7 +6,7 @@ namespace Sales.Web.Services;
 public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> logger)
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
-    private const string AllowancesPath = "/api/v1/staff/manager/discount-allowances";
+    private const string AllowancesPath = "/api/v1/staff/manager/allowances";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -34,14 +34,14 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             : _sender.DeleteAsync<PermissionChangeDto>(path, cancellationToken);
     }
 
-    /// <summary>Reads every current rep with how far they may lower prices.</summary>
-    internal Task<ApiCallResult<DiscountAllowanceDto[]>> GetDiscountAllowancesAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<DiscountAllowanceDto[]>(AllowancesPath, cancellationToken);
+    /// <summary>Reads every current rep with how far they may lower prices and what they may give free of charge.</summary>
+    internal Task<ApiCallResult<RepAllowanceDto[]>> GetRepAllowancesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepAllowanceDto[]>(AllowancesPath, cancellationToken);
 
-    internal Task<ApiCallResult<DiscountAllowanceDto>> SetDiscountAllowanceAsync(
-        string repId, decimal percent, CancellationToken cancellationToken) =>
-        _sender.PutJsonAsync<DiscountAllowanceDto>(
-            $"{AllowancesPath}/{Uri.EscapeDataString(repId)}", new { percent }, cancellationToken);
+    internal Task<ApiCallResult<RepAllowanceDto>> SetRepAllowanceAsync(
+        string repId, decimal percent, int freePerMonth, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<RepAllowanceDto>(
+            $"{AllowancesPath}/{Uri.EscapeDataString(repId)}", new { percent, freePerMonth }, cancellationToken);
 
     /// <summary>Reads the regions, a region's counties or a county's towns, with who owns each.</summary>
     internal Task<ApiCallResult<TerritoryPageDto>> GetTerritoriesAsync(

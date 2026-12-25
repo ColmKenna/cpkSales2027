@@ -270,6 +270,8 @@ public sealed record RepProductDto(
 
     public string AvailabilityText => AvailabilityNames.Text(Availability);
 
+    public bool IsDiscontinuing => Availability == AvailabilityNames.Discontinuing;
+
     public bool IsOrderable => !IsComingBack && Availability != AvailabilityNames.Unavailable;
 
     private bool IsComingBack => Availability == AvailabilityNames.TemporarilyUnavailable;
@@ -390,6 +392,14 @@ public sealed record DraftOrderLineDto(
     /// <summary>Whether the override is below the floor by now, so that a draft cannot be submitted as it is.</summary>
     public bool NeedsNewPrice { get; init; }
 
+    /// <summary>
+    ///     Whether the rep gives it free of charge. The product can have another line, which the customer pays for.
+    /// </summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>The most that a free line can have now. Null on a line that is paid for.</summary>
+    public decimal? MostFree { get; init; }
+
     /// <summary>Whether the rep's allowance leaves room for a lower price.</summary>
     public bool CanLowerPrice => FloorPrice < ResolvedPrice;
 
@@ -457,6 +467,12 @@ public sealed record DraftOrderDto(
 
     /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
     public decimal DiscountPercent { get; init; }
+
+    /// <summary>How much the rep may give free of charge in a month. It is 0 when they cannot give any.</summary>
+    public int FreePerMonth { get; init; }
+
+    /// <summary>How much of <see cref="FreePerMonth" /> is left in this month.</summary>
+    public decimal FreeRemaining { get; init; }
 
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);

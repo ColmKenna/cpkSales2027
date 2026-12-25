@@ -2248,6 +2248,46 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_NeverGiveMoreFreeThanTheAllowance_When_OrdersRaceForTheLastOfIt()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        var rep = new StaffMember("rep-a", "Colm", null);
+        await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System).AssignAsync(
+            new PlaceKey(CoverageLevel.Location, location), rep, "manager", [new ExpectedMove(null, 1)]);
+        await new RepAllowanceStore(db, new RepStore(db)).SetAsync(rep, new Allowances(0m, 10));
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Plasters", 2m)).Item!.Id;
+        await db.CatalogItems.Where(item => item.Id == product)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, ProductAvailability.Discontinuing));
+
+        // Four orders want 4 each, so only two can have it. Each request is sent twice, as a double click does.
+        Guid[] submissions = [.. Enumerable.Range(0, 4).Select(_ => Guid.NewGuid())];
+        DraftOrderResult[] results = await Task.WhenAll(submissions.Concat(submissions).Select(async submission =>
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new DraftOrderStore(
+                    own,
+                    new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),
+                    new RepProductStore(own, TimeProvider.System),
+                    TestCutOff.FarAway(),
+                    TimeProvider.System)
+                .StartFreeAsync(location, "rep-a", submission, new OrderEntry(product, 4m));
+        }));
+
+        Assert.Equal(4, results.Count(result => result.Status == DraftOrderStatus.Done));
+        Assert.Equal(4, results.Count(result => result.Status == DraftOrderStatus.OverFreeAllowance));
+        Assert.Equal(2, await db.LocationOrders.CountAsync());
+        Assert.Equal(8m, await db.LocationOrderLines.SumAsync(line => line.Quantity));
+    }
+
+    [Fact]
     public async Task Should_NeverChangeAnAcceptedOrder_When_EditsRaceTheCutOff()
     {
         await MigrateAsync();
