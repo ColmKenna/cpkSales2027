@@ -28,7 +28,10 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.AddStaticAssetCompression();
 
-builder.AddSqlServerDbContext<ApplicationDbContext>("IdentityDb");
+string identityDbConnectionString = builder.Configuration.Required("ConnectionStrings:IdentityDb");
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
+    options.UseSqlServer(identityDbConnectionString));
+builder.EnrichSqlServerDbContext<ApplicationDbContext>();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHttpContextAccessor();
@@ -131,6 +134,9 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<MemorySecurityStampCache>();
 builder.Services.AddSingleton<ISecurityStampCache>(sp => sp.GetRequiredService<MemorySecurityStampCache>());
 builder.Services.AddSingleton<ISecurityStampCacheInvalidator>(sp => sp.GetRequiredService<MemorySecurityStampCache>());
+builder.Services.AddSingleton<MemoryCurrentRolesCache>();
+builder.Services.AddSingleton<ICurrentRolesCache>(sp => sp.GetRequiredService<MemoryCurrentRolesCache>());
+builder.Services.AddSingleton<ICurrentRolesCacheInvalidator>(sp => sp.GetRequiredService<MemoryCurrentRolesCache>());
 builder.Services.Configure<SecurityStampValidatorOptions>(options =>
     options.ValidationInterval = TimeSpan.Zero);
 builder.Services.Replace(ServiceDescriptor.Scoped<ISecurityStampValidator, ScalarSecurityStampValidator>());

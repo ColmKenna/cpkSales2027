@@ -4,6 +4,7 @@ using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Options;
 using Duende.IdentityServer.Services;
 using IdentityServerProject.Data;
+using IdentityServerProject.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -99,7 +100,9 @@ public class AdminWebFactory : WebApplicationFactory<Program>
                 optionsBuilder
                     .UseSqlite(sp.GetRequiredService<SqliteConnection>())
                     .AddInterceptors(IdentityCommands);
-                return new ApplicationDbContext(optionsBuilder.Options);
+                return new ApplicationDbContext(
+                    optionsBuilder.Options,
+                    sp.GetRequiredService<ICurrentRolesCacheInvalidator>());
             });
 
             // This harness creates a composite SQLite schema explicitly around host
