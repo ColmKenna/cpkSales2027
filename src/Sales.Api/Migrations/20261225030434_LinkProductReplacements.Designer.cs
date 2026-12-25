@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225024727_CoverRepOwnedLocations")]
-partial class _20261225024727_CoverRepOwnedLocations
+[Migration("20261225030434_LinkProductReplacements")]
+partial class _20261225030434_LinkProductReplacements
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -337,6 +337,24 @@ partial class _20261225024727_CoverRepOwnedLocations
                 b.ToTable("ProductRanges");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("ReplacementId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("ProductId", "ReplacementId");
+
+                b.HasIndex("ReplacementId");
+
+                b.ToTable("ProductReplacements", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProductReplacements_NotItself", "ProductId <> ReplacementId");
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.RangeProduct", b =>
             {
                 b.Property<int>("RangeId")
@@ -502,10 +520,7 @@ partial class _20261225024727_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -640,14 +655,12 @@ partial class _20261225024727_CoverRepOwnedLocations
 
                 b.HasIndex("MainContactId");
 
+                b.HasIndex("TownId");
+
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations");
             });
@@ -1150,6 +1163,21 @@ partial class _20261225024727_CoverRepOwnedLocations
                     .WithMany()
                     .HasForeignKey("ProductId")
                     .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Catalog.ProductReplacement", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ReplacementId")
+                    .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });
 

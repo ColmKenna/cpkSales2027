@@ -767,6 +767,39 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_LinkOneWayOnly_When_TwoProductsAreLinkedBothWaysAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid old = (await catalog.TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        Guid replacement = (await catalog.TryAddAsync("SUN-300", "SPF30 v2 200ml", 12m)).Item!.Id;
+
+        LinkReplacementStatus[] results = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var store = new ProductReplacementStore(own);
+            return i % 2 == 0 ? await store.LinkAsync(old, replacement) : await store.LinkAsync(replacement, old);
+        }));
+
+        Assert.Equal(3, results.Count(status => status == LinkReplacementStatus.Linked));
+        Assert.Equal(3, results.Count(status => status == LinkReplacementStatus.LinkedTheOtherWay));
+        ProductReplacement link = Assert.Single(await db.ProductReplacements.AsNoTracking().ToListAsync());
+
+        // The queries that name replacements run on SQL Server too.
+        await new ProductStore(db, TimeProvider.System).MarkAsync(link.ProductId, ProductAvailability.Discontinuing);
+        string name = link.ProductId == old ? "SPF30 v2 200ml" : "SPF30";
+        Assert.Equal([name], (await catalog.FindByIdAsync(link.ProductId))!.ReplacedBy);
+        Assert.Equal([name], Assert.Single(await new RepProductStore(db, TimeProvider.System)
+            .ReadAsync("rep-a", [link.ProductId])).ReplacedBy);
+        Assert.Equal([name], (await new ProductRetirementStore(db, TimeProvider.System).PreviewAsync(link.ProductId))
+            .Preview!.Product.ReplacedBy.Select(product => product.Name));
+        Assert.Single((await new ProductReplacementStore(db).FindAsync(link.ReplacementId)).Replaces);
+    }
+
+    [Fact]
     public async Task Should_LeaveTheProductInOneRange_When_ItIsRemovedFromEachAtOnceWithoutConsent()
     {
         await MigrateAsync();
@@ -790,8 +823,17 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int last = Assert.Single(await db.RangeProducts.ToListAsync()).RangeId;
         var store = new ProductStore(db, TimeProvider.System);
         Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
-        Assert.True(await store.MarkAsync(product, ProductAvailability.Discontinuing));
+        Assert.Equal(MarkProductStatus.Marked, await store.MarkAsync(product, ProductAvailability.Discontinuing));
         Assert.Equal(ProductAvailability.Discontinuing, (await store.FindAsync(product))!.Availability);
+
+        var retirement = new ProductRetirementStore(db, TimeProvider.System);
+        ProductRetirementPreview preview = (await retirement.PreviewAsync(product)).Preview!;
+        Assert.Equal(new UnavailableProduct(product, "SUN-200", "SPF30", 0, 0, 0), preview.Product);
+        Assert.Single(preview.Ranges);
+        Assert.Equal(RetireProductStatus.Retired, await retirement.RetireAsync(product));
+        Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
+        await store.MarkAsync(product, ProductAvailability.Active, bringBack: true);
+        Assert.Equal(ProductAvailability.Active, (await store.FindAsync(product))!.Availability);
 
         Assert.True((await ranges.RemoveProductAsync(last, product, allowUnavailable: true)).Range!.IsUnavailable);
         Assert.Equal(ProductAvailability.Unavailable, (await store.FindAsync(product))!.Availability);
@@ -1352,8 +1394,19 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 "customer-7", includeAll: list == "all orders", OrderStore.MaxPageLimit, cursor)).NextCursor;
         await readPage(await readPage(null));
 
-        Assert.Equal(2, capture.Commands.Count);
-        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
+        // Each catalog page has items in run-out. Two more queries look up the links to what replaces them, and then
+        // the replacements themselves.
+        int perPage = list == "catalog" ? 3 : 1;
+        Assert.Equal(2 * perPage, capture.Commands.Count);
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in
+                 capture.Commands.Where((_, i) => i % perPage != 0))
+        {
+            long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
+            Assert.True(reads is >= 1 and <= 100, $"Read {reads} pages for:\n{sql}");
+        }
+
+        var pages = capture.Commands.Where((_, i) => i % perPage == 0).ToList();
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in pages)
         {
             long reads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
             XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(_connectionString, sql, parameters);
@@ -1403,6 +1456,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
             INSERT INTO RangeProducts (RangeId, ProductId)
             SELECT r.Id, i.Id FROM ProductRanges r CROSS JOIN CatalogItems i WHERE i.Sku LIKE '%[0-6]';
+
+            INSERT INTO ProductReplacements (ProductId, ReplacementId)
+            SELECT old.Id, new.Id FROM CatalogItems old JOIN CatalogItems new
+                ON new.Sku = CONCAT('SKU-', FORMAT(TRY_CAST(RIGHT(old.Sku, 5) AS int) + 1, '00000'))
+            WHERE LEN(old.Sku) = 9;
 
             UPDATE Orders SET CatalogItemId = item.Id
             FROM Orders JOIN CatalogItems item ON item.Sku = CONCAT('SKU-', FORMAT(Orders.Sequence % 5000 + 1, '00000'));

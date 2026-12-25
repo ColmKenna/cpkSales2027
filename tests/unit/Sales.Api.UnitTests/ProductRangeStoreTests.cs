@@ -236,8 +236,9 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         var products = new ProductStore(_db, TimeProvider.System);
         RangeSummary summer = await CreateAsync("Summer 2027", _lotion);
 
-        Assert.True(await products.MarkAsync(_lotion, ProductAvailability.Discontinuing));
-        Assert.False(await products.MarkAsync(Guid.NewGuid(), ProductAvailability.Discontinuing));
+        Assert.Equal(MarkProductStatus.Marked, await products.MarkAsync(_lotion, ProductAvailability.Discontinuing));
+        Assert.Equal(
+            MarkProductStatus.NotFound, await products.MarkAsync(Guid.NewGuid(), ProductAvailability.Discontinuing));
 
         Assert.Equal(ProductAvailability.Discontinuing, await ReadAvailabilityAsync());
         Assert.True(Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Colm, [_lotion])).IsOrderable);
@@ -262,6 +263,47 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_StayUnavailableUntilBroughtBack_When_TheProductIsRetired()
+    {
+        var products = new ProductStore(_db, TimeProvider.System);
+        var retirement = new ProductRetirementStore(_db, TimeProvider.System);
+        await CreateAsync("Summer 2027", _lotion);
+        RangeSummary core = await CreateAsync("Core stock", _lotion);
+        await products.SetRunOutAsync(_lotion, 5m, UnitOfMeasure.Each);
+
+        ProductRetirementPreview preview = (await retirement.PreviewAsync(_lotion)).Preview!;
+        Assert.Equal(["Core stock", "Summer 2027"], preview.Ranges);
+        Assert.Equal(new UnavailableProduct(_lotion, "SUN-1", "Lotion", 0, 0, 0), preview.Product);
+        Assert.Equal(RetireProductStatus.Retired, await retirement.RetireAsync(_lotion));
+
+        ProductRecord retired = (await products.FindAsync(_lotion))!;
+        Assert.Equal((ProductAvailability.Unavailable, ProductAvailability.Unavailable, null),
+            (retired.Availability, retired.MarkedAs, retired.RunOut));
+        RepProduct seen = Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Colm, [_lotion]));
+        Assert.Equal((true, false), (seen.IsRetired, seen.IsOrderable));
+        Assert.Equal(RetireProductStatus.AlreadyRetired, await retirement.RetireAsync(_lotion));
+        Assert.Equal(RetireProductStatus.AlreadyRetired, (await retirement.PreviewAsync(_lotion)).Status);
+        Assert.Equal(RetireProductStatus.NotFound, await retirement.RetireAsync(Guid.NewGuid()));
+
+        // Ranges make no difference to it, so taking it out of one needs no consent.
+        Assert.Equal(new RemovedFromRange(core.Id, "Core stock", true, true),
+            (await _ranges.RemoveProductAsync(core.Id, _lotion, allowUnavailable: false)).Range);
+        await CreateAsync("Winter 2027", _lotion);
+        Assert.False(await _db.OrderableItems().AnyAsync(item => item.Id == _lotion));
+
+        // Someone who did not see that it is retired cannot bring it back.
+        Assert.Equal(MarkProductStatus.Retired, await products.MarkAsync(_lotion, ProductAvailability.Active));
+        Assert.Equal(SetRunOutStatus.Retired, await products.SetRunOutAsync(_lotion, 5m, UnitOfMeasure.Each));
+        Assert.Equal(MarkProductStatus.Marked,
+            await products.MarkAsync(_lotion, ProductAvailability.Active, bringBack: true));
+        Assert.True(await _db.OrderableItems().AnyAsync(item => item.Id == _lotion));
+
+        // One that was never in a range can be retired too.
+        Assert.Equal(RetireProductStatus.Retired, await retirement.RetireAsync(_spray));
+        Assert.False(await _db.OrderableItems().AnyAsync(item => item.Id == _spray));
+    }
+
+    [Fact]
     public async Task Should_StayListedButNotOrderable_When_TheProductIsTemporarilyUnavailable()
     {
         var products = new ProductStore(_db, TimeProvider.System);
@@ -269,7 +311,9 @@ public sealed class ProductRangeStoreTests : IAsyncLifetime
         await products.SetRunOutAsync(_lotion, 5m, UnitOfMeasure.Each);
         var day = new DateOnly(2027, 10, 25);
 
-        Assert.True(await products.MarkAsync(_lotion, ProductAvailability.TemporarilyUnavailable, day));
+        Assert.Equal(
+            MarkProductStatus.Marked,
+            await products.MarkAsync(_lotion, ProductAvailability.TemporarilyUnavailable, day));
 
         Assert.Equal(ProductAvailability.TemporarilyUnavailable, await ReadAvailabilityAsync());
         Assert.Null((await products.FindAsync(_lotion))!.RunOut);

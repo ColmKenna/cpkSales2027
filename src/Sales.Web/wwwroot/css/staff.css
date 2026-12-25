@@ -133,6 +133,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     flex-shrink: 0;
 }
 
+/* Hidden words in a link scroll with the table instead of widening the page. */
+.table .cell-action {
+    position: relative;
+}
+
 /* A short link in a narrow column stays in one piece. */
 .table .cell-action a {
     overflow-wrap: normal;
