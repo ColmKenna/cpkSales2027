@@ -22,7 +22,10 @@ internal sealed class Location
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
 
-    /// <summary>One of the location's contacts, or null while it has none.</summary>
+    /// <summary>
+    ///     One of the location's contacts, or null while it has none. They stay here when they are marked inactive,
+    ///     until someone replaces them.
+    /// </summary>
     public int? MainContactId { get; init; }
 
     public Contact? MainContact { get; set; }

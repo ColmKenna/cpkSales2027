@@ -263,7 +263,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Should_NeverLeaveAnInactiveMainContact_When_MarkingInactiveRacesWithMakingMain()
+    public async Task Should_ReportEveryInactiveMainContact_When_MarkingInactiveRacesWithMakingMain()
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
@@ -282,13 +282,17 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             int main = (await contacts.AddAsync(customer, shop, $"Main {round}")).Contact!.Id;
             int next = (await contacts.AddAsync(customer, shop, $"Next {round}")).Contact!.Id;
 
+            SetContactActiveResult marked = default;
             await Task.WhenAll(
-                RunAsync(store => store.SetActiveAsync(customer, shop, next, false)),
+                RunAsync(async store => marked = await store.SetActiveAsync(customer, shop, next, false)),
                 round % 2 == 0
                     ? RunAsync(store => store.ReplaceMainAsync(customer, shop, next, main))
                     : RunAsync(store => store.LinkAsync(customer, empty, next)));
 
-            Assert.False(await db.Locations.AnyAsync(l => l.MainContactId != null && !l.MainContact!.IsActive));
+            // Either they became the main contact first, and Head Office is told, or they never did.
+            Assert.Equal(
+                await db.Locations.Where(l => l.MainContactId == next).Select(l => l.Id).ToListAsync(),
+                marked.Change!.NeedReplacement.Select(place => place.Id));
         }
 
         // The application retries this way when the database picks one of two requests to give up.

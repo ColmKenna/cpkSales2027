@@ -19,7 +19,7 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
     private const string Colm = "rep-colm";
     private static readonly DateTimeOffset CutOff = new(2026, 12, 23, 17, 0, 0, TimeSpan.Zero);
 
-    private readonly FakeTimeProvider _clock = new(CutOff.AddHours(-1));
+    private readonly TimerCountingClock _clock = new(CutOff.AddHours(-1));
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private OrderCutOff _cutOff = null!;
@@ -215,13 +215,11 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
         Assert.Equal(LogLevel.Error, Assert.Single(logger.Entries).Level);
         Assert.Equal(LocationOrderState.Pending, (await ReadAsync(order)).State);
 
-        // The wait ends at the cut-off, not a minute after the last attempt.
-        await WaitUntilAsync(() =>
-        {
-            if (_clock.GetUtcNow() < CutOff)
-                _clock.Advance(TimeSpan.FromSeconds(20));
-            return logger.Entries.Count == 2;
-        });
+        // The wait ends at the cut-off, not a minute after the last attempt. The service logs before it starts to wait,
+        // and moving the clock in between would make it wait from the cut-off.
+        await WaitUntilAsync(() => _clock.TimerCount == 1);
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        await WaitUntilAsync(() => logger.Entries.Count == 2);
         await service.StopAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal((LogLevel.Information, "Accepted 1 orders at the order cut-off."),
@@ -284,5 +282,21 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
             Interlocked.Increment(ref _attempts) == 1
                 ? throw new InvalidOperationException("The database is away.")
                 : ValueTask.FromResult(result);
+    }
+
+    /// <summary>Tells how many waits have started, because only those end when the clock moves.</summary>
+    private sealed class TimerCountingClock(DateTimeOffset start) : FakeTimeProvider(start)
+    {
+        private int _timerCount;
+
+        public int TimerCount => Volatile.Read(ref _timerCount);
+
+        public override ITimer CreateTimer(
+            TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            Interlocked.Increment(ref _timerCount);
+            return timer;
+        }
     }
 }

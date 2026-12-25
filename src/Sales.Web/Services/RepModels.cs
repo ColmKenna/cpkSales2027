@@ -84,9 +84,16 @@ public sealed record LocationActivityDto(
     public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
 }
 
+/// <param name="IsActive">False when they need a replacement.</param>
+public sealed record RepMainContactDto(string Name, bool IsActive);
+
 /// <param name="IsAssigned">False when the rep owned the location before but does not now.</param>
 public sealed record RepLocationDto(
-    LocationDto Location, string Customer, string? MainContact, bool IsAssigned, LocationActivityDto[] Recent);
+    LocationDto Location,
+    string Customer,
+    RepMainContactDto? MainContact,
+    bool IsAssigned,
+    LocationActivityDto[] Recent);
 
 /// <param name="UnitPrice">The base price now, without tax.</param>
 /// <param name="Availability">

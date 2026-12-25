@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -42,6 +43,9 @@ public sealed class RepLocationTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Mary Walsh", hub);
         Assert.Contains($"Order {order}: <strong>Pending</strong>", hub);
         Assert.DoesNotContain("No longer assigned to you", hub);
+        Assert.DoesNotContain("replacement needed", hub);
+        await RetireMainContactAsync(shop);
+        Assert.Contains("Mary Walsh (inactive) \u2014 replacement needed", await ReadAsync(browser, hubPath));
 
         using HttpClient other = site.Browser(aoife);
         await AssertStatusAsync(HttpStatusCode.NotFound, other.GetAsync(hubPath));
@@ -121,6 +125,16 @@ public sealed class RepLocationTests(StaffSite site) : IClassFixture<StaffSite>
         int location = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
         await new ContactStore(db).AddAsync(customer, location, "Mary Walsh");
         return new PlaceKey(CoverageLevel.Location, location);
+    }
+
+    private async Task RetireMainContactAsync(PlaceKey location)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        Location shop = await db.Locations.SingleAsync(l => l.Id == location.Id);
+        SetContactActiveResult result = await new ContactStore(db).SetActiveAsync(
+            shop.CustomerId, shop.Id, shop.MainContactId!.Value, false);
+        Assert.Equal(SetContactActiveStatus.Saved, result.Status);
     }
 
     private async Task AssignAsync(PlaceKey place, string repId)
