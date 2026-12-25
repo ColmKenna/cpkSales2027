@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -38,13 +39,25 @@ public sealed class CustomerDetailsModel(
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
-        return await FinishPostAsync(
-            customers.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken),
-            nameof(Name),
-            "This customer already has a location with this name in the town.",
-            created => $"Added {created.Name} in {created.Town.Name}, {created.Town.County}.",
-            _ => RedirectToPage(new { CustomerId }),
-            cancellationToken);
+        ApiCallResult<LocationDto> result = await ReadAccessAsync(
+            customers.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ModelState.AddModelError(nameof(Name), "This customer already has a location with this name in the town.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(nameof(TownId), "This town can't take new locations any more. Choose another.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } created)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Added {created.Name} in {created.Town.Name}, {created.Town.County}.";
+        return RedirectToPage(new { CustomerId });
     }
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)

@@ -28,7 +28,8 @@
     @if (Model.Towns is { Items.Length: 0 })
     {
         <p role="status">
-            No town starts with “@Model.Town”. Check the spelling, or <a asp-page="./Geography">add the town</a> first.
+            No active town starts with “@Model.Town”. Check the spelling, or
+            <a asp-page="./Geography">add or un-archive the town</a> first.
         </p>
     }
     else if (Model.Towns is { } towns)

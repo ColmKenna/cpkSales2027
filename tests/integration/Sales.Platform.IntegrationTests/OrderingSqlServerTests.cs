@@ -708,6 +708,99 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SaveAndRevertAPositionOnce_When_TheSameRequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var rathdrum = new GeoPosition(52.9329, -6.2244);
+        Assert.Equal(rathdrum, (await geography.SetTownPositionAsync(town, rathdrum))!.Position);
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System)
+            .AssignAsync(new PlaceKey(CoverageLevel.Location, shop), new StaffMember("colm", "Colm", null), "manager",
+                [new ExpectedMove(null, 1)]));
+
+        // Only one of the same readings is saved, so going back twice leaves the earlier position in place.
+        await CaptureTwiceAsync(rathdrum);
+        await CaptureTwiceAsync(rathdrum with { Latitude = 52.9339 });
+        IReadOnlyList<RepPosition> positions = await RaceAsync(store => store.ReadAsync(shop, "colm"));
+        Assert.Equal([52.9339, 52.9329], positions.Select(position => position.Latitude));
+        RevertPositionStatus[] reverted = await Task.WhenAll(RevertAsync(), RevertAsync());
+
+        Assert.All(reverted, status => Assert.Equal(RevertPositionStatus.Reverted, status));
+        Assert.Equal(
+            positions[1].Id, Assert.Single(await RaceAsync(store => store.ReadAsync(shop, "colm"))).Id);
+        Assert.Equal(2, await db.LocationPositions.CountAsync());
+
+        Task<RevertPositionStatus> RevertAsync() =>
+            RaceAsync(store => store.RevertAsync(shop, "colm", positions[0].Id));
+
+        async Task CaptureTwiceAsync(GeoPosition position)
+        {
+            CapturePositionResult?[] results = await Task.WhenAll(CaptureAsync(), CaptureAsync());
+            Assert.All(results, result => Assert.Equal(new CapturePositionResult(Far: null), result));
+
+            Task<CapturePositionResult?> CaptureAsync() => RaceAsync(store =>
+                store.CaptureAsync(shop, "colm", new PositionReading(position, 10), isConfirmed: false));
+        }
+
+        async Task<T> RaceAsync<T>(Func<LocationPositionStore, Task<T>> change)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            return await change(new LocationPositionStore(own, coverage, TimeProvider.System));
+        }
+    }
+
+    [Fact]
+    public async Task Should_KeepOneMove_When_TheTownIsMovedToTwoCountiesAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int wexford = (await geography.AddAsync("Wexford", region, null)).Place!.Id;
+        int kildare = (await geography.AddAsync("Kildare", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.County, wicklow), new StaffMember("colm", "Colm", null), "manager",
+            [new ExpectedMove(null, 1)]));
+
+        MoveTownStatus[] results = await Task.WhenAll(MoveAsync(wexford), MoveAsync(kildare));
+
+        Assert.Equal([MoveTownStatus.Moved, MoveTownStatus.ImpactChanged], results.Order());
+        Assert.Equal(
+            results[0] == MoveTownStatus.Moved ? "Wexford" : "Kildare",
+            (await geography.FindTownAsync(town))!.Town.County);
+        Assert.Equal(wicklow, (await db.TownMoves.AsNoTracking().SingleAsync()).FromCountyId);
+        Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
+        Assert.Equal(DeleteTownStatus.InUse, (await geography.DeleteTownAsync(town)).Status);
+
+        async Task<MoveTownStatus> MoveAsync(int county)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            var places = new GeographyStore(own);
+            var owners = new CoverageStore(own, places, new RepStore(own), TimeProvider.System);
+            return await new TownMoveStore(own, places, owners, TimeProvider.System).MoveAsync(
+                town, county, new AgreedTownMove(wicklow, 1, 1, "colm", null), "office");
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneLevelOfBranches_When_LocationsChooseEachOtherAtOnce()
     {
         await MigrateAsync();
@@ -1345,7 +1438,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var coverage = new CoverageStore(db, geography, new RepStore(db), TimeProvider.System);
         await AssignAsync(new PlaceKey(CoverageLevel.County, county), "rep-a", new ExpectedMove(null, 2 * perTown));
         await AssignAsync(new PlaceKey(CoverageLevel.Town, arklow), "rep-b", new ExpectedMove("rep-a", perTown));
-        var store = new RepLocationStore(db, coverage);
+        var store = new RepLocationStore(db, coverage, new LocationPositionStore(db, coverage, TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
         await store.SearchAsync("rep-a", "murphy 0000", null);

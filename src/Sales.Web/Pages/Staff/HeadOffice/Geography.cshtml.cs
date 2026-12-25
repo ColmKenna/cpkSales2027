@@ -37,10 +37,11 @@ public sealed class GeographyModel(HeadOfficeGeographyClient api) : StaffDataPag
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
+        string archived = Listed == GeographyLevel.Town ? " It may be archived." : string.Empty;
         return await FinishPostAsync(
             api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken),
             nameof(Name),
-            $"A {Level} with this name already exists here.",
+            $"A {Level} with this name already exists here.{archived}",
             created => $"Added {created.Name}.",
             created =>
             {

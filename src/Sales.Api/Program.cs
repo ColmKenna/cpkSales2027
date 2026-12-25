@@ -116,6 +116,7 @@ RouteGroupBuilder staff = app.MapGroup("/api/v1/staff")
 staff.MapGet("/access", StaffAuthorization.GetAccessAsync);
 RouteGroupBuilder headOffice = staff.MapGroup("/head-office").RequireStaffRole(StaffRoles.HeadOffice);
 headOffice.MapGeographyEndpoints();
+headOffice.MapTownMoveEndpoints();
 headOffice.MapCustomerEndpoints();
 headOffice.MapContactEndpoints();
 headOffice.MapLocationProfileEndpoints();
