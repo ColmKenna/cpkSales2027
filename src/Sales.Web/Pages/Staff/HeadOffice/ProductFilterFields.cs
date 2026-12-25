@@ -9,7 +9,13 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     binds the first four by the same names.
 /// </summary>
 public sealed record ProductFilterFields(
-    string? Search, int? BrandId, int? SupplierId, int? CategoryId, SearchChoicesDto Choices)
+    string? Search,
+    int? BrandId,
+    int? SupplierId,
+    int? CategoryId,
+    SearchChoicesDto Choices,
+    string? SearchErrorId = null,
+    bool HasSearchError = false)
 {
     internal static IEnumerable<SelectListItem> Options(ProductListItemDto[] entries) =>
         entries.Select(entry => Option(entry.Id, entry.Name, entry.IsArchived));
