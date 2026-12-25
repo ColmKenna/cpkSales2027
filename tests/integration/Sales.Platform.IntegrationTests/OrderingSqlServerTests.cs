@@ -916,6 +916,10 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             (await geography.FindTownAsync(town))!.Town.County);
         Assert.Equal(wicklow, (await db.TownMoves.AsNoTracking().SingleAsync()).FromCountyId);
         Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
+        LocationHistory history = (await coverage.FindLocationCoverageAsync(shop))!.History;
+        AssignmentPeriod period = Assert.Single(history.Assignments);
+        Assert.Equal(("Wicklow", AssignmentEffect.OwnerBefore), (period.Place, period.Effect));
+        Assert.Equal(period.Until, Assert.Single(history.TownMoves).At);
         Assert.Equal(DeleteTownStatus.InUse, (await geography.DeleteTownAsync(town)).Status);
 
         async Task<MoveTownStatus> MoveAsync(int county)

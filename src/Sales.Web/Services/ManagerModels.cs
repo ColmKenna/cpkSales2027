@@ -36,6 +36,27 @@ public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, Re
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
 
+/// <summary>The time in which one assignment reached a location, in Irish time.</summary>
+/// <param name="Level">What the rep was assigned to: Region, County, Town or Location.</param>
+/// <param name="Until">When it stopped reaching the location, or null while it still does.</param>
+/// <param name="Effect">OwnerNow, OwnerBefore or NeverOwner.</param>
+public sealed record AssignmentPeriodDto(
+    string RepName, string Level, string Place, DateTimeOffset From, DateTimeOffset? Until, string Effect)
+{
+    public string PlaceText => Level == "Location" ? "This Location" : $"{Place} ({Level})";
+
+    public string EffectText => Effect switch
+    {
+        "OwnerNow" => "Owner now",
+        "OwnerBefore" => "Owner before",
+        _ => "Never the owner"
+    };
+}
+
+public sealed record CountyChangeDto(string FromCounty, string ToCounty, DateTimeOffset At);
+public sealed record LocationCoverageDto(
+    CoveredPlaceDto[] Path, AssignmentPeriodDto[] Assignments, CountyChangeDto[] TownMoves);
+
 /// <summary>Any region, county, town or location.</summary>
 public sealed record PlaceKeyDto(string Level, int Id)
 {
