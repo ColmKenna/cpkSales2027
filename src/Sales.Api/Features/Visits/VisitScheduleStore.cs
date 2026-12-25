@@ -28,7 +28,7 @@ internal enum ScheduleVisitStatus
 internal sealed record ScheduleVisitResult(
     ScheduleVisitStatus Status, string? Location = null, DateOnly? DueBy = null, string? Problem = null);
 
-/// <summary>Puts a rep's visits on the days that they choose, and takes them off again.</summary>
+/// <summary>Puts a rep's visits on the days that they choose, takes them off again and sets how long they take.</summary>
 internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore coverage, TimeProvider timeProvider)
 {
     private readonly BusinessCalendar _calendar = new(timeProvider);
@@ -49,8 +49,7 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
         CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(async cancellation =>
         {
-            string? name = await coverage.OwnedBy(repId).Where(l => l.Id == locationId).Select(l => l.Name)
-                .SingleOrDefaultAsync(cancellation);
+            string? name = await FindNameAsync(locationId, repId, cancellation);
             if (name is null)
                 return new ScheduleVisitResult(ScheduleVisitStatus.NotFound);
 
@@ -94,4 +93,35 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             await db.SaveChangesAsync(cancellation);
             return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
         }, cancellationToken);
+
+    /// <summary>
+    ///     Sets how long the rep expects a scheduled visit to take. It is one visit however many visits due it completes,
+    ///     so they all get it. The location's own Visit Duration stays as it is.
+    /// </summary>
+    /// <param name="day">The day that the visit is on, today or later.</param>
+    /// <param name="minutes">Null for the location's Visit Duration.</param>
+    public Task<ScheduleVisitResult> SetDurationAsync(
+        int locationId, string repId, DateOnly day, int? minutes, CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            string? name = await FindNameAsync(locationId, repId, cancellation);
+            if (name is null)
+                return new ScheduleVisitResult(ScheduleVisitStatus.NotFound);
+
+            VisitDue[] visits = await db.VisitDues
+                .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open && due.ScheduledOn == day)
+                .ToArrayAsync(cancellation);
+            if (visits.Length == 0 || day < _calendar.Today)
+                return new ScheduleVisitResult(ScheduleVisitStatus.VisitChanged, name);
+
+            foreach (VisitDue due in visits)
+                due.Minutes = minutes;
+            await db.SaveChangesAsync(cancellation);
+            return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
+        }, cancellationToken);
+
+    /// <summary>Returns the location's name, or null when it is not the rep's.</summary>
+    private Task<string?> FindNameAsync(int locationId, string repId, CancellationToken cancellationToken) =>
+        coverage.OwnedBy(repId).Where(l => l.Id == locationId).Select(l => l.Name)
+            .SingleOrDefaultAsync(cancellationToken);
 }

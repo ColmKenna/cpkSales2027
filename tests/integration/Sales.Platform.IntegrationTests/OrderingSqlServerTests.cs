@@ -802,10 +802,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             LocationId = shops[5], Latitude = 52.9, Longitude = -6.2, RepId = "rep-a", CapturedAtUtc = DateTimeOffset.UtcNow
         });
         await db.SaveChangesAsync();
-        var planner = new PlannerStore(db, CoverageOn(db), new BusinessCalendar(TimeProvider.System));
+        var setups = new LocationSetupStore(db);
+        var planner = new PlannerStore(
+            db, CoverageOn(db), setups, new RepWorkingDayStore(db, new RepStore(db)), new BusinessCalendar(TimeProvider.System));
         IReadOnlyList<PlannedLocation> planned = (await planner.ReadAsync("rep-a", today)).Locations;
         Assert.Equal(today, planned.Single(p => p.Location.Id == shops[0]).Visits.Single(v => v.ScheduledOn != null).ScheduledOn);
         Assert.Equal(new GeoPosition(52.9, -6.2), planned.Single(p => p.Location.Id == shops[5]).Position);
+
+        foreach (PlannedLocation location in planned)
+            Assert.Equal((await setups.ReadVisitsAsync(location.Location.Id)).Minutes, location.Minutes);
 
         // The rep schedules a visit on two devices while they also make it on a third.
         Task<ScheduleVisitResult>[] scheduling = [ScheduleAsync(today), ScheduleAsync(today.AddDays(1))];

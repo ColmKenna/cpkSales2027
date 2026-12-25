@@ -33,6 +33,17 @@
     }
     @if (Model.From is { } scheduled)
     {
+        <form method="post" asp-page-handler="Duration" asp-route-week="@week" asp-route-view="@Model.Page.View">
+            <input type="hidden" name="locationId" value="@location.Location.Id" />
+            <input type="hidden" name="day" value="@PlannerModel.Iso(scheduled)" />
+            <label>
+                Minutes for this visit@(location.Minutes is { } usual ? $" (usually {usual})" : null)
+                <input type="number" name="minutes" value="@location.OwnMinutesOn(scheduled)" placeholder="@location.Minutes"
+                       min="@LocationProfileRules.MinVisitMinutes" max="@LocationProfileRules.MaxVisitMinutes" />
+            </label>
+            <button class="btn btn-secondary" type="submit"
+                    aria-label="Save the minutes for @location.Location.Name">Save</button>
+        </form>
         <form method="post" asp-page-handler="Unschedule" asp-route-week="@week" asp-route-view="@Model.Page.View">
             <input type="hidden" name="locationId" value="@location.Location.Id" />
             <input type="hidden" name="from" value="@PlannerModel.Iso(scheduled)" />

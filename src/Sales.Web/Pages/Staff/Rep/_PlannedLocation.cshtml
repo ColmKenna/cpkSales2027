@@ -4,6 +4,10 @@
     PlannedLocationDto location = Model.Location;
 }
 <div>@location.Customer</div>
+@if (location.Unscheduled.Any() && location.UnscheduledMinutes is { } minutes)
+{
+    <div>Takes @DayLoad.Format(minutes)</div>
+}
 @foreach (string deadline in location.DescribeDeadlines(today))
 {
     <div>@deadline</div>

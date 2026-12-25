@@ -6,10 +6,39 @@ namespace Sales.Web.Services;
 /// <param name="State">Open, Done or Cancelled.</param>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
+/// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
 public sealed record PlannedVisitDto(
-    DateOnly StartsOn, DateOnly EndsOn, string State, bool IsOverdue, DateOnly? ScheduledOn, bool NeedsDay)
+    DateOnly StartsOn,
+    DateOnly EndsOn,
+    string State,
+    bool IsOverdue,
+    DateOnly? ScheduledOn,
+    bool NeedsDay,
+    int? Minutes = null)
 {
     public bool IsDone => State == "Done";
+}
+
+/// <summary>How much fits in each of the rep's days.</summary>
+/// <param name="TravelMinutes">The Travel Allowance, which counts once for each visit.</param>
+public sealed record WorkingDayDto(int Minutes, int TravelMinutes);
+
+/// <summary>What a day's visits take together, with travel.</summary>
+/// <param name="WorkingDayMinutes">How long the rep works.</param>
+/// <param name="WithoutDuration">How many of the visits count for their travel only, as nobody has said how long they take.</param>
+public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDuration)
+{
+    public bool IsOver => Minutes > WorkingDayMinutes;
+
+    /// <summary>Such as "8h 20m of 8h · Over by 20m" or "5h 15m of 8h".</summary>
+    public string Text => $"{Format(Minutes)} of {Format(WorkingDayMinutes)}" +
+        (IsOver ? $" · Over by {Format(Minutes - WorkingDayMinutes)}" : "");
+
+    /// <summary>Such as "8h 20m", "8h" or "20m".</summary>
+    public static string Format(int minutes) =>
+        minutes < 60 ? $"{minutes}m"
+        : minutes % 60 == 0 ? $"{minutes / 60}h"
+        : $"{minutes / 60}h {minutes % 60}m";
 }
 
 /// <summary>What became of a visit that the rep scheduled.</summary>
@@ -20,12 +49,14 @@ public sealed record ScheduledVisitDto(string Location, DateOnly? DueBy);
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
 /// <param name="Position">The location's own position, or null while it has none.</param>
 /// <param name="Closure">When it is closed for a while, now or later, or null.</param>
+/// <param name="Minutes">Its Visit Duration, or null when nobody has said.</param>
 public sealed record PlannedLocationDto(
     LocationDto Location,
     string Customer,
     PositionDto? TownPosition,
     PositionDto? Position,
     ClosedDaysDto? Closure,
+    int? Minutes,
     PlannedVisitDto[] Visits)
 {
     /// <summary>The visits that need a day, first deadline first.</summary>
@@ -49,6 +80,18 @@ public sealed record PlannedLocationDto(
 
     /// <summary>Whether a visit is still to be made on a day, so that the rep can choose another.</summary>
     public bool CanMove(DateOnly day) => Visits.Any(visit => visit.ScheduledOn == day && !visit.NeedsDay && !visit.IsDone);
+
+    /// <summary>How long the rep expects the visit on a day to take, or null when it takes the usual time.</summary>
+    public int? OwnMinutesOn(DateOnly day) => Longest(Visits.Where(visit => visit.ScheduledOn == day));
+
+    /// <summary>How long the visit on a day takes, or null when nobody has said.</summary>
+    public int? MinutesOn(DateOnly day) => OwnMinutesOn(day) ?? Minutes;
+
+    /// <summary>How long the visit that needs a day takes, or null when nobody has said.</summary>
+    public int? UnscheduledMinutes => Longest(Unscheduled) ?? Minutes;
+
+    /// <summary>One Call can complete several visits, so together they take as long as the longest.</summary>
+    private static int? Longest(IEnumerable<PlannedVisitDto> visits) => visits.Max(visit => visit.Minutes);
 
     /// <summary>Says why a visit can't be scheduled on a day, or null when it can.</summary>
     /// <param name="from">The day that it is moved from, or null when it needs a day.</param>
@@ -86,8 +129,10 @@ public sealed record PlannerTown(TownDto Town, IReadOnlyList<PlannedLocationDto>
 
 /// <param name="Today">The day in Ireland that this was read on.</param>
 /// <param name="WeekStartsOn">The Monday of the week.</param>
+/// <param name="WorkingDay">How much fits in each of the rep's days.</param>
 /// <param name="Locations">Those with a visit in the week, or one that needs a day, in list order.</param>
-public sealed record PlannerDto(DateOnly Today, DateOnly WeekStartsOn, PlannedLocationDto[] Locations)
+public sealed record PlannerDto(
+    DateOnly Today, DateOnly WeekStartsOn, WorkingDayDto WorkingDay, PlannedLocationDto[] Locations)
 {
     public IEnumerable<DateOnly> Days => Enumerable.Range(0, 7).Select(WeekStartsOn.AddDays);
 
@@ -107,6 +152,21 @@ public sealed record PlannerDto(DateOnly Today, DateOnly WeekStartsOn, PlannedLo
 
     public IEnumerable<PlannedLocationDto> On(DateOnly day) =>
         Locations.Where(location => location.Visits.Any(visit => visit.ScheduledOn == day));
+
+    /// <summary>
+    ///     How full a day is, visits already made included. Null when it has none, and once it has passed, as nothing can
+    ///     be planned on it.
+    /// </summary>
+    public DayLoad? LoadOn(DateOnly day)
+    {
+        int?[] visits = day < Today ? [] : [.. On(day).Select(location => location.MinutesOn(day))];
+        return visits.Length == 0
+            ? null
+            : new DayLoad(
+                visits.Sum(minutes => minutes ?? 0) + visits.Length * WorkingDay.TravelMinutes,
+                WorkingDay.Minutes,
+                visits.Count(minutes => minutes is null));
+    }
 
     /// <summary>The letters that stand for a day. Tuesday and Thursday, and the weekend, need two to differ.</summary>
     public static string Mark(DateOnly day) => day.DayOfWeek switch

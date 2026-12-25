@@ -169,6 +169,26 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
     }
 
     /// <summary>
+    ///     Reads the Visit Duration of many locations at once, as <see cref="LocationVisits.Minutes" /> settles it.
+    ///     Locations without one are left out.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<int, int>> ReadVisitMinutesAsync(
+        IReadOnlyCollection<int> locationIds, CancellationToken cancellationToken = default)
+    {
+        Dictionary<int, int> minutes = await db.LocationProfileLinks.AsNoTracking()
+            .Where(link => locationIds.Contains(link.LocationId) && link.Profile.VisitMinutes != null)
+            .GroupBy(link => link.LocationId)
+            .Select(links => new { LocationId = links.Key, Minutes = links.Max(link => link.Profile.VisitMinutes!.Value) })
+            .ToDictionaryAsync(links => links.LocationId, links => links.Minutes, cancellationToken);
+        foreach (var own in await db.LocationVisitPlans.AsNoTracking()
+                     .Where(plan => locationIds.Contains(plan.LocationId) && plan.Minutes != null)
+                     .Select(plan => new { plan.LocationId, Minutes = plan.Minutes!.Value })
+                     .ToListAsync(cancellationToken))
+            minutes[own.LocationId] = own.Minutes;
+        return minutes;
+    }
+
+    /// <summary>
     ///     Replaces all of it at once. Nothing is saved unless the location still has the setup that the caller saw,
     ///     so nobody's change is undone unseen. Saving what is there already always works.
     /// </summary>

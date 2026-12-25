@@ -60,14 +60,18 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             return false;
 
         db.VisitDues.RemoveRange(changes.Unwanted);
-        List<DateOnly> days = [.. changes.Unwanted.Select(due => due.ScheduledOn).OfType<DateOnly>()];
+        List<(DateOnly Day, int? Minutes)> planned =
+        [
+            .. changes.Unwanted.Where(due => due.ScheduledOn is not null)
+                .Select(due => (due.ScheduledOn!.Value, due.Minutes))
+        ];
         foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
         {
             // The day that was on time is in a later period now.
             if (due.ScheduledOn is { } day && day <= due.EndsOn && day > endsOn)
             {
-                days.Add(day);
-                due.ScheduledOn = null;
+                planned.Add((day, due.Minutes));
+                (due.ScheduledOn, due.Minutes) = (null, null);
             }
 
             due.EndsOn = endsOn;
@@ -96,15 +100,15 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         }
 
         // The rep still plans to visit on the days that they chose, so the visits of those periods take them over.
-        days.RemoveAll(day => day < _calendar.Today);
-        if (days.Count > 0)
+        planned.RemoveAll(visit => visit.Day < _calendar.Today);
+        if (planned.Count > 0)
         {
             await db.VisitDues.Where(due => due.LocationId == locationId).LoadAsync(cancellationToken);
-            foreach (DateOnly day in days)
+            foreach ((DateOnly day, int? minutes) in planned)
                 if (db.VisitDues.Local.SingleOrDefault(due =>
                         due.LocationId == locationId && due.StartsOn <= day && due.EndsOn >= day &&
                         due.NeedsDay(_calendar.Today)) is { } due)
-                    due.ScheduledOn = day;
+                    (due.ScheduledOn, due.Minutes) = (day, minutes);
         }
 
         await db.SaveChangesAsync(cancellationToken);
