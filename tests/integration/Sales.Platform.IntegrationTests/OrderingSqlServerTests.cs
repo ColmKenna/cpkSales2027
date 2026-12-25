@@ -2303,8 +2303,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await db.Database.MigrateAsync();
 
         // Its first day is the one on which it was created in Ireland, where it was past midnight.
-        CurrentPromotion promotion = Assert.Single(await new PromotionStore(db, TimeProvider.System).ListAsync());
-        Assert.Equal((true, new DateOnly(2026, 7, 2), null), (promotion.IsLive, promotion.StartsOn, promotion.EndsOn));
+        PromotionSummary promotion =
+            Assert.Single((await new PromotionStore(db, TimeProvider.System).ListAsync()).Items).Promotion;
+        Assert.Equal((new DateOnly(2026, 7, 2), null), (promotion.StartsOn, promotion.EndsOn));
         Assert.Empty(promotion.PriceTiers.Concat(promotion.Customers));
         BuyXGetYTerms terms = Assert.IsType<BuyXGetYTerms>(promotion.Terms);
         Assert.Equal(("SPF30", 10m, 2m, 0m), (terms.TriggerName, terms.TriggerQuantity, terms.RewardQuantity, terms.RewardPrice));
@@ -2417,6 +2418,17 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             location, "rep-a", fourth, [new(spf30, 2m, 10m)], [new(threshold, 1m, 2.5m)])).Status);
         LocationOrderOffer spend = Assert.Single(await SavedOffer.ReadAsync(db, fourth, TestContext.Current.CancellationToken));
         Assert.Equal((20m, 2.5m), (Assert.IsType<SpendThresholdPromotion>(spend.Promotion).MinimumSpend, spend.Discount));
+
+        // Aftersun is retired by now, so the bundle cannot apply, and the first promotion has ended.
+        Assert.Equal(
+            [("Any 3", 2, null), ("Not theirs", null, null), ("Spend 20", null, null),
+                ("Starter", 2, PromotionObstacleReason.ProductsUnavailable), ("Summer", (int?)1, (PromotionObstacleReason?)null)],
+            (await promotions.ListAsync()).Items
+                .Select(listed => (listed.Promotion.Terms.Name, listed.ProductCount, listed.Obstacle?.Reason)));
+        Assert.Empty((await promotions.ListAsync(PromotionStatus.Scheduled)).Items);
+        ListedPromotion ended = Assert.Single((await promotions.ListAsync(PromotionStatus.Ended)).Items);
+        Assert.Equal((promotion, 2), (ended.Promotion.Id, ended.ProductCount));
+        Assert.NotNull(ended.EndedEarlyOn);
 
         static DraftOrderStore Store(OrderingDbContext own) => new(
             own,

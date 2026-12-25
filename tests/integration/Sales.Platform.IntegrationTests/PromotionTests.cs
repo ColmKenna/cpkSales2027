@@ -128,6 +128,57 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_ShowWhatIsWithinReachAndWhatIsLost_When_ARepChangesQuantities()
+    {
+        Guid trigger = await AddProductAsync("Reach SPF30", 10m), reward = await AddProductAsync("Reach Aftersun", 8m),
+            other = await AddProductAsync("Reach Balm", 5m);
+        await CreateAsync(new
+        {
+            name = "Reach summer", triggerProductId = trigger, triggerQuantity = 10, rewardProductId = reward, rewardQuantity = 2
+        });
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string bundle = $"{BundlePage}?Products={trigger},{other}";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, bundle, await ReadAsync(office, bundle),
+            Bundle("Reach pair", "14", (trigger, "1"), (other, "1"))));
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string order = await StartAsync(browser, location, trigger, "8"), pad = $"{order}?tab=pad";
+
+        string page = await ReadAsync(browser, pad);
+        Assert.Contains("Within reach", page);
+        Assert.Contains($"Add 2 more Reach SPF30 to get 2 Reach Aftersun free, worth {16m:C}", page);
+        Assert.Contains($"Add 1 Reach Balm to get 1 set for {14m:C}, saving {1m:C}", page);
+        Assert.Contains("Change Reach SPF30", page);
+
+        // The link for a product that is not on the order opens its popover on the order pad.
+        string add = page[..page.IndexOf(">Add Reach Balm<", StringComparison.Ordinal)].Split(@"href=""")[^1].Split('"')[0];
+        Assert.Contains(@"id=""popover""", await ReadAsync(browser, add));
+
+        page = await SetAsync("10", null);
+        Assert.Contains($"Offers save the Customer <strong>{16m:C}</strong> on this Order.", page);
+        Assert.Contains($"2 Reach Aftersun free: <strong>worth {16m:C}</strong>", page);
+        Assert.DoesNotContain("no longer applies", page);
+
+        Assert.Contains("to get another 2 Reach Aftersun free", await SetAsync("16", null));
+
+        // The alert is where the page opens, and goes away again.
+        const string lost = "Reach summer no longer applies. The Order had 2 Reach Aftersun free.";
+        Assert.Contains(lost, await SetAsync("9", "offers"));
+        page = await ReadAsync(browser, pad);
+        Assert.DoesNotContain("no longer applies", page);
+        Assert.Contains("Add 1 more Reach SPF30", page);
+
+        async Task<string> SetAsync(string quantity, string? fragment)
+        {
+            using HttpResponseMessage changed = await PostAsync(
+                browser, $"{order}?handler=Set&tab=pad&productId={trigger}", page, ("OrderQuantity", quantity));
+            string address = changed.Headers.Location!.OriginalString;
+            Assert.EndsWith($"#{fragment ?? $"product-{trigger}"}", address);
+            return await ReadAsync(browser, address.Split('#')[0]);
+        }
+    }
+
+    [Fact]
     public async Task Should_BuyFromARange_When_HeadOfficeChoosesOne()
     {
         Guid reward = await AddProductAsync("Range reward", 8m), member = await AddProductAsync("Range member", 8m);
@@ -192,7 +243,7 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         string draft = await ReadAsync(browser, review);
         foreach (Guid product in new[] { aftersun, balm })
         {
-            Assert.DoesNotContain("Offers on this Order", draft);
+            Assert.DoesNotContain($"1 set for {18m:C}: <strong>", draft);
             await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
                 browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "1")));
             draft = await ReadAsync(browser, review);
@@ -459,7 +510,8 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         using HttpClient browser = site.Browser(rep);
         string order = await StartAsync(browser, location, product, "49"), review = $"{order}?tab=review";
         string draft = await ReadAsync(browser, review);
-        Assert.DoesNotContain("Offers on this Order", draft);
+        Assert.Contains($"Add {10m:C} more for {25m:C} off", draft);
+        Assert.DoesNotContain("Taken off by offers", draft);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
             browser, $"{order}?handler=Set&productId={product}", draft, ("OrderQuantity", "50")));
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
@@ -538,9 +590,10 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, form, page, [
             .. terms, ("Reach.Audience", "Customers"), ("Reach.CustomerIds", $"{customer}"),
             ("Reach.CustomerIds", $"{second}"), ("Reach.StartsOn", first), ("Reach.EndsOn", first)]));
-        string list = await ReadAsync(office, PromotionsPage), day = start.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
-        Assert.Contains($"{name} starts on {day}.", list);
-        string scheduled = list[list.IndexOf("Scheduled promotions", StringComparison.Ordinal)..];
+        string scheduledPage = $"{PromotionsPage}?status=Scheduled";
+        string scheduled = await ReadAsync(office, scheduledPage), day = start.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+        Assert.Contains($"{name} starts on {day}.", scheduled);
+        Assert.DoesNotContain($"<strong>{name}</strong>", await ReadAsync(office, PromotionsPage));
         Assert.Contains($"<strong>{name}</strong>", scheduled);
         Assert.Contains($"From {day} to {day}", scheduled);
         Assert.Contains("<summary>For 2 Customers</summary>", scheduled);
@@ -550,9 +603,14 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
         await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
             promotion = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Promotions
                 .Where(p => p.Name == name).Select(p => p.Id).SingleAsync();
-        Assert.Contains("It will never start. You can't undo this.", await ReadAsync(office, $"{PromotionsPage}?end={promotion}"));
-        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(office, $"{PromotionsPage}?handler=End", list, ("End", $"{promotion}")));
-        Assert.DoesNotContain($"<strong>{name}</strong>", await ReadAsync(office, PromotionsPage));
+        Assert.Contains("It will never start. You can't undo this.", await ReadAsync(office, $"{scheduledPage}&end={promotion}"));
+        using HttpResponseMessage cancelled = await PostAsync(
+            office, $"{scheduledPage}&handler=End", scheduled, ("End", $"{promotion}"));
+        Assert.Equal(scheduledPage, cancelled.Headers.Location!.OriginalString);
+        Assert.DoesNotContain($"<strong>{name}</strong>", await ReadAsync(office, scheduledPage));
+        string ended = await ReadAsync(office, $"{PromotionsPage}?status=Ended");
+        Assert.Contains($"<strong>{name}</strong>", ended);
+        Assert.Contains($"From {day} to {day}. Cancelled on ", ended);
     }
 
     [Fact]
@@ -588,6 +646,43 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Equal(SetCustomerPriceTiersStatus.Saved, await scope.ServiceProvider
                 .GetRequiredService<CustomerPriceTierStore>().SetAsync(customer, [tier], []));
         Assert.Contains("2 Tier offer SPF30 free", await ReadAsync(browser, review));
+    }
+
+    [Fact]
+    public async Task Should_FlagIt_When_AProductThatItNeedsIsUnavailable()
+    {
+        Guid bought = await AddProductAsync("Flagged SPF30", 10m), reward = await AddProductAsync("Flagged Aftersun", 8m);
+        await CreateAsync(new
+        {
+            name = "Flagged offer", triggerProductId = bought, triggerQuantity = 10, rewardProductId = reward, rewardQuantity = 2
+        });
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string list = await ReadAsync(office, PromotionsPage);
+        Assert.Contains("Buy X Get Y · 2 products", OfferIn(list));
+        Assert.DoesNotContain("Cannot apply", OfferIn(list));
+
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CatalogItems
+                .Where(item => item.Id == bought || item.Id == reward)
+                .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, ProductAvailability.TemporarilyUnavailable));
+        list = await ReadAsync(office, $"{PromotionsPage}?status=Live");
+        Assert.Contains("no new Order can earn the promotion", list);
+        Assert.Matches(
+            $@"<strong>Cannot apply:</strong>\s*<a href=""/head-office/products/{reward}"">Flagged Aftersun</a>\s*and " +
+            $@"<a href=""/head-office/products/{bought}"">Flagged SPF30</a>\s*can't be ordered now\.", OfferIn(list));
+
+        static string OfferIn(string page) => page.Split("<strong>Flagged offer</strong>")[1].Split("</li>")[0];
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheList_When_ItsStatusIsNotOne()
+    {
+        StaffSite.Account account = site.CreateAccount([StaffRoles.HeadOffice]);
+        using HttpClient office = site.Browser(account), api = site.Api(account);
+        foreach (string query in new[] { "status=live", "status=Draft", "after=x" })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, office.GetAsync($"{PromotionsPage}?{query}"));
+        foreach (string query in new[] { "status=Draft", "status=7", "after=x" })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync($"{PromotionsApi}?{query}"));
     }
 
     [Fact]

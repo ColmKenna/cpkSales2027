@@ -82,7 +82,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -470,6 +470,10 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-bottom: 1px solid var(--border-control);
 }
 
+.actions + .tabs {
+    margin-top: 1.25rem;
+}
+
 .tabs a {
     display: inline-flex;
     align-items: center;
@@ -577,6 +581,19 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     align-content: center;
     color: var(--accent);
     cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.offers h3 {
+    margin: 1.5rem 0 .5rem;
+    font-size: 1rem;
+}
+
+.offers .alert p {
+    margin: 0;
+}
+
+.offers li {
     overflow-wrap: anywhere;
 }
 

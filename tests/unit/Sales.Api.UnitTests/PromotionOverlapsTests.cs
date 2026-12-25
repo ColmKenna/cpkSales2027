@@ -57,7 +57,7 @@ public sealed class PromotionOverlapsTests : IAsyncLifetime
         Assert.Equal((other, "Old", get * (10 / buy) * 8m, 16m),
             (overlap.Promotion.Id, overlap.Promotion.Terms.Name, overlap.Saving, overlap.AddedSaving));
         Assert.Equal(new OrderedProduct("SPF30", 10m, Each), Assert.Single(overlap.Order));
-        Assert.Single(await _promotions.ListAsync());
+        Assert.Single((await _promotions.ListAsync()).Items);
 
         // Another promotion that the caller has not seen asks again.
         int second = await SaveAsync(_promotions.AddAsync(Reward("Better", 10m, 9m)));

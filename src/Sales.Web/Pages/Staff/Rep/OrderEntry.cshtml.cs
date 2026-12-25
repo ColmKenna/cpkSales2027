@@ -112,6 +112,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>Shown on the location's page, or on the order's own when that can no longer be changed.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 
+    /// <summary>What to say about the offers that the rep's last change took off the order.</summary>
+    [TempData] public string[]? LostOffers { get; set; }
+
     public string? ErrorMessage { get; private set; }
     public DraftOrderDto Order { get; private set; } = null!;
     public RepCategoryDto[] Categories { get; private set; } = [];
@@ -166,7 +169,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 new SeenOrder(LocationId, orderId, WasPending), line, ReadSeenPrice(quantity), Replaces, cancellationToken)
             : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken));
         if (result.Value is { } changed)
-            return ShowAgain(changed.Id, Replaces ?? productId);
+            return ShowAgain(changed, Replaces ?? productId);
 
         // Trying again from the same popover sends the same submission id, so it cannot start a second order.
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
@@ -203,7 +206,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         return result.Value is null
             ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
-            : ShowAgain(orderId, productId);
+            : ShowAgain(result.Value, productId);
     }
 
     /// <summary>Gives the popover's product free of charge, or changes how much. It applies at once.</summary>
@@ -219,7 +222,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ? api.SetFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), line, cancellationToken)
             : api.StartFreeOrderAsync(LocationId, SubmissionId, line, cancellationToken));
         if (result.Value is { } changed)
-            return ShowAgain(changed.Id, productId, isFree: true);
+            return ShowAgain(changed, productId, isFree: true);
 
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
         {
@@ -253,7 +256,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             api.RemoveFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
         return result.Value is null
             ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
-            : ShowAgain(orderId, productId);
+            : ShowAgain(result.Value, productId);
     }
 
     /// <summary>Gives a product on the order the lower price that the rep entered. It applies at once.</summary>
@@ -269,8 +272,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(api.OverridePriceAsync(
             new SeenOrder(LocationId, orderId, WasPending), productId, price, reason, cancellationToken));
-        if (result.Value is not null)
-            return ShowAgain(orderId, productId);
+        if (result.Value is { } changed)
+            return ShowAgain(changed, productId);
 
         // The API compares the price with what the line costs and with the allowance now, and so does the page.
         if (result.StatusCode == HttpStatusCode.BadRequest &&
@@ -293,7 +296,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The Price Override was not removed.", cancellationToken)
-            : ShowAgain(orderId, productId);
+            : ShowAgain(result.Value, productId);
     }
 
     /// <summary>Submits the order as the rep reviewed it. Submitting it twice is safe.</summary>
@@ -457,6 +460,22 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         return values;
     }
 
+    /// <summary>
+    ///     The route values that open the popover for a product that an offer still needs. One that is not on the order is
+    ///     found on the order pad by its code.
+    /// </summary>
+    internal Dictionary<string, string> At(MissingProductDto missing)
+    {
+        NamedProductDto product = missing.Product!;
+        if (missing.IsOnOrder)
+            return Here(product.Id);
+
+        Dictionary<string, string> values = AtTab(PadTab);
+        values["search"] = product.Sku;
+        values["productId"] = product.Id.ToString();
+        return values;
+    }
+
     /// <summary>The route values of a tab. A missing order id is left out, because an empty one makes no address.</summary>
     internal Dictionary<string, string> AtTab(string tab)
     {
@@ -538,10 +557,16 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
-    // The rep comes back to the product that they changed.
-    private RedirectToPageResult ShowAgain(int orderId, Guid productId, bool isFree = false)
+    // The rep comes back to the product that they changed, or to the offers when the change took any away.
+    private RedirectToPageResult ShowAgain(ChangedOrderDto changed, Guid productId, bool isFree = false)
     {
-        OrderId = orderId;
+        OrderId = changed.Id;
+        if (changed.LostOffers is { Length: > 0 } lost)
+        {
+            LostOffers = Array.ConvertAll(lost, offer => offer.LostText);
+            return RedirectToPage(null, null, Here(), "offers");
+        }
+
         return RedirectToPage(null, null, Here(), $"{(isFree && Tab == ReviewTab ? "free" : "product")}-{productId}");
     }
 

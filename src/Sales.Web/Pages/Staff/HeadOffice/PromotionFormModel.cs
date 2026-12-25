@@ -157,9 +157,13 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
             return Page();
         }
 
-        StatusMessage = Reach.StartsOn is { } day && day > ReachFields!.Choices.Today
-            ? $"{Name!.Trim()} starts on {PromotionDto.FormatDay(day)}."
-            : $"{Name!.Trim()} is live.";
+        if (Reach.StartsOn is { } day && day > ReachFields!.Choices.Today)
+        {
+            StatusMessage = $"{Name!.Trim()} starts on {PromotionDto.FormatDay(day)}.";
+            return RedirectToPage("./Promotions", new { status = PromotionStatusNames.Scheduled });
+        }
+
+        StatusMessage = $"{Name!.Trim()} is live.";
         return RedirectToPage("./Promotions");
     }
 }

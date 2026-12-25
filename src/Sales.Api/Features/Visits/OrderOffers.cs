@@ -58,6 +58,22 @@ internal sealed record OrderOffer(
     public IReadOnlyList<MatchedLine> Matched { get; init; } = [];
 }
 
+/// <summary>How much more of a product an order needs. ProductId is null when it can be any product that counts.</summary>
+internal sealed record MissingQuantity(Guid? ProductId, decimal Quantity, UnitOfMeasure Unit);
+
+/// <summary>An offer that an order would have, or have more of, with a little more on it.</summary>
+/// <param name="Missing">What to add for it.</param>
+/// <param name="Gains">How much more of the reward the order would earn, or how many more sets it would have.</param>
+/// <param name="Saving">What the customer would save more than now, with the whole reward on the order.</param>
+/// <param name="IsRepeat">Whether the order has earned the offer already, and would do so once more.</param>
+internal sealed record OfferWithinReach(
+    OfferCandidate Candidate, IReadOnlyList<MissingQuantity> Missing, decimal Gains, decimal Saving, bool IsRepeat);
+
+/// <summary>A spend threshold that an order nearly comes to.</summary>
+/// <param name="MoreSpend">What is still missing.</param>
+/// <param name="InsteadOf">What the threshold that the order has now takes off, or zero without one.</param>
+internal sealed record SpendWithinReach(SpendThresholdPromotion Promotion, decimal MoreSpend, decimal InsteadOf);
+
 /// <summary>
 ///     Works out what promotions do for an order. What is bought counts towards one offer only, so offers are
 ///     never added together: the one that saves the customer most goes first, and the others use what it leaves. A spend
@@ -71,6 +87,10 @@ internal static class OrderOffers
     /// </summary>
     /// <param name="lines">One for each product. An offer uses the first ones first.</param>
     public static IReadOnlyList<OrderOffer> Find(
+        IReadOnlyList<OfferLine> lines, IEnumerable<OfferCandidate> candidates) => Share(lines, candidates).Offers;
+
+    /// <summary>Finds the offers, and how much of each line they leave.</summary>
+    private static (IReadOnlyList<OrderOffer> Offers, Dictionary<Guid, decimal> Left) Share(
         IReadOnlyList<OfferLine> lines, IEnumerable<OfferCandidate> candidates)
     {
         List<OfferCandidate> waiting = [.. candidates.OrderBy(candidate => candidate.Promotion.Age)];
@@ -80,11 +100,150 @@ internal static class OrderOffers
         {
             OrderOffer[] possible = [.. waiting.Select(candidate => WorkOut(candidate, lines, left)).OfType<OrderOffer>()];
             if (possible.Where(offer => offer.Applies).MaxBy(offer => offer.Worth) is not { } best)
-                return [.. offers, .. possible];
+                return ([.. offers, .. possible], left);
 
             offers.Add(best with { ProductIds = Use(best, lines, left) });
             waiting.Remove(best.Candidate);
         }
+    }
+
+    /// <summary>
+    ///     Lists the offers that the order has at least half of the products for, and those that it has already and could
+    ///     have once more. Each one is tried out, so it is listed only when the customer would save more than now. The one
+    ///     that saves most comes first.
+    /// </summary>
+    /// <param name="lines">One for each product, as for <see cref="Find" />.</param>
+    /// <param name="order">
+    ///     Returns the line that a product would have with at least a quantity, or null when that cannot be ordered.
+    /// </param>
+    public static IReadOnlyList<OfferWithinReach> FindWithinReach(
+        IReadOnlyList<OfferLine> lines,
+        IReadOnlyList<OfferCandidate> candidates,
+        Func<Guid, decimal, OfferLine?> order)
+    {
+        (IReadOnlyList<OrderOffer> offers, Dictionary<Guid, decimal> left) = Share(lines, candidates);
+        decimal value = offers.Sum(ValueOf);
+        return
+        [
+            .. candidates.Select(TryOut).OfType<OfferWithinReach>()
+                .OrderByDescending(offer => offer.Saving)
+                .ThenBy(offer => offer.Candidate.Promotion.Age)
+        ];
+
+        OfferWithinReach? TryOut(OfferCandidate candidate)
+        {
+            foreach (OfferLine[] raised in WaysToReach(candidate, lines, left, order))
+            {
+                OfferLine[] tried =
+                [
+                    .. lines.Select(line => Array.Find(raised, other => other.ProductId == line.ProductId) ?? line),
+                    .. raised.Where(line => lines.All(other => other.ProductId != line.ProductId))
+                ];
+                IReadOnlyList<OrderOffer> then = Find(tried, candidates);
+                decimal gains = EarnedOf(then) - EarnedOf(offers), saving = then.Sum(ValueOf) - value;
+                if (gains <= 0m || saving <= 0m)
+                    continue;
+
+                bool isAnyProduct = candidate is MixAndMatchCandidate or BuyXGetYCandidate { Terms.TriggerRangeId: not null };
+                return new OfferWithinReach(
+                    candidate,
+                    [
+                        .. raised.Select(line => new MissingQuantity(
+                            isAnyProduct ? null : line.ProductId,
+                            line.Quantity - (lines.FirstOrDefault(other => other.ProductId == line.ProductId)?.Quantity ?? 0m),
+                            line.Unit))
+                    ],
+                    gains,
+                    saving,
+                    EarnedOf(offers) > 0m);
+            }
+
+            return null;
+
+            decimal EarnedOf(IReadOnlyList<OrderOffer> found) =>
+                found.FirstOrDefault(offer => offer.Promotion.Id == candidate.Promotion.Id)?.Earned ?? 0m;
+        }
+
+        // A reward at a lower price that is not on the order yet counts as well, because the rep only has to add it.
+        static decimal ValueOf(OrderOffer offer) => offer.Worth +
+            (offer.Candidate is BuyXGetYCandidate { Terms: { IsFree: false } terms, Reward: { } reward }
+                ? Math.Max(0m, (offer.Earned - offer.Quantity) * (reward.UnitPrice - terms.RewardPrice))
+                : 0m);
+    }
+
+    /// <summary>
+    ///     Finds the nearest spend threshold that takes more off than the order's own one, provided that the order comes to
+    ///     at least half of it. Returns null when there is none.
+    /// </summary>
+    /// <param name="spend">What the order comes to, as for <see cref="FindSpendThreshold" />.</param>
+    public static SpendWithinReach? FindSpendWithinReach(
+        decimal spend, IReadOnlyCollection<SpendThresholdPromotion> promotions)
+    {
+        decimal now = promotions.Where(promotion => promotion.MinimumSpend <= spend)
+            .Select(promotion => promotion.OrderDiscount).DefaultIfEmpty().Max();
+        return promotions
+            .Where(promotion => promotion.MinimumSpend > spend && promotion.OrderDiscount > now &&
+                IsHalfWay(spend, promotion.MinimumSpend))
+            .OrderBy(promotion => promotion.MinimumSpend)
+            .ThenByDescending(promotion => promotion.OrderDiscount)
+            .ThenBy(promotion => promotion.Age)
+            .Select(promotion => new SpendWithinReach(promotion, promotion.MinimumSpend - spend, now))
+            .FirstOrDefault();
+    }
+
+    // The same distance as for a quantity break, so that no prompt asks for more than double.
+    private static bool IsHalfWay(decimal has, decimal needs) => has >= needs / 2m;
+
+    /// <summary>
+    ///     Lists what could be put on an order to get an offer once more, as the lines that it would then have. There are
+    ///     none when less than half is there. Of an offer on any of several products, each one on the order is a way, and
+    ///     the one that needs least comes first.
+    /// </summary>
+    private static IEnumerable<OfferLine[]> WaysToReach(
+        OfferCandidate candidate,
+        IReadOnlyList<OfferLine> lines,
+        Dictionary<Guid, decimal> left,
+        Func<Guid, decimal, OfferLine?> order)
+    {
+        switch (candidate)
+        {
+            case BuyXGetYCandidate { Reward.IsOrderable: true } reward:
+                OfferLine[] triggers = [.. Triggers(reward, lines)];
+                return RaiseOne(
+                    triggers, triggers.Sum(line => left[line.ProductId]) % reward.Terms.TriggerQuantity, reward.Terms.TriggerQuantity);
+
+            // More than a whole set can be left when its products cost too little to save anything.
+            case MixAndMatchCandidate mix:
+                OfferLine[] eligible = [.. Eligible(mix, lines)];
+                return eligible.Sum(line => left[line.ProductId]) is var there && there < mix.Terms.SetQuantity
+                    ? RaiseOne(eligible, there, mix.Terms.SetQuantity)
+                    : [];
+            case BundleCandidate { Terms.Items: var items }:
+                if (!IsHalfWay(items.Sum(item => Math.Min(1m, LeftOf(item.ProductId) / item.Quantity)), items.Count))
+                    return [];
+                OfferLine?[] raised =
+                [
+                    .. items.Where(item => LeftOf(item.ProductId) < item.Quantity)
+                        .Select(item => order(item.ProductId, OnOrder(item.ProductId) + item.Quantity - LeftOf(item.ProductId)) is { } line &&
+                            line.Unit == item.Unit ? line : null)
+                ];
+                return raised.Length == 0 || raised.Contains(null) ? [] : [[.. raised.OfType<OfferLine>()]];
+            default:
+                return [];
+        }
+
+        decimal LeftOf(Guid productId) => left.GetValueOrDefault(productId);
+
+        decimal OnOrder(Guid productId) => lines.FirstOrDefault(line => line.ProductId == productId)?.Quantity ?? 0m;
+
+        IEnumerable<OfferLine[]> RaiseOne(OfferLine[] counted, decimal has, decimal needs) => !IsHalfWay(has, needs)
+            ? []
+            : counted
+                .Select(line => (Now: line, Then: order(line.ProductId, line.Quantity + needs - has)))
+                .Where(line => line.Then?.Unit == line.Now.Unit)
+                .OrderBy(line => line.Then!.Quantity - line.Now.Quantity)
+                .ThenByDescending(line => line.Then!.Price)
+                .Select(line => new[] { line.Then! });
     }
 
     /// <summary>
@@ -142,9 +301,7 @@ internal static class OrderOffers
         MixAndMatchPromotion terms = candidate.Terms;
         OfferLine[] dearestFirst =
         [
-            .. lines
-                .Where(line => line.Unit == UnitOfMeasure.Each && candidate.ProductIds.Contains(line.ProductId))
-                .OrderByDescending(line => line.Price)
+            .. Eligible(candidate, lines).OrderByDescending(line => line.Price)
         ];
 
         // Each set costs no more than the one before it, so none after the first that saves nothing can save anything.
@@ -287,6 +444,9 @@ internal static class OrderOffers
     private static IEnumerable<OfferLine> Triggers(BuyXGetYCandidate candidate, IReadOnlyList<OfferLine> lines) =>
         lines.Where(line =>
             line.Unit == candidate.Terms.TriggerUnit && candidate.TriggerIds.Contains(line.ProductId));
+
+    private static IEnumerable<OfferLine> Eligible(MixAndMatchCandidate candidate, IReadOnlyList<OfferLine> lines) =>
+        lines.Where(line => line.Unit == UnitOfMeasure.Each && candidate.ProductIds.Contains(line.ProductId));
 
     private static NotSupportedException NotSupported(OfferCandidate candidate) =>
         new($"{candidate.GetType().Name} cannot be worked out.");
