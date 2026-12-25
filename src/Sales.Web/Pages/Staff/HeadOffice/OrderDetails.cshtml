@@ -87,6 +87,10 @@
                 <li>
                     <div>
                         <strong>@line.Product!.Name</strong> @line.Product.Sku
+                        @if (line.Override?.Reason is { } reason)
+                        {
+                            <div class="source override-reason">Reason for @line.UnitPrice.ToString("C"): @reason</div>
+                        }
                         @if (order.State == "Accepted")
                         {
                             <div class="source"><partial name="_DespatchProgress" model="line" /></div>

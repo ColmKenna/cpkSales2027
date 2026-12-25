@@ -56,8 +56,14 @@ internal sealed record SavedCallRecord(
     IReadOnlyList<LinkedCall> FollowUps);
 
 /// <summary>
-///     A line on a submitted order at its fixed price, in the unit that it was ordered in. Product is null when the reader may not see it. Despatches are
-///     what was sent of it, earliest first.
+///     Says that the rep lowered a line's price from InsteadOf. Reason is null when the reader may not see the product,
+///     because the rep can have named it there.
+/// </summary>
+internal sealed record SavedOverride(decimal InsteadOf, string? Reason);
+
+/// <summary>
+///     A line on a submitted order at its fixed price, in the unit that it was ordered in. Product is null when the
+///     reader may not see it. Despatches are what was sent of it, earliest first.
 /// </summary>
 internal sealed record SavedOrderLine(
     Guid ProductId,
@@ -65,7 +71,36 @@ internal sealed record SavedOrderLine(
     decimal Quantity,
     UnitOfMeasure Unit,
     decimal UnitPrice,
-    IReadOnlyList<LineDespatch> Despatches);
+    IReadOnlyList<LineDespatch> Despatches)
+{
+    /// <summary>Whether the rep gave it free of charge.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>Null when the rep did not lower the price.</summary>
+    public SavedOverride? Override { get; init; }
+
+    /// <summary>Describes a line of a submitted order. Submitting it fixed the price of every line.</summary>
+    /// <param name="lines">Every line of the order.</param>
+    /// <param name="despatches">What was sent of the order, from <see cref="DespatchStore.ReadAsync" />.</param>
+    public static SavedOrderLine From(
+        OrderedLine line,
+        SavedProduct? product,
+        IEnumerable<OrderedLine> lines,
+        ILookup<Guid, LineDespatch> despatches) =>
+        new(
+            line.ProductId,
+            product,
+            line.Quantity,
+            line.Unit,
+            line.UnitPrice!.Value,
+            DespatchStore.ShareOf(line, lines, despatches))
+        {
+            IsFree = line.IsFree,
+            Override = line.PriceBeforeOverride is { } before
+                ? new SavedOverride(before, product is null ? null : line.OverrideReason)
+                : null
+        };
+}
 
 /// <summary>
 ///     What was taken off an order at its cut-off. ToldAt is when the rep who took the order said that they told the
@@ -215,7 +250,13 @@ internal sealed class SavedRecordStore(
                 }).ToList(),
                 Lines = o.Lines
                     .Select(line => new OrderedLine(
-                        line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice))
+                        line.ProductId,
+                        line.IsFree,
+                        line.Quantity,
+                        line.Unit,
+                        line.UnitPrice,
+                        line.PriceBeforeOverride,
+                        line.OverrideReason))
                     .ToList()
             })
             .AsSplitQuery()
@@ -266,15 +307,9 @@ internal sealed class SavedRecordStore(
             order.Call,
             notSupplied,
             [
-                // Submitting an order fixes the price of every line.
                 .. InNameOrder(
-                    order.Lines.OrderBy(line => line.IsFree).Select(line => new SavedOrderLine(
-                        line.ProductId,
-                        visible.GetValueOrDefault(line.ProductId),
-                        line.Quantity,
-                        line.Unit,
-                        line.UnitPrice!.Value,
-                        DespatchStore.ShareOf(line, order.Lines, despatches))),
+                    order.Lines.OrderBy(line => line.IsFree).Select(line => SavedOrderLine.From(
+                        line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
             ]);
     }

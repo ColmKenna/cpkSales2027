@@ -73,7 +73,13 @@ internal sealed record RecordDespatchResult(
 
 /// <summary>A line of an order as it is stored.</summary>
 internal sealed record OrderedLine(
-    Guid ProductId, bool IsFree, decimal Quantity, UnitOfMeasure Unit, decimal? UnitPrice);
+    Guid ProductId,
+    bool IsFree,
+    decimal Quantity,
+    UnitOfMeasure Unit,
+    decimal? UnitPrice,
+    decimal? PriceBeforeOverride,
+    string? OverrideReason);
 
 /// <summary>Records what the warehouse reports that it sent of accepted orders.</summary>
 internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calendar, TimeProvider timeProvider)
