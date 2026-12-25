@@ -236,8 +236,8 @@ internal sealed class SavedRecordStore(
             ]);
     }
 
-    private async Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current;
+    private Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken) =>
+        coverage.OwnsAsync(locationId, repId, cancellationToken);
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
         db.Locations.AsNoTracking()

@@ -44,7 +44,7 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
     public async Task<SuggestedStock?> ReadAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.OwnsAsync(locationId, repId, cancellationToken))
             return null;
 
         // Stock that was mentioned on the phone is not a stock check. Neither is a follow-up, which only adds to one.
@@ -121,7 +121,7 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
     public async Task<FollowUpStart?> ReadFollowUpAsync(
         int locationId, string repId, int callId, CancellationToken cancellationToken = default)
     {
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.OwnsAsync(locationId, repId, cancellationToken))
             return null;
 
         int originalId = await db.Calls

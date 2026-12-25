@@ -74,14 +74,49 @@ internal sealed class CoverageStore(
              current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
     }
 
+    /// <summary>Tells whether a rep owns a location now.</summary>
+    public async Task<bool> OwnsAsync(int locationId, string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<TerritoryAssignment> current = Current;
+        string? owner = await (
+            from l in db.Locations.AsNoTracking()
+            where l.Id == locationId
+            join loc in current on (int?)l.Id equals loc.LocationId into locGroup
+            from loc in locGroup.DefaultIfEmpty()
+            join town in current on (int?)l.TownId equals town.TownId into townGroup
+            from town in townGroup.DefaultIfEmpty()
+            join county in current on (int?)l.Town.CountyId equals county.CountyId into countyGroup
+            from county in countyGroup.DefaultIfEmpty()
+            join region in current on (int?)l.Town.County.RegionId equals region.RegionId into regionGroup
+            from region in regionGroup.DefaultIfEmpty()
+            select loc.RepId ?? town.RepId ?? county.RepId ?? region.RepId)
+            .SingleOrDefaultAsync(cancellationToken);
+        return owner == repId;
+    }
+
     /// <summary>Works out from the assignment history whether a rep owns a location or has ever owned it.</summary>
     public async Task<RepOwnership> ReadOwnershipAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
+        if (await OwnsAsync(locationId, repId, cancellationToken))
+            return RepOwnership.Current;
+
+        bool hasAssignment = await (
+            from location in db.Locations.AsNoTracking()
+            where location.Id == locationId
+            from a in db.TerritoryAssignments.AsNoTracking()
+            where a.RepId == repId &&
+                (a.LocationId == location.Id || a.TownId == location.TownId ||
+                 a.CountyId == location.Town.CountyId || a.RegionId == location.Town.County.RegionId)
+            select a.Id)
+            .AnyAsync(cancellationToken);
+        if (!hasAssignment)
+            return RepOwnership.Never;
+
         var history = await (
             from location in db.Locations.AsNoTracking()
             where location.Id == locationId
-            from a in db.TerritoryAssignments
+            from a in db.TerritoryAssignments.AsNoTracking()
             where a.LocationId == location.Id || a.TownId == location.TownId ||
                 a.CountyId == location.Town.CountyId || a.RegionId == location.Town.County.RegionId
             select new

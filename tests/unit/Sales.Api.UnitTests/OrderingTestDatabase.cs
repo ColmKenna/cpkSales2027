@@ -58,6 +58,22 @@ internal sealed class CommandCounter : DbCommandInterceptor
     }
 }
 
+/// <summary>Captures the SQL text of read commands that EF Core sends.</summary>
+internal sealed class SqlCaptureInterceptor : DbCommandInterceptor
+{
+    public List<string> Commands { get; } = [];
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<DbDataReader> result,
+        CancellationToken cancellationToken = default)
+    {
+        Commands.Add(command.CommandText);
+        return ValueTask.FromResult(result);
+    }
+}
+
 /// <summary>Runs an action just before each save, to stand in for another request that saves first.</summary>
 internal sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
 {

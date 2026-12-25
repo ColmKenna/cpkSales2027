@@ -84,7 +84,7 @@ internal sealed class CallStore(
             : null;
         if (await FindSavedAsync(locationId, repId, submission, originalId, cancellationToken) is { } saved)
             return saved;
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.OwnsAsync(locationId, repId, cancellationToken))
             return new SaveCallResult(SaveCallStatus.NotAssigned);
         if (submission.FollowUpOf is not null && originalId is null)
             return new SaveCallResult(SaveCallStatus.OriginalNotFound);

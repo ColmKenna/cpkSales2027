@@ -123,8 +123,7 @@ internal sealed class DraftOrderStore(
         }
 
         LocationOrderState state = order?.State ?? LocationOrderState.Draft;
-        bool isAssigned =
-            await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) == RepOwnership.Current;
+        bool isAssigned = await coverage.OwnsAsync(locationId, repId, cancellationToken);
         if (order is null && !isAssigned)
             return (DraftOrderStatus.Closed, null);
 
@@ -241,7 +240,7 @@ internal sealed class DraftOrderStore(
         if (await FindStartedAsync() is { } started)
             return await SetLineAsync(
                 locationId, repId, started, line, cancellationToken: cancellationToken);
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.OwnsAsync(locationId, repId, cancellationToken))
             return new DraftOrderResult(DraftOrderStatus.Closed);
         RepProduct? product = await FindVisibleAsync(repId, line.ProductId, cancellationToken);
         if (product is not { IsOrderable: true })
@@ -443,7 +442,7 @@ internal sealed class DraftOrderStore(
                     ? new DraftOrderResult(DraftOrderStatus.Done, orderId)
                     : new DraftOrderResult(DraftOrderStatus.Closed);
             if (needsOwnership && state == LocationOrderState.Draft &&
-                await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+                !await coverage.OwnsAsync(locationId, repId, cancellationToken))
                 return new DraftOrderResult(DraftOrderStatus.Closed);
 
             DraftOrderStatus status = await changeAsync(order);
