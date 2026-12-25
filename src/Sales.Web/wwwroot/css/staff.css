@@ -78,7 +78,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a {
+.path, .path a, .pagination a, .card p a, .table a, .places div a:not(.btn) {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -131,6 +131,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .places div > span + :not(span) {
     flex-shrink: 0;
+}
+
+/* A name and a link line up with the taller button beside them. */
+.places div:has(> .actions), .places .actions {
+    align-items: center;
 }
 
 /* Hidden words in a link scroll with the table instead of widening the page. */
@@ -190,6 +195,10 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 
 .alert-error a {
     color: inherit;
+}
+
+.card h2 + .alert {
+    margin-top: 1rem;
 }
 
 .alert-warning {
@@ -520,7 +529,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary {
+.not-supplied > summary, .inactive > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);

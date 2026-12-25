@@ -36,12 +36,31 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         _sender.PostJsonAsync<ContactDto>(
             $"{LocationPath(customerId, locationId)}/contacts", new { name }, cancellationToken);
 
+    /// <summary>Answers 409 when the contact is inactive.</summary>
     public Task<ApiCallResult<ContactDto>> LinkContactAsync(
         int customerId, int locationId, int contactId, CancellationToken cancellationToken) =>
         _sender.PutAsync<ContactDto>(
             string.Create(CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}"),
             cancellationToken);
 
+    /// <summary>
+    ///     Answers 409 when a new main contact is named, but someone else is the main contact by now or the new one is
+    ///     inactive.
+    /// </summary>
+    public Task<ApiCallResult<ContactActiveChangeDto>> SetContactActiveAsync(
+        int customerId,
+        int locationId,
+        int contactId,
+        bool isActive,
+        int? newMainContactId,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ContactActiveChangeDto>(
+            string.Create(
+                CultureInfo.InvariantCulture, $"{LocationPath(customerId, locationId)}/contacts/{contactId}/active"),
+            new { isActive, newMainContactId },
+            cancellationToken);
+
+    /// <summary>Answers 409 when someone else is the main contact by now, or the new one is inactive.</summary>
     public Task<ApiCallResult<ContactDto>> ReplaceMainContactAsync(
         int customerId, int locationId, int contactId, int replacesContactId, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ContactDto>(

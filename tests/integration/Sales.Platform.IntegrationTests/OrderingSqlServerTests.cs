@@ -247,7 +247,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         ReplaceMainContactResult[] results = await Task.WhenAll(rivals.Select(async rival =>
         {
-            await using OrderingDbContext own = CreateContext();
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
             return await new ContactStore(own).ReplaceMainAsync(customer, location, rival, main);
         }));
 
@@ -258,6 +260,49 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         LocationDetails saved = (await contacts.FindLocationAsync(customer, location))!;
         Assert.Equal(winner.Contact!.Id, saved.MainContactId);
         Assert.Equal(rivalCount + 1, saved.Contacts.Count);
+    }
+
+    [Fact]
+    public async Task Should_ReportEveryInactiveMainContact_When_MarkingInactiveRacesWithMakingMain()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        var contacts = new ContactStore(db);
+
+        for (int round = 0; round < 10; round++)
+        {
+            int shop = (await customers.AddLocationAsync(customer, $"Shop {round}", town)).Location!.Id;
+            int empty = (await customers.AddLocationAsync(customer, $"Empty {round}", town)).Location!.Id;
+            int main = (await contacts.AddAsync(customer, shop, $"Main {round}")).Contact!.Id;
+            int next = (await contacts.AddAsync(customer, shop, $"Next {round}")).Contact!.Id;
+
+            SetContactActiveResult marked = default;
+            await Task.WhenAll(
+                RunAsync(async store => marked = await store.SetActiveAsync(customer, shop, next, false)),
+                round % 2 == 0
+                    ? RunAsync(store => store.ReplaceMainAsync(customer, shop, next, main))
+                    : RunAsync(store => store.LinkAsync(customer, empty, next)));
+
+            // Either they became the main contact first, and Head Office is told, or they never did.
+            Assert.Equal(
+                await db.Locations.Where(l => l.MainContactId == next).Select(l => l.Id).ToListAsync(),
+                marked.Change!.NeedReplacement.Select(place => place.Id));
+        }
+
+        // The application retries this way when the database picks one of two requests to give up.
+        async Task RunAsync(Func<ContactStore, Task> change)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            await change(new ContactStore(own));
+        }
     }
 
     [Fact]
