@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Internal;
@@ -186,7 +189,7 @@ public class SalesWebTests
         CultureInfo.CurrentCulture = culture;
         try
         {
-            var model = new GeographyModel(AuthorizedClient(http)) { RegionId = -5 };
+            var model = new GeographyModel(GeographyClient(http)) { RegionId = -5 };
 
             Assert.IsType<NotFoundResult>(await model.OnGetAsync(CancellationToken.None));
             Assert.Equal("/api/v1/staff/head-office/geography?regionId=-5", capturedUri);
@@ -488,6 +491,194 @@ public class SalesWebTests
         Assert.Equal(2, Volatile.Read(ref requestCount));
     }
 
+    [Fact]
+    public async Task Should_OmitAfterWhenNullAndEncodeWhenProvided_When_GetAfterAsync()
+    {
+        List<string?> capturedUris = [];
+        using var http = new HttpClient(new DelegateHandler(request =>
+        {
+            capturedUris.Add(request.RequestUri?.PathAndQuery);
+            return JsonResponse("""{"items":[],"next":null}""");
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        HeadOfficeCustomerClient client = CustomerClient(http);
+
+        ApiCallResult<CustomerListDto> withoutAfter = await client.GetCustomersAsync(after: null, CancellationToken.None);
+        ApiCallResult<CustomerListDto> withAfter = await client.GetCustomersAsync(after: "Acme & Sons+1", CancellationToken.None);
+
+        Assert.True(withoutAfter.Succeeded);
+        Assert.True(withAfter.Succeeded);
+        Assert.Equal(
+            [
+                "/api/v1/staff/head-office/customers",
+                "/api/v1/staff/head-office/customers?after=Acme%20%26%20Sons%2B1"
+            ],
+            capturedUris);
+    }
+
+    [Fact]
+    public async Task Should_SendBodylessPut_When_LinkContactAsync()
+    {
+        HttpMethod? method = null;
+        string? pathAndQuery = null;
+        bool hadContent = true;
+        using var http = new HttpClient(new DelegateHandler(request =>
+        {
+            method = request.Method;
+            pathAndQuery = request.RequestUri?.PathAndQuery;
+            hadContent = request.Content is not null;
+            return JsonResponse("""{"id":34,"name":"Pat"}""");
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        ApiCallResult<ContactDto> result = await CustomerClient(http).LinkContactAsync(7, 12, 34, CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(HttpMethod.Put, method);
+        Assert.Equal("/api/v1/staff/head-office/customers/7/locations/12/contacts/34", pathAndQuery);
+        Assert.False(hadContent);
+        Assert.Equal(34, result.Value!.Id);
+    }
+
+    [Fact]
+    public async Task Should_SendJsonPut_When_ReplaceMainContactAsyncAndChangeBasePriceAsync()
+    {
+        List<(HttpMethod Method, string? Path, string? Body)> captured = [];
+        Guid productId = Guid.Parse("11111111-1111-1111-1111-111111111101");
+        using var http = new HttpClient(new AsyncDelegateHandler(async (request, cancellationToken) =>
+        {
+            string? body = request.Content is null
+                ? null
+                : await request.Content.ReadAsStringAsync(cancellationToken);
+            captured.Add((request.Method, request.RequestUri?.PathAndQuery, body));
+            return request.RequestUri!.AbsolutePath.EndsWith("/main-contact", StringComparison.Ordinal)
+                ? JsonResponse("""{"id":5,"name":"Alex"}""")
+                : JsonResponse(
+                    """{"id":"11111111-1111-1111-1111-111111111101","sku":"SKU-1","name":"Widget","unitPrice":19.50,"measure":{"unit":"Each","minimum":1,"step":1}}""");
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        ApiCallResult<ContactDto> mainContact = await CustomerClient(http)
+            .ReplaceMainContactAsync(7, 12, contactId: 5, replacesContactId: 3, CancellationToken.None);
+        ApiCallResult<CatalogItemDto> priceChange = await CatalogClient(http)
+            .ChangeBasePriceAsync(productId, price: 19.50m, replacesPrice: 15.00m, CancellationToken.None);
+
+        Assert.True(mainContact.Succeeded);
+        Assert.True(priceChange.Succeeded);
+        Assert.Equal(2, captured.Count);
+
+        Assert.Equal(HttpMethod.Put, captured[0].Method);
+        Assert.Equal("/api/v1/staff/head-office/customers/7/locations/12/main-contact", captured[0].Path);
+        using (JsonDocument doc = JsonDocument.Parse(captured[0].Body!))
+        {
+            Assert.Equal(5, doc.RootElement.GetProperty("contactId").GetInt32());
+            Assert.Equal(3, doc.RootElement.GetProperty("replacesContactId").GetInt32());
+        }
+
+        Assert.Equal(HttpMethod.Put, captured[1].Method);
+        Assert.Equal($"/api/v1/staff/head-office/products/{productId}/base-price", captured[1].Path);
+        using (JsonDocument doc = JsonDocument.Parse(captured[1].Body!))
+        {
+            Assert.Equal(19.50m, doc.RootElement.GetProperty("price").GetDecimal());
+            Assert.Equal(15.00m, doc.RootElement.GetProperty("replacesPrice").GetDecimal());
+        }
+    }
+
+    [Fact]
+    public async Task Should_PreserveCustomFailureAndEmptyResponseMessages_When_CreateOrderAsync()
+    {
+        using var failureHttp = new HttpClient(new DelegateHandler(_ => new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+        using var emptyHttp = new HttpClient(new DelegateHandler(_ => JsonResponse("null")))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        var request = new CreateOrderDto(Guid.NewGuid(), 2);
+        ApiCallResult<OrderDto> failed = await AuthorizedClient(failureHttp).CreateOrderAsync(request, CancellationToken.None);
+        ApiCallResult<OrderDto> empty = await AuthorizedClient(emptyHttp).CreateOrderAsync(request, CancellationToken.None);
+
+        Assert.False(failed.Succeeded);
+        Assert.Equal("Could not place order (HTTP 422).", failed.ErrorMessage);
+
+        Assert.False(empty.Succeeded);
+        Assert.Null(empty.Value);
+        Assert.Equal("Sales.Api returned an empty order response.", empty.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Should_ValidateGeographyLevelAndForwardRoutesAndStaffRoles_When_HeadOfficeDomainClients()
+    {
+        List<(HttpMethod Method, string? Path)> captured = [];
+        using var http = new HttpClient(new DelegateHandler(request =>
+        {
+            captured.Add((request.Method, request.RequestUri?.PathAndQuery));
+            HttpResponseMessage response = request.RequestUri!.AbsolutePath switch
+            {
+                "/api/v1/staff/head-office/geography" => JsonResponse("""{"region":null,"county":null,"items":[],"next":null}"""),
+                "/api/v1/staff/head-office/geography/towns" => JsonResponse("""{"items":[],"hasMore":false}"""),
+                "/api/v1/staff/head-office/customers/9" => JsonResponse(
+                    """{"customer":{"id":9,"name":"Acme"},"locations":[],"next":null}"""),
+                "/api/v1/staff/head-office/categories/4" => JsonResponse(
+                    """{"path":[],"productsBeneath":0,"productsHere":0,"subcategories":[],"products":[],"next":null,"isArchived":false,"isParentArchived":false}"""),
+                _ => JsonResponse("""{"items":[],"hasMore":false}""")
+            };
+            response.Headers.Add(StaffRoles.HeaderName, "Head Office, Sales Manager");
+            return response;
+        }))
+        {
+            BaseAddress = new Uri("https://sales.test")
+        };
+
+        HeadOfficeGeographyClient geography = GeographyClient(http);
+        HeadOfficeCustomerClient customers = CustomerClient(http);
+        HeadOfficeCatalogClient catalog = CatalogClient(http);
+
+        ArgumentException invalid = await Assert.ThrowsAsync<ArgumentException>(() =>
+            geography.AddPlaceAsync("Cork", regionId: null, countyId: 3, CancellationToken.None));
+        Assert.Equal("countyId", invalid.ParamName);
+
+        var httpContext = new DefaultHttpContext();
+        var model = new GeographyModel(geography)
+        {
+            PageContext = new PageContext
+            {
+                HttpContext = httpContext,
+                ActionDescriptor = new CompiledPageActionDescriptor { ViewEnginePath = "/Staff/HeadOffice/Geography" }
+            }
+        };
+        Assert.IsType<PageResult>(await model.OnGetAsync(CancellationToken.None));
+        Assert.Contains(httpContext.Features, feature => feature.Key.Name == "StaffNavigation");
+
+        ApiCallResult<TownMatchesDto> towns = await geography.FindTownsAsync("Gal way", CancellationToken.None);
+        ApiCallResult<CustomerDetailsDto> customer = await customers.GetCustomerAsync(9, afterLocationId: 15, CancellationToken.None);
+        ApiCallResult<CategoryPageDto> category = await catalog.GetCategoryAsync(4, afterSku: "SKU-9", CancellationToken.None);
+        ApiCallResult<CategoryMatchesDto> categories = await catalog.SearchCategoriesAsync("Tools", CancellationToken.None, includeArchived: true);
+
+        Assert.True(towns.Succeeded);
+        Assert.True(customer.Succeeded);
+        Assert.True(category.Succeeded);
+        Assert.True(categories.Succeeded);
+        Assert.Equal(
+            [
+                (HttpMethod.Get, "/api/v1/staff/head-office/geography"),
+                (HttpMethod.Get, "/api/v1/staff/head-office/geography/towns?startsWith=Gal%20way"),
+                (HttpMethod.Get, "/api/v1/staff/head-office/customers/9?after=15"),
+                (HttpMethod.Get, "/api/v1/staff/head-office/categories/4?after=SKU-9"),
+                (HttpMethod.Get, "/api/v1/staff/head-office/categories/search?name=Tools&includeArchived=true")
+            ],
+            captured);
+    }
+
     private static SalesPublicApiClient PublicClient(HttpClient http, ApiInfoCache? cache = null) =>
         new(http, NullLogger<SalesPublicApiClient>.Instance, cache ?? NewCache());
 
@@ -495,6 +686,18 @@ public class SalesWebTests
 
     private static SalesAuthorizedApiClient AuthorizedClient(HttpClient http) =>
         new(http, NullLogger<SalesAuthorizedApiClient>.Instance);
+
+    private static HeadOfficeGeographyClient GeographyClient(HttpClient http) =>
+        new(http, NullLogger<HeadOfficeGeographyClient>.Instance);
+
+    private static HeadOfficeCustomerClient CustomerClient(HttpClient http) =>
+        new(http, NullLogger<HeadOfficeCustomerClient>.Instance);
+
+    private static HeadOfficeCatalogClient CatalogClient(HttpClient http) =>
+        new(http, NullLogger<HeadOfficeCatalogClient>.Instance);
+
+    private static HttpResponseMessage JsonResponse(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
     private static HttpResponseMessage ApiInfoResponse(string[] modules)
     {

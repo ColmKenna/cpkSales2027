@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Copies a Range into a new active one, so that a returning season starts from last year's products.</summary>
-public sealed class CopyRangeModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CopyRangeModel(HeadOfficeRangeClient api) : StaffDataPageModel
 {
     /// <summary>The Range to copy.</summary>
     [FromRoute] public int RangeId { get; set; }

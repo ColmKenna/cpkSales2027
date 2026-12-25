@@ -4,7 +4,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>One location, for the rep who owns it or used to.</summary>
-public sealed class LocationHubModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class LocationHubModel(RepClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
 
