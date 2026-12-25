@@ -19,6 +19,8 @@ internal static class BatchEndpoints
 
     private sealed record SavedBatch(int Id, StaffMember To);
 
+    private sealed record NewReversal(string[]? Keys);
+
     public static void MapBatchEndpoints(this RouteGroupBuilder manager)
     {
         RouteGroupBuilder batches = manager.MapGroup("/territories/batches");
@@ -26,6 +28,8 @@ internal static class BatchEndpoints
         batches.MapGet("/{id:int}", FindAsync);
         batches.MapGet("/new", FindLocationsAsync);
         batches.MapPost("/", ReassignAsync);
+        batches.MapGet("/{id:int}/reversal", PreviewReversalAsync);
+        batches.MapPost("/{id:int}/reversal", ReverseAsync);
     }
 
     private static async Task<IResult> ListAsync(int? after, BatchStore store, CancellationToken cancellationToken)
@@ -36,7 +40,15 @@ internal static class BatchEndpoints
 
     private static async Task<IResult> FindAsync(int id, BatchStore store, CancellationToken cancellationToken) =>
         await store.FindAsync(id, cancellationToken) is { } details
-            ? Results.Ok(details with { Batch = ToLocal(details.Batch) })
+            ? Results.Ok(details with
+            {
+                Batch = ToLocal(details.Batch),
+                Reversals =
+                [
+                    .. details.Reversals.Select(reversal =>
+                        reversal with { At = BusinessCalendar.ToLocal(reversal.At) })
+                ]
+            })
             : Results.NotFound();
 
     private static async Task<IResult> FindLocationsAsync(
@@ -87,6 +99,43 @@ internal static class BatchEndpoints
             ? Results.Ok(new SavedBatch(id, to))
             : Results.Conflict();
     }
+
+    private static async Task<IResult> PreviewReversalAsync(
+        int id,
+        HttpContext context,
+        StaffRoleClient staff,
+        BatchReversalStore store,
+        CancellationToken cancellationToken)
+    {
+        if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        return await store.PreviewAsync(id, IdsOf(reps), cancellationToken) is { } returns
+            ? Results.Ok(returns with { Batch = ToLocal(returns.Batch) })
+            : Results.NotFound();
+    }
+
+    private static async Task<IResult> ReverseAsync(
+        int id,
+        NewReversal request,
+        HttpContext context,
+        StaffRoleClient staff,
+        BatchReversalStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Keys is not { Length: > 0 and <= BatchLimits.MaxLocations } keys || Array.Exists(keys, key => key is null))
+            return Results.BadRequest();
+        if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        return await store.ReverseAsync(
+            id, IdsOf(reps), keys, context.User.FindFirstValue("sub")!, cancellationToken) is { } returned
+            ? Results.Ok(returned)
+            : Results.Conflict();
+    }
+
+    private static HashSet<string> IdsOf(IReadOnlyList<StaffMember> reps) =>
+        reps.Select(rep => rep.Id).ToHashSet(StringComparer.Ordinal);
 
     // Managers read the times as they were in Ireland.
     private static BatchSummary ToLocal(BatchSummary batch) => batch with { At = BusinessCalendar.ToLocal(batch.At) };

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225093352_AddAssignmentBatches";
+    public override string LastMigrationId => "20261225095859_AddBatchReversals";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -473,6 +473,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ToRepId");
 
                 b.ToTable("AssignmentBatches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.BatchReversal", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("BatchId")
+                    .HasColumnType("int");
+
+                b.Property<int>("LocationCount")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("ReversedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ReversedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BatchId");
+
+                b.ToTable("BatchReversals");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.Rep", b =>
@@ -1634,6 +1664,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("ToRep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Coverage.BatchReversal", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.AssignmentBatch", "Batch")
+                    .WithMany("Reversals")
+                    .HasForeignKey("BatchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Batch");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Coverage.RestrictionPermission", b =>
             {
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
@@ -2111,6 +2152,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>
             {
                 b.Navigation("Assignments");
+
+                b.Navigation("Reversals");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>

@@ -19,6 +19,14 @@
 }
 <p>@TransferAreasModel.CountLocations(batch.Locations) went from @batch.FromRep to @batch.ToRep on
     <time datetime="@batch.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@batch.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>.</p>
+@foreach (ReversalSummaryDto reversal in Model.Details.Reversals)
+{
+    <p>@TransferAreasModel.CountLocations(reversal.Locations) @(reversal.Locations == 1 ? "was" : "were") returned on
+        <time datetime="@reversal.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@reversal.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>.</p>
+}
+<div class="actions">
+    <a class="btn btn-primary" asp-page="./ReverseBatch" asp-route-id="@batch.Id">Reverse</a>
+</div>
 <section class="card">
     <h2 id="locations-heading">Locations in this batch</h2>
     <p>Open a Location to see who owns it now.</p>

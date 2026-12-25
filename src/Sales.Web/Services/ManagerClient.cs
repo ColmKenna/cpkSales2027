@@ -125,6 +125,19 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.GetAsync<BatchDetailsDto>(
             string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{id}"), cancellationToken);
 
+    /// <summary>Reads what returning each location of a batch would do.</summary>
+    internal Task<ApiCallResult<BatchReturnsDto>> PreviewReversalAsync(int id, CancellationToken cancellationToken) =>
+        _sender.GetAsync<BatchReturnsDto>(ReversalPath(id), cancellationToken);
+
+    /// <summary>Returns the locations, or none of them when any has changed since it was read: a conflict.</summary>
+    /// <returns>How many went to whom.</returns>
+    internal Task<ApiCallResult<OwnedLocationsDto[]>> ReverseBatchAsync(
+        int id, IReadOnlyList<string> keys, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys }, cancellationToken);
+
+    private static string ReversalPath(int batchId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{batchId}/reversal");
+
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 
     private static string AssignmentPath(string level, int id) =>
