@@ -45,6 +45,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Town> Towns => Set<Town>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Location> Locations => Set<Location>();
+    public DbSet<LocationType> LocationTypes => Set<LocationType>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
@@ -107,8 +108,21 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             location.HasOne(l => l.Town).WithMany().HasForeignKey(l => l.TownId).OnDelete(DeleteBehavior.Restrict);
             location.HasOne(l => l.MainContact).WithMany().HasForeignKey(l => l.MainContactId)
                 .OnDelete(DeleteBehavior.Restrict);
+            location.HasOne(l => l.Type).WithMany().HasForeignKey(l => l.TypeId).OnDelete(DeleteBehavior.Restrict);
+            location.HasOne(l => l.MasterLocation).WithMany().HasForeignKey(l => l.MasterLocationId)
+                .OnDelete(DeleteBehavior.Restrict);
             location.HasIndex(l => new { l.CustomerId, l.NormalizedName, l.TownId }).IsUnique()
                 .IncludeProperties(l => l.Name);
+            location.ToTable(table => table.HasCheckConstraint(
+                "CK_Locations_NotOwnMaster", "MasterLocationId <> Id"));
+        });
+
+        modelBuilder.Entity<LocationType>(type =>
+        {
+            type.Property(t => t.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            UseCaseSensitiveCollation(
+                type.Property(t => t.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
+            type.HasIndex(t => t.NormalizedName).IsUnique();
         });
 
         modelBuilder.Entity<Contact>(contact =>

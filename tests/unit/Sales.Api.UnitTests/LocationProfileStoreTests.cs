@@ -161,7 +161,7 @@ public sealed class LocationProfileStoreTests : IAsyncLifetime
             profile, _product, threshold, UnitOfMeasure.Each,
             (await _store.PreviewThresholdAsync(profile, _product, threshold))!));
 
-    /// <summary>Adds one location for each list of profiles. CD-002 will let Head Office choose them.</summary>
+    /// <summary>Adds one location for each list of profiles.</summary>
     private async Task AddLocationsAsync(params int[][] profiles)
     {
         var geography = new GeographyStore(_db);

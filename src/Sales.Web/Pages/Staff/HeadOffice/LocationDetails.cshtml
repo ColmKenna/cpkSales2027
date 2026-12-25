@@ -3,6 +3,7 @@
 @model Sales.Web.Pages.Staff.HeadOffice.LocationDetailsModel
 @{
     LocationDto location = Model.Details.Location;
+    LocationOverviewDto overview = Model.Overview;
     ViewData["Title"] = $"{location.Name}, {location.Town.Name}";
     string? InvalidField(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
@@ -39,6 +40,103 @@
     </section>
 }
 <section class="card">
+    <h2>Type, Location Profiles and Master Location</h2>
+    <dl class="summary">
+        <dt>Location Type</dt>
+        <dd>@(overview.Type ?? "Not set")</dd>
+        <dt>Location Profiles</dt>
+        <dd>
+            @if (overview.Profiles.Length == 0)
+            {
+                @:None
+            }
+            @for (int i = 0; i < overview.Profiles.Length; i++)
+            {
+                <a asp-page="./LocationProfileDetails" asp-route-profileId="@overview.Profiles[i].Id">@overview.Profiles[i].Name</a>@(i < overview.Profiles.Length - 1 ? "," : "")
+            }
+        </dd>
+        <dt>Master Location</dt>
+        <dd>
+            @if (overview.MasterLocation is { } master)
+            {
+                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@master.Id">@master.FullName</a>
+            }
+            else
+            {
+                @(overview.Branches.Length > 0 ? "This is a Master Location" : "None")
+            }
+        </dd>
+    </dl>
+    @if (overview.Branches.Length > 0)
+    {
+        <details>
+            <summary>Branches (@overview.Branches.Length)</summary>
+            <ul class="places">
+                @foreach (LocationDto branch in overview.Branches)
+                {
+                    <li><div><a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@branch.Id">@branch.FullName</a></div></li>
+                }
+            </ul>
+        </details>
+    }
+    <p><a class="btn btn-secondary" asp-page="./LocationSetup" asp-route-customerId="@Model.CustomerId"
+          asp-route-locationId="@Model.LocationId">Change these</a></p>
+</section>
+<section class="card">
+    <h2>Defaults here</h2>
+    @if (overview.Profiles.Length == 0)
+    {
+        <p>None yet. They come from the Location Profiles of this location.</p>
+    }
+    else
+    {
+        <p>Each one is the most demanding that the Location Profiles ask for.</p>
+        <dl class="summary">
+            <dt>Visit Frequency</dt>
+            <dd>@overview.FrequencyText</dd>
+            <dt>Visit Duration</dt>
+            <dd>@overview.DurationText</dd>
+            @if (overview.Thresholds.Length == 0 && Model.After is null)
+            {
+                <dt>Low Stock Thresholds</dt>
+                <dd>Not set</dd>
+            }
+        </dl>
+        @if (overview.Thresholds.Length > 0)
+        {
+            <partial name="_DataTable" model='new DataTableModel(
+                "Low Stock Thresholds",
+                ["Product", "Code", "Low Stock Threshold", "From"],
+                overview.Thresholds
+                    .Select(threshold => (IReadOnlyList<string>)[
+                        threshold.Product.Name,
+                        threshold.Product.Sku,
+                        threshold.ThresholdText,
+                        string.Join(", ", threshold.Threshold.From)
+                    ])
+                    .ToArray(),
+                WrapColumnIndexes: new HashSet<int> { 0, 1, 3 },
+                RowLinks: overview.Thresholds
+                    .Select(threshold => Url.Page("./ProductDetails", new { productId = threshold.Product.Id }))
+                    .ToArray())' />
+        }
+        @if (Model.After is not null || overview.Next is not null)
+        {
+            <nav class="pagination" aria-label="Threshold pages">
+                @if (Model.After is not null)
+                {
+                    <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@Model.LocationId">First page</a>
+                }
+                @if (overview.Next is not null)
+                {
+                    <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@Model.LocationId"
+                       asp-route-after="@overview.Next">Next page</a>
+                }
+            </nav>
+        }
+    }
+</section>
+<section class="card">
     <h2>Contacts</h2>
     @if (Model.Details.Contacts.Length == 0)
     {
@@ -51,21 +149,45 @@
             {
                 <li>
                     <div>
-                        @contact.Name
+                        <span>@contact.Name</span>
                         @if (contact.Id == Model.Details.MainContactId)
                         {
                             <strong>Main contact</strong>
                         }
                         else
                         {
-                            <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
-                               asp-route-locationId="@Model.LocationId"
-                               asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                            <form method="post" class="actions" asp-page-handler="MarkInactive">
+                                <input type="hidden" name="@nameof(Model.ContactId)" value="@contact.Id" />
+                                <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+                                   asp-route-locationId="@Model.LocationId"
+                                   asp-route-newMainId="@contact.Id">Make main contact<span class="sr-only">: @contact.Name</span></a>
+                                <button class="btn btn-secondary" type="submit">Mark inactive<span class="sr-only">: @contact.Name</span></button>
+                            </form>
                         }
                     </div>
                 </li>
             }
         </ul>
+    }
+    @if (Model.Details.InactiveContacts.Length > 0)
+    {
+        <details class="inactive">
+            <summary>Show inactive (@Model.Details.InactiveContacts.Length)</summary>
+            <ul class="places">
+                @foreach (ContactDto contact in Model.Details.InactiveContacts)
+                {
+                    <li>
+                        <div>
+                            <span>@contact.Name</span>
+                            <form method="post" class="actions" asp-page-handler="MarkActive">
+                                <input type="hidden" name="@nameof(Model.ContactId)" value="@contact.Id" />
+                                <button class="btn btn-secondary" type="submit">Mark active<span class="sr-only">: @contact.Name</span></button>
+                            </form>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </details>
     }
 </section>
 <section class="card">
