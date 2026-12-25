@@ -4,7 +4,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>What the signed-in rep has recorded today.</summary>
-public sealed class HomeModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class HomeModel(RepClient api) : StaffDataPageModel
 {
     public RepDayDto Day { get; private set; } = null!;
 

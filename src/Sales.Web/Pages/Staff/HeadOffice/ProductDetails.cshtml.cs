@@ -9,9 +9,11 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
 ///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
-///     supplier, profile, attributes and restriction group, mark it as Discontinuing or Run-out, and add it to Ranges, and every price it has had.
+///     supplier, profile, attributes and restriction group, mark it as Discontinuing, Run-out or Temporarily
+///     Unavailable, and add it to Ranges, and every price it has had.
 /// </summary>
-public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ProductDetailsModel(
+    HeadOfficeCatalogClient api, HeadOfficeRangeClient ranges) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public Guid ProductId { get; set; }
 
@@ -33,7 +35,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
 
-    /// <summary>Active, Discontinuing or RunOut.</summary>
+    /// <summary>Active, Discontinuing, RunOut or TemporarilyUnavailable.</summary>
     [BindProperty] public string? MarkedAs { get; set; }
 
     /// <summary>What there was to sell when run-out began, as text with a decimal point.</summary>
@@ -41,6 +43,9 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
     /// <summary>The unit that the form asked for the Run-out Quantity in.</summary>
     [BindProperty] public string? RunOutUnit { get; set; }
+
+    /// <summary>Around when a product that is Temporarily Unavailable should be back, or null when nobody knows.</summary>
+    [BindProperty, Display(Name = "Expected Back")] public DateOnly? ExpectedBack { get; set; }
 
     /// <summary>The Range to add the product to.</summary>
     [BindProperty] public int? RangeId { get; set; }
@@ -157,12 +162,20 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
     public async Task<IActionResult> OnPostAvailabilityAsync(CancellationToken cancellationToken)
     {
         bool isRunOut = MarkedAs == AvailabilityNames.RunOut;
-        if (MarkedAs is not (AvailabilityNames.Active or AvailabilityNames.Discontinuing or AvailabilityNames.RunOut) ||
+        bool isTemporary = MarkedAs == AvailabilityNames.TemporarilyUnavailable;
+        if ((MarkedAs is not (AvailabilityNames.Active or AvailabilityNames.Discontinuing) && !isRunOut && !isTemporary) ||
             (isRunOut && !Array.Exists(Units.All, option => option.Unit == RunOutUnit)))
             return BadRequest();
 
+        // A day that cannot be read must not pass for an unknown one.
+        bool isDayUnreadable = isTemporary &&
+            ModelState.GetFieldValidationState(nameof(ExpectedBack)) == ModelValidationState.Invalid;
+
         // This form sends no price, so the page must not ask for one.
         ModelState.Clear();
+        if (isDayUnreadable)
+            return await RefuseDayAsync();
+
         bool isEach = RunOutUnit == Units.Each;
         decimal? quantity = isRunOut ? Units.Read(RunOutQuantity) : null;
         if (isRunOut && (quantity is not { } entered || !Quantities.IsRunOut(entered, isWhole: isEach)))
@@ -174,7 +187,15 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         }
 
         ApiCallResult<MarkedProductDto> result = await ReadAccessAsync(
-            api.MarkProductAsync(ProductId, MarkedAs, quantity, RunOutUnit ?? Units.Each, cancellationToken));
+            api.MarkProductAsync(
+                ProductId,
+                MarkedAs!,
+                quantity,
+                RunOutUnit ?? Units.Each,
+                isTemporary ? ExpectedBack : null,
+                cancellationToken));
+        if (result.StatusCode == HttpStatusCode.BadRequest && isTemporary)
+            return await RefuseDayAsync();
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
         {
             ModelState.AddModelError(nameof(RunOutQuantity),
@@ -188,6 +209,13 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
 
         StatusMessage = $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
         return RedirectToPage(new { ProductId });
+
+        Task<IActionResult> RefuseDayAsync()
+        {
+            ModelState.AddModelError(nameof(ExpectedBack),
+                "Choose a day after today and less than a year away, or leave this empty.");
+            return LoadAsync(cancellationToken);
+        }
     }
 
     public async Task<IActionResult> OnPostRestrictionGroupAsync(CancellationToken cancellationToken)
@@ -230,7 +258,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         }
 
         ApiCallResult<AddedToRangeDto> result = await ReadAccessAsync(
-            api.AddToRangeAsync(rangeId, [ProductId], cancellationToken));
+            ranges.AddToRangeAsync(rangeId, [ProductId], cancellationToken));
         if (result.StatusCode == HttpStatusCode.NotFound)
         {
             ModelState.AddModelError(nameof(RangeId),
@@ -259,7 +287,7 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         }
 
         ApiCallResult<RangeDto> result = await ReadAccessAsync(
-            api.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken));
+            ranges.CreateRangeAsync(NewRangeName, [ProductId], cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(NewRangeName),
@@ -311,10 +339,12 @@ public sealed class ProductDetailsModel(SalesAuthorizedApiClient api) : StaffDat
         RestrictionGroupId = Product.RestrictionGroupId;
 
         // What was typed stays only when it has to be corrected.
-        if (ModelState.GetFieldValidationState(nameof(RunOutQuantity)) != ModelValidationState.Invalid)
+        if (ModelState.GetFieldValidationState(nameof(RunOutQuantity)) != ModelValidationState.Invalid &&
+            ModelState.GetFieldValidationState(nameof(ExpectedBack)) != ModelValidationState.Invalid)
         {
             MarkedAs = Product.MarkedAs;
             RunOutQuantity = Product.RunOut is { } runOut ? Units.Format(runOut.Quantity) : null;
+            ExpectedBack = Product.ExpectedBack?.Day;
         }
 
         if (!HasErrorsIn(nameof(Measure)))

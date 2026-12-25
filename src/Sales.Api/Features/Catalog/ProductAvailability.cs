@@ -20,7 +20,13 @@ public enum ProductAvailability
     ///     Not restocked. It can still be ordered while some of the quantity that Head Office entered remains, and is
     ///     unavailable when none does.
     /// </summary>
-    RunOut = 3
+    RunOut = 3,
+
+    /// <summary>
+    ///     Out of stock and coming back. It cannot be put on an order until Head Office marks it as something else, but
+    ///     reps can still count it.
+    /// </summary>
+    TemporarilyUnavailable = 4
 }
 
 /// <summary>What is left of a product in run-out.</summary>
@@ -34,12 +40,16 @@ internal sealed class RunOutStock
 
 internal static class ProductAvailabilityQueries
 {
+    /// <summary>The products that can be ordered now: the listed ones, except those that are temporarily unavailable.</summary>
+    public static IQueryable<CatalogItem> OrderableItems(this OrderingDbContext db) =>
+        db.ListedItems().Where(item => item.MarkedAs != ProductAvailability.TemporarilyUnavailable);
+
     /// <summary>
-    ///     The products that can be ordered now: those in an active range, and those that were never in any range. A
-    ///     product whose ranges are all archived, or that was taken out of its last one, is not among them. Nor is one
-    ///     in run-out with nothing left.
+    ///     The products that are in the state they are marked as. Every other product is unavailable. They are those in an
+    ///     active range, and those that were never in any range. A product whose ranges are all archived, or that was
+    ///     taken out of its last one, is not among them. Nor is one in run-out with nothing left.
     /// </summary>
-    public static IQueryable<CatalogItem> OrderableItems(this OrderingDbContext db)
+    public static IQueryable<CatalogItem> ListedItems(this OrderingDbContext db)
     {
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         return db.CatalogItems.Where(item =>

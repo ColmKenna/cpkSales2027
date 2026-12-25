@@ -22,8 +22,6 @@ public readonly record struct GrantKey(string Value) : IComparable<GrantKey>, IE
 
     public static implicit operator string(GrantKey key) => key.Value;
 
-    public static explicit operator GrantKey(string? value) => Create(value);
-
     public bool Equals(GrantKey other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

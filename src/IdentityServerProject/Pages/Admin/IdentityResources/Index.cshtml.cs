@@ -2,23 +2,16 @@ using IdentityServerProject.Configuration;
 using IdentityServerProject.Services;
 using IdentityServerProject.Services.IdentityResources;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
 namespace IdentityServerProject.Pages.Admin.IdentityResources;
 
-public sealed class IndexModel : PageModel
+public sealed class IndexModel(
+    IIdentityResourceListService identityResourceListService,
+    IOptions<AdminConsoleOptions> options)
+    : PaginatedAdminIndexPageModel(options)
 {
-    private readonly IIdentityResourceListService _identityResourceListService;
-    private readonly AdminConsoleOptions _options;
-
-    public IndexModel(IIdentityResourceListService identityResourceListService, IOptions<AdminConsoleOptions> options)
-    {
-        _identityResourceListService = identityResourceListService;
-        _options = options.Value;
-    }
-
-    [BindProperty(SupportsGet = true)] public int PageNumber { get; set; } = 1;
+    private readonly IIdentityResourceListService _identityResourceListService = identityResourceListService;
 
     [BindProperty(SupportsGet = true)] public string? Filter { get; set; }
 
@@ -28,8 +21,7 @@ public sealed class IndexModel : PageModel
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
-        PageNumber = pagination.PageNumber;
+        Pagination pagination = ResolvePagination();
 
         IdentityResources =
             await _identityResourceListService.GetIdentityResourcesAsync(new ListQuery(Filter, pagination),

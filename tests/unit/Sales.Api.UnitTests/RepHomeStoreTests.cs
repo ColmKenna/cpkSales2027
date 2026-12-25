@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
@@ -135,7 +136,7 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
     private async Task<RepDay> ReadAsync(string repId, DateTimeOffset now)
     {
         await using OrderingDbContext db = _database.CreateContext();
-        return await new RepHomeStore(db, new BusinessCalendar(new FixedTimeProvider(now))).ReadTodayAsync(repId);
+        return await new RepHomeStore(db, new BusinessCalendar(new FakeTimeProvider(now))).ReadTodayAsync(repId);
     }
 
     private async Task<Call> AddCallAsync(
@@ -161,10 +162,5 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
         _db.LocationOrders.Add(order);
         await _db.SaveChangesAsync();
         return order;
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

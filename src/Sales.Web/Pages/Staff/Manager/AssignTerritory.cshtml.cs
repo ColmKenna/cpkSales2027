@@ -8,7 +8,7 @@ namespace Sales.Web.Pages.Staff.Manager;
 ///     Assigns a rep to one place in two steps: choosing a rep opens this page with the impact of the
 ///     assignment, and only confirming it changes anything.
 /// </summary>
-public sealed class AssignTerritoryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public string Level { get; set; } = string.Empty;
 
