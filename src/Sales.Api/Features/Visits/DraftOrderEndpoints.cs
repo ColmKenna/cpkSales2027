@@ -19,7 +19,7 @@ internal static class DraftOrderEndpoints
         Guid? Replaces = null);
 
     // State is the one that the rep saw, so that a page showing a draft never changes an order submitted since.
-    // UnitPrice is the price that they saw, and only a product new to a submitted order needs it.
+    // UnitPrice is the price that they saw for the quantity, and only a product new to a submitted order needs it.
     private sealed record SetQuantity(
         decimal Quantity,
         UnitOfMeasure Unit = UnitOfMeasure.Each,

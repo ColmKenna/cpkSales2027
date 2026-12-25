@@ -15,6 +15,12 @@
     <p>Stock: <strong>@Model.Stock</strong></p>
 }
 <p>Price: <strong>@Model.Product.UnitPrice.ToString("C")</strong>@(measure.IsEach ? " each" : Units.Per(measure.Unit)) (@(Model.PriceKind ?? Model.Product.PriceKind), without tax)</p>
+@if (Model.Product.Breaks.Length > 0)
+{
+    <p>@(Model.PriceKind == OrderEntryModel.FixedPriceKind
+            ? "A new quantity doesn't change this price, because the Order is submitted."
+            : $"Quantity breaks: {Model.Product.BreaksText}")</p>
+}
 <div class="field">
     <label for="@Model.FieldId">Quantity@(Units.LabelSuffix(measure.Unit))</label>
     <input type="hidden" name="@QuantityPopover.UnitFieldName" value="@measure.Unit" />

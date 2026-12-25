@@ -802,6 +802,35 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SaveOneQuantityBreak_When_TwoFromTheSameQuantityRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid gauze = (await new CatalogStore(db, TimeProvider.System).TryAddAsync(
+            "GAU-100", "Gauze", 5m, measure: new ProductMeasure(UnitOfMeasure.Metre, 0.5m, 0.25m))).Item!.Id;
+
+        AddQuantityBreakResult[] results = await Task.WhenAll(AddAsync(4.50m), AddAsync(4.25m));
+
+        Assert.Equal(
+            [AddQuantityBreakStatus.Added, AddQuantityBreakStatus.DuplicateQuantity],
+            results.Select(result => result.Status).Order());
+        decimal price = results[0].Status == AddQuantityBreakStatus.Added ? 4.50m : 4.25m;
+        var store = new QuantityBreakStore(db);
+        Assert.Equal(price, Assert.Single(await store.ListAsync(gauze)).Price);
+        RepProduct product = Assert.Single(
+            await new RepProductStore(db, TimeProvider.System).ReadAsync("colm", [gauze]));
+        Assert.Equal([5m, price], new[] { product.PriceAt(2.25m), product.PriceAt(2.375m) });
+        Assert.True(await store.RemoveAsync(gauze, 2.375m, UnitOfMeasure.Metre));
+        Assert.Empty(await store.ListAsync(gauze));
+
+        async Task<AddQuantityBreakResult> AddAsync(decimal breakPrice)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new QuantityBreakStore(own).AddAsync(gauze, 2.375m, breakPrice, UnitOfMeasure.Metre);
+        }
+    }
+
+    [Fact]
     public async Task Should_SaveAndRevertAPositionOnce_When_TheSameRequestsRace()
     {
         await MigrateAsync();
