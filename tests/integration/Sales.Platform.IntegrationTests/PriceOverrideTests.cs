@@ -10,8 +10,8 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite>
 {
-    private const string Allowances = "/api/v1/staff/manager/discount-allowances";
-    private const string AllowancePage = "/manager/discount-allowances";
+    private const string AllowancesPath = "/api/v1/staff/manager/allowances";
+    private const string AllowancePage = "/manager/allowances";
 
     [Fact]
     public async Task Should_SaveEachRepsAllowance_When_AManagerSetsIt()
@@ -26,19 +26,29 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
         foreach (string wrong in new[] { "", "100", "-1", "7.555", "ten" })
         {
             string refused = await PostPageAsync(
-                browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", wrong));
+                browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", wrong), ("FreePerMonth", "12"));
             Assert.Contains("Enter a % from 0 and below 100", refused);
+            Assert.DoesNotContain("Enter a whole number", refused);
+        }
+
+        foreach (string wrong in new[] { "", "-1", "1.5", "100000", "many" })
+        {
+            string refused = await PostPageAsync(
+                browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", "7.5"), ("FreePerMonth", wrong));
+            Assert.Contains("Enter a whole number from 0 to 99999.", refused);
+            Assert.Contains(@"value=""7.5""", refused);
         }
 
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
-            browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", "7.5")));
+            browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", "7.5"), ("FreePerMonth", "12")));
         string saved = await ReadAsync(browser, AllowancePage);
-        Assert.Contains("Aoife Byrne can lower a price by up to 7.5% now.", saved);
+        Assert.Contains("Aoife Byrne can lower a price by up to 7.5% now, and can give 12 free of charge each month.", saved);
         Assert.Contains(@"value=""7.5""", saved);
+        Assert.Contains(@"value=""12""", saved);
 
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
-            browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", "0")));
-        Assert.Contains("Aoife Byrne can't lower prices now.", await ReadAsync(browser, AllowancePage));
+            browser, AllowancePage, page, ("RepId", rep.Subject), ("Percent", "0"), ("FreePerMonth", "0")));
+        Assert.Contains("Aoife Byrne can't lower prices now, and can't give anything free of charge.", await ReadAsync(browser, AllowancePage));
     }
 
     [Fact]
@@ -50,15 +60,19 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
 
         foreach (HttpClient other in new[] { own, office })
         {
-            await AssertStatusAsync(HttpStatusCode.Forbidden, other.GetAsync(Allowances));
+            await AssertStatusAsync(HttpStatusCode.Forbidden, other.GetAsync(AllowancesPath));
             await AssertStatusAsync(HttpStatusCode.Forbidden,
-                other.PutAsJsonAsync($"{Allowances}/{rep.Subject}", new { percent = 50m }));
+                other.PutAsJsonAsync($"{AllowancesPath}/{rep.Subject}", new { percent = 50m, freePerMonth = 0 }));
         }
 
         await AssertStatusAsync(HttpStatusCode.NotFound,
-            api.PutAsJsonAsync($"{Allowances}/{manager.Subject}", new { percent = 5m }));
-        await AssertStatusAsync(HttpStatusCode.BadRequest,
-            api.PutAsJsonAsync($"{Allowances}/{rep.Subject}", new { percent = 100m }));
+            api.PutAsJsonAsync($"{AllowancesPath}/{manager.Subject}", new { percent = 5m, freePerMonth = 0 }));
+        foreach (object wrong in new object[]
+                 {
+                     new { percent = 100m, freePerMonth = 0 }, new { percent = 5m, freePerMonth = -1 },
+                     new { percent = 5m }, new { freePerMonth = 1 }
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"{AllowancesPath}/{rep.Subject}", wrong));
     }
 
     [Fact]
@@ -86,7 +100,7 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
         string draft = await ReadAsync(browser, review);
         Assert.Contains($"6 at {9.25m:C} each — your Price Override (better than the base price {10m:C}): <strong>{55.5m:C}</strong>", draft);
         Assert.Contains($"Reason for {9.25m:C}: Match local competitor", draft);
-        Assert.Contains($"<strong>{9.25m:C}</strong> each (your Price Override, without tax)",
+        Assert.Contains($"<strong>{9.25m:C} each</strong> — your Price Override (better than the base price {10m:C})</p>",
             await ReadAsync(browser, $"{review}&productId={product}"));
 
         await SubmitAsync(browser, order, draft, product, "9.25");
@@ -187,8 +201,8 @@ public sealed class PriceOverrideTests(StaffSite site) : IClassFixture<StaffSite
     private async Task AllowAsync(StaffSite.Account rep, decimal percent)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<DiscountAllowanceStore>()
-            .SetAsync(new StaffMember(rep.Subject, "Rep", null), percent);
+        await scope.ServiceProvider.GetRequiredService<RepAllowanceStore>()
+            .SetAsync(new StaffMember(rep.Subject, "Rep", null), new Allowances(percent, 0));
     }
 
     private async Task<Guid> AddProductAsync(string name, decimal price)

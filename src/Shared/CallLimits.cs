@@ -20,9 +20,15 @@ internal static class CallLimits
     /// <summary>The most of one product that an Order can ask for. It catches typing mistakes.</summary>
     public const int MaxOrderQuantity = 99_999;
 
-    /// <summary>How many different products an Order can have. One that starts on a Call begins with fewer.</summary>
+    /// <summary>
+    ///     How many lines an Order can have. A product has one, and another for what is given of it free of charge. An
+    ///     Order that starts on a Call begins with fewer.
+    /// </summary>
     public const int MaxOrderLines = 200;
 
     /// <summary>For why a rep lowered the price of a line.</summary>
     public const int MaxOverrideReasonLength = 200;
+
+    /// <summary>The most that a manager can let a rep give free of charge in a month. It catches typing mistakes.</summary>
+    public const int MaxFreePerMonth = 99_999;
 }

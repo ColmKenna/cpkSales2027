@@ -211,9 +211,12 @@ internal sealed class SavedRecordStore(
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
                 {
-                    line.ProductId, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                    line.ProductId, line.IsFree, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
                 }).ToList(),
-                Lines = o.Lines.Select(line => new { line.ProductId, line.Quantity, line.Unit, line.UnitPrice }).ToList()
+                Lines = o.Lines
+                    .Select(line => new OrderedLine(
+                        line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice))
+                    .ToList()
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
@@ -237,12 +240,12 @@ internal sealed class SavedRecordStore(
                 settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
                 [
                     .. InNameOrder(
-                        order.NotSupplied.Select(line => new RepNotSuppliedLine(
+                        order.NotSupplied.OrderBy(line => line.IsFree).Select(line => new RepNotSuppliedLine(
                             line.ProductId,
                             visible.GetValueOrDefault(line.ProductId),
                             line.Quantity,
                             line.Unit,
-                            line.Reason)),
+                            line.Reason) { IsFree = line.IsFree }),
                         line => line.Product)
                 ]);
         }
@@ -265,13 +268,13 @@ internal sealed class SavedRecordStore(
             [
                 // Submitting an order fixes the price of every line.
                 .. InNameOrder(
-                    order.Lines.Select(line => new SavedOrderLine(
+                    order.Lines.OrderBy(line => line.IsFree).Select(line => new SavedOrderLine(
                         line.ProductId,
                         visible.GetValueOrDefault(line.ProductId),
                         line.Quantity,
                         line.Unit,
                         line.UnitPrice!.Value,
-                        [.. despatches[line.ProductId]])),
+                        DespatchStore.ShareOf(line, order.Lines, despatches))),
                     line => line.Product)
             ]);
     }

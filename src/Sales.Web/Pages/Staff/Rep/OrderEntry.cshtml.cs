@@ -63,6 +63,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The product on the order whose Price Override is open, under Review order.</summary>
     [BindProperty(SupportsGet = true)] public Guid? PriceFor { get; set; }
 
+    /// <summary>The product whose popover for giving it free of charge is open.</summary>
+    [BindProperty(SupportsGet = true)] public Guid? FreeFor { get; set; }
+
     /// <summary>Whether the rep is asked to confirm that the order should be deleted or cancelled.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
@@ -113,7 +116,13 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The line whose Price Override is open, or null when none is.</summary>
     public DraftOrderLineDto? PriceLine { get; private set; }
 
+    /// <summary>The open popover for giving a product free of charge, or null when it is closed.</summary>
+    public FreePopover? Free { get; private set; }
+
     internal const string FixedPriceKind = "fixed price";
+
+    private const string UnfinishedMessage = "Saving did not finish. Try again. The product will be added only once.";
+    private static readonly string FullMessage = $"An Order can have up to {CallLimits.MaxOrderLines} products.";
 
     public decimal Total => Order.Lines.Sum(line => line.Total ?? 0m);
 
@@ -143,8 +152,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         // Trying again from the same popover sends the same submission id, so it cannot start a second order.
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
         {
-            ModelState.AddModelError(
-                nameof(OrderQuantity), "Saving did not finish. Try again. The product will be added only once.");
+            ModelState.AddModelError(nameof(OrderQuantity), UnfinishedMessage);
             return await ShowAsync(cancellationToken);
         }
 
@@ -153,7 +161,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             await ShowQuantityProblemAsync(cancellationToken) is { } page)
             return page;
         if (result.StatusCode == HttpStatusCode.BadRequest)
-            ErrorMessage = $"An Order can have up to {CallLimits.MaxOrderLines} products.";
+            ErrorMessage = FullMessage;
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
             ErrorMessage = "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
                 "Check them now, then add it again.";
@@ -174,16 +182,58 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
             api.RemoveOrderLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
 
-        // The API refuses this only for the last product on a submitted order.
-        if (result.StatusCode == HttpStatusCode.BadRequest)
+        return result.Value is null
+            ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
+            : ShowAgain(orderId, productId);
+    }
+
+    /// <summary>Gives the popover's product free of charge, or changes how much. It applies at once.</summary>
+    public async Task<IActionResult> OnPostFreeAsync(CancellationToken cancellationToken)
+    {
+        if (FreeFor is not { } productId || (OrderId is null && SubmissionId == Guid.Empty))
+            return BadRequest();
+        if (Units.Read(OrderQuantity) is not { } quantity)
+            return await ShowFreeProblemAsync(cancellationToken) ?? Page();
+
+        var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
+            ? api.SetFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), line, cancellationToken)
+            : api.StartFreeOrderAsync(LocationId, SubmissionId, line, cancellationToken));
+        if (result.Value is { } changed)
+            return ShowAgain(changed.Id, productId, isFree: true);
+
+        if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
         {
-            ErrorMessage = "The product was not removed, because a submitted Order needs at least one. " +
-                "Cancel the Order if nothing on it is wanted.";
-            Confirm = true;
+            ModelState.AddModelError(nameof(OrderQuantity), UnfinishedMessage);
+            return await ShowAsync(cancellationToken);
         }
 
+        // The API compares the quantity with the product and with what is left this month now, and so does the page.
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            if (await ShowFreeProblemAsync(cancellationToken) is { } page)
+                return page;
+            ErrorMessage = Free is not null
+                ? FullMessage
+                : "Nothing was saved, because the product is not being discontinued any more or you have nothing left to give this month.";
+        }
+
+        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
+            ErrorMessage = "Nothing was saved, because how the product is sold changed after this page opened. " +
+                "Check it now, then try again.";
+        return await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
+    }
+
+    /// <summary>Takes back what the rep gives of a product free of charge.</summary>
+    public async Task<IActionResult> OnPostRemoveFreeAsync(CancellationToken cancellationToken)
+    {
+        if (FreeFor is not { } productId || OrderId is not { } orderId)
+            return BadRequest();
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
+            api.RemoveFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
         return result.Value is null
-            ? await ShowFailureAsync(result.StatusCode, "The product was not removed.", cancellationToken)
+            ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
             : ShowAgain(orderId, productId);
     }
 
@@ -278,8 +328,28 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             : Leave($"Order {orderId} deleted.");
     }
 
+    /// <summary>Finds the line of a product that the customer pays for.</summary>
     internal DraftOrderLineDto? FindLine(Guid productId) =>
-        Array.Find(Order.Lines, line => line.ProductId == productId);
+        Array.Find(Order.Lines, line => line.ProductId == productId && !line.IsFree);
+
+    /// <summary>Finds the line of a product that is free of charge.</summary>
+    internal DraftOrderLineDto? FindFreeLine(Guid productId) =>
+        Array.Find(Order.Lines, line => line.ProductId == productId && line.IsFree);
+
+    /// <summary>How much of a product is on the order, such as "6 and 2 free", or null when there is none.</summary>
+    internal string? DescribeQuantity(Guid productId)
+    {
+        string? free = FindFreeLine(productId) is { } line ? $"{line.QuantityText} free" : null;
+        return FindLine(productId)?.QuantityText is { } paid ? free is null ? paid : $"{paid} and {free}" : free;
+    }
+
+    /// <summary>
+    ///     Whether the rep can open the popover for giving a product free of charge: it is being discontinued and enough of
+    ///     this month's allowance is left for some of it, or it is on the order free of charge already.
+    /// </summary>
+    internal bool CanGiveFree(RepProductDto product) =>
+        FindFreeLine(product.Id) is not null ||
+        (product.IsDiscontinuing && Order.FreeRemaining >= product.Measure.Minimum);
 
     /// <summary>
     ///     The price of a product for how much of it is on the order. It is for the product alone when it is not on the
@@ -376,6 +446,22 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>
+    ///     Shows the popover for giving a product free of charge again with what is wrong with the quantity. Returns null
+    ///     when nothing is, or when it can no longer be open.
+    /// </summary>
+    private async Task<IActionResult?> ShowFreeProblemAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await ShowAsync(cancellationToken);
+        if (page is not PageResult)
+            return page;
+        if (Free?.FindProblem(Units.Read(OrderQuantity)) is not { } problem)
+            return null;
+
+        ModelState.AddModelError(nameof(OrderQuantity), problem);
+        return page;
+    }
+
+    /// <summary>
     ///     Shows the open Price Override again with what is wrong with it. Returns null when nothing is, or when it can no
     ///     longer be open.
     /// </summary>
@@ -404,10 +490,23 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     }
 
     // The rep comes back to the product that they changed.
-    private RedirectToPageResult ShowAgain(int orderId, Guid productId)
+    private RedirectToPageResult ShowAgain(int orderId, Guid productId, bool isFree = false)
     {
         OrderId = orderId;
-        return RedirectToPage(null, null, Here(), $"product-{productId}");
+        return RedirectToPage(null, null, Here(), $"{(isFree && Tab == ReviewTab ? "free" : "product")}-{productId}");
+    }
+
+    private Task<IActionResult> ShowNotRemovedAsync(HttpStatusCode? status, CancellationToken cancellationToken)
+    {
+        // The API refuses this only for the last line on a submitted order.
+        if (status == HttpStatusCode.BadRequest)
+        {
+            ErrorMessage = "The product was not removed, because a submitted Order needs at least one. " +
+                "Cancel the Order if nothing on it is wanted.";
+            Confirm = true;
+        }
+
+        return ShowFailureAsync(status, "The product was not removed.", cancellationToken);
     }
 
     private async Task<IActionResult> ShowFailureAsync(
@@ -426,6 +525,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             : $"{whatFailed} Try again. Doing it twice is safe.";
         ProductId = null;
         PriceFor = null;
+        FreeFor = null;
         return await ShowAsync(cancellationToken);
     }
 
@@ -521,9 +621,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                         ? OrderQuantity
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
                     original,
-                    Order.IsPending && line is not null ? FixedPriceKind
-                    : priced.UnitPrice < product.UnitPrice ? "your Price Override"
-                    : null);
+                    !Order.IsPending && priced.UnitPrice < product.UnitPrice ? priced.UnitPrice : null,
+                    Order.IsPending && line is not null);
             }
         }
         else if (PriceFor is { } priceFor && Tab == ReviewTab && FindLine(priceFor) is { CanOverride: true } priceLine)
@@ -531,6 +630,19 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             PriceLine = priceLine;
             if (HttpMethods.IsGet(Request.Method) && priceLine.Override is { } current)
                 (OverridePrice, OverrideReason) = (current.Price.ToString("0.00", CultureInfo.InvariantCulture), current.Reason);
+        }
+
+        else if (FreeFor is { } freeFor &&
+                 (FindFreeLine(freeFor)?.Product ?? FindShown(freeFor)) is { } given && CanGiveFree(given))
+        {
+            DraftOrderLineDto? line = FindFreeLine(freeFor);
+            Free = new FreePopover(
+                given,
+                line?.MostFree ?? Order.FreeRemaining,
+                HttpMethods.IsPost(Request.Method)
+                    ? OrderQuantity
+                    : line is null || line.Unit != given.Measure.Unit ? null : Units.Format(line.Quantity),
+                line is not null);
         }
 
         return Page();

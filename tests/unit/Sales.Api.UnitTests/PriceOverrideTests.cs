@@ -204,15 +204,17 @@ public sealed class PriceOverrideTests : IAsyncLifetime
     [Fact]
     public async Task Should_KeepTheAllowance_When_TheRepsNameChanges()
     {
-        var store = new DiscountAllowanceStore(_db, new RepStore(_db));
-        Assert.Equal(10m, (await store.ListAsync())[Colm]);
+        var store = new RepAllowanceStore(_db, new RepStore(_db));
+        Assert.Equal(new Allowances(10m, 0), (await store.ListAsync())[Colm]);
 
         await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm K", null));
-        await store.SetAsync(new StaffMember("rep-new", "New", null), 7.5m);
+        await store.SetAsync(new StaffMember("rep-new", "New", null), new Allowances(7.5m, 12));
 
-        IReadOnlyDictionary<string, decimal> percents = await store.ListAsync();
-        Assert.Equal((10m, 7.5m), (percents[Colm], percents["rep-new"]));
-        await store.SetAsync(new StaffMember("rep-new", "New", null), 0m);
+        IReadOnlyDictionary<string, Allowances> allowances = await store.ListAsync();
+        Assert.Equal((new(10m, 0), new(7.5m, 12)), (allowances[Colm], allowances["rep-new"]));
+        await store.SetAsync(new StaffMember("rep-new", "New", null), new Allowances(0m, 12));
+        Assert.Equal(new Allowances(0m, 12), (await store.ListAsync())["rep-new"]);
+        await store.SetAsync(new StaffMember("rep-new", "New", null), default);
         Assert.DoesNotContain("rep-new", (await store.ListAsync()).Keys);
     }
 
@@ -239,7 +241,8 @@ public sealed class PriceOverrideTests : IAsyncLifetime
     private static decimal Number(string text) => decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
 
     private Task AllowAsync(decimal percent) =>
-        new DiscountAllowanceStore(_db, new RepStore(_db)).SetAsync(new StaffMember(Colm, "Colm", null), percent);
+        new RepAllowanceStore(_db, new RepStore(_db)).SetAsync(
+            new StaffMember(Colm, "Colm", null), new Allowances(percent, 0));
 
     private async Task<int> StartAsync(int quantity) =>
         (await _store.StartAsync(_shop, Colm, Guid.NewGuid(), new OrderEntry(_spf30, quantity))).OrderId!.Value;

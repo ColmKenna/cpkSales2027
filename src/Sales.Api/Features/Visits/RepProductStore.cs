@@ -10,8 +10,8 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     A product as a rep sees it. UnitPrice is what one costs now, without tax: the best price for the customer when it
-///     was read for a location, and otherwise its base price. IsTierPrice says that one of the customer's Price Tiers
-///     gives that price. One that is unavailable, for good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
+///     was read for a location, and otherwise its base price. One that is unavailable, for good or temporarily, can
+///     be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
 ///     has passed. IsRetired tells an unavailable one that Head Office retired from one that left its ranges or ran out.
 ///     IsRemovedAtCutOff says that the order cut-off would take it off a pending order now, which is so when Head Office
@@ -27,8 +27,7 @@ internal sealed record RepProduct(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null,
     bool IsRetired = false,
-    bool IsRemovedAtCutOff = false,
-    bool IsTierPrice = false)
+    bool IsRemovedAtCutOff = false)
 {
     /// <summary>
     ///     The products that replace this one, without those that the rep may not see. Empty while this one is active.
@@ -389,8 +388,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 : null,
             item.ExpectedBack >= today ? item.ExpectedBack : null,
             item.MarkedAs == ProductAvailability.Unavailable,
-            !kept.Any(other => other.Id == item.Id),
-            false)).ToListAsync(cancellationToken);
+            !kept.Any(other => other.Id == item.Id))).ToListAsync(cancellationToken);
         if (rows.Count == 0)
             return rows;
 
@@ -403,7 +401,6 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             rows = rows.ConvertAll(row => row with
             {
                 UnitPrice = prices[row.Id].Price,
-                IsTierPrice = prices[row.Id].TierName is not null,
                 TierPrices = prices[row.Id].Candidates
             });
         }

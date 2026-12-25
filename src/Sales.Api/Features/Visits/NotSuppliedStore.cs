@@ -9,7 +9,11 @@ namespace Sales.Api.Features.Visits;
 ///     rep may not see it.
 /// </summary>
 internal sealed record RepNotSuppliedLine(
-    Guid ProductId, SavedProduct? Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason);
+    Guid ProductId, SavedProduct? Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason)
+{
+    /// <summary>Whether it was free of charge.</summary>
+    public bool IsFree { get; init; }
+}
 
 /// <summary>
 ///     An order that lost products at its cut-off. ToldAt is when the rep said that they told the customer, in the
@@ -54,7 +58,7 @@ internal sealed class NotSuppliedStore(
                 Town = order.Location.Town.Name,
                 Lines = order.NotSuppliedLines.Select(line => new
                 {
-                    line.ProductId, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                    line.ProductId, line.IsFree, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
                 }).ToList()
             })
             .ToListAsync(cancellationToken);
@@ -86,10 +90,11 @@ internal sealed class NotSuppliedStore(
                                 visible.GetValueOrDefault(line.ProductId),
                                 line.Quantity,
                                 line.Unit,
-                                line.Reason))
+                                line.Reason) { IsFree = line.IsFree })
                             .OrderBy(line => line.Product is null)
                             .ThenBy(line => line.Product?.Name, StringComparer.OrdinalIgnoreCase)
                             .ThenBy(line => line.Product?.Sku, StringComparer.Ordinal)
+                            .ThenBy(line => line.IsFree)
                     ]))
         ];
     }
