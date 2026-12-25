@@ -32,6 +32,7 @@ internal static class CoverageEndpoints
         services.AddScoped<SpecialistStore>();
         services.AddScoped<ManagedAreaStore>();
         services.AddScoped<UnassignedLocationStore>();
+        services.AddScoped<RepCoverageStore>();
         return services;
     }
 

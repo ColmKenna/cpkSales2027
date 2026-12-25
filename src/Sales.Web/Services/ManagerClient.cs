@@ -10,6 +10,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
     private const string UnassignedPath = $"{TerritoriesPath}/unassigned";
+    private const string RepsPath = $"{TerritoriesPath}/reps";
     private const string AreaPath = "/api/v1/staff/manager/area";
     private const string SpecialistsPath = $"{TerritoriesPath}/specialists";
 
@@ -155,6 +156,17 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     internal Task<ApiCallResult<ManagedAreaChoicesDto>> SetManagedAreaAsync(
         IReadOnlyList<PlaceKeyDto> places, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ManagedAreaChoicesDto>(AreaPath, new { places }, cancellationToken);
+
+    /// <summary>Lists the reps, and everyone else who has ever been assigned to anything.</summary>
+    internal Task<ApiCallResult<RepListItemDto[]>> GetRepsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepListItemDto[]>(RepsPath, cancellationToken);
+
+    /// <summary>Reads what a rep covers, and what they gained and lost.</summary>
+    /// <param name="allChanges">Whether to read every change instead of the latest.</param>
+    internal Task<ApiCallResult<RepCoverageDetailsDto>> GetRepCoverageAsync(
+        string repId, bool allChanges, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepCoverageDetailsDto>(
+            $"{RepsPath}/{Uri.EscapeDataString(repId)}{(allChanges ? "?allChanges=true" : null)}", cancellationToken);
 
     /// <summary>Lists the current specialist assignments.</summary>
     internal Task<ApiCallResult<SpecialistSummaryDto[]>> GetSpecialistsAsync(CancellationToken cancellationToken) =>
