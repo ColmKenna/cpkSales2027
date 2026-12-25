@@ -1,0 +1,123 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+
+namespace Sales.Api.Features.Visits;
+
+/// <summary>
+///     A product that was taken off an order at its cut-off, for the rep to tell the customer. Product is null when the
+///     rep may not see it.
+/// </summary>
+internal sealed record RepNotSuppliedLine(
+    Guid ProductId, SavedProduct? Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason);
+
+/// <summary>
+///     An order that lost products at its cut-off. ToldAt is when the rep said that they told the customer, in the
+///     reps' local time, or null while they have not.
+/// </summary>
+internal sealed record NotSuppliedOrder(
+    RecordedOrder Order,
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    DateTimeOffset? ToldAt,
+    IReadOnlyList<RepNotSuppliedLine> Lines);
+
+/// <summary>
+///     Keeps track of what a rep still has to tell customers about products that were taken off their orders. Any call
+///     at the location after that settles it, whoever makes it.
+/// </summary>
+internal sealed class NotSuppliedStore(
+    OrderingDbContext db, RepProductStore products, BusinessCalendar calendar, TimeProvider timeProvider)
+{
+    /// <summary>
+    ///     Lists the orders that the rep took and has not told the customer about, latest cut-off first. Those that
+    ///     they told the customer about today are there too, so that they can undo it.
+    /// </summary>
+    public async Task<IReadOnlyList<NotSuppliedOrder>> ReadAsync(
+        string repId, CancellationToken cancellationToken = default)
+    {
+        DateTimeOffset today = BusinessCalendar.StartOf(calendar.Today);
+
+        // An order loses all its lines at once, so each of them says the same about the whole order.
+        var orders = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.RepId == repId && order.NotSuppliedLines.Any(line =>
+                (line.ToldAtUtc == null || line.ToldAtUtc >= today) &&
+                !db.Calls.Any(call => call.LocationId == order.LocationId && call.CapturedAtUtc > line.RemovedAtUtc)))
+            .Select(order => new
+            {
+                Order = new RecordedOrder(order.Id, order.State, order.Despatched),
+                order.LocationId,
+                Location = order.Location.Name,
+                Customer = order.Location.Customer.Name,
+                Town = order.Location.Town.Name,
+                Lines = order.NotSuppliedLines.Select(line => new
+                {
+                    line.ProductId, line.Quantity, line.Unit, line.Reason, line.RemovedAtUtc, line.ToldAtUtc
+                }).ToList()
+            })
+            .ToListAsync(cancellationToken);
+        if (orders.Count == 0)
+            return [];
+
+        Guid[] productIds = [.. orders.SelectMany(order => order.Lines).Select(line => line.ProductId).Distinct()];
+        Dictionary<Guid, SavedProduct> visible = await products.VisibleTo(repId)
+            .Where(item => productIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, item => new SavedProduct(item.Sku, item.Name), cancellationToken);
+
+        return
+        [
+            .. orders
+                .OrderByDescending(order => order.Lines[0].RemovedAtUtc)
+                .ThenByDescending(order => order.Order.Id)
+                .Select(order => new NotSuppliedOrder(
+                    order.Order,
+                    order.LocationId,
+                    order.Location,
+                    order.Customer,
+                    order.Town,
+                    order.Lines[0].ToldAtUtc is { } toldAt ? BusinessCalendar.ToLocal(toldAt) : null,
+                    [
+                        // Products that the rep may not see have no name to sort by, so they come last.
+                        .. order.Lines
+                            .Select(line => new RepNotSuppliedLine(
+                                line.ProductId,
+                                visible.GetValueOrDefault(line.ProductId),
+                                line.Quantity,
+                                line.Unit,
+                                line.Reason))
+                            .OrderBy(line => line.Product is null)
+                            .ThenBy(line => line.Product?.Name, StringComparer.OrdinalIgnoreCase)
+                            .ThenBy(line => line.Product?.Sku, StringComparer.Ordinal)
+                    ]))
+        ];
+    }
+
+    /// <summary>
+    ///     Records that the rep told the customer what was not supplied on an order of theirs. Doing it again keeps the
+    ///     first time. Returns false when the order is not theirs or lost nothing.
+    /// </summary>
+    public async Task<bool> TellAsync(
+        int locationId, string repId, int orderId, CancellationToken cancellationToken = default)
+    {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        IQueryable<NotSuppliedLine> lines = LinesOf(locationId, repId, orderId);
+        return await lines.Where(line => line.ToldAtUtc == null)
+                .ExecuteUpdateAsync(line => line.SetProperty(l => l.ToldAtUtc, now), cancellationToken) > 0 ||
+            await lines.AnyAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     Takes back that the rep told the customer. Doing it again is safe. Returns false when the order is not theirs
+    ///     or lost nothing.
+    /// </summary>
+    public async Task<bool> UndoAsync(
+        int locationId, string repId, int orderId, CancellationToken cancellationToken = default) =>
+        await LinesOf(locationId, repId, orderId).ExecuteUpdateAsync(
+            line => line.SetProperty(l => l.ToldAtUtc, (DateTimeOffset?)null), cancellationToken) > 0;
+
+    private IQueryable<NotSuppliedLine> LinesOf(int locationId, string repId, int orderId) =>
+        db.NotSuppliedLines.Where(line => line.OrderId == orderId && db.LocationOrders.Any(order =>
+            order.Id == orderId && order.LocationId == locationId && order.RepId == repId));
+}

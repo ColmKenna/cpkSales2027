@@ -1746,7 +1746,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
         Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("PLA-1", "Plasters", 2m)).Item!.Id;
         DateTimeOffset submitted = DateTimeOffset.UtcNow.AddMinutes(-1);
+        Guid retired = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("OLD-1", "Old plasters", 2m)).Item!.Id;
         int raced = await AddPendingAsync(submitted);
+        int shortened = await AddPendingAsync(submitted.AddDays(-3));
+        db.LocationOrderLines.Add(new LocationOrderLine { OrderId = shortened, ProductId = retired, Quantity = 4, UnitPrice = 2m });
+        await db.SaveChangesAsync();
+        await db.CatalogItems.Where(item => item.Id == retired)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, ProductAvailability.Unavailable));
         int missed = await AddPendingAsync(submitted.AddDays(-2));
 
         // The reps' requests still see the cut-off ahead, as they would when they arrive just before it.
@@ -1756,16 +1762,19 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await using OrderingDbContext own = CreateContext();
             return await new OrderAcceptanceStore(own, TestCutOff.At(17, passed), passed).AcceptDueAsync();
         })];
-        DraftOrderResult[] edits = await Task.WhenAll(Enumerable.Range(1, 6).Select(async i =>
+        Task<DraftOrderResult[]> shortenedEdits = EditAsync(shortened);
+        DraftOrderResult[] edits = await EditAsync(raced);
+
+        Task<DraftOrderResult[]> EditAsync(int order) => Task.WhenAll(Enumerable.Range(1, 6).Select(async i =>
         {
             await using OrderingDbContext own = CreateContext();
             var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
             return await new DraftOrderStore(
                     own, coverage, new RepProductStore(own, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System)
-                .SetLineAsync(location, "rep-a", raced, new OrderEntry(product, 10 + i), LocationOrderState.Pending);
+                .SetLineAsync(location, "rep-a", order, new OrderEntry(product, 10 + i), LocationOrderState.Pending);
         }));
 
-        Assert.Equal(2, (await Task.WhenAll(acceptances)).Sum());
+        Assert.Equal(3, (await Task.WhenAll(acceptances)).Sum());
         Assert.All(edits, edit => Assert.Contains(edit.Status, new[] { DraftOrderStatus.Done, DraftOrderStatus.Closed }));
         LocationOrder accepted = await ReadAsync(raced);
         Assert.Equal(LocationOrderState.Accepted, accepted.State);
@@ -1773,6 +1782,23 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         // Every edit that was confirmed came before the acceptance, which adds one more.
         Assert.Equal(edits.Count(edit => edit.Status == DraftOrderStatus.Done) + 1, accepted.Revision);
         Assert.Equal(LocationOrderState.Accepted, (await ReadAsync(missed)).State);
+
+        // Taking a line off is a change of its own, and happens once however many servers try.
+        LocationOrder without = await ReadAsync(shortened);
+        Assert.Equal((LocationOrderState.Accepted, (await shortenedEdits).Count(edit => edit.Status == DraftOrderStatus.Done) + 1),
+            (without.State, without.Revision));
+        HeadOfficeOrderDetails remaining = (await new HeadOfficeOrderStore(
+            db, TestCutOff.FarAway(), new BusinessCalendar(TimeProvider.System)).FindAsync(shortened))!;
+        Assert.Equal(product, Assert.Single(remaining.Lines).ProductId);
+        Assert.Equal((retired, 4m, NotSuppliedReason.Retired),
+            (remaining.NotSupplied.Single().ProductId, remaining.NotSupplied.Single().Quantity, remaining.NotSupplied.Single().Reason));
+        var notSupplied = new NotSuppliedStore(
+            db, new RepProductStore(db, TimeProvider.System), new BusinessCalendar(TimeProvider.System), TimeProvider.System);
+        Assert.Equal("Old plasters", Assert.Single(Assert.Single(await notSupplied.ReadAsync("rep-a")).Lines).Product!.Name);
+        Assert.True(await notSupplied.TellAsync(location, "rep-a", shortened));
+        Assert.NotNull(Assert.Single(await notSupplied.ReadAsync("rep-a")).ToldAt);
+        Assert.True(await notSupplied.UndoAsync(location, "rep-a", shortened));
+        Assert.Null(Assert.Single(await notSupplied.ReadAsync("rep-a")).ToldAt);
 
         // An application that was stopped at the cut-off catches up when it starts.
         int waiting = await AddPendingAsync(submitted.AddDays(-2));
@@ -1785,8 +1811,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var headOffice = new HeadOfficeOrderStore(
             db, TestCutOff.FarAway(), new BusinessCalendar(TimeProvider.System));
         HeadOfficeOrderList list = (await headOffice.ListAsync(LocationOrderState.Accepted, null))!;
-        Assert.Equal([raced, waiting, missed], list.Items.Select(order => order.Id));
-        Assert.Equal([waiting, missed],
+        Assert.Equal([raced, waiting, missed, shortened], list.Items.Select(order => order.Id));
+        Assert.Equal([waiting, missed, shortened],
             (await headOffice.ListAsync(LocationOrderState.Accepted, raced))!.Items.Select(order => order.Id));
         Assert.Equal("Plasters", Assert.Single((await headOffice.FindAsync(raced))!.Lines).Product!.Name);
 
@@ -1808,7 +1834,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal((DespatchProgress.All, revision + 1, null), (sent.Despatched, sent.Revision, sent.DespatchWindow));
         Assert.Equal([new LineDespatch(new BusinessCalendar(TimeProvider.System).Today, 1)],
             Assert.Single(sent.Lines).Despatches);
-        Assert.Equal([DespatchProgress.None, DespatchProgress.All, DespatchProgress.None],
+        Assert.Equal([DespatchProgress.None, DespatchProgress.All, DespatchProgress.None, DespatchProgress.None],
             (await headOffice.ListAsync(LocationOrderState.Accepted, null))!.Items.Select(order => order.Despatched));
 
         NewDespatch Report() => new(

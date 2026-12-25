@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225040551_CoverLocationHistoryQueries")]
-partial class _20261225040551_CoverLocationHistoryQueries
+[Migration("20261225043106_CoverLocationHistoryQueries")]
+partial class _20261225043106_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1068,6 +1068,41 @@ partial class _20261225040551_CoverLocationHistoryQueries
                 b.ToTable("LocationOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RemovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("ToldAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("UnitPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("OrderId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("NotSuppliedLines");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.Property<int>("OrderId")
@@ -1501,6 +1536,23 @@ partial class _20261225040551_CoverLocationHistoryQueries
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("NotSuppliedLines")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -1571,6 +1623,8 @@ partial class _20261225040551_CoverLocationHistoryQueries
                 b.Navigation("Despatches");
 
                 b.Navigation("Lines");
+
+                b.Navigation("NotSuppliedLines");
 
                 b.Navigation("RemovedLines");
 
