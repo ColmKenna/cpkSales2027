@@ -2025,6 +2025,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await new RepHomeStore(db, new BusinessCalendar(TimeProvider.System)).ReadLeftAsync("colm");
         Assert.Equal(left.Order(), toFinish.Select(visit => visit.LocationId).Order());
         Assert.All(toFinish, visit => Assert.Equal(details.Batch.ToRep, visit.OwnerName));
+        var home = new RepHomeStore(db, new BusinessCalendar(TimeProvider.System));
+        Assert.Empty(await home.ReadUpcomingAsync("colm"));
+        IReadOnlyList<UpcomingVisit> moved = await home.ReadUpcomingAsync(batch.ToRepId);
+        Assert.Equal(shops.Length - left.Count, moved.Count);
+        Assert.All(moved, visit => Assert.Equal(("Colm", null), (visit.Due.InheritedFrom, visit.ScheduledOn)));
+        await db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.ScheduledOn, today));
+        Assert.Equal(left.Count, (await home.ReadTodayAsync("colm")).Visits.Count);
+        Assert.Equal(moved.Count, (await home.ReadTodayAsync(batch.ToRepId)).Visits.Count);
+        Assert.Empty(await home.ReadUpcomingAsync(batch.ToRepId));
         Assert.True(await coverage.IsAssignedAsync(shops[0], "colm"));
         Assert.False(await coverage.IsAssignedAsync(shops[1], "colm"));
 

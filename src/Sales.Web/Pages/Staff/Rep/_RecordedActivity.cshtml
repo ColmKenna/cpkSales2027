@@ -1,0 +1,14 @@
+@model RecordedActivityDto
+@if (Model.CallId is { } callId)
+{
+    <p>
+        @Model.CallText
+        <a asp-page="./SavedCall" asp-route-locationId="@Model.LocationId" asp-route-callId="@callId"
+           aria-label="View Call at @Model.Location">View Call</a>
+    </p>
+}
+@foreach (RecordedOrderDto order in Model.Orders)
+{
+    <partial name="_RecordedOrder"
+             model="new RecordedOrderRow(Model.LocationId, order, order.DescribeAction(canDraft: true))" />
+}

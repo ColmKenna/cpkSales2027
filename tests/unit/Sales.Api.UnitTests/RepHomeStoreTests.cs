@@ -118,6 +118,74 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
         Assert.Equal(["00:00", "23:59"], day.Activities.Select(activity => $"{activity.At:HH:mm}"));
     }
 
+    [Fact]
+    public async Task Should_ListTodaysVisitsByTownWithTheCallThatMadeThem_When_TheyAreScheduled()
+    {
+        await AssignAsync(_rathdrum, Colm);
+        await AssignAsync(_arklow, Colm);
+        Call visit = await AddCallAsync(_rathdrum, Morning, CallChannel.InPerson);
+        LocationOrder order = await AddOrderAsync(_rathdrum, Morning, LocationOrderState.Pending, visit.Id);
+        LocationOrder phoned = await AddOrderAsync(_rathdrum, Morning.AddHours(1), LocationOrderState.Draft);
+        await AddVisitAsync(_rathdrum, -30, -3, 0, visit.Id);
+        await AddVisitAsync(_rathdrum, -2, 25, 0, visit.Id);
+        await AddVisitAsync(_arklow, -30, -3, 0);
+        await AddVisitAsync(_arklow, -2, 25, 1);
+
+        RepDay day = await ReadAsync(Colm, Morning.AddHours(2));
+
+        Assert.Equal(["Arklow", "Rathdrum"], day.Visits.Select(today => today.Town.Name));
+        Assert.True(day.Visits[0].Due.IsOverdue);
+        Assert.Equal((null, null), (day.Visits[0].MadeAt, day.Visits[0].Activity));
+        Assert.Equal((VisitDueState.Done, null), (day.Visits[1].Due.State, day.Visits[1].MadeBy));
+        Assert.Equal(visit.Id, day.Visits[1].Activity!.CallId);
+        Assert.Equal(order.Id, Assert.Single(day.Visits[1].Activity!.Orders).Id);
+        Assert.Equal(phoned.Id, Assert.Single(Assert.Single(day.Activities).Orders).Id);
+    }
+
+    [Fact]
+    public async Task Should_ShowTheEarlierCall_When_TodaysVisitWasMadeBefore()
+    {
+        await AssignAsync(_rathdrum, Colm);
+        Call yesterday = await AddCallAsync(_rathdrum, Morning.AddDays(-1), CallChannel.InPerson);
+        await AddOrderAsync(_rathdrum, Morning, LocationOrderState.Draft, yesterday.Id);
+        await AddVisitAsync(_rathdrum, -3, 10, 0, yesterday.Id);
+
+        RepDay day = await ReadAsync(Colm, Morning);
+
+        TodaysVisit visit = Assert.Single(day.Visits);
+        Assert.Equal(23, visit.MadeAt!.Value.Day);
+        Assert.Single(visit.Activity!.Orders);
+        Assert.Empty(day.Activities);
+    }
+
+    [Fact]
+    public async Task Should_ListALocationOnce_When_ItsVisitsAreOverdueOrDueSoon()
+    {
+        await AssignAsync(_rathdrum, Colm);
+        await AssignAsync(_arklow, Colm);
+        await AddVisitAsync(_rathdrum, -30, -3, null);
+        await AddVisitAsync(_rathdrum, -2, 14, 2);
+        await AddVisitAsync(_arklow, 0, 14, -1);
+
+        UpcomingVisit[] upcoming = await ReadUpcomingAsync();
+
+        Assert.Equal(
+            [(_rathdrum, true, Day(2)), (_arklow, false, null)],
+            upcoming.Select(visit => (visit.LocationId, visit.Due.IsOverdue, visit.ScheduledOn)));
+    }
+
+    [Theory]
+    [InlineData(-10, 15, null)]
+    [InlineData(1, 14, null)]
+    [InlineData(-10, 5, 0)]
+    public async Task Should_LeaveOutAVisit_When_ItIsNotDueSoonOrIsForToday(int startsIn, int endsIn, int? scheduledIn)
+    {
+        await AssignAsync(_rathdrum, Colm);
+        await AddVisitAsync(_rathdrum, startsIn, endsIn, scheduledIn);
+
+        Assert.Empty(await ReadUpcomingAsync());
+    }
+
     [Theory]
     [InlineData(3, 29, 23)]
     [InlineData(10, 25, 25)]
@@ -132,6 +200,33 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
 
     private static DateTimeOffset Utc(int month, int day, int hour, int minute = 0) =>
         new(2026, month, day, hour, minute, 0, TimeSpan.Zero);
+
+    /// <summary>A day counted from the one that <see cref="Morning" /> is on.</summary>
+    private static DateOnly Day(int offset) => new DateOnly(2026, 12, 24).AddDays(offset);
+
+    private async Task AssignAsync(int locationId, string repId) =>
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(
+                _db, new GeographyStore(_db), new RepStore(_db), new FakeTimeProvider(Morning))
+            .AssignAsync(
+                new PlaceKey(CoverageLevel.Location, locationId), new StaffMember(repId, "Colm", null), "manager",
+                [new ExpectedMove(null, 1)]));
+
+    private async Task AddVisitAsync(int locationId, int startsIn, int endsIn, int? scheduledIn, int? callId = null)
+    {
+        _db.VisitDues.Add(new VisitDue
+        {
+            LocationId = locationId, StartsOn = Day(startsIn), EndsOn = Day(endsIn),
+            State = callId is null ? VisitDueState.Open : VisitDueState.Done, CallId = callId,
+            ScheduledOn = scheduledIn is { } offset ? Day(offset) : null
+        });
+        await _db.SaveChangesAsync();
+    }
+
+    private async Task<UpcomingVisit[]> ReadUpcomingAsync()
+    {
+        await using OrderingDbContext db = _database.CreateContext();
+        return [.. await new RepHomeStore(db, new BusinessCalendar(new FakeTimeProvider(Morning))).ReadUpcomingAsync(Colm)];
+    }
 
     private async Task<RepDay> ReadAsync(string repId, DateTimeOffset now)
     {
