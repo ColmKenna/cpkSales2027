@@ -40,10 +40,17 @@
     {
         <p>This is still a Prospect.</p>
     }
-    @if (order.DespatchWindow is not null)
+    @if (order.DespatchWindow is not null || order is { State: "Accepted", StockShortfalls.Length: > 0 })
     {
         <div class="actions despatch">
-            <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+            @if (order.DespatchWindow is not null)
+            {
+                <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+            }
+            @if (order is { State: "Accepted", StockShortfalls.Length: > 0 })
+            {
+                <a class="btn btn-secondary" asp-page="./ShortProducts">Open Short Products</a>
+            }
         </div>
     }
     <dl class="summary">

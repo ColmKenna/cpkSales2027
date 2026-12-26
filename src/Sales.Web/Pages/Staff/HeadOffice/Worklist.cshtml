@@ -96,6 +96,29 @@
         <a class="btn btn-primary" asp-page="./HeldOrders">Work Held Orders</a>
     </div>
 </section>
+<section class="card" id="short-products">
+    <h2>Short Products (@Model.ShortProducts.Count)</h2>
+    @if (Model.ShortProducts.Count == 0)
+    {
+        <p>No products are short.</p>
+    }
+    else
+    {
+        <p>Products where Outstanding demand across Accepted Orders exceeds On Hand stock, ordered by pressure.</p>
+        <ul class="listed" role="list">
+            @foreach (ShortProductSummaryDto item in Model.ShortProducts.Items.Take(5))
+            {
+                <li>
+                    <a asp-page="./ProductDetails" asp-route-productId="@item.ProductId"><strong>@item.Name (@item.Sku)</strong></a>
+                    <span>@item.WaitingOrdersText · short by @Units.Describe(item.ShortBy, item.Unit)</span>
+                </li>
+            }
+        </ul>
+    }
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./ShortProducts">View Short Products</a>
+    </div>
+</section>
 <section class="card">
     <h2>Orders</h2>
     <p>See the Orders that were accepted at the order cut-off and released to the warehouse, and those still waiting for it.</p>
