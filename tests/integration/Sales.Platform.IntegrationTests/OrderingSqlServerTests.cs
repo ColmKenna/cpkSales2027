@@ -3523,6 +3523,137 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SeekFilteredPlaceIndexesForCurrentOwnership_When_HistoryGrows()
+    {
+        await MigrateAsync();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
+        await using OrderingDbContext seed = CreateContext();
+        var geography = new GeographyStore(seed);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int otherTown = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        var customers = new CustomerStore(seed);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        int otherShop = (await customers.AddLocationAsync(customer, "Murphy's Arklow", otherTown)).Location!.Id;
+        var coverageSeed = new CoverageStore(seed, geography, new RepStore(seed), clock);
+
+        await AssignAsync(new PlaceKey(CoverageLevel.County, county), "rep-a", "Colm");
+        clock.Advance(TimeSpan.FromDays(1));
+        await AssignAsync(new PlaceKey(CoverageLevel.Town, town), "rep-b", "Aoife");
+        clock.Advance(TimeSpan.FromDays(1));
+        await AssignAsync(new PlaceKey(CoverageLevel.Region, region), "rep-c", "Brian");
+        clock.Advance(TimeSpan.FromDays(1));
+        await AssignAsync(new PlaceKey(CoverageLevel.Region, region), "rep-a", "Colm");
+        await AssignAsync(new PlaceKey(CoverageLevel.Location, otherShop), "rep-a", "Colm");
+        await new RepStore(seed).SaveAsync(new StaffMember("rep-never", "Niamh", null));
+        await new RepStore(seed).SaveAsync(new StaffMember("rep-history", "History", null));
+
+        // Seed 2,000 ended history rows first, then measure before growing history further.
+        await InsertEndedHistoryAsync(seed, otherShop, count: 2000, offsetDays: 10);
+
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        var coverage = new CoverageStore(db, new GeographyStore(db), new RepStore(db), clock);
+
+        Assert.True(await coverage.OwnsAsync(shop, "rep-b"));
+        Assert.False(await coverage.OwnsAsync(shop, "REP-B"));
+        Assert.False(await coverage.OwnsAsync(shop, "rep-a"));
+        Assert.False(await coverage.OwnsAsync(shop, "rep-never"));
+
+        capture.Commands.Clear();
+        Assert.Equal(RepOwnership.Current, await coverage.ReadOwnershipAsync(shop, "rep-b"));
+        (string currentSql, IReadOnlyList<(string Name, object? Value)> currentParams) = Assert.Single(capture.Commands);
+        long readsBeforeGrowth = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+            _connectionString, currentSql, currentParams, "TerritoryAssignments");
+        XDocument currentPlan = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            _connectionString, currentSql, currentParams);
+
+        foreach (string index in new[]
+        {
+            "IX_TerritoryAssignments_LocationId",
+            "IX_TerritoryAssignments_TownId",
+            "IX_TerritoryAssignments_CountyId",
+            "IX_TerritoryAssignments_RegionId"
+        })
+        {
+            Assert.True(currentPlan.SeeksIndex(index),
+                $"Expected current ownership plan to seek {index}.\nSQL:\n{currentSql}\nPlan:\n{currentPlan}");
+        }
+
+        Assert.DoesNotContain(
+            currentPlan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan"),
+            scan => scan.Element(SqlServerQueryDiagnostics.ShowPlanNs + "SeekPredicates") is null &&
+                scan.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Table")?.Value == "[TerritoryAssignments]");
+
+        // Grow ended history by 10,000 more rows and verify current ownership reads stay constant,
+        // while the legacy unfiltered 4-way OR query scans the growing table.
+        await InsertEndedHistoryAsync(seed, otherShop, count: 10000, offsetDays: 1000);
+        long readsAfterGrowth = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+            _connectionString, currentSql, currentParams, "TerritoryAssignments");
+        Assert.Equal(readsBeforeGrowth, readsAfterGrowth);
+        Assert.InRange(readsAfterGrowth, 1, 20);
+
+        const string legacyHistorySql = """
+            SELECT a.RepId, a.AssignedAtUtc, a.EndedAtUtc
+            FROM Locations AS l
+            INNER JOIN Towns AS t ON l.TownId = t.Id
+            INNER JOIN Counties AS c ON t.CountyId = c.Id
+            CROSS JOIN TerritoryAssignments AS a
+            WHERE l.Id = @locationId
+              AND (a.LocationId = l.Id OR a.TownId = l.TownId OR a.CountyId = t.CountyId OR a.RegionId = c.RegionId)
+            """;
+        long legacyReadsAfterGrowth = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+            _connectionString, legacyHistorySql, [("@locationId", shop)], "TerritoryAssignments");
+        Assert.True(readsAfterGrowth * 5 < legacyReadsAfterGrowth,
+            $"Expected indexed current check ({readsAfterGrowth} reads) to be far cheaper than legacy full scan ({legacyReadsAfterGrowth} reads).");
+
+        // Unrelated rep returns Never via the RepId index without scanning TerritoryAssignments.
+        capture.Commands.Clear();
+        Assert.Equal(RepOwnership.Never, await coverage.ReadOwnershipAsync(shop, "rep-never"));
+        Assert.Equal(4, capture.Commands.Count);
+        (string repCheckSql, IReadOnlyList<(string Name, object? Value)> repCheckParams) = capture.Commands[^1];
+        XDocument repCheckPlan = await SqlServerQueryDiagnostics.CapturePlanAsync(
+            _connectionString, repCheckSql, repCheckParams);
+        Assert.True(repCheckPlan.SeeksIndex("IX_TerritoryAssignments_RepId"),
+            $"Expected RepId pre-check to seek IX_TerritoryAssignments_RepId.\nSQL:\n{repCheckSql}\nPlan:\n{repCheckPlan}");
+        Assert.DoesNotContain(
+            repCheckPlan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan"),
+            scan => scan.Element(SqlServerQueryDiagnostics.ShowPlanNs + "SeekPredicates") is null &&
+                scan.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Table")?.Value == "[TerritoryAssignments]");
+
+        // Former and overridden-former outcomes remain exact on SQL Server.
+        Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "rep-a"));
+        Assert.Equal(RepOwnership.Never, await coverage.ReadOwnershipAsync(shop, "rep-c"));
+
+        async Task AssignAsync(PlaceKey place, string repId, string name)
+        {
+            AssignmentImpact impact = (await coverageSeed.PreviewAsync(place, repId))!;
+            Assert.Equal(AssignStatus.Assigned, await coverageSeed.AssignAsync(
+                place,
+                new StaffMember(repId, name, null),
+                "manager",
+                [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        }
+
+        static Task InsertEndedHistoryAsync(OrderingDbContext context, int locationId, int count, int offsetDays) =>
+            context.Database.ExecuteSqlRawAsync(
+                """
+                INSERT INTO TerritoryAssignments (LocationId, RepId, AssignedById, AssignedAtUtc, EndedAtUtc)
+                SELECT {0}, 'rep-history', 'manager',
+                       DATEADD(MINUTE, value, DATEADD(DAY, {1}, '2025-01-01')),
+                       DATEADD(MINUTE, value + 1, DATEADD(DAY, {1}, '2025-01-01'))
+                FROM GENERATE_SERIES(1, {2});
+                UPDATE STATISTICS TerritoryAssignments WITH FULLSCAN;
+                """,
+                locationId, offsetDays, count);
+    }
+
+    [Fact]
     public void Should_HaveAMigrationForEveryModelChange()
     {
         using OrderingDbContext db = CreateContext();
