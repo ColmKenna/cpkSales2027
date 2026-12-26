@@ -45,7 +45,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
     public (int Note, CompetitorNoteLink Link)? Relinking { get; private set; }
 
     /// <summary>The categories with products that the rep may see.</summary>
-    public RepCategoryDto[] Categories { get; private set; } = [];
+    public RepCategoryDto[] Categories { get; private protected set; } = [];
 
     /// <summary>The products on the form that the rep may see now.</summary>
     public Dictionary<Guid, RepProductDto> Products { get; private protected set; } = [];
@@ -233,15 +233,22 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         if (!HasNote(note) || CompetitorNotes[note].Link != CompetitorNoteLink.Products)
             return BadRequest();
 
-        IActionResult page = await ShowPageAsync(cancellationToken);
+        Task<ApiCallResult<RepProductMatchesDto>>? searchTask = string.IsNullOrWhiteSpace(NoteProductSearch)
+            ? null
+            : Api.FindRepProductsAsync(PricedLocationId, NoteProductSearch, null, null, 1, cancellationToken);
+        Task<IActionResult> showTask = ShowPageAsync(cancellationToken);
+
+        if (searchTask is not null)
+            await Task.WhenAll(showTask, searchTask);
+
+        IActionResult page = await showTask;
         if (page is not PageResult)
             return page;
 
         RepProductMatchesDto? found = null;
-        if (!string.IsNullOrWhiteSpace(NoteProductSearch))
+        if (searchTask is not null)
         {
-            ApiCallResult<RepProductMatchesDto> result = await Api.FindRepProductsAsync(
-                PricedLocationId, NoteProductSearch, null, null, 1, cancellationToken);
+            ApiCallResult<RepProductMatchesDto> result = RecordAccess(await searchTask);
             if (result.Value is null)
                 return StaffAccessFilter.Failure(result.StatusCode);
             found = result.Value;

@@ -581,70 +581,146 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     private async Task<IActionResult> ShowAsync(
         CancellationToken cancellationToken, Guid? orderingId = null, Guid? replacesId = null)
     {
-        ApiCallResult<RepLocationDto> hub = await ReadAccessAsync(
-            api.GetRepLocationAsync(LocationId, cancellationToken));
+        bool isGet = HttpMethods.IsGet(Request.Method);
+        Task<ApiCallResult<RepLocationDto>> hubTask = api.GetRepLocationAsync(LocationId, cancellationToken);
+
+        Guid[] productIds = isGet ? [] : [.. ProductIds];
+        Task<ApiCallResult<RepProductDto[]>>? productsTask = productIds.Length > 0
+            ? api.GetRepProductsAsync(LocationId, productIds, cancellationToken)
+            : null;
+        Task<ApiCallResult<LowStockLevelDto[]>>? levelsTask = !isGet && !IsReview && Stock.Count > 0
+            ? api.GetLowStockLevelsAsync(LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken)
+            : null;
+        Guid[] linkedIds = isGet
+            ? []
+            : [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(productIds)];
+        Task<ApiCallResult<RepProductDto[]>>? linkedTask = linkedIds.Length > 0
+            ? api.GetRepProductsAsync(LocationId, linkedIds, cancellationToken)
+            : null;
+        Task<ApiCallResult<RepCategoryDto[]>>? categoriesTask =
+            !IsReview || CompetitorNotes.Any(note => note.CategoryId is not null)
+                ? api.GetRepCategoriesAsync(cancellationToken)
+                : null;
+        Task<ApiCallResult<RepProductMatchesDto>>? foundTask =
+            !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
+                ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken)
+                : null;
+
+        List<Task> wave1 = [hubTask];
+        if (productsTask is not null)
+            wave1.Add(productsTask);
+        if (levelsTask is not null)
+            wave1.Add(levelsTask);
+        if (linkedTask is not null)
+            wave1.Add(linkedTask);
+        if (categoriesTask is not null)
+            wave1.Add(categoriesTask);
+        if (foundTask is not null)
+            wave1.Add(foundTask);
+        if (wave1.Count > 1)
+            await Task.WhenAll(wave1);
+
+        ApiCallResult<RepLocationDto> hub = RecordAccess(await hubTask);
         if (hub.Value is null)
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
 
         if (Hub.IsAssigned)
         {
-            ApiCallResult<CallCampaignDto[]> campaigns = await api.GetCallCampaignsAsync(
+            Task<ApiCallResult<CallCampaignDto[]>> campaignsTask = api.GetCallCampaignsAsync(
                 LocationId, ChosenOutcomes, cancellationToken);
+            Task<ApiCallResult<CallOneOffDto[]>> oneOffsTask = api.GetCallOneOffsAsync(
+                LocationId, OneOffId, cancellationToken);
+            Task<ApiCallResult<ReviewedRangeDto[]>>? rangesTask = ShowsRangeReview
+                ? api.GetReviewedRangesAsync(LocationId, cancellationToken)
+                : null;
+            Task<ApiCallResult<FollowUpStartDto>>? startTask = FollowUpOf is { } followUpOf
+                ? api.GetFollowUpStartAsync(LocationId, followUpOf, cancellationToken)
+                : null;
+            Task<ApiCallResult<SuggestedStockDto>>? suggestedTask = FollowUpOf is null && !IsReview
+                ? api.GetSuggestedStockAsync(LocationId, cancellationToken)
+                : null;
+
+            List<Task> wave2 = [campaignsTask, oneOffsTask];
+            if (rangesTask is not null)
+                wave2.Add(rangesTask);
+            if (startTask is not null)
+                wave2.Add(startTask);
+            if (suggestedTask is not null)
+                wave2.Add(suggestedTask);
+            await Task.WhenAll(wave2);
+
+            ApiCallResult<CallCampaignDto[]> campaigns = RecordAccess(await campaignsTask);
             if (campaigns.Value is null)
                 return StaffAccessFilter.Failure(campaigns.StatusCode);
             Campaigns = campaigns.Value;
 
-            ApiCallResult<CallOneOffDto[]> oneOffs = await api.GetCallOneOffsAsync(LocationId, OneOffId, cancellationToken);
+            ApiCallResult<CallOneOffDto[]> oneOffs = RecordAccess(await oneOffsTask);
             if (oneOffs.Value is null)
                 return StaffAccessFilter.Failure(oneOffs.StatusCode);
             OneOffs = oneOffs.Value;
 
-            if (ShowsRangeReview)
+            if (rangesTask is not null)
             {
-                ApiCallResult<ReviewedRangeDto[]> ranges = await api.GetReviewedRangesAsync(LocationId, cancellationToken);
+                ApiCallResult<ReviewedRangeDto[]> ranges = RecordAccess(await rangesTask);
                 if (ranges.Value is null)
                     return StaffAccessFilter.Failure(ranges.StatusCode);
                 Ranges = ranges.Value;
             }
+
+            if (startTask is not null)
+            {
+                ApiCallResult<FollowUpStartDto> start = RecordAccess(await startTask);
+                if (start.Value is null)
+                    return StaffAccessFilter.Failure(start.StatusCode);
+                Original = start.Value.Original;
+                SuggestOnNewForm(start.Value.NotChecked);
+            }
+            else if (suggestedTask is not null)
+            {
+                ApiCallResult<SuggestedStockDto> suggested = RecordAccess(await suggestedTask);
+                if (suggested.Value is null)
+                    return StaffAccessFilter.Failure(suggested.StatusCode);
+                LastCheckedAt = suggested.Value.LastCheckedAt;
+                SuggestOnNewForm(suggested.Value.Items);
+            }
         }
 
-        if (FollowUpOf is { } followUpOf && Hub.IsAssigned)
+        if (isGet)
         {
-            ApiCallResult<FollowUpStartDto> start = await api.GetFollowUpStartAsync(
-                LocationId, followUpOf, cancellationToken);
-            if (start.Value is null)
-                return StaffAccessFilter.Failure(start.StatusCode);
-            Original = start.Value.Original;
-            SuggestOnNewForm(start.Value.NotChecked);
-        }
-        else if (!IsReview && Hub.IsAssigned)
-        {
-            ApiCallResult<SuggestedStockDto> suggested = await api.GetSuggestedStockAsync(LocationId, cancellationToken);
-            if (suggested.Value is null)
-                return StaffAccessFilter.Failure(suggested.StatusCode);
-            LastCheckedAt = suggested.Value.LastCheckedAt;
-            SuggestOnNewForm(suggested.Value.Items);
+            productIds = [.. ProductIds];
+            if (productIds.Length > 0)
+                productsTask = api.GetRepProductsAsync(LocationId, productIds, cancellationToken);
+            if (!IsReview && Stock.Count > 0)
+                levelsTask = api.GetLowStockLevelsAsync(
+                    LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);
+            if (productsTask is not null && levelsTask is not null)
+                await Task.WhenAll(productsTask, levelsTask);
         }
 
-        if (ProductIds.Any())
+        if (productsTask is not null)
         {
-            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(LocationId, ProductIds, cancellationToken);
+            ApiCallResult<RepProductDto[]> products = RecordAccess(await productsTask);
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
         }
 
-        if (!IsReview && Stock.Count > 0)
+        if (levelsTask is not null)
         {
             // The hint is only a help, so the rep can carry on without it.
-            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
-                LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);
+            ApiCallResult<LowStockLevelDto[]> levels = await levelsTask;
             LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
         }
 
-        if (await LoadNoteProductsAsync(cancellationToken) is { } failure)
-            return failure;
+        if (linkedTask is not null)
+        {
+            ApiCallResult<RepProductDto[]> linked = RecordAccess(await linkedTask);
+            if (linked.Value is null)
+                return StaffAccessFilter.Failure(linked.StatusCode);
+            foreach (RepProductDto product in linked.Value)
+                Products[product.Id] = product;
+        }
 
         // A count stays in the unit that the rep entered it in, even if the product's changes before the call is saved.
         foreach (StockLine line in Stock)
@@ -664,19 +740,20 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
                 ErrorMessage = "Nothing was added to the Draft Order, because that Replacement can no longer be ordered here.";
         }
 
-        if (!IsReview || CompetitorNotes.Any(note => note.CategoryId is not null))
+        if (categoriesTask is not null)
         {
-            if (await LoadCategoriesAsync(cancellationToken) is { } unread)
-                return unread;
+            ApiCallResult<RepCategoryDto[]> categories = RecordAccess(await categoriesTask);
+            if (categories.Value is null)
+                return StaffAccessFilter.Failure(categories.StatusCode);
+            Categories = categories.Value;
         }
 
         if (!IsReview)
             ClearMissingCategories();
 
-        if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
+        if (foundTask is not null)
         {
-            ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                LocationId, ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
+            ApiCallResult<RepProductMatchesDto> found = RecordAccess(await foundTask);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;

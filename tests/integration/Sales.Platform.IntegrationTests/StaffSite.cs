@@ -66,9 +66,11 @@ public sealed class StaffSite : IAsyncLifetime
                         TokenEndpoint = Issuer + "/connect/token",
                         EndSessionEndpoint = Issuer + "/connect/endsession"
                     });
-                void AddTestApiClient<TClient>() where TClient : class =>
+                void AddTestApiClient<TClient>(bool intercept = true) where TClient : class =>
                     services.AddHttpClient<TClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                        .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+                        .ConfigurePrimaryHttpMessageHandler(() => intercept
+                            ? new InterceptingHandler(this, _api.Server.CreateHandler())
+                            : _api.Server.CreateHandler());
 
                 AddTestApiClient<SalesAuthorizedApiClient>();
                 AddTestApiClient<HeadOfficeGeographyClient>();
@@ -82,13 +84,16 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<HeadOfficeOrdersClient>();
                 AddTestApiClient<ManagerClient>();
                 AddTestApiClient<RepClient>();
-                AddTestApiClient<SalesPublicApiClient>();
+                AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });
     }
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     internal IServiceProvider ApiServices => _api.Services;
+
+    /// <summary>Optional hook to observe, synchronize, or fault Sales.Api requests sent by authorized staff API clients.</summary>
+    internal Func<HttpRequestMessage, CancellationToken, Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? ApiInterceptor { get; set; }
 
     public async ValueTask DisposeAsync()
     {
@@ -203,5 +208,13 @@ public sealed class StaffSite : IAsyncLifetime
                     .Select(account => new { sub = account.Subject, name = account.Name, email = account.Email }))
             };
         }
+    }
+
+    private sealed class InterceptingHandler(StaffSite site, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            site.ApiInterceptor is { } interceptor
+                ? interceptor(request, cancellationToken, () => base.SendAsync(request, cancellationToken))
+                : base.SendAsync(request, cancellationToken);
     }
 }
