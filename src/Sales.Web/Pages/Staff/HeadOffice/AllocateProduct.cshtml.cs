@@ -17,6 +17,8 @@ public sealed class AllocateProductModel(HeadOfficeStockAllocationClient api) : 
 
     [BindProperty] public Dictionary<int, string?> Allocations { get; set; } = [];
 
+    [TempData] public string? StatusMessage { get; set; }
+
     public AllocationViewDto Allocation { get; private set; } = null!;
     public Dictionary<int, string> RowErrors { get; private set; } = [];
     public Dictionary<int, decimal> ParsedAllocations { get; private set; } = [];

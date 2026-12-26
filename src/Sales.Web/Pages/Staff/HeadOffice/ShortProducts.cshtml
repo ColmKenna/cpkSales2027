@@ -10,6 +10,10 @@
     <span aria-current="page">Short Products</span>
 </nav>
 <h1>Short Products (@Model.Queue.Count)</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 <section class="card">
     <p>Exception-only queue ordered by pressure: most waiting Orders first, then oldest waiting Order. Only products where Outstanding demand exceeds On Hand stock appear here.</p>
     @if (Model.Queue.Items.Length == 0)

@@ -1,4 +1,5 @@
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.StockAllocation;
 
@@ -37,4 +38,31 @@ internal sealed class IncomingStock
     public required DateTimeOffset RecordedAtUtc { get; set; }
     public required string RecordedById { get; set; }
     public DateTimeOffset? RemovedAtUtc { get; set; }
+}
+
+/// <summary>
+///     A batch or single-order Partial Release confirmed by Head Office (H-11), queuing allocated stock to the warehouse.
+/// </summary>
+internal sealed class AllocationRelease
+{
+    public int Id { get; init; }
+    public required Guid SubmissionId { get; init; }
+    public required Guid ProductId { get; init; }
+    public CatalogItem Product { get; init; } = null!;
+    public required UnitOfMeasure Unit { get; init; }
+    public required DateTimeOffset ReleasedAtUtc { get; init; }
+    public required string ReleasedById { get; init; }
+    public ICollection<AllocationReleaseLine> Lines { get; init; } = [];
+}
+
+/// <summary>
+///     One Waiting Order's share in an <see cref="AllocationRelease" />. A batch release writes 0 for orders that were
+///     passed over so Head Office sees them flagged on subsequent runs.
+/// </summary>
+internal sealed class AllocationReleaseLine
+{
+    public int ReleaseId { get; init; }
+    public required int OrderId { get; init; }
+    public LocationOrder Order { get; init; } = null!;
+    public required decimal ReleasedQuantity { get; init; }
 }

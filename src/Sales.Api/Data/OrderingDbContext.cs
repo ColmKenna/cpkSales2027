@@ -31,6 +31,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
     public DbSet<ProductStock> ProductStocks => Set<ProductStock>();
     public DbSet<IncomingStock> IncomingStocks => Set<IncomingStock>();
+    public DbSet<AllocationRelease> AllocationReleases => Set<AllocationRelease>();
+    public DbSet<AllocationReleaseLine> AllocationReleaseLines => Set<AllocationReleaseLine>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
@@ -884,6 +886,27 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             incoming.Property(i => i.RemovedAtUtc).HasConversion(UtcDateTime);
             incoming.HasIndex(i => new { i.ProductId, i.ExpectedOn }).HasFilter("RemovedAtUtc IS NULL");
             incoming.ToTable(table => table.HasCheckConstraint("CK_IncomingStocks_Positive", "Quantity > 0"));
+        });
+
+        modelBuilder.Entity<AllocationRelease>(release =>
+        {
+            release.HasOne(r => r.Product).WithMany().HasForeignKey(r => r.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            release.HasIndex(r => new { r.ProductId, r.SubmissionId }).IsUnique();
+            release.Property(r => r.ReleasedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(release.Property(r => r.ReleasedById).HasMaxLength(Order.MaxSubjectIdLength));
+            release.HasMany(r => r.Lines).WithOne().HasForeignKey(l => l.ReleaseId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AllocationReleaseLine>(line =>
+        {
+            line.HasKey(l => new { l.ReleaseId, l.OrderId });
+            line.HasOne(l => l.Order).WithMany().HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.ReleasedQuantity).HasPrecision(12, Quantities.MaxDecimals);
+            line.HasIndex(l => l.OrderId);
+            line.ToTable(table => table.HasCheckConstraint("CK_AllocationReleaseLines_NonNegative", "ReleasedQuantity >= 0"));
         });
 
         modelBuilder.Entity<BasePrice>(price =>

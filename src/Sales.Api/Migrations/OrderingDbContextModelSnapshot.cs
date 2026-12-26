@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226161815_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261226181112_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1814,6 +1814,62 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProspectId");
 
                 b.ToTable("ProspectSusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime>("ReleasedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ReleasedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProductId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("AllocationReleases");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationReleaseLine", b =>
+            {
+                b.Property<int>("ReleaseId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("ReleasedQuantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.HasKey("ReleaseId", "OrderId");
+
+                b.HasIndex("OrderId");
+
+                b.ToTable("AllocationReleaseLines", t =>
+                    {
+                        t.HasCheckConstraint("CK_AllocationReleaseLines_NonNegative", "ReleasedQuantity >= 0");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.IncomingStock", b =>
@@ -3864,6 +3920,34 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationReleaseLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", "Order")
+                    .WithMany()
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.StockAllocation.AllocationRelease", null)
+                    .WithMany("Lines")
+                    .HasForeignKey("ReleaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Order");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.IncomingStock", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4512,6 +4596,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNote", b =>
             {
                 b.Navigation("Products");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
+            {
+                b.Navigation("Lines");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
