@@ -1213,3 +1213,91 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
         overflow-y: auto;
     }
 }
+
+/* The campaign that a visit is for, with the reason in words beside its icon. */
+.campaign {
+    display: flex;
+    gap: .375rem;
+    margin-top: .25rem;
+    overflow-wrap: anywhere;
+}
+
+.campaign .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.reason-red {
+    color: #b3261e;
+}
+
+.reason-amber {
+    color: #8a5300;
+}
+
+.reason-green {
+    color: #1b6e3c;
+}
+
+.reason-purple {
+    color: #6b3fa0;
+}
+
+/* The locations of a new campaign, with who visits each at the end of its line. */
+.campaign-locations .choices + .choices {
+    margin-top: 1.5rem;
+}
+
+.campaign-locations .choices > p, .outcome-list > p {
+    flex-basis: 100%;
+    margin: 0 0 .5rem;
+}
+
+.who-visits, .outcome-list ol {
+    flex-basis: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.who-visits > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+    border-top: 1px solid var(--border);
+    padding-block: .375rem;
+    overflow-wrap: anywhere;
+}
+
+.who-visits > li > :first-child {
+    flex: 1 1 20rem;
+}
+
+.who-visits select {
+    flex: 0 1 20rem;
+    min-width: 0;
+}
+
+.outcome-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem 1rem;
+    margin-bottom: .5rem;
+}
+
+.outcome-list li > input {
+    flex: 0 1 24rem;
+    width: auto;
+    min-width: 0;
+    height: auto;
+}

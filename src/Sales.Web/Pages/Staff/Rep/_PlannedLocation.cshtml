@@ -20,6 +20,10 @@
 {
     <div>@deadline</div>
 }
+@foreach (CampaignDto campaign in location.Campaigns)
+{
+    <partial name="_Campaign" model="campaign" />
+}
 @if (location.MissedDay is { } missed)
 {
     <div>Not visited on @PlannerDto.Name(missed)</div>

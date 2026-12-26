@@ -58,6 +58,7 @@ public sealed record EndedAbsenceDto(int Id, bool IsRemoved);
 /// <param name="NeedsDecision">
 ///     Whether nobody has decided, the absence has grown past the new due date, or the covering rep is off themselves.
 /// </param>
+/// <param name="Campaign">The campaign that it is for, or null.</param>
 public sealed record AffectedVisitDto(
     int Id,
     LocationDto Location,
@@ -71,7 +72,8 @@ public sealed record AffectedVisitDto(
     string? CoveringRepName,
     DateOnly? CoverEndsOn,
     DateOnly SuggestedExtension,
-    bool NeedsDecision)
+    bool NeedsDecision,
+    CampaignDto? Campaign = null)
 {
     /// <summary>Such as "Due by Wed 14 Oct 2026 · Was scheduled for Mon 12 Oct 2026".</summary>
     public string PlanText => $"Due by {VisitDueDto.Format(EndsOn)}" +

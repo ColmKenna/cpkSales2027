@@ -22,27 +22,47 @@ internal enum VisitDueState
 }
 
 /// <summary>
-///     A visit that a location should get in one of its Cycle Periods. <see cref="VisitDueStore" /> makes them from the
-///     location's Visit Frequency and Cycle Start, some weeks ahead.
+///     A visit that a location should get. A recurring one is for one of its Cycle Periods: <see cref="VisitDueStore" />
+///     makes those from the location's Visit Frequency and Cycle Start, some weeks ahead. A manager asks for a one-off.
 /// </summary>
 internal sealed class VisitDue
 {
     public int Id { get; init; }
     public required int LocationId { get; init; }
 
-    /// <summary>The first day in Ireland of the Cycle Period. A location has one visit due for each.</summary>
+    /// <summary>
+    ///     Whether a manager asked for this visit. Otherwise it is a recurring one, and only those follow the location's
+    ///     visit plan and are completed by any visit.
+    /// </summary>
+    public bool IsOneOff { get; init; }
+
+    /// <summary>The campaign that the visit is for, or null.</summary>
+    public int? CampaignId { get; init; }
+
+    /// <summary>
+    ///     The rep who makes this one-off visit although the location is somebody else's, or null when it is the owner's.
+    ///     It stays theirs when the location changes hands, so it is never left with anybody or inherited.
+    /// </summary>
+    public string? RoutedToId { get; init; }
+
+    public Rep? RoutedTo { get; init; }
+
+    /// <summary>
+    ///     The first day in Ireland of the Cycle Period, or of a one-off's Due Window. A location has one recurring visit
+    ///     due for each Cycle Period.
+    /// </summary>
     public required DateOnly StartsOn { get; init; }
 
-    /// <summary>The last day on which the visit is on time. It can be extended past the end of the Cycle Period.</summary>
+    /// <summary>The last day on which the visit is on time. It can be extended past the end of the period.</summary>
     public required DateOnly EndsOn { get; set; }
 
     /// <summary>
-    ///     The last day of the Cycle Period, when a manager gave the visit a later deadline because the rep was off.
+    ///     The last day of the period, when a manager gave the visit a later deadline because the rep was off.
     ///     Null when <see cref="EndsOn" /> is that day.
     /// </summary>
     public DateOnly? ExtendedFrom { get; private set; }
 
-    /// <summary>The last day of the Cycle Period, however late the visit may be.</summary>
+    /// <summary>The last day of the Cycle Period or Due Window, however late the visit may be.</summary>
     public DateOnly PeriodEndsOn => ExtendedFrom ?? EndsOn;
 
     public required VisitDueState State { get; set; }
@@ -120,26 +140,35 @@ internal sealed class VisitDue
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="FinishedBy">The rep that the visit was left with, or null when it is the owner's or the reader's own.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
+/// <param name="RoutedTo">Who makes this one-off instead of the owner, or null when that is the owner or the reader.</param>
+/// <param name="Campaign">The campaign that it is for, or null.</param>
 internal sealed record VisitDueSummary(
     DateOnly StartsOn,
     DateOnly EndsOn,
     VisitDueState State,
     bool IsOverdue,
     string? FinishedBy,
-    string? InheritedFrom);
+    string? InheritedFrom,
+    string? RoutedTo = null,
+    CampaignSummary? Campaign = null);
 
 internal static class VisitDueQueries
 {
     /// <param name="readerId">The rep who reads them, or null for a manager.</param>
     public static IQueryable<VisitDueSummary> Summarize(
-        this IQueryable<VisitDue> visits, DateOnly today, string? readerId) =>
-        visits.Select(due => new VisitDueSummary(
+        this IQueryable<VisitDue> visits, OrderingDbContext db, DateOnly today, string? readerId)
+    {
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        return visits.Select(due => new VisitDueSummary(
             due.StartsOn,
             due.EndsOn,
             due.State,
             due.State == VisitDueState.Open && due.EndsOn < today,
             due.State == VisitDueState.Open && due.LeftWithId != readerId ? due.LeftWith!.Name : null,
-            due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null));
+            due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
+            due.RoutedToId != readerId ? due.RoutedTo!.Name : null,
+            campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)));
+    }
 
     /// <summary>The visits that a rep planned for today, those that were made included.</summary>
     public static IQueryable<VisitDue> VisitsToday(this OrderingDbContext db, string repId, DateOnly today) =>
@@ -154,10 +183,11 @@ internal static class VisitDueQueries
             due => due.LocationId == locationId && due.State == VisitDueState.Open && due.StartsOn <= day);
 
     /// <summary>
-    ///     The visits that a visit to a location on a day completes: those that were open, and one that was marked as
-    ///     missed too early, because its last day had not passed.
+    ///     The recurring visits that a visit to a location on a day completes: those that were open, and one that was
+    ///     marked as missed too early, because its last day had not passed. A one-off needs more than that: a campaign's
+    ///     asks for an outcome.
     /// </summary>
     public static IQueryable<VisitDue> VisitDuesMadeOn(this OrderingDbContext db, int locationId, DateOnly day) =>
-        db.VisitDues.Where(due => due.LocationId == locationId && due.StartsOn <= day &&
+        db.VisitDues.Where(due => due.LocationId == locationId && !due.IsOneOff && due.StartsOn <= day &&
             (due.State == VisitDueState.Open || (due.State == VisitDueState.Missed && due.EndsOn >= day)));
 }
