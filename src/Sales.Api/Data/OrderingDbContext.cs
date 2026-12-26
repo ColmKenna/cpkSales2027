@@ -6,6 +6,7 @@ using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -94,6 +95,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<MultiBranchOrder> MultiBranchOrders => Set<MultiBranchOrder>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
+    public DbSet<Lead> Leads => Set<Lead>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -621,6 +623,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             despatch.Property(d => d.RecordedAtUtc).HasConversion(UtcDateTime);
             UseCaseSensitiveCollation(despatch.Property(d => d.RecordedById).HasMaxLength(Order.MaxSubjectIdLength));
             despatch.HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.DespatchId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Lead>(lead =>
+        {
+            UseCaseSensitiveCollation(lead.Property(l => l.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            lead.HasIndex(l => new { l.RepId, l.SubmissionId }).IsUnique();
+            lead.Property(l => l.Description).HasMaxLength(LeadRules.MaxTextLength);
+            lead.Property(l => l.Source).HasMaxLength(LeadRules.MaxTextLength);
+            lead.Property(l => l.CapturedAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<DespatchLine>(line =>

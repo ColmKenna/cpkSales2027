@@ -20,6 +20,7 @@ using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -1248,6 +1249,28 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             return (await new LocationPositionStore(own, coverage, TimeProvider.System).EnterMissingAsync(
                 customer, first, new GeoPosition(latitude, -6.2244), isConfirmed: false, by)).Status;
         }
+    }
+
+    [Fact]
+    public async Task Should_SaveOneLead_When_TheSameRequestsRace()
+    {
+        await MigrateAsync();
+        var entry = new LeadEntry(Guid.NewGuid(), "New chemist, Main Street Arklow", "Seen from the car", null);
+
+        LeadSummary?[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new LeadStore(own, TimeProvider.System).CaptureAsync("colm", entry);
+        }));
+
+        await using OrderingDbContext db = CreateContext();
+        LeadSummary lead = Assert.Single((await new LeadStore(db, TimeProvider.System).ListAsync("colm")).Leads);
+        Assert.All(saved, one => Assert.Equal(lead, one));
+
+        // Subject ids that differ only in letter case are different people.
+        Assert.Empty((await new LeadStore(db, TimeProvider.System).ListAsync("Colm")).Leads);
     }
 
     [Fact]

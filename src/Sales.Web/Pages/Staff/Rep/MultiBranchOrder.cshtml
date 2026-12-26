@@ -79,6 +79,10 @@
 </nav>
 <h1>Multi-branch order</h1>
 <p>@location.Name, @location.Town.Name</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -143,6 +147,7 @@
                 {
                     <p>@left</p>
                 }
+                <p>It isn't for @location.Name itself. If it is a shop too, <a asp-page="./OrderEntry" asp-route-locationId="@location.Id">take its own Order</a> separately.</p>
                 <button class="btn btn-primary" type="submit">@(order.IsStarted ? "Save branches" : "Choose products")</button>
             </form>
         }

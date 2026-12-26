@@ -1,0 +1,11 @@
+@model LeadDto[]
+<ul class="visits" role="list">
+    @foreach (LeadDto lead in Model)
+    {
+        <li>
+            <strong>@lead.Description</strong>
+            <div>@lead.Source</div>
+            <div>@(lead.ActionableText is { } actionable ? $"{actionable} · " : null)Added @VisitDueDto.Format(lead.CapturedOn)</div>
+        </li>
+    }
+</ul>

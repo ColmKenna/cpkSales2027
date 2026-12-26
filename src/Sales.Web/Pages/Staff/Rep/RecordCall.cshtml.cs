@@ -226,7 +226,9 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>Saves the call, or shows the summary first when it was in person and has not been confirmed.</summary>
-    public async Task<IActionResult> OnPostAsync(bool confirmed, CancellationToken cancellationToken)
+    /// <param name="thenBranches">Whether the rep goes on to the multi-branch order once the call is saved.</param>
+    public async Task<IActionResult> OnPostAsync(
+        bool confirmed, bool thenBranches, CancellationToken cancellationToken)
     {
         // Every field is text that Validate checks, so only a form that this page did not make fails to bind.
         if (!ModelState.IsValid || SubmissionId == Guid.Empty)
@@ -276,7 +278,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel, FollowUpOf is not null)} saved." +
                 (Order.Count > 0 ? " Its Order is a Draft." : null) +
                 (HasRangeChanges ? " Its Range changes wait for Head Office." : null);
-            return RedirectToPage("./LocationHub", new { LocationId });
+            return RedirectToPage(thenBranches ? "./MultiBranchOrder" : "./LocationHub", new { LocationId });
         }
 
         switch (result.StatusCode)
