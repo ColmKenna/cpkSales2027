@@ -66,7 +66,20 @@ internal sealed record RepProduct(
 }
 
 /// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
-internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string? Next);
+internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string? Next)
+{
+    /// <summary>
+    ///     What matches in each range that was agreed for the chain of a branch, when that was asked for. The range agreed
+    ///     first comes first. A product is only in the first of them that has it, and then it is not in Items.
+    /// </summary>
+    public IReadOnlyList<AgreedProducts> Agreed { get; init; } = [];
+}
+
+/// <summary>
+///     One page of products that match a search in an agreed range. Items can be empty, for example when earlier ranges have
+///     all of its products. Next is the opaque cursor for the following page, or null on the last page.
+/// </summary>
+internal sealed record AgreedProducts(int RangeId, string Name, IReadOnlyList<RepProduct> Items, string? Next);
 
 /// <summary>An active range that a rep can look at on the order pad.</summary>
 internal sealed record RepRange(int Id, string Name);
@@ -99,11 +112,20 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Lists one page of products by name and code: those whose name and code together contain every word of the search, that are
-    ///     in the category or beneath it when one is given, that are in the active range when one is given, and that have the brand when one is given.
+    ///     in the category or beneath it when one is given, that are in the active range when one is given, and that have the brand when one is given,
+    ///     of each agreed range too when separated.
     /// </summary>
     /// <param name="cursor">Opaque cursor from the previous page's <see cref="RepProductMatches.Next" />, or null for the first page.</param>
     /// <param name="excludeUnavailable">Whether to leave out unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location to read prices for, or null for base prices.</param>
+    /// <param name="separateAgreed">
+    ///     Whether products in the ranges agreed for the location's chain are listed by range, apart from the others. It
+    ///     changes nothing for a location that is not a branch, unless isForBranches is true.
+    /// </param>
+    /// <param name="isForBranches">
+    ///     Whether the location is a Master Location where the rep orders for its branches, so that separateAgreed separates
+    ///     the ranges of its own chain.
+    /// </param>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
         string? search,
@@ -113,6 +135,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         string? cursor = null,
         bool excludeUnavailable = false,
         int? locationId = null,
+        bool separateAgreed = false,
+        bool isForBranches = false,
         CancellationToken cancellationToken = default)
     {
         RepProductCursor? after = null;
@@ -151,17 +175,55 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             products = products.Where(item => listed.Any(other => other.Id == item.Id));
         }
 
-        List<RepProduct> rows = await DescribeAsync(
-            repId,
-            products
-                .Matching(search)
-                .OrderBy(item => item.Name)
-                .ThenBy(item => item.Sku)
-                .Take(PageLimit + 1),
-            locationId,
-            cancellationToken);
-        bool hasMore = CursorPagination.TrimLookahead(rows, PageLimit);
-        return new RepProductMatches(rows, hasMore ? EncodeCursor(rows[^1].Name, rows[^1].Sku) : null);
+        products = products.Matching(search);
+
+        // Read one by one, because a chain agrees a few ranges at most.
+        List<AgreedProducts> agreed = [];
+        foreach (RepRange own in separateAgreed && locationId is { } branchId
+                     ? await ReadAgreedRangesAsync(repId, branchId, isForBranches, cancellationToken)
+                     : [])
+        {
+            (IReadOnlyList<RepProduct> items, string? nextAgreed) = await ReadPageAsync(products.Where(item =>
+                db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id))));
+            agreed.Add(new AgreedProducts(own.Id, own.Name, items, nextAgreed));
+            products = products.Where(item =>
+                !db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id)));
+        }
+
+        (IReadOnlyList<RepProduct> others, string? next) = await ReadPageAsync(products);
+        return new RepProductMatches(others, next) { Agreed = agreed };
+
+        async Task<(IReadOnlyList<RepProduct> Items, string? Next)> ReadPageAsync(IQueryable<CatalogItem> matching)
+        {
+            List<RepProduct> rows = await DescribeAsync(
+                repId,
+                matching.OrderBy(item => item.Name).ThenBy(item => item.Sku).Take(PageLimit + 1),
+                locationId,
+                cancellationToken);
+            bool more = CursorPagination.TrimLookahead(rows, PageLimit);
+            return (rows, more ? EncodeCursor(rows[^1].Name, rows[^1].Sku) : null);
+        }
+    }
+
+    /// <summary>
+    ///     Lists the ranges agreed for the chain that a location is a branch of, the one agreed first at the top. Archived
+    ///     ones are left out, and so are those that <see cref="RangesOf" /> hides. There are none for another location.
+    /// </summary>
+    /// <param name="isMaster">Whether the location is the Master Location of the chain instead of a branch.</param>
+    private async Task<IReadOnlyList<RepRange>> ReadAgreedRangesAsync(
+        string repId, int locationId, bool isMaster, CancellationToken cancellationToken)
+    {
+        IQueryable<ProductRange> ranges = RangesOf(repId);
+        return await db.AgreedRanges.AsNoTracking()
+            .Where(agreed => ranges.Any(range => range.Id == agreed.RangeId) &&
+                (isMaster
+                    ? agreed.MasterLocationId == locationId
+                    : db.Locations.Any(l => l.Id == locationId && l.MasterLocationId == agreed.MasterLocationId)))
+            .OrderBy(agreed => agreed.AgreedAtUtc)
+            .ThenBy(agreed => agreed.Range.NormalizedName)
+            .ThenBy(agreed => agreed.RangeId)
+            .Select(agreed => new RepRange(agreed.RangeId, agreed.Range.Name))
+            .ToListAsync(cancellationToken);
     }
 
     internal static bool TryParseCursor(string? cursor, out RepProductCursor parsed)

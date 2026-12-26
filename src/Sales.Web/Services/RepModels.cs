@@ -429,7 +429,17 @@ public sealed record RepProductDto(
     public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy);
 }
 
-public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next);
+public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next)
+{
+    /// <summary>
+    ///     What matches in each Agreed Range of a branch, the oldest first. A product is listed once, so what is here is
+    ///     not in Items. Empty when it was not asked for, or when the location has none.
+    /// </summary>
+    public AgreedProductsDto[] Agreed { get; init; } = [];
+}
+
+/// <summary>One page of products that match a search in an Agreed Range, without those that an older one has.</summary>
+public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, string? Next);
 public sealed record RepCategoryDto(int Id, string[] Path);
 public sealed record RepRangeDto(int Id, string Name);
 

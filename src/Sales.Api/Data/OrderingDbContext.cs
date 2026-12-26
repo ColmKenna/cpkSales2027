@@ -91,6 +91,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
     public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
+    public DbSet<MultiBranchOrder> MultiBranchOrders => Set<MultiBranchOrder>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
 
@@ -562,6 +563,46 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             replacement.HasOne<CatalogItem>().WithMany().HasForeignKey(r => r.ReplacementId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<MultiBranchOrder>(order =>
+        {
+            order.HasOne(o => o.MasterLocation).WithMany().HasForeignKey(o => o.MasterLocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            order.HasIndex(o => new { o.MasterLocationId, o.RepId }).IsUnique();
+            order.Property(o => o.StartedAtUtc).HasConversion(UtcDateTime);
+            order.Property(o => o.Revision).IsConcurrencyToken();
+            order.HasMany(o => o.Branches).WithOne().HasForeignKey(b => b.OrderId).OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MultiBranchOrderBranch>(branch =>
+        {
+            branch.ToTable("MultiBranchOrderBranches");
+            branch.HasKey(b => new { b.OrderId, b.LocationId });
+            branch.HasOne(b => b.Location).WithMany().HasForeignKey(b => b.LocationId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<MultiBranchOrderLine>(line =>
+        {
+            line.ToTable("MultiBranchOrderLines");
+            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+            line.HasMany(l => l.Adjustments).WithOne().HasForeignKey(a => new { a.OrderId, a.ProductId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MultiBranchOrderAdjustment>(adjustment =>
+        {
+            // There is no key to the branch on the order, because SQL Server allows one path of cascading deletes only.
+            adjustment.ToTable("MultiBranchOrderAdjustments");
+            adjustment.HasKey(a => new { a.OrderId, a.ProductId, a.LocationId });
+            adjustment.HasOne(a => a.Location).WithMany().HasForeignKey(a => a.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            adjustment.Property(a => a.Quantity).HasPrecision(9, Quantities.MaxDecimals);
         });
 
         modelBuilder.Entity<Despatch>(despatch =>

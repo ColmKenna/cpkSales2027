@@ -263,6 +263,49 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.PostJsonAsync<ChangedOrderDto>(
             $"{RepOrderPath(locationId, orderId)}/submission", new { lines, offers }, cancellationToken);
 
+    /// <summary>
+    ///     Reads what the signed-in rep orders for several branches of a Master Location, or what that starts from. It is a
+    ///     conflict when the Master Location is closed for good.
+    /// </summary>
+    internal Task<ApiCallResult<MultiBranchOrderDto>> GetMultiBranchOrderAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<MultiBranchOrderDto>(MultiBranchOrderPath(locationId), cancellationToken);
+
+    /// <summary>
+    ///     Starts the signed-in rep's multi-branch order, or changes which branches it is for. Sending it again is safe.
+    ///     The answer is 412 when one of them has closed for good or left the chain.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> SetOrderBranchesAsync(
+        int locationId, IReadOnlyCollection<int> branchIds, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedMultiBranchOrderDto>(
+            $"{MultiBranchOrderPath(locationId)}/branches", new { branchIds }, cancellationToken);
+
+    /// <summary>
+    ///     Puts a product on the multi-branch order, or replaces all its quantities. It is a conflict when the order was
+    ///     deleted, and 412 when a branch is not on it any more.
+    /// </summary>
+    /// <param name="line">The quantity for each branch without an adjustment.</param>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> SetMultiBranchLineAsync(
+        int locationId,
+        OrderEntryDto line,
+        IReadOnlyCollection<BranchQuantityDto> adjustments,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedMultiBranchOrderDto>(
+            $"{MultiBranchOrderPath(locationId)}/lines/{line.ProductId}",
+            new { line.Quantity, line.Unit, adjustments },
+            cancellationToken);
+
+    /// <summary>Takes a product off the multi-branch order for every branch. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> RemoveMultiBranchLineAsync(
+        int locationId, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedMultiBranchOrderDto>(
+            $"{MultiBranchOrderPath(locationId)}/lines/{productId}", cancellationToken);
+
+    /// <summary>Deletes the signed-in rep's multi-branch order for good. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> DeleteMultiBranchOrderAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedMultiBranchOrderDto>(MultiBranchOrderPath(locationId), cancellationToken);
+
     /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
         int locationId, CancellationToken cancellationToken) =>
@@ -330,6 +373,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of a branch by Range, apart from the others.</param>
+    /// <param name="isForBranches">Whether the location is a Master Location, whose own Agreed Ranges to separate.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         int locationId,
         string? search,
@@ -338,7 +383,9 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         string? cursor,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
-        int? brandId = null) =>
+        int? brandId = null,
+        bool separateAgreed = false,
+        bool isForBranches = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -350,6 +397,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
+                    ["separateAgreed"] = separateAgreed ? "true" : "false",
+                    ["isForBranches"] = isForBranches ? "true" : "false",
                     ["cursor"] = cursor
                 }),
             cancellationToken);
@@ -387,6 +436,9 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");
+
+    private static string MultiBranchOrderPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/multi-branch-order");
 
     private static string RepOrdersPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/orders");

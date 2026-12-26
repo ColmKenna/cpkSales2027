@@ -128,6 +128,17 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// </summary>
     public RepProductMatchesDto? Found { get; private set; }
 
+    /// <summary>Whether the order pad lists only the products that match what the rep chose or typed.</summary>
+    internal bool IsNarrowed =>
+        !string.IsNullOrWhiteSpace(Search) || CategoryId is not null || RangeId is not null || BrandId is not null;
+
+    /// <summary>
+    ///     The Agreed Ranges to list above the other products. While the rep narrows the order pad, those without a match
+    ///     are left out.
+    /// </summary>
+    internal AgreedProductsDto[] AgreedSections =>
+        [.. (Found?.Agreed ?? []).Where(range => !IsNarrowed || range.Items.Length > 0)];
+
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
 
@@ -690,7 +701,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 Cursor,
                 cancellationToken,
                 excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-                brandId: BrandId);
+                brandId: BrandId,
+                separateAgreed: true);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)
@@ -757,6 +769,6 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         RepProductDto? FindShown(Guid id) =>
             FindLine(id)?.Product ??
             Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == id)?.Product ??
-            Array.Find(Found?.Items ?? [], item => item.Id == id);
+            Array.Find([.. (Found?.Agreed ?? []).SelectMany(range => range.Items), .. Found?.Items ?? []], item => item.Id == id);
     }
 }
