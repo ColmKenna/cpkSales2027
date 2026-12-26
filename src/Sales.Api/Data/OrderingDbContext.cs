@@ -38,6 +38,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<AllocationDraftLine> AllocationDraftLines => Set<AllocationDraftLine>();
     public DbSet<AllocationDraftIncoming> AllocationDraftIncomings => Set<AllocationDraftIncoming>();
     public DbSet<RepTarget> RepTargets => Set<RepTarget>();
+    public DbSet<RepRangeTarget> RepRangeTargets => Set<RepRangeTarget>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
@@ -1127,6 +1128,32 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 table.HasCheckConstraint("CK_RepTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
                 table.HasCheckConstraint(
                     "CK_RepTargets_Positive",
+                    "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
+            });
+        });
+
+        modelBuilder.Entity<RepRangeTarget>(target =>
+        {
+            target.HasKey(t => new { t.RepId, t.RangeId, t.PeriodKind, t.Year, t.PeriodNumber });
+            target.HasIndex(t => new { t.RangeId, t.PeriodKind, t.Year, t.PeriodNumber });
+            target.HasIndex(t => new { t.PeriodKind, t.Year, t.PeriodNumber });
+            UseCaseSensitiveCollation(target.Property(t => t.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(target.Property(t => t.UpdatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            target.Property(t => t.PeriodKind).HasConversion<int>();
+            target.Property(t => t.ValueTarget).HasPrecision(18, 2);
+            target.Property(t => t.UnitsTarget).HasPrecision(12, Quantities.MaxDecimals);
+            target.Property(t => t.UpdatedAtUtc).HasConversion(UtcDateTime);
+            target.HasOne(t => t.Rep).WithMany().HasForeignKey(t => t.RepId).OnDelete(DeleteBehavior.Restrict);
+            target.HasOne(t => t.Range).WithMany().HasForeignKey(t => t.RangeId).OnDelete(DeleteBehavior.Restrict);
+            target.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_RepRangeTargets_Period",
+                    "(PeriodKind = 1 AND PeriodNumber >= 1 AND PeriodNumber <= 4) OR (PeriodKind = 2 AND PeriodNumber >= 1 AND PeriodNumber <= 12)");
+                table.HasCheckConstraint("CK_RepRangeTargets_Year", "Year >= 2000 AND Year <= 2100");
+                table.HasCheckConstraint("CK_RepRangeTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
+                table.HasCheckConstraint(
+                    "CK_RepRangeTargets_Positive",
                     "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
             });
         });

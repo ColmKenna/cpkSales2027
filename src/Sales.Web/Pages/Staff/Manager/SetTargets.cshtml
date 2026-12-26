@@ -24,6 +24,10 @@
 </nav>
 <h1>Set targets</h1>
 <p>Set value and/or unit targets for your reps on one screen. Leave a field blank when a rep has no target — blank never means zero.</p>
+<nav class="tabs" aria-label="Target type">
+    <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere" aria-current="page">Rep targets</a>
+    <a asp-page="./SetRangeTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Range targets</a>
+</nav>
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -81,13 +85,13 @@
     <p>Feedback only — no team target is stored. Blank fields are excluded from the count and total.</p>
     <dl class="summary">
         <dt>Value total</dt>
-        <dd id="running-value-total">@Model.RunningValueTotal.ToString("C")</dd>
+        <dd id="running-value-total">@Model.Totals.ValueTotal.ToString("C")</dd>
         <dt>Reps with value target</dt>
-        <dd id="running-value-count">@Model.RepsWithValue of @sheet.Reps.Length</dd>
+        <dd id="running-value-count">@Model.Totals.RepsWithValue of @sheet.Reps.Length</dd>
         <dt>Units total</dt>
-        <dd id="running-units-total">@Units.Format(Model.RunningUnitsTotal)</dd>
+        <dd id="running-units-total">@Units.Format(Model.Totals.UnitsTotal)</dd>
         <dt>Reps with units target</dt>
-        <dd id="running-units-count">@Model.RepsWithUnits of @sheet.Reps.Length</dd>
+        <dd id="running-units-count">@Model.Totals.RepsWithUnits of @sheet.Reps.Length</dd>
     </dl>
 </section>
 
@@ -149,7 +153,7 @@
                     RepTargetRowDto rep = sheet.Reps[i];
                     string valueText = rowIndexes.TryGetValue(rep.RepId, out int postedIndex)
                         ? Model.Rows[postedIndex].Value ?? string.Empty
-                        : rep.ValueTarget is { } v ? SetTargetsModel.FormatMoneyInput(v) : string.Empty;
+                        : rep.ValueTarget is { } v ? TargetFormRows.FormatMoneyInput(v) : string.Empty;
                     string unitsText = rowIndexes.TryGetValue(rep.RepId, out int postedUnitsIndex)
                         ? Model.Rows[postedUnitsIndex].Units ?? string.Empty
                         : rep.UnitsTarget is { } u ? Units.Format(u) : string.Empty;
@@ -163,6 +167,7 @@
                             {
                                 <div class="source">@email</div>
                             }
+                            <div class="source">@(rep.ValueTarget is not null || rep.UnitsTarget is not null ? "Target set" : "No target set")</div>
                             @if (rep.PriorSummaryText is { } priorText && period.PreviousTitle is not null)
                             {
                                 <div class="source">@period.PreviousTitle: @priorText</div>

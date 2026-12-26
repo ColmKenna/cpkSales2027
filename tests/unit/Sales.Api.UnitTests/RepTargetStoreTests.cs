@@ -32,7 +32,7 @@ public sealed class RepTargetStoreTests : IAsyncLifetime
         var reps = new RepStore(_db);
         _areas = new ManagedAreaStore(_db);
         _coverage = new CoverageStore(_db, geography, reps, _clock);
-        _store = new RepTargetStore(_db, _areas, reps, new BusinessCalendar(_clock), _clock);
+        _store = new RepTargetStore(_db, new TargetRepFilter(_db, _areas), reps, new BusinessCalendar(_clock), _clock);
 
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;

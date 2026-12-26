@@ -60,3 +60,20 @@ public sealed record SaveRepTargetRowDto(string RepId, decimal? ValueTarget, dec
 public sealed record SavedRepTargetsDto(string PeriodCode, int SavedCount, int ClearedCount);
 
 public sealed record CarriedForwardRepTargetsDto(string FromPeriodCode, string FromPeriodTitle, int CopiedCount);
+
+public sealed record TargetRangeOptionDto(
+    int Id, string Name, int ProductCount, bool IsArchived, int TargetedRepCount);
+
+public sealed record RepRangeTargetSheetDto(
+    TargetPeriodInfoDto Period,
+    ScopeAreaDto[] Area,
+    bool Everywhere,
+    TargetRangeOptionDto[] Ranges,
+    TargetRangeOptionDto? SelectedRange,
+    RepTargetRowDto[] Reps,
+    bool CanCarryForward,
+    int PriorTargetCount,
+    int ExistingTargetCount);
+
+public sealed record SavedRepRangeTargetsDto(
+    int RangeId, string RangeName, string PeriodCode, int SavedCount, int ClearedCount);
