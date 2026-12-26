@@ -11,6 +11,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.StockAllocation;
+using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -81,6 +82,7 @@ builder.Services.AddOrdersFeature();
 builder.Services.AddVisitsFeature();
 builder.Services.AddProspectingFeature();
 builder.Services.AddStockAllocationFeature();
+builder.Services.AddTargetsFeature();
 
 WebApplication app = builder.Build();
 
@@ -164,6 +166,7 @@ manager.MapCampaignEndpoints();
 manager.MapOneOffEndpoints();
 manager.MapDueReasonTypeEndpoints();
 manager.MapAbsenceVisitEndpoints();
+manager.MapTargetEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapCycleEndEndpoints();

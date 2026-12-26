@@ -14,16 +14,21 @@ public sealed class HeadOfficeStockAllocationClient(
         _sender.GetAsync<ShortProductQueueDto>($"{BasePath}/short-products", cancellationToken);
 
     internal Task<ApiCallResult<AllocationViewDto>> GetAllocationViewAsync(
-        Guid productId, IReadOnlyCollection<int>? includeIncomingIds, CancellationToken cancellationToken)
+        Guid productId,
+        IReadOnlyCollection<int>? includeIncomingIds,
+        CancellationToken cancellationToken,
+        bool ignoreDraft = false)
     {
         string path = $"{BasePath}/products/{productId}";
+        List<string> queryParts = [];
         if (includeIncomingIds is { Count: > 0 })
-        {
-            string query = string.Join("&", includeIncomingIds
+            queryParts.AddRange(includeIncomingIds
                 .Distinct()
                 .Select(id => string.Create(CultureInfo.InvariantCulture, $"includeIncoming={id}")));
-            path = $"{path}?{query}";
-        }
+        if (ignoreDraft)
+            queryParts.Add("ignoreDraft=true");
+        if (queryParts.Count > 0)
+            path = $"{path}?{string.Join("&", queryParts)}";
 
         return _sender.GetAsync<AllocationViewDto>(path, cancellationToken);
     }
@@ -70,6 +75,22 @@ public sealed class HeadOfficeStockAllocationClient(
         _sender.PostJsonAsync<ReleaseOutcomeDto>(
             $"{BasePath}/products/{productId}/releases",
             new { submissionId, entries, includeIncomingIds, singleOrderId },
+            cancellationToken);
+
+    internal Task<ApiCallResult<SavedAllocationDraftDto>> SaveDraftAsync(
+        Guid productId,
+        IReadOnlyList<ReleaseAllocationEntryDto> entries,
+        IReadOnlyCollection<int>? includeIncomingIds,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedAllocationDraftDto>(
+            $"{BasePath}/products/{productId}/draft",
+            new { entries, includeIncomingIds },
+            cancellationToken);
+
+    internal Task<ApiCallResult<DiscardedAllocationDraftDto>> DiscardDraftAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<DiscardedAllocationDraftDto>(
+            $"{BasePath}/products/{productId}/draft",
             cancellationToken);
 
     private static string StockPath(Guid productId) => $"{ProductsPath}/{productId}/stock";

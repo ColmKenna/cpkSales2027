@@ -16,6 +16,8 @@ public sealed record ShortProductSummaryDto(
 {
     public decimal IncomingTotal { get; init; }
     public DateOnly? NextIncomingOn { get; init; }
+    public bool HasDraft { get; init; }
+    public DateTimeOffset? DraftSavedAt { get; init; }
 
     public string WaitingOrdersText => WaitingOrderCount == 1
         ? "1 waiting Order"
@@ -74,7 +76,12 @@ public sealed record AllocationWaitingOrderDto(
     decimal ProposedQuantity,
     bool IsSoleBlocker,
     bool WasPassedOver,
-    bool IsLocationClosed);
+    bool IsLocationClosed)
+{
+    public decimal? DraftQuantity { get; init; }
+    public bool IsNewSinceDraft { get; init; }
+    public decimal EffectiveQuantity => DraftQuantity ?? ProposedQuantity;
+}
 
 public sealed record AllocationViewDto(
     Guid ProductId,
@@ -93,9 +100,19 @@ public sealed record AllocationViewDto(
     int StillShortOrderCount,
     AllocationWaitingOrderDto[] Orders)
 {
+    public bool HasDraft { get; init; }
+    public DateTimeOffset? DraftSavedAt { get; init; }
+    public int NewOrdersSinceDraftCount { get; init; }
+    public decimal AllocatedTotal { get; init; }
+    public bool IsOverAllocated { get; init; }
+
     public static string FormatOrdersSummary(int complete, int stillShort) =>
         $"{(complete == 1 ? "1 order complete" : $"{complete} orders complete")}, {stillShort} still short";
 }
+
+public sealed record SavedAllocationDraftDto(Guid ProductId, DateTimeOffset SavedAt, int Revision);
+
+public sealed record DiscardedAllocationDraftDto(Guid ProductId);
 
 public sealed record ReleaseAllocationEntryDto(int OrderId, decimal Quantity);
 

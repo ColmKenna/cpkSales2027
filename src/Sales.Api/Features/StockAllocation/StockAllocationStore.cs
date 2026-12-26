@@ -57,6 +57,8 @@ internal sealed record ShortProductSummary(
 {
     public decimal IncomingTotal { get; init; }
     public DateOnly? NextIncomingOn { get; init; }
+    public bool HasDraft { get; init; }
+    public DateTimeOffset? DraftSavedAt { get; init; }
 }
 
 internal sealed record AllocationWaitingOrder(
@@ -71,7 +73,11 @@ internal sealed record AllocationWaitingOrder(
     decimal ProposedQuantity,
     bool IsSoleBlocker,
     bool WasPassedOver,
-    bool IsLocationClosed);
+    bool IsLocationClosed)
+{
+    public decimal? DraftQuantity { get; init; }
+    public bool IsNewSinceDraft { get; init; }
+}
 
 internal sealed record AllocationView(
     Guid ProductId,
@@ -88,7 +94,27 @@ internal sealed record AllocationView(
     decimal PoolAvailable,
     int CompleteOrderCount,
     int StillShortOrderCount,
-    IReadOnlyList<AllocationWaitingOrder> Orders);
+    IReadOnlyList<AllocationWaitingOrder> Orders)
+{
+    public bool HasDraft { get; init; }
+    public DateTimeOffset? DraftSavedAt { get; init; }
+    public int NewOrdersSinceDraftCount { get; init; }
+    public decimal AllocatedTotal { get; init; }
+    public bool IsOverAllocated { get; init; }
+}
+
+internal enum SaveDraftStatus
+{
+    Saved,
+    NotFound,
+    NotWhole,
+    ExceedsWaiting
+}
+
+internal sealed record SavedAllocationDraft(Guid ProductId, DateTimeOffset SavedAt, int Revision);
+
+internal sealed record SaveDraftResult(
+    SaveDraftStatus Status, SavedAllocationDraft? Draft = null, string? ErrorMessage = null);
 
 internal sealed record OrderLineDemand(
     Guid ProductId,
@@ -357,12 +383,13 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
     }
 
     /// <summary>
-    ///     Builds the Allocation View (H-10) for one product, ranking Sole Blockers ahead of multi-blocked orders, then
-    ///     oldest waiting order first, and computing the Proposed Split for On Hand plus any included Incoming pools.
+    ///     Builds the Allocation View (H-10) for one product, ranking newly arrived waiting orders since any saved Draft
+    ///     Allocation first, then Sole Blockers, then oldest waiting order first.
     /// </summary>
     public async Task<AllocationView?> ReadAllocationViewAsync(
         Guid productId,
         IReadOnlyCollection<int>? includeIncomingIds = null,
+        bool ignoreDraft = false,
         CancellationToken cancellationToken = default)
     {
         var item = await db.CatalogItems.AsNoTracking()
@@ -387,6 +414,28 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             .. incomingRows.Select(i => new IncomingDelivery(
                 i.Id, i.Quantity, item.Unit, i.ExpectedOn, i.Note, BusinessCalendar.ToLocal(i.RecordedAtUtc)))
         ];
+
+        DateTimeOffset? draftSavedAtUtc = null;
+        Dictionary<int, decimal>? draftLines = null;
+        HashSet<int> draftIncomingIds = [];
+        if (!ignoreDraft)
+        {
+            var draft = await db.AllocationDrafts.AsNoTracking()
+                .Where(d => d.ProductId == productId)
+                .Select(d => new
+                {
+                    d.SavedAtUtc,
+                    Lines = d.Lines.Select(l => new { l.OrderId, l.AllocatedQuantity }).ToList(),
+                    Incoming = d.IncludedIncoming.Select(i => i.IncomingStockId).ToList()
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (draft is not null)
+            {
+                draftSavedAtUtc = draft.SavedAtUtc;
+                draftLines = draft.Lines.ToDictionary(l => l.OrderId, l => l.AllocatedQuantity);
+                draftIncomingIds = [.. draft.Incoming];
+            }
+        }
 
         var headers = await db.LocationOrders.AsNoTracking()
             .Where(order => order.State == LocationOrderState.Accepted &&
@@ -526,14 +575,19 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             effectiveOnHand = totalOutstanding;
         }
 
-        HashSet<int> requestedIncoming = includeIncomingIds is null ? [] : [.. includeIncomingIds];
+        HashSet<int> requestedIncoming = includeIncomingIds is not null
+            ? [.. includeIncomingIds]
+            : draftLines is not null
+                ? draftIncomingIds
+                : [];
         List<int> includedIncomingIds = [.. incoming.Where(i => requestedIncoming.Contains(i.Id)).Select(i => i.Id)];
         decimal poolAvailable = effectiveOnHand + incoming
             .Where(i => requestedIncoming.Contains(i.Id))
             .Sum(i => i.Quantity);
 
         var sortedWaiting = waiting
-            .OrderByDescending(w => w.IsSoleBlocker)
+            .OrderByDescending(w => draftLines is not null && !draftLines.ContainsKey(w.OrderId))
+            .ThenByDescending(w => w.IsSoleBlocker)
             .ThenBy(w => w.WaitingAt)
             .ThenBy(w => w.OrderId)
             .ToList();
@@ -542,22 +596,36 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
 
         List<AllocationWaitingOrder> orders =
         [
-            .. sortedWaiting.Select(w => new AllocationWaitingOrder(
-                w.OrderId,
-                w.Revision,
-                w.Customer,
-                w.Location,
-                w.Town,
-                w.RepName,
-                BusinessCalendar.ToLocal(w.WaitingAt),
-                w.Outstanding,
-                proposed.GetValueOrDefault(w.OrderId),
-                w.IsSoleBlocker,
-                wasPassedOver.GetValueOrDefault(w.OrderId),
-                w.IsLocationClosed))
+            .. sortedWaiting.Select(w =>
+            {
+                bool isNewSinceDraft = draftLines is not null && !draftLines.ContainsKey(w.OrderId);
+                decimal? draftQuantity = draftLines is null
+                    ? null
+                    : isNewSinceDraft
+                        ? 0m
+                        : Math.Min(w.Outstanding, draftLines[w.OrderId]);
+                return new AllocationWaitingOrder(
+                    w.OrderId,
+                    w.Revision,
+                    w.Customer,
+                    w.Location,
+                    w.Town,
+                    w.RepName,
+                    BusinessCalendar.ToLocal(w.WaitingAt),
+                    w.Outstanding,
+                    proposed.GetValueOrDefault(w.OrderId),
+                    w.IsSoleBlocker,
+                    wasPassedOver.GetValueOrDefault(w.OrderId),
+                    w.IsLocationClosed)
+                {
+                    DraftQuantity = draftQuantity,
+                    IsNewSinceDraft = isNewSinceDraft
+                };
+            })
         ];
 
-        int completeCount = orders.Count(o => o.ProposedQuantity >= o.Outstanding);
+        decimal allocatedTotal = orders.Sum(o => o.DraftQuantity ?? o.ProposedQuantity);
+        int completeCount = orders.Count(o => (o.DraftQuantity ?? o.ProposedQuantity) >= o.Outstanding);
         return new AllocationView(
             item.Id,
             item.Sku,
@@ -573,7 +641,14 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             poolAvailable,
             completeCount,
             orders.Count - completeCount,
-            orders);
+            orders)
+        {
+            HasDraft = draftSavedAtUtc is not null,
+            DraftSavedAt = draftSavedAtUtc is { } savedAt ? BusinessCalendar.ToLocal(savedAt) : null,
+            NewOrdersSinceDraftCount = orders.Count(o => o.IsNewSinceDraft),
+            AllocatedTotal = allocatedTotal,
+            IsOverAllocated = allocatedTotal > poolAvailable
+        };
     }
 
     /// <summary>
@@ -680,12 +755,22 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             }
         }
 
+        Dictionary<Guid, DateTimeOffset> draftsByProduct = await db.AllocationDrafts.AsNoTracking()
+            .Where(d => shortIds.Contains(d.ProductId))
+            .ToDictionaryAsync(d => d.ProductId, d => d.SavedAtUtc, cancellationToken);
+
         return
         [
             .. shortProducts
-                .Select(p => incomingByProduct.TryGetValue(p.ProductId, out var incoming)
-                    ? p with { IncomingTotal = incoming.Total, NextIncomingOn = incoming.NextOn }
-                    : p)
+                .Select(p =>
+                {
+                    ShortProductSummary updated = incomingByProduct.TryGetValue(p.ProductId, out var incoming)
+                        ? p with { IncomingTotal = incoming.Total, NextIncomingOn = incoming.NextOn }
+                        : p;
+                    return draftsByProduct.TryGetValue(p.ProductId, out DateTimeOffset savedAt)
+                        ? updated with { HasDraft = true, DraftSavedAt = BusinessCalendar.ToLocal(savedAt) }
+                        : updated;
+                })
                 .OrderByDescending(p => p.WaitingOrderCount)
                 .ThenBy(p => p.OldestWaitingAt)
                 .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
@@ -998,7 +1083,8 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
         int? singleOrderId = null,
         CancellationToken cancellationToken = default)
     {
-        AllocationView? view = await ReadAllocationViewAsync(productId, includeIncomingIds, cancellationToken);
+        AllocationView? view = await ReadAllocationViewAsync(
+            productId, includeIncomingIds, ignoreDraft: true, cancellationToken);
         if (view is null)
             return null;
 
@@ -1220,9 +1306,139 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             ]
         };
         db.AllocationReleases.Add(release);
+
+        AllocationDraft? existingDraft = await db.AllocationDrafts
+            .Include(d => d.Lines)
+            .Include(d => d.IncludedIncoming)
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(d => d.ProductId == productId, cancellationToken);
+        if (existingDraft is not null)
+        {
+            if (singleOrderId is { } onlyId)
+            {
+                ReleasePreviewLine line = preview.Lines.Single(l => l.OrderId == onlyId);
+                AllocationDraftLine? draftLine = existingDraft.Lines.FirstOrDefault(l => l.OrderId == onlyId);
+                if (draftLine is not null)
+                {
+                    if (line.RemainingWaiting == 0m)
+                        existingDraft.Lines.Remove(draftLine);
+                    else
+                        draftLine.AllocatedQuantity = Math.Max(0m, draftLine.AllocatedQuantity - line.ToRelease);
+                }
+
+                if (existingDraft.Lines.Count == 0)
+                    db.AllocationDrafts.Remove(existingDraft);
+            }
+            else
+            {
+                db.AllocationDrafts.Remove(existingDraft);
+            }
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return new ReleaseAllocationResult(
             ReleaseAllocationStatus.Released, release.Id, preview.TotalReleasing, preview);
+    }
+
+    public async Task<SaveDraftResult> SaveDraftAsync(
+        Guid productId,
+        string userId,
+        IReadOnlyCollection<ReleaseAllocationEntry> entries,
+        IReadOnlyCollection<int>? includeIncomingIds = null,
+        CancellationToken cancellationToken = default)
+    {
+        var item = await db.CatalogItems.AsNoTracking()
+            .Where(i => i.Id == productId)
+            .Select(i => new { i.Id, i.Unit })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+            return new SaveDraftResult(SaveDraftStatus.NotFound);
+
+        if (item.Unit == UnitOfMeasure.Each && entries.Any(e => !decimal.IsInteger(e.Quantity)))
+            return new SaveDraftResult(
+                SaveDraftStatus.NotWhole, ErrorMessage: "Enter a whole number for a product sold as Each.");
+
+        AllocationView view = (await ReadAllocationViewAsync(
+            productId, includeIncomingIds, ignoreDraft: true, cancellationToken))!;
+        Dictionary<int, decimal> requested = entries
+            .GroupBy(e => e.OrderId)
+            .ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity));
+        Dictionary<int, decimal> waitingByOrder = view.Orders.ToDictionary(o => o.OrderId, o => o.Outstanding);
+
+        foreach (var (orderId, qty) in requested)
+        {
+            if (qty > waitingByOrder.GetValueOrDefault(orderId))
+                return new SaveDraftResult(
+                    SaveDraftStatus.ExceedsWaiting,
+                    ErrorMessage: $"Order {orderId} cannot have more than its current waiting quantity allocated.");
+        }
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        AllocationDraft? draft = await db.AllocationDrafts
+            .Include(d => d.Lines)
+            .Include(d => d.IncludedIncoming)
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(d => d.ProductId == productId, cancellationToken);
+        if (draft is null)
+        {
+            draft = new AllocationDraft
+            {
+                ProductId = productId,
+                SavedAtUtc = now,
+                SavedById = userId,
+                Revision = 1
+            };
+            db.AllocationDrafts.Add(draft);
+        }
+        else
+        {
+            draft.SavedAtUtc = now;
+            draft.SavedById = userId;
+            draft.Revision++;
+            draft.Lines.Clear();
+            draft.IncludedIncoming.Clear();
+        }
+
+        foreach (AllocationWaitingOrder order in view.Orders)
+        {
+            draft.Lines.Add(new AllocationDraftLine
+            {
+                ProductId = productId,
+                OrderId = order.OrderId,
+                AllocatedQuantity = requested.GetValueOrDefault(order.OrderId)
+            });
+        }
+
+        foreach (int incomingId in view.IncludedIncomingIds)
+        {
+            draft.IncludedIncoming.Add(new AllocationDraftIncoming
+            {
+                ProductId = productId,
+                IncomingStockId = incomingId
+            });
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return new SaveDraftResult(
+            SaveDraftStatus.Saved,
+            new SavedAllocationDraft(productId, BusinessCalendar.ToLocal(now), draft.Revision));
+    }
+
+    public async Task<bool> DiscardDraftAsync(Guid productId, CancellationToken cancellationToken = default)
+    {
+        bool exists = await db.CatalogItems.AsNoTracking().AnyAsync(i => i.Id == productId, cancellationToken);
+        if (!exists)
+            return false;
+
+        AllocationDraft? draft = await db.AllocationDrafts
+            .SingleOrDefaultAsync(d => d.ProductId == productId, cancellationToken);
+        if (draft is not null)
+        {
+            db.AllocationDrafts.Remove(draft);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return true;
     }
 
     public static async Task<Dictionary<Guid, decimal>> ReadOrderWarehouseReleasesAsync(
