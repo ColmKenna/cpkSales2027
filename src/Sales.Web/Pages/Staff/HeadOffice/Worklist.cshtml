@@ -1,10 +1,43 @@
 @page "/head-office/worklist"
+@model Sales.Web.Pages.Staff.HeadOffice.WorklistModel
 @{
     ViewData["Title"] = "Head Office worklist";
 }
 
 <p class="eyebrow">Head Office</p>
 <h1>Worklist</h1>
+<section class="card" id="range-proposals">
+    <h2>Range Proposals (@Model.Proposals.Count)</h2>
+    @if (Model.Proposals.Items.Length == 0)
+    {
+        <p>No Range Proposals are waiting for a decision.</p>
+    }
+    else
+    {
+        <p>Reps agreed these Range changes with the buyer of a chain. Nothing changes for the chain until Head Office confirms them, which isn't possible on this site yet.</p>
+        <ul class="listed" role="list">
+            @foreach (WaitingRangeProposalDto proposal in Model.Proposals.Items)
+            {
+                <li>
+                    <a asp-page="./LocationDetails" asp-route-customerId="@proposal.Customer.Id" asp-route-locationId="@proposal.Location.Id"><strong>@proposal.Customer.Name: @proposal.Location.FullName</strong></a>
+                    @if (proposal.Assign.Length > 0)
+                    {
+                        <span>Add: @proposal.AssignText</span>
+                    }
+                    @if (proposal.Remove.Length > 0)
+                    {
+                        <span>Remove: @proposal.RemoveText</span>
+                    }
+                    <span>@proposal.ProposedText</span>
+                </li>
+            }
+        </ul>
+        @if (Model.Proposals.Count > Model.Proposals.Items.Length)
+        {
+            <p>The oldest @Model.Proposals.Items.Length are shown.</p>
+        }
+    }
+</section>
 <section class="card">
     <h2>Orders</h2>
     <p>See the Orders that were accepted at the order cut-off and released to the warehouse, and those still waiting for it.</p>

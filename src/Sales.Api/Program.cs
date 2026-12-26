@@ -136,6 +136,7 @@ headOffice.MapProductEndpoints();
 headOffice.MapRestrictionGroupEndpoints();
 headOffice.MapProductListEndpoints();
 headOffice.MapProductRangeEndpoints();
+headOffice.MapRangeProposalEndpoints();
 headOffice.MapPriceTierEndpoints();
 headOffice.MapPromotionEndpoints();
 headOffice.MapHeadOfficeOrderEndpoints();

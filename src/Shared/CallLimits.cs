@@ -17,6 +17,9 @@ internal static class CallLimits
     /// <summary>How many different products a Call can have, counting those on its stock list and on its Order.</summary>
     public const int MaxProducts = 100;
 
+    /// <summary>How many Ranges a rep can ask Head Office to assign or remove on one Call.</summary>
+    public const int MaxRangeChanges = 50;
+
     /// <summary>The most of one product that an Order can ask for. It catches typing mistakes.</summary>
     public const int MaxOrderQuantity = 99_999;
 

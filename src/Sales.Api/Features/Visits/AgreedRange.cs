@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 
@@ -18,6 +19,7 @@ internal sealed class AgreedRange
     public required DateTimeOffset AgreedAtUtc { get; init; }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<RangeChangeKind>))]
 internal enum RangeChangeKind
 {
     Assign = 1,
@@ -34,7 +36,10 @@ internal sealed class RangeProposal
     public required int CallId { get; init; }
     public Call Call { get; init; } = null!;
 
-    /// <summary>When Head Office decided it, or null while it waits for them.</summary>
+    /// <summary>
+    ///     When Head Office decided it, or null while it waits for them. Until then the rep can still take changes off it.
+    ///     Deciding it must raise the call's <see cref="Call.Revision" />, so that a correction made at the same time fails.
+    /// </summary>
     public DateTimeOffset? DecidedAtUtc { get; set; }
 
     public ICollection<ProposedRangeChange> Changes { get; init; } = [];

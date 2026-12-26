@@ -648,7 +648,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<RangeProposal>(proposal =>
         {
             // A call has one proposal at most.
-            proposal.HasOne(p => p.Call).WithOne().HasForeignKey<RangeProposal>(p => p.CallId)
+            proposal.HasOne(p => p.Call).WithOne(c => c.RangeProposal).HasForeignKey<RangeProposal>(p => p.CallId)
                 .OnDelete(DeleteBehavior.Restrict);
             proposal.Property(p => p.DecidedAtUtc).HasConversion(UtcDateTime);
             proposal.HasMany(p => p.Changes).WithOne().HasForeignKey(c => c.ProposalId)
