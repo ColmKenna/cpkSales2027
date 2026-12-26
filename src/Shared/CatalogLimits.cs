@@ -15,6 +15,8 @@ internal static class CatalogLimits
 
     public const int MaxRangeNameLength = 100;
 
+    public const int MaxWatchedNoteLength = 200;
+
     /// <summary>
     ///     How many products can be put in a range at once, which is also the most that a product search lists. A range
     ///     itself can hold more.
