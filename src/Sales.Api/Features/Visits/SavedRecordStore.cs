@@ -33,6 +33,23 @@ internal sealed record SavedCompetitorNote(
 internal sealed record SavedOutcome(
     CampaignSummary Campaign, int OutcomeId, bool CompletedVisit, IReadOnlyList<CampaignOutcomeSummary> Choices);
 
+/// <summary>What a rep asked Head Office on a call to change about the ranges of a chain.</summary>
+/// <param name="Status">What Head Office decided. While it is only proposed, the rep can take changes off.</param>
+/// <param name="DecidedAt">When they decided it, in the reps' local time, or null.</param>
+/// <param name="Changes">The ranges to assign first, each group by name.</param>
+internal sealed record SavedRangeReview(
+    RangeProposalStatus Status, DateTimeOffset? DecidedAt, IReadOnlyList<SavedRangeChange> Changes);
+
+/// <param name="Name">Null when the reader may not see the range.</param>
+internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind)
+{
+    /// <summary>Whether Head Office confirmed it or rejected it, or null while they have not decided.</summary>
+    public bool? IsConfirmed { get; init; }
+
+    /// <summary>Why they rejected it. Null too when the reader may not see the range, because it can be named there.</summary>
+    public string? RejectionReason { get; init; }
+}
+
 /// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
 ///     reps' local time.
@@ -45,6 +62,7 @@ internal sealed record LinkedCall(int Id, CallChannel Channel, DateTimeOffset At
 ///     correct it. IsAssigned says whether the location is the reader's now. At is in the reps' local time.
 ///     Original is the call that a follow-up adds to, or null when the reader may not see it. FollowUps are the ones
 ///     that add to this call, earliest first. OneOff is the single one-off visit that the call was for, or null.
+///     RangeReview is null when the call proposed no range changes.
 /// </summary>
 internal sealed record SavedCallRecord(
     int Id,
@@ -59,6 +77,7 @@ internal sealed record SavedCallRecord(
     IReadOnlyList<SavedCompetitorNote> CompetitorNotes,
     IReadOnlyList<SavedOutcome> Outcomes,
     OneOffSummary? OneOff,
+    SavedRangeReview? RangeReview,
     IReadOnlyList<RecordedOrder> Orders,
     bool IsFollowUp,
     LinkedCall? Original,
@@ -326,10 +345,48 @@ internal sealed class SavedRecordStore(
             call.OneOffVisitId is { } oneOffId
                 ? await db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
                 : null,
+            await ReadRangeReviewAsync(callId, repId, cancellationToken),
             orders,
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),
             [.. links.Where(link => link.Id != call.FollowUpOfId)]);
+    }
+
+    private async Task<SavedRangeReview?> ReadRangeReviewAsync(
+        int callId, string repId, CancellationToken cancellationToken)
+    {
+        IQueryable<ProductRange> nameable = products.NameableTo(repId);
+        var proposal = await db.RangeProposals.AsNoTracking()
+            .Where(p => p.CallId == callId)
+            .Select(p => new
+            {
+                p.DecidedAtUtc,
+                Changes = p.Changes.Select(change => new
+                {
+                    change.RangeId,
+                    Name = nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
+                    change.Kind,
+                    change.IsConfirmed,
+                    change.RejectionReason
+                }).ToList()
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        return proposal is null
+            ? null
+            : new SavedRangeReview(
+                RangeProposal.StatusOf([.. proposal.Changes.Select(change => change.IsConfirmed)]),
+                proposal.DecidedAtUtc is { } decidedAt ? BusinessCalendar.ToLocal(decidedAt) : null,
+                [
+                    .. proposal.Changes
+                        .Select(change => new SavedRangeChange(change.RangeId, change.Name, change.Kind)
+                        {
+                            IsConfirmed = change.IsConfirmed,
+                            RejectionReason = change.Name is null ? null : change.RejectionReason
+                        })
+                        .OrderBy(change => change.Kind)
+                        .ThenBy(change => change.Name is null)
+                        .ThenBy(change => change.Name, StringComparer.OrdinalIgnoreCase)
+                ]);
     }
 
     /// <summary>Reads a submitted order, or returns null when it is a draft or the rep may not see it.</summary>

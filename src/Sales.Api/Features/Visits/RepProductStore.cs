@@ -252,15 +252,18 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     ///     products is left out, because its name could give them away. Every rep has every active range.
     /// </summary>
     public async Task<IReadOnlyList<RepRange>> ReadRangesAsync(
-        string repId, CancellationToken cancellationToken = default)
-    {
-        IQueryable<CatalogItem> visible = VisibleTo(repId);
-        return await db.ProductRanges
-            .Where(range => !range.IsArchived &&
-                range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)))
+        string repId, CancellationToken cancellationToken = default) =>
+        await RangesOf(repId)
             .OrderBy(range => range.NormalizedName)
             .Select(range => new RepRange(range.Id, range.Name))
             .ToListAsync(cancellationToken);
+
+    /// <summary>The ranges that <see cref="ReadRangesAsync" /> lists.</summary>
+    public IQueryable<ProductRange> RangesOf(string repId)
+    {
+        IQueryable<CatalogItem> visible = VisibleTo(repId);
+        return db.ProductRanges.AsNoTracking().Where(range => !range.IsArchived &&
+            range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)));
     }
 
     /// <summary>

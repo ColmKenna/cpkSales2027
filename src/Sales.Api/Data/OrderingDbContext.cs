@@ -648,9 +648,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<RangeProposal>(proposal =>
         {
             // A call has one proposal at most.
-            proposal.HasOne(p => p.Call).WithOne().HasForeignKey<RangeProposal>(p => p.CallId)
+            proposal.HasOne(p => p.Call).WithOne(c => c.RangeProposal).HasForeignKey<RangeProposal>(p => p.CallId)
                 .OnDelete(DeleteBehavior.Restrict);
             proposal.Property(p => p.DecidedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(proposal.Property(p => p.DecidedById).HasMaxLength(Order.MaxSubjectIdLength));
             proposal.HasMany(p => p.Changes).WithOne().HasForeignKey(c => c.ProposalId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -659,6 +660,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             change.ToTable("ProposedRangeChanges");
             change.HasKey(c => new { c.ProposalId, c.RangeId });
+            change.Property(c => c.RejectionReason).HasMaxLength(CallLimits.MaxRejectionReasonLength);
             change.HasOne(c => c.Range).WithMany().HasForeignKey(c => c.RangeId).OnDelete(DeleteBehavior.Restrict);
         });
 

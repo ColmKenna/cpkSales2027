@@ -218,11 +218,17 @@ public sealed record RepLocationMatchDto(
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+/// <param name="RangeReview">One of <see cref="RangeProposalStatuses" />, or null when the call proposed no Range changes.</param>
 public sealed record LocationActivityDto(
-    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders)
+    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders,
+    string? RangeReview)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
     public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
+
+    /// <summary>Such as "Range Review: Partly Confirmed", or null when the call proposed no Range changes.</summary>
+    public string? RangeReviewText =>
+        RangeReview is null ? null : $"Range Review: {RangeProposalStatuses.Describe(RangeReview)}";
 }
 
 /// <param name="IsActive">False when they need a replacement.</param>
@@ -489,7 +495,11 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
     CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced, int[] OutcomeIds,
-    int? OneOffVisitId = null);
+    int? OneOffVisitId = null)
+{
+    /// <summary>What to ask Head Office to change about the chain's Ranges, each Range once.</summary>
+    public RangeChangeDto[] RangeChanges { get; init; } = [];
+}
 
 /// <summary>Says that the rep orders one product instead of another.</summary>
 public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
@@ -504,9 +514,10 @@ public sealed record CompetitorNoteTextDto(int Number, string? Text);
 /// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
 /// <param name="CompetitorNotes">The notes that stay on the Call. One that is left out is removed.</param>
 /// <param name="OutcomeIds">The outcome that each campaign on the Call has now. A campaign without one loses it.</param>
+/// <param name="RangeIds">The Ranges whose proposed change stays. One that is left out is no longer proposed.</param>
 public sealed record CorrectCallDto(
     int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes,
-    int[] OutcomeIds);
+    int[] OutcomeIds, int[] RangeIds);
 
 /// <param name="Product">
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
@@ -799,6 +810,9 @@ public sealed record SavedCallRecordDto(
 {
     /// <summary>The single one-off visit that the call was for, or null.</summary>
     public OneOffDto? OneOff { get; init; }
+
+    /// <summary>Null when the call proposed no Range changes.</summary>
+    public SavedRangeReviewDto? RangeReview { get; init; }
 
     public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
 

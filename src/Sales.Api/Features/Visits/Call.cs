@@ -61,6 +61,9 @@ internal sealed class Call
     /// <summary>The results that the rep recorded for the location's campaigns, one for each campaign at most.</summary>
     public ICollection<CallOutcome> Outcomes { get; init; } = [];
 
+    /// <summary>The ranges that the rep asked Head Office to assign to the chain or remove from it, or null.</summary>
+    public RangeProposal? RangeProposal { get; init; }
+
     /// <summary>What the location ordered on the call. A call is saved with one draft at most.</summary>
     public ICollection<LocationOrder> Orders { get; init; } = [];
 }

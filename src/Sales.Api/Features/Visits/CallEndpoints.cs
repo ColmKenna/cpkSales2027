@@ -9,14 +9,14 @@ internal static class CallEndpoints
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
         CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced, int[]? OutcomeIds,
-        int? OneOffVisitId);
+        int? OneOffVisitId, RangeChange[]? RangeChanges);
 
     private sealed record CompetitorNoteRequest(
         string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
 
     private sealed record CorrectCall(
         int Revision, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, CompetitorNoteText[]? CompetitorNotes,
-        int[]? OutcomeIds);
+        int[]? OutcomeIds, int[]? RangeIds);
 
     private sealed record SavedCall(int Id, CallChannel Channel);
 
@@ -26,6 +26,7 @@ internal static class CallEndpoints
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/campaigns", ReadCampaignsAsync);
         rep.MapGet("/locations/{locationId:int}/one-offs", ReadOneOffsAsync);
+        rep.MapGet("/locations/{locationId:int}/reviewed-ranges", ReadReviewedRangesAsync);
         rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
         rep.MapGet("/locations/{locationId:int}/low-stock-levels", ReadLowStockLevelsAsync);
         rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
@@ -56,7 +57,8 @@ internal static class CallEndpoints
             ],
             Replaced = request.Replaced ?? [],
             OutcomeIds = request.OutcomeIds ?? [],
-            OneOffVisitId = request.OneOffVisitId
+            OneOffVisitId = request.OneOffVisitId,
+            RangeChanges = request.RangeChanges ?? []
         };
         if (FindProblem(submission) is { } problem)
             return Refuse(problem.Field, problem.Message);
@@ -71,7 +73,8 @@ internal static class CallEndpoints
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
             SaveCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
-            SaveCallStatus.VisitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            SaveCallStatus.VisitChanged or SaveCallStatus.RangesChanged =>
+                Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             _ => Results.Ok(new SavedCall(result.CallId!.Value, submission.Channel))
         };
     }
@@ -84,7 +87,7 @@ internal static class CallEndpoints
         CallCorrectionStore store,
         CancellationToken cancellationToken)
     {
-        // Leaving a product, a note or an outcome out removes it, so leaving out the whole list must not look like that.
+        // Leaving a product, a note, an outcome or a range out removes it, so leaving out the whole list must not look like that.
         string? notes = CleanNotes(request.PitchNotes);
         (string Field, string Message)? problem = request.Stock is null
             ? (nameof(CorrectCall.Stock), "Give the products that stay on the call.")
@@ -92,6 +95,8 @@ internal static class CallEndpoints
                 ? (nameof(CorrectCall.CompetitorNotes), "Give the competitor notes that stay on the call.")
                 : request.OutcomeIds is null
                     ? (nameof(CorrectCall.OutcomeIds), "Give the campaign outcomes that stay on the call.")
+                : request.RangeIds is null
+                    ? (nameof(CorrectCall.RangeIds), "Give the ranges that stay on the call.")
                 : FindProblem(request.Channel, notes, request.Stock) ?? FindPhoneProblem(request.Channel, request.Stock);
         if (problem is not null)
             return Refuse(problem.Value.Field, problem.Value.Message);
@@ -110,7 +115,8 @@ internal static class CallEndpoints
             new CallCorrection(request.Revision, request.Channel, notes, request.Stock!)
             {
                 CompetitorNotes = competitorNotes,
-                OutcomeIds = [.. request.OutcomeIds!.Distinct()]
+                OutcomeIds = [.. request.OutcomeIds!.Distinct()],
+                RangeIds = [.. request.RangeIds!.Distinct()]
             },
             cancellationToken);
         return status switch
@@ -165,8 +171,14 @@ internal static class CallEndpoints
         if (call.OutcomeIds.Distinct().Count() != call.OutcomeIds.Count)
             return (nameof(SaveCall.OutcomeIds), "Give each outcome once.");
 
+        if (call.RangeChanges.Count > CallLimits.MaxRangeChanges)
+            return (nameof(SaveCall.RangeChanges), $"Propose up to {CallLimits.MaxRangeChanges} range changes.");
+        if (call.RangeChanges.Any(change => !Enum.IsDefined(change.Kind)) ||
+            call.RangeChanges.DistinctBy(change => change.RangeId).Count() != call.RangeChanges.Count)
+            return (nameof(SaveCall.RangeChanges), "Give each range once, to assign or to remove.");
+
         if (call.PitchNotes is null && call.CompetitorNotes.Count == 0 && call.OutcomeIds.Count == 0 &&
-            call.Stock.All(IsBlank))
+            call.RangeChanges.Count == 0 && call.Stock.All(IsBlank))
             return (nameof(SaveCall.PitchNotes), "Record at least one thing from the call.");
 
         return FindPhoneProblem(call.Channel, call.Stock);
@@ -243,6 +255,12 @@ internal static class CallEndpoints
         await store.ReadOneOffsAsync(
             locationId, user.FindFirstValue("sub")!, chosenId, cancellationToken) is { } oneOffs
             ? Results.Ok(oneOffs)
+            : Results.NotFound();
+
+    private static async Task<IResult> ReadReviewedRangesAsync(
+        int locationId, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken) =>
+        await store.ReadReviewedRangesAsync(locationId, user.FindFirstValue("sub")!, cancellationToken) is { } ranges
+            ? Results.Ok(ranges)
             : Results.NotFound();
 
     private static async Task<IResult> SuggestStockAsync(

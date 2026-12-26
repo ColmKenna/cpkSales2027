@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226052618_CoverRepProductSearch")]
-partial class _20261226052618_CoverRepProductSearch
+[Migration("20261226055642_AddRangeDecisions")]
+partial class _20261226055642_AddRangeDecisions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226052618_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2205,8 +2201,15 @@ partial class _20261226052618_CoverRepProductSearch
                 b.Property<int>("RangeId")
                     .HasColumnType("int");
 
+                b.Property<bool?>("IsConfirmed")
+                    .HasColumnType("bit");
+
                 b.Property<int>("Kind")
                     .HasColumnType("int");
+
+                b.Property<string>("RejectionReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.HasKey("ProposalId", "RangeId");
 
@@ -2228,6 +2231,11 @@ partial class _20261226052618_CoverRepProductSearch
 
                 b.Property<DateTime?>("DecidedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.HasKey("Id");
 
@@ -3566,7 +3574,7 @@ partial class _20261226052618_CoverRepProductSearch
         modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
-                    .WithOne()
+                    .WithOne("RangeProposal")
                     .HasForeignKey("Sales.Api.Features.Visits.RangeProposal", "CallId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
@@ -3763,6 +3771,8 @@ partial class _20261226052618_CoverRepProductSearch
                 b.Navigation("Orders");
 
                 b.Navigation("Outcomes");
+
+                b.Navigation("RangeProposal");
 
                 b.Navigation("StockLines");
             });
