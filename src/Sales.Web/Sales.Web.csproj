@@ -24,6 +24,7 @@
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
         <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
+        <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
         <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\OidcClientAuthenticationExtensions.cs" Link="Shared\OidcClientAuthenticationExtensions.cs" />
         <Compile Include="..\Shared\OneOffRules.cs" Link="Shared\OneOffRules.cs" />

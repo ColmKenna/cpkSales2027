@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226084236_CoverRepProductSearch")]
-partial class _20261226084236_CoverRepProductSearch
+[Migration("20261226093232_CoverRepProductSearch")]
+partial class _20261226093232_CoverRepProductSearch
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1522,6 +1522,57 @@ partial class _20261226084236_CoverRepProductSearch
                 b.HasKey("ProductId", "Unit", "FromQuantity");
 
                 b.ToTable("QuantityBreaks");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Lead", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateOnly?>("ActionableFrom")
+                    .HasColumnType("date");
+
+                b.Property<DateTime>("CapturedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("ClosedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ClosedReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTime?>("FollowedUpAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("Leads");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>

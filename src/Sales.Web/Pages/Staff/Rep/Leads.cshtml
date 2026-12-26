@@ -1,0 +1,109 @@
+@page "/rep/leads"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.LeadsModel
+@{
+    ViewData["Title"] = "My Leads";
+    string? shown = Model.Show is "scheduled" or "dead" ? Model.Show : null;
+    ViewData["Closing"] = Model.Closing;
+    ViewData["Show"] = shown;
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <span aria-current="page">My Leads</span>
+</nav>
+<h1>My Leads</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<form method="post" class="card">
+    <h2>Add a Lead</h2>
+    <input type="hidden" name="SubmissionId" value="@Model.SubmissionId" />
+    <div class="form-row">
+        <div class="field">
+            <label for="description">What and where</label>
+            <input id="description" name="Description" value="@Model.Description" required autocomplete="off" maxlength="@LeadRules.MaxTextLength"
+                   aria-describedby="description-hint description-error" aria-invalid="@Invalid(nameof(Model.Description))" />
+            <small id="description-hint">Such as "New chemist, Main Street Arklow".</small>
+            <span id="description-error" asp-validation-for="Description"></span>
+        </div>
+        <div class="field">
+            <label for="source">Source</label>
+            <input id="source" name="Source" value="@Model.Source" required autocomplete="off" maxlength="@LeadRules.MaxTextLength"
+                   aria-describedby="source-hint source-error" aria-invalid="@Invalid(nameof(Model.Source))" />
+            <small id="source-hint">Such as "Mentioned by Murphy's Rathdrum".</small>
+            <span id="source-error" asp-validation-for="Source"></span>
+        </div>
+        <div class="field">
+            <label for="actionable-from">Actionable From (optional)</label>
+            <input id="actionable-from" name="ActionableFrom" type="date" value="@PlannerModel.Iso(Model.ActionableFrom)" min="@PlannerModel.Iso(Model.Today)"
+                   aria-describedby="actionable-hint actionable-error" aria-invalid="@Invalid(nameof(Model.ActionableFrom))" />
+            <small id="actionable-hint">The Lead is Scheduled until this day. Leave it empty to follow up now.</small>
+            <span id="actionable-error" asp-validation-for="ActionableFrom"></span>
+        </div>
+    </div>
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Save Lead</button>
+    </div>
+</form>
+<nav class="tabs" aria-label="Leads">
+    <a asp-page="./Leads" asp-route-show="" aria-current="@(shown is null ? "page" : null)">Active and Stale (@(Model.Active.Length + Model.Stale.Length))</a>
+    <a asp-page="./Leads" asp-route-show="scheduled" aria-current="@(shown == "scheduled" ? "page" : null)">Scheduled (@Model.Scheduled.Length)</a>
+    <a asp-page="./Leads" asp-route-show="dead" aria-current="@(shown == "dead" ? "page" : null)">Dead (@Model.Dead.Length)</a>
+</nav>
+@if (shown == "scheduled")
+{
+    <section class="card" id="scheduled-leads">
+        <h2>Scheduled (@Model.Scheduled.Length)</h2>
+        @if (Model.Scheduled.Length == 0)
+        {
+            <p>You have no Scheduled Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Scheduled" />
+        }
+    </section>
+}
+else if (shown == "dead")
+{
+    <section class="card" id="dead-leads">
+        <h2>Dead (@Model.Dead.Length)</h2>
+        @if (Model.Dead.Length == 0)
+        {
+            <p>You have no Dead Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Dead" />
+        }
+    </section>
+}
+else
+{
+    @if (Model.Stale.Length > 0)
+    {
+        <section class="card" id="stale-leads">
+            <h2>Stale (@Model.Stale.Length)</h2>
+            <partial name="_Leads" model="Model.Stale" />
+        </section>
+    }
+    <section class="card" id="active-leads">
+        <h2>Active (@Model.Active.Length)</h2>
+        @if (Model.Active.Length == 0)
+        {
+            <p>You have no Active Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Active" />
+        }
+    </section>
+}
