@@ -9,6 +9,7 @@ using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -77,6 +78,7 @@ builder.Services.AddRepWorkingDayFeature();
 builder.Services.AddCoverageFeature();
 builder.Services.AddOrdersFeature();
 builder.Services.AddVisitsFeature();
+builder.Services.AddProspectingFeature();
 
 WebApplication app = builder.Build();
 
@@ -167,6 +169,7 @@ rep.MapCallEndpoints();
 rep.MapDraftOrderEndpoints();
 rep.MapMultiBranchOrderEndpoints();
 rep.MapSavedRecordEndpoints();
+rep.MapLeadEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();
