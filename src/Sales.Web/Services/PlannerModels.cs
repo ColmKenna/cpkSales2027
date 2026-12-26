@@ -9,6 +9,7 @@ namespace Sales.Web.Services;
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
 /// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
+/// <param name="ScheduledAtUtc">When it got its day, or null when that is not known.</param>
 public sealed record PlannedVisitDto(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -18,7 +19,8 @@ public sealed record PlannedVisitDto(
     bool NeedsDay,
     int? Minutes = null,
     bool IsLeft = false,
-    string? InheritedFrom = null)
+    string? InheritedFrom = null,
+    DateTimeOffset? ScheduledAtUtc = null)
 {
     public bool IsDone => State == "Done";
 }
@@ -47,7 +49,21 @@ public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDura
 
 /// <summary>What became of a visit that the rep scheduled.</summary>
 /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
-public sealed record ScheduledVisitDto(string Location, DateOnly? DueBy);
+/// <param name="TownId">The location's town, when the day was saved.</param>
+public sealed record ScheduledVisitDto(string Location, DateOnly? DueBy, int? TownId = null);
+
+/// <summary>Another visit in a town where the rep has just moved one.</summary>
+/// <param name="MissedDeadline">The deadline that the new day is after, or null.</param>
+/// <param name="Problem">Why it can't move to the new day, or null when it can.</param>
+public sealed record TownMoveVisit(PlannedLocationDto Location, DateOnly? MissedDeadline, string? Problem)
+{
+    public bool CanMove => Problem is null;
+}
+
+/// <summary>The offer to move the other visits in a town to the day that one of them has just moved to.</summary>
+/// <param name="From">The day that they are still on.</param>
+/// <param name="Visits">At least one of them can move.</param>
+public sealed record TownMove(TownDto Town, DateOnly From, DateOnly To, IReadOnlyList<TownMoveVisit> Visits);
 
 /// <summary>A rep's part at a location where they cover visits for the owner, who is off.</summary>
 /// <param name="EndsOn">The last day on which the rep can work there.</param>
@@ -157,6 +173,13 @@ public sealed record PlannedLocationDto(
             ? VisitDayRules.FindProblem(day, today, startsOn, isOff, Closure?.StartsOn, Closure?.EndsOn, Cover?.EndsOn)
             : null;
 
+    /// <summary>The first deadline that a visit misses when it moves to a day, or null when it is still in time.</summary>
+    /// <param name="from">The day that it is moved from. One Call completes what needs a day as well.</param>
+    public DateOnly? FindMissedDeadline(DateOnly day, DateOnly from) =>
+        Visits.Where(visit => visit.State == "Open" && visit.StartsOn <= day && visit.EndsOn < day &&
+                (visit.NeedsDay || visit.ScheduledOn == from))
+            .Min(visit => (DateOnly?)visit.EndsOn);
+
     /// <summary>
     ///     The deadlines of the visits that need a day, such as "Overdue since Sun 1 Nov 2026 (3 visits)" and
     ///     "By Sun 29 Nov 2026". One Call completes all the overdue ones, so they share a line.
@@ -190,7 +213,7 @@ public sealed record PlannerTown(TownDto Town, IReadOnlyList<PlannedLocationDto>
 public sealed record PlannerDto(
     DateOnly Today, DateOnly WeekStartsOn, WorkingDayDto WorkingDay, PlannedLocationDto[] Locations)
 {
-    /// <summary>When the rep is off in the week. They don't overlap.</summary>
+    /// <summary>When the rep is off in the week or the next one. They don't overlap.</summary>
     public AbsentDaysDto[] Absences { get; init; } = [];
 
     /// <summary>The rep's own visits that others still have to make while the rep is off.</summary>
@@ -212,8 +235,35 @@ public sealed record PlannerDto(
             .Select(town => new PlannerTown(town.First().Location.Town, [.. town]))
     ];
 
+    /// <summary>
+    ///     The days that a visit can move to: those of the week and of the next one that have not passed.
+    /// </summary>
+    public IEnumerable<DateOnly> DaysToMoveTo =>
+        Enumerable.Range(0, 14).Select(WeekStartsOn.AddDays).Where(day => day >= Today);
+
+    /// <summary>The locations with a visit on a day, by town. In a town, the one that got the day last is at the end.</summary>
     public IEnumerable<PlannedLocationDto> On(DateOnly day) =>
-        Locations.Where(location => location.Visits.Any(visit => visit.ScheduledOn == day));
+        Locations.Where(location => location.Visits.Any(visit => visit.ScheduledOn == day))
+            .OrderBy(location => location.Location.Town.Name, StringComparer.InvariantCultureIgnoreCase)
+            .ThenBy(location => location.Location.Town.Id)
+            .ThenBy(location => location.Visits.Where(visit => visit.ScheduledOn == day)
+                .Min(visit => visit.ScheduledAtUtc ?? DateTimeOffset.MinValue));
+
+    /// <summary>
+    ///     Offers to move the visits that a town still has on a day to another day. Null when none of them can move.
+    /// </summary>
+    public TownMove? OfferTownMove(int townId, DateOnly from, DateOnly to)
+    {
+        TownMoveVisit[] visits =
+        [
+            .. On(from).Where(location => location.Location.Town.Id == townId && location.CanMove(from))
+                .Select(location => new TownMoveVisit(
+                    location,
+                    location.FindMissedDeadline(to, from),
+                    location.FindProblem(to, Today, from, IsOff(to))))
+        ];
+        return visits.Any(visit => visit.CanMove) ? new TownMove(visits[0].Location.Location.Town, from, to, visits) : null;
+    }
 
     /// <summary>Whether the rep is off for the whole day, so that nothing can be scheduled on it.</summary>
     public bool IsOff(DateOnly day) => AbsenceOn(day) is { MinutesOff: null };

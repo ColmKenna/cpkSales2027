@@ -2,7 +2,7 @@
 @{
     PlannerDto planner = Model.Page.Planner;
     PlannedLocationDto location = Model.Location;
-    DateOnly[] days = [.. planner.Days.Where(day => day >= planner.Today && day != Model.From)];
+    DateOnly[] days = [.. Model.From is null ? planner.Days.Where(day => day >= planner.Today) : planner.DaysToMoveTo.Where(day => day != Model.From)];
     string? week = PlannerModel.Iso(planner.WeekStartsOn);
 }
 @* The styles only show this for the Location that is selected. *@

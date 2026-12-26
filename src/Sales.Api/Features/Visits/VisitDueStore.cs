@@ -69,10 +69,10 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
                 .ToListAsync(cancellationToken)
         ];
         db.VisitDues.RemoveRange(changes.Unwanted);
-        List<(DateOnly Day, int? Minutes)> planned =
+        List<(DateOnly Day, DateTimeOffset? SetAtUtc, int? Minutes)> planned =
         [
             .. changes.Unwanted.Where(due => due.ScheduledOn is not null && !byOthers.Contains(due.Id))
-                .Select(due => (due.ScheduledOn!.Value, due.Minutes))
+                .Select(due => (due.ScheduledOn!.Value, due.ScheduledAtUtc, due.Minutes))
         ];
         foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
         {
@@ -84,7 +84,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             if (due.ScheduledOn is { } day && day <= oldDeadline && day > due.EndsOn)
             {
                 if (!byOthers.Contains(due.Id))
-                    planned.Add((day, due.Minutes));
+                    planned.Add((day, due.ScheduledAtUtc, due.Minutes));
                 (due.ScheduledOn, due.Minutes) = (null, null);
             }
         }
@@ -116,11 +116,11 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         if (planned.Count > 0)
         {
             await db.VisitDues.Where(due => due.LocationId == locationId).LoadAsync(cancellationToken);
-            foreach ((DateOnly day, int? minutes) in planned)
+            foreach ((DateOnly day, DateTimeOffset? setAtUtc, int? minutes) in planned)
                 if (db.VisitDues.Local.SingleOrDefault(due =>
                         due.LocationId == locationId && due.StartsOn <= day && due.PeriodEndsOn >= day &&
                         due.NeedsDay(_calendar.Today) && !byOthers.Contains(due.Id)) is { } due)
-                    (due.ScheduledOn, due.Minutes) = (day, minutes);
+                    (due.ScheduledOn, due.ScheduledAtUtc, due.Minutes) = (day, setAtUtc, minutes);
         }
 
         await db.SaveChangesAsync(cancellationToken);
