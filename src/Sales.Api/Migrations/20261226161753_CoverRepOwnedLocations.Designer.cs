@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226153044_CoverRepOwnedLocations")]
-partial class _20261226153044_CoverRepOwnedLocations
+[Migration("20261226161753_CoverRepOwnedLocations")]
+partial class _20261226161753_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1817,6 +1817,51 @@ partial class _20261226153044_CoverRepOwnedLocations
                 b.HasIndex("ProspectId");
 
                 b.ToTable("ProspectSusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.IncomingStock", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateOnly>("ExpectedOn")
+                    .HasColumnType("date");
+
+                b.Property<string>("Note")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTime>("RecordedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RecordedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("RemovedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProductId", "ExpectedOn")
+                    .HasFilter("RemovedAtUtc IS NULL");
+
+                b.ToTable("IncomingStocks", t =>
+                    {
+                        t.HasCheckConstraint("CK_IncomingStocks_Positive", "Quantity > 0");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.ProductStock", b =>
@@ -3816,6 +3861,17 @@ partial class _20261226153044_CoverRepOwnedLocations
                     .HasForeignKey("ProspectId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.IncomingStock", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.ProductStock", b =>
