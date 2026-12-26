@@ -6,6 +6,8 @@ internal static class StockAllocationEndpoints
 {
     private sealed record SetOnHandRequest(decimal? OnHand);
 
+    private sealed record ShortProductQueue(int Count, IReadOnlyList<ShortProductSummary> Items);
+
     public static IServiceCollection AddStockAllocationFeature(this IServiceCollection services)
     {
         services.AddScoped<StockAllocationStore>();
@@ -17,6 +19,14 @@ internal static class StockAllocationEndpoints
         RouteGroupBuilder stock = headOffice.MapGroup("/products/{productId:guid}/stock");
         stock.MapGet("/", FindStockAsync);
         stock.MapPut("/", SetOnHandAsync);
+        headOffice.MapGet("/stock-allocation/short-products", ListShortProductsAsync);
+    }
+
+    private static async Task<IResult> ListShortProductsAsync(
+        StockAllocationStore store, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<ShortProductSummary> items = await store.ReadShortProductsAsync(cancellationToken);
+        return Results.Ok(new ShortProductQueue(items.Count, items));
     }
 
     private static async Task<IResult> FindStockAsync(

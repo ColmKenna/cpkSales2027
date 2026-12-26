@@ -258,6 +258,44 @@ public sealed class StockShortfallTests : IAsyncLifetime
         Assert.Equal(4m, ranked[1].TotalOutstanding); // Cancelled & Rejected excluded.
     }
 
+    [Fact]
+    public async Task Should_OrderThreeShortProductsByWaitingOrderCountThenOldestAge_And_ExcludeNonShortProducts()
+    {
+        var catalog = new CatalogStore(_db, _clock);
+        Guid twoOrders = (await catalog.TryAddAsync("ORD-2", "Two Waiting", 5m)).Item!.Id;
+        Guid oneOlder = (await catalog.TryAddAsync("ORD-OLD", "One Older", 5m)).Item!.Id;
+        Guid oneNewer = _kgProduct;
+        Guid adequate = (await catalog.TryAddAsync("ORD-OK", "Adequate Stock", 5m)).Item!.Id;
+        Guid untracked = (await catalog.TryAddAsync("ORD-NONE", "Untracked Stock", 5m)).Item!.Id;
+
+        await _stock.SetOnHandAsync(twoOrders, 1m, "ho-1");
+        await _stock.SetOnHandAsync(oneOlder, 1m, "ho-1");
+        await _stock.SetOnHandAsync(oneNewer, 0.5m, "ho-1");
+        await _stock.SetOnHandAsync(adequate, 10m, "ho-1");
+
+        // Oldest waiting order is for oneOlder.
+        await AddOrderAsync(_location, LocationOrderState.Accepted, (oneOlder, UnitOfMeasure.Each, 2m));
+
+        // One hour later: oneNewer (decimal kg) and adequate / untracked.
+        _clock.Advance(TimeSpan.FromHours(1));
+        await AddOrderAsync(_location, LocationOrderState.Accepted,
+            (oneNewer, UnitOfMeasure.Kilogram, 2.5m),
+            (adequate, UnitOfMeasure.Each, 10m),
+            (untracked, UnitOfMeasure.Each, 50m));
+
+        // Two hours later: two waiting orders for twoOrders (newest timestamps, highest waiting-order count).
+        _clock.Advance(TimeSpan.FromHours(1));
+        await AddOrderAsync(_location, LocationOrderState.Accepted, (twoOrders, UnitOfMeasure.Each, 2m));
+        await AddOrderAsync(_location, LocationOrderState.Accepted, (twoOrders, UnitOfMeasure.Each, 2m));
+
+        IReadOnlyList<ShortProductSummary> ranked = await _stock.ReadShortProductsAsync();
+        Assert.Equal([twoOrders, oneOlder, oneNewer], ranked.Select(p => p.ProductId));
+        Assert.Equal((4m, 1m, 3m, 2),
+            (ranked[0].TotalOutstanding, ranked[0].OnHand, ranked[0].ShortBy, ranked[0].WaitingOrderCount));
+        Assert.Equal((2.5m, 0.5m, 2m, 1),
+            (ranked[2].TotalOutstanding, ranked[2].OnHand, ranked[2].ShortBy, ranked[2].WaitingOrderCount));
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         LocationOrderState state,
