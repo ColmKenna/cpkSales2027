@@ -1,30 +1,54 @@
+using System.Data.Common;
+using IdentityServerProject.Security;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace IdentityServerProject.Data;
 
-public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+public class ApplicationDbContext(
+    DbContextOptions<ApplicationDbContext> options,
+    ICurrentRolesCacheInvalidator? currentRolesCacheInvalidator = null)
     : IdentityDbContext<ApplicationUser>(options), IDataProtectionKeyContext
 {
+    private static readonly CurrentRolesTransactionInterceptor TransactionInterceptor = new();
+
+    private readonly ICurrentRolesCacheInvalidator _currentRolesCacheInvalidator =
+        currentRolesCacheInvalidator ?? NoOpCurrentRolesCacheInvalidator.Instance;
+    private Guid? _pendingTransactionId;
+    private bool _pendingInvalidateAll;
+    private HashSet<string>? _pendingUserIds;
+
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<SecretRevealRecord> SecretRevealRecords => Set<SecretRevealRecord>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
-    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        SynchronizeNormalizedFullNames();
-        return base.SaveChanges(acceptAllChangesOnSuccess);
+        base.OnConfiguring(optionsBuilder);
+        optionsBuilder.AddInterceptors(TransactionInterceptor);
     }
 
-    public override Task<int> SaveChangesAsync(
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        PendingCurrentRolesInvalidations pending = PrepareBeforeSave();
+        int result = base.SaveChanges(acceptAllChangesOnSuccess);
+        ApplyOrDeferInvalidations(pending);
+        return result;
+    }
+
+    public override async Task<int> SaveChangesAsync(
         bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
     {
-        SynchronizeNormalizedFullNames();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        PendingCurrentRolesInvalidations pending = PrepareBeforeSave();
+        int result = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        ApplyOrDeferInvalidations(pending);
+        return result;
     }
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -75,6 +99,156 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         });
     }
 
+    private PendingCurrentRolesInvalidations PrepareBeforeSave()
+    {
+        if (ChangeTracker.AutoDetectChangesEnabled)
+            ChangeTracker.DetectChanges();
+
+        SynchronizeNormalizedFullNames();
+        return CollectCurrentRolesInvalidations();
+    }
+
+    private PendingCurrentRolesInvalidations CollectCurrentRolesInvalidations()
+    {
+        bool invalidateAll = false;
+        HashSet<string>? userIds = null;
+
+        foreach (EntityEntry entry in ChangeTracker.Entries())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+                continue;
+
+            switch (entry.Entity)
+            {
+                case IdentityRole when entry.State is EntityState.Modified or EntityState.Deleted:
+                    invalidateAll = true;
+                    break;
+
+                case IdentityUserRole<string> userRole:
+                    if (!string.IsNullOrEmpty(userRole.UserId))
+                    {
+                        userIds ??= new HashSet<string>(StringComparer.Ordinal);
+                        userIds.Add(userRole.UserId);
+                    }
+
+                    if (entry.State == EntityState.Modified)
+                    {
+                        string? originalUserId = entry.OriginalValues.GetValue<string>(nameof(IdentityUserRole<string>.UserId));
+                        if (!string.IsNullOrEmpty(originalUserId))
+                        {
+                            userIds ??= new HashSet<string>(StringComparer.Ordinal);
+                            userIds.Add(originalUserId);
+                        }
+                    }
+
+                    break;
+
+                case ApplicationUser user when entry.State == EntityState.Deleted:
+                    if (!string.IsNullOrEmpty(user.Id))
+                    {
+                        userIds ??= new HashSet<string>(StringComparer.Ordinal);
+                        userIds.Add(user.Id);
+                    }
+
+                    break;
+
+                case ApplicationUser user when entry.State == EntityState.Modified:
+                    if ((HasChanged(entry, nameof(ApplicationUser.EmailConfirmed))
+                            || HasChanged(entry, nameof(ApplicationUser.LockoutEnd))
+                            || HasChanged(entry, nameof(ApplicationUser.FullName))
+                            || HasChanged(entry, nameof(ApplicationUser.Email)))
+                        && !string.IsNullOrEmpty(user.Id))
+                    {
+                        userIds ??= new HashSet<string>(StringComparer.Ordinal);
+                        userIds.Add(user.Id);
+                    }
+
+                    break;
+            }
+        }
+
+        return new PendingCurrentRolesInvalidations(invalidateAll, userIds);
+    }
+
+    private static bool HasChanged(EntityEntry entry, string propertyName)
+    {
+        PropertyEntry property = entry.Property(propertyName);
+        return property.IsModified && !Equals(property.CurrentValue, property.OriginalValue);
+    }
+
+    private void ApplyOrDeferInvalidations(PendingCurrentRolesInvalidations pending)
+    {
+        if (pending.IsEmpty)
+            return;
+
+        IDbContextTransaction? currentTransaction = Database.CurrentTransaction;
+        if (currentTransaction is null)
+        {
+            Evict(pending.InvalidateAll, pending.UserIds);
+            return;
+        }
+
+        if (_pendingTransactionId != currentTransaction.TransactionId)
+        {
+            _pendingTransactionId = currentTransaction.TransactionId;
+            _pendingInvalidateAll = false;
+            _pendingUserIds?.Clear();
+        }
+
+        if (pending.InvalidateAll)
+        {
+            _pendingInvalidateAll = true;
+            _pendingUserIds?.Clear();
+        }
+        else if (!_pendingInvalidateAll && pending.UserIds is not null)
+        {
+            _pendingUserIds ??= new HashSet<string>(StringComparer.Ordinal);
+            _pendingUserIds.UnionWith(pending.UserIds);
+        }
+    }
+
+    internal void OnTransactionCommitted(Guid transactionId)
+    {
+        if (_pendingTransactionId != transactionId)
+            return;
+
+        bool invalidateAll = _pendingInvalidateAll;
+        HashSet<string>? userIds = _pendingUserIds is { Count: > 0 }
+            ? new HashSet<string>(_pendingUserIds, StringComparer.Ordinal)
+            : null;
+
+        ClearPendingInvalidations();
+        Evict(invalidateAll, userIds);
+    }
+
+    internal void OnTransactionRolledBack(Guid transactionId)
+    {
+        if (_pendingTransactionId == transactionId)
+            ClearPendingInvalidations();
+    }
+
+    private void ClearPendingInvalidations()
+    {
+        _pendingTransactionId = null;
+        _pendingInvalidateAll = false;
+        _pendingUserIds?.Clear();
+    }
+
+    private void Evict(bool invalidateAll, HashSet<string>? userIds)
+    {
+        if (invalidateAll)
+        {
+            _currentRolesCacheInvalidator.InvalidateAll();
+            return;
+        }
+
+        if (userIds is null)
+            return;
+
+        foreach (string userId in userIds)
+            _currentRolesCacheInvalidator.InvalidateUser(userId);
+    }
+
     private void SynchronizeNormalizedFullNames()
     {
         foreach (EntityEntry<ApplicationUser> entry in ChangeTracker.Entries<ApplicationUser>())
@@ -87,6 +261,65 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                     entry.Entity.NormalizedFullName = normalized;
                 }
             }
+        }
+    }
+
+    private readonly record struct PendingCurrentRolesInvalidations(bool InvalidateAll, HashSet<string>? UserIds)
+    {
+        public bool IsEmpty => !InvalidateAll && (UserIds is null || UserIds.Count == 0);
+    }
+
+    private sealed class CurrentRolesTransactionInterceptor : DbTransactionInterceptor
+    {
+        public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
+        {
+            if (eventData.Context is ApplicationDbContext dbContext)
+                dbContext.OnTransactionCommitted(eventData.TransactionId);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is ApplicationDbContext dbContext)
+                dbContext.OnTransactionCommitted(eventData.TransactionId);
+
+            return Task.CompletedTask;
+        }
+
+        public override void TransactionRolledBack(DbTransaction transaction, TransactionEndEventData eventData)
+        {
+            if (eventData.Context is ApplicationDbContext dbContext)
+                dbContext.OnTransactionRolledBack(eventData.TransactionId);
+        }
+
+        public override Task TransactionRolledBackAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is ApplicationDbContext dbContext)
+                dbContext.OnTransactionRolledBack(eventData.TransactionId);
+
+            return Task.CompletedTask;
+        }
+
+        public override void TransactionFailed(DbTransaction transaction, TransactionErrorEventData eventData)
+        {
+            if (eventData.Context is ApplicationDbContext dbContext)
+                dbContext.OnTransactionRolledBack(eventData.TransactionId);
+        }
+
+        public override Task TransactionFailedAsync(
+            DbTransaction transaction,
+            TransactionErrorEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is ApplicationDbContext dbContext)
+                dbContext.OnTransactionRolledBack(eventData.TransactionId);
+
+            return Task.CompletedTask;
         }
     }
 }

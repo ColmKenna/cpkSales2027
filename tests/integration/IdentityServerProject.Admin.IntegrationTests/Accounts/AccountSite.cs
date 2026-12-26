@@ -61,6 +61,7 @@ public sealed class AccountSite : IDisposable
 
     public Mailbox Mailbox { get; } = new();
     internal IServiceProvider Services => _factory.Services;
+    internal DbCommandCounter IdentityCommands => _root.IdentityCommands;
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
