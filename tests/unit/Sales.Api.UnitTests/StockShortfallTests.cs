@@ -296,6 +296,48 @@ public sealed class StockShortfallTests : IAsyncLifetime
             (ranked[2].TotalOutstanding, ranked[2].OnHand, ranked[2].ShortBy, ranked[2].WaitingOrderCount));
     }
 
+    [Fact]
+    public async Task Should_AddOrderAndSoftRemoveIncomingDeliveries_And_ProjectLiveIntoStockAndShortProducts()
+    {
+        Assert.Equal(AddIncomingStatus.NotFound,
+            (await _stock.AddIncomingAsync(Guid.NewGuid(), 10m, new DateOnly(2026, 10, 28), null, "ho-1")).Status);
+        Assert.Equal(AddIncomingStatus.NotWhole,
+            (await _stock.AddIncomingAsync(_eachProduct, 2.5m, new DateOnly(2026, 10, 28), null, "ho-1")).Status);
+
+        await _stock.SetOnHandAsync(_eachProduct, 120m, "ho-1");
+        await AddOrderAsync(_location, LocationOrderState.Accepted, (_eachProduct, UnitOfMeasure.Each, 180m));
+
+        AddIncomingResult later = await _stock.AddIncomingAsync(
+            _eachProduct, 50m, new DateOnly(2026, 11, 5), "  PO-202  ", "ho-1");
+        AddIncomingResult earlier = await _stock.AddIncomingAsync(
+            _eachProduct, 200m, new DateOnly(2026, 10, 28), "   ", "ho-1");
+        Assert.Equal(AddIncomingStatus.Saved, later.Status);
+        Assert.Equal(AddIncomingStatus.Saved, earlier.Status);
+        Assert.Equal("PO-202", later.Delivery!.Note);
+        Assert.Null(earlier.Delivery!.Note);
+
+        // Kilogram product supports decimal incoming delivery.
+        AddIncomingResult kgIncoming = await _stock.AddIncomingAsync(
+            _kgProduct, 45.5m, new DateOnly(2026, 10, 30), "Pallet B", "ho-1");
+        Assert.Equal(AddIncomingStatus.Saved, kgIncoming.Status);
+        Assert.Equal((45.5m, UnitOfMeasure.Kilogram), (kgIncoming.Delivery!.Quantity, kgIncoming.Delivery.Unit));
+
+        ProductStockState state = (await _stock.FindStockAsync(_eachProduct))!;
+        Assert.Equal((120m, 180m, 1), (state.OnHand, state.TotalOutstanding, state.WaitingOrderCount));
+        Assert.Equal([earlier.Delivery.Id, later.Delivery.Id], state.Incoming.Select(d => d.Id));
+
+        ShortProductSummary queued = Assert.Single(await _stock.ReadShortProductsAsync());
+        Assert.Equal((250m, new DateOnly(2026, 10, 28)), (queued.IncomingTotal, queued.NextIncomingOn));
+
+        // Soft removal excludes the delivery immediately and refuses a second removal.
+        Assert.True(await _stock.RemoveIncomingAsync(_eachProduct, earlier.Delivery.Id));
+        Assert.False(await _stock.RemoveIncomingAsync(_eachProduct, earlier.Delivery.Id));
+
+        ShortProductSummary afterRemove = Assert.Single(await _stock.ReadShortProductsAsync());
+        Assert.Equal((50m, new DateOnly(2026, 11, 5)), (afterRemove.IncomingTotal, afterRemove.NextIncomingOn));
+        Assert.Single((await _stock.FindStockAsync(_eachProduct))!.Incoming);
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         LocationOrderState state,
