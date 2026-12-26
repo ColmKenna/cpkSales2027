@@ -1372,13 +1372,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(isHandedOver, (await Prospects(db).FindAsync("colm", lapsed))!.Outcome?.Location?.Id == location);
 
         // A prospect gets one location, and becomes a customer once, however many ask.
+        int toOrder = saved[0].Prospect!.Id;
         OpenProspectLocationResult[] opened = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
         {
             await using OrderingDbContext own = CreateRetryingContext();
             return await new ProspectLocationStore(
                 own, new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System), new RepStore(own))
-                .OpenAsync(new StaffMember("colm", "Colm", null), walkedIn);
+                .OpenAsync(new StaffMember("colm", "Colm", null), toOrder);
         }));
+        Assert.All(opened, one => Assert.Equal(OpenProspectLocationStatus.Opened, one.Status));
         int ordered = Assert.Single(opened.Select(one => one.LocationId).Distinct())!.Value;
         db.LocationOrders.Add(new LocationOrder
         {
