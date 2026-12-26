@@ -103,7 +103,7 @@
     <nav class="tabs" aria-label="Multi-branch order">
         @foreach ((string id, string text) in steps)
         {
-            <a asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(id)"
+            <a id="@id-tab" asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(id)"
                aria-current="@(Model.Step == id ? "page" : null)">@text</a>
         }
     </nav>
@@ -209,10 +209,10 @@ else if (Model.Found is { } found)
 {
     <section class="card">
         <h2>Products for @QuantitySummary.Branches(order.ChosenIds.Length)</h2>
-        <p>Every change is saved at once, so you can stop here and go on later.</p>
+        <p class="by-product">Every change is saved at once, so you can stop here and go on later.</p>
         @if (order.Lines.Length > 0)
         {
-            <details class="agreed-products" id="on-order" open="@order.Lines.Any(line => line.Problem is not null)">
+            <details class="agreed-products by-product" id="on-order" open="@order.Lines.Any(line => line.Problem is not null)">
                 <summary><h3>On this order</h3> <span>@order.TotalText</span></summary>
                 <ul class="products" role="list">
                     @foreach (MultiBranchLineDto line in order.Lines)
@@ -256,36 +256,37 @@ else if (Model.Found is { } found)
             }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
-        @foreach (AgreedProductsDto range in Model.AgreedSections)
-        {
-            <details class="agreed-products" id="agreed-@range.RangeId" open>
-                <summary>
-                    <h3>@range.Name</h3>
-                    <span>Agreed Range · @CountProducts(range.Items.Length, range.HasMore)</span>
-                </summary>
-                @if (range.Items.Length == 0)
-                {
-                    <p>Its products are listed above or can't be ordered now.</p>
-                }
-                else
-                {
-                    await WriteProductsAsync(range.Items, range.HasMore, $"agreed-{range.RangeId}", range.Name);
-                }
-            </details>
-        }
-        @if (Model.AgreedSections.Length > 0)
-        {
-            <h3>Other products</h3>
-        }
-        <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.HasMore)
-            : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
-            : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
-        @{ await WriteProductsAsync(found.Items, found.HasMore, "found"); }
+        @* A wide screen has the grid, and any other has one product at a time. staff.css shows one of the two. *@
+        <partial name="_BranchGrid" model="Model" />
+        <div class="by-product">
+            @foreach (AgreedProductsDto range in Model.AgreedSections)
+            {
+                <details class="agreed-products" id="agreed-@range.RangeId" open>
+                    <summary>
+                        <h3>@range.Name</h3>
+                        <span>Agreed Range · @CountProducts(range.Items.Length, range.HasMore)</span>
+                    </summary>
+                    @if (range.Items.Length == 0)
+                    {
+                        <p>Its products are listed above or can't be ordered now.</p>
+                    }
+                    else
+                    {
+                        await WriteProductsAsync(range.Items, range.HasMore, $"agreed-{range.RangeId}", range.Name);
+                    }
+                </details>
+            }
+            @if (Model.AgreedSections.Length > 0)
+            {
+                <h3>Other products</h3>
+            }
+            <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.HasMore)
+                : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
+                : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
+            @{ await WriteProductsAsync(found.Items, found.HasMore, "found"); }
+        </div>
     </section>
-    @if (order.Lines.Length > 0)
-    {
-        <p class="actions"><a class="btn btn-primary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.ReviewStep)">Split Review</a></p>
-    }
+    <p id="split-review" hidden="@(order.Lines.Length == 0)"><a class="btn btn-primary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.ReviewStep)">Split Review</a></p>
 }
 else
 {
@@ -332,7 +333,23 @@ else
                     }
                 </details>
             }
-            <p>You can't turn this into Orders yet. It is kept here for you until then.</p>
+            @if (order.SplitCount == 0)
+            {
+                <p>No branch gets anything, so there is nothing to save.</p>
+            }
+            else if (order.Lines.All(line => line.Problem is null))
+            {
+                <p>Saving creates @(order.SplitCount == 1 ? "a Draft Order for the 1 branch that gets something" : $"a Draft Order for each of the {order.SplitCount} branches that get something"), at that branch's own prices. Nothing is sent until you submit each Order, and this multi-branch order is then finished.</p>
+                <form method="post" asp-page="./MultiBranchOrder" asp-page-handler="Split" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.ReviewStep)">
+                    <input type="hidden" name="ReviewedId" value="@order.Id" />
+                    <input type="hidden" name="ReviewedRevision" value="@order.Revision" />
+                    @foreach (int id in order.ChosenIds)
+                    {
+                        <input type="hidden" name="BranchIds" value="@id" />
+                    }
+                    <button class="btn btn-primary" type="submit">@(order.SplitCount == 1 ? "Save 1 Draft Order" : $"Save {order.SplitCount} Draft Orders")</button>
+                </form>
+            }
         }
     </section>
 }

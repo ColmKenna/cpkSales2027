@@ -35,6 +35,11 @@
               asp-route-tab="review">Edit or cancel Order</a></p>
     }
     <dl class="summary">
+        @if (order.OrderedBy is { } master)
+        {
+            <dt>Ordered by</dt>
+            <dd>@master, for this branch</dd>
+        }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @(order.RepName ?? "you")</dd>
         @if (order.SubmittedAt is { } submittedAt)

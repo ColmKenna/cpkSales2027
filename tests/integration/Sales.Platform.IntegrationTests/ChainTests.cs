@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -196,6 +197,191 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
                 LocationId = branch, ClosedById = "office", ClosedAtUtc = DateTimeOffset.UtcNow
             });
             await db.SaveChangesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Should_SaveEachRowOfTheGrid_When_ItsScriptSendsIt()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        int[] branches = await AddBranchesAsync(master, "Arklow shop", "Bray shop", "Carlow shop");
+        string word = $"Grid{Guid.NewGuid():N}";
+        Guid[] products = await site.AddProductsAsync($"{word} balm", $"{word} oil");
+        Guid balm = products[0], oil = products[1];
+        await AgreeAsync(master, $"{word} range", 1, balm);
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order", grid = $"{page}?search={word}";
+        string start = await ReadAsync(browser, page);
+        Assert.DoesNotContain("branch-grid", start);
+        using (await PostAsync(browser, $"{page}?handler=Branches", start, [.. branches.Select(id => ("BranchIds", $"{id}"))]))
+        {
+        }
+
+        string empty = await ReadAsync(browser, grid);
+        Assert.Matches($"(?s){word} range · Agreed Range.*data-product=\"{balm}\".*Other products.*data-product=\"{oil}\"", empty);
+        Assert.Contains($"aria-label=\"Bray shop, {word} balm\"", empty);
+
+        Assert.Equal((200, "{\"isOnOrder\":true}"), await SaveAsync(balm, "24", (1, "12")));
+        Assert.Equal((200, "{\"isOnOrder\":true}"), await SaveAsync(oil, "", (2, "5")));
+
+        // Only the quantity for all changed, so the adjusted branch keeps its own.
+        Assert.Equal(200, (await SaveAsync(balm, "36", (1, "12"))).Status);
+        string saved = await ReadAsync(browser, grid);
+        Assert.Equal(1, Regex.Count(saved, $"data-product=\"{balm}\""));
+        Assert.Matches($"(?s)On this order</span>.*data-product=\"{balm}\".*{word} range · Agreed Range. Its products are listed above", saved);
+        Assert.Equal(["", "adjusted", ""], ReadRow(balm).Select(box => box.Class));
+        Assert.Equal(["36", "12", "36"], ReadRow(balm).Select(box => box.Value));
+        Assert.Equal(["", "", "5"], ReadRow(oil).Select(box => box.Value));
+        Assert.Equal(
+            ["36 units", "12 units", "41 units"],
+            Regex.Matches(saved, "data-column-total=\"\\d+\">([^<]*)<").Select(match => match.Groups[1].Value));
+        Assert.Contains("id=\"grid-total\">89 units<", saved);
+
+        // Nothing is saved when one quantity is wrong, and the answer says which.
+        (int status, string refused) = await SaveAsync(balm, "1.5", (2, "x"));
+        Assert.Equal(400, status);
+        Assert.Contains(
+            "Not saved. All: Enter a whole number, 1 or more. Carlow shop: Enter a whole number, 1 or more.", refused);
+        (status, refused) = await SaveAsync(balm, "24", (0, "0"), (1, "0"), (2, "0"));
+        Assert.Equal(400, status);
+        Assert.Contains("for at least one branch", refused);
+        Assert.Contains("36 × 2 branches, 1 adjusted", await ReadAsync(browser, grid));
+
+        // A row without quantities leaves the order.
+        Assert.Equal((200, "{\"isOnOrder\":false}"), await SaveAsync(balm, "", (1, "0")));
+        Assert.Contains("Products (1)", await ReadAsync(browser, grid));
+
+        // An order for fewer branches refuses what an older page sends for the others.
+        using (await PostAsync(browser, $"{page}?handler=Branches", start, ("BranchIds", $"{branches[0]}")))
+        {
+        }
+
+        (status, refused) = await SaveAsync(balm, "24", (1, "12"));
+        Assert.Equal(412, status);
+        Assert.Contains("Reload this page", refused);
+        using (await PostAsync(browser, $"{page}?handler=Delete", start))
+        {
+        }
+
+        Assert.Equal(409, (await SaveAsync(balm, "24")).Status);
+
+        (string Class, string Value)[] ReadRow(Guid product)
+        {
+            string row = Regex.Match(saved, $"(?s)<tr[^>]*data-product=\"{product}\".*?data-row-total").Value;
+            return
+            [
+                .. Regex.Matches(row, "<input data-branch=\"\\d+\"(?: class=\"([^\"]*)\")? value=\"([^\"]*)\"")
+                    .Select(match => (match.Groups[1].Value, match.Groups[2].Value))
+            ];
+        }
+
+        async Task<(int Status, string Answer)> SaveAsync(Guid product, string all, params (int Branch, string Quantity)[] own)
+        {
+            using HttpResponseMessage response = await PostAsync(browser, $"{page}?handler=Row", empty,
+            [
+                ("ProductId", $"{product}"), ("OrderUnit", "Each"), ("AllQuantity", all),
+                .. own.SelectMany((entry, i) => new[]
+                {
+                    ($"Entries[{i}].BranchId", $"{branches[entry.Branch]}"), ($"Entries[{i}].Quantity", entry.Quantity)
+                })
+            ]);
+            Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Should_MakeDraftOrdersThatTheRepCanSubmit_When_TheSplitIsSaved()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        int[] branches = await AddBranchesAsync(master, "Arklow shop", "Bray shop", "Carlow shop");
+        StaffSite.Account owner = site.CreateAccount(["Field Salesperson"]);
+        await site.AssignAsync(branches[1], owner.Subject);
+        Guid balm = Assert.Single(await site.AddProductsAsync($"Split{Guid.NewGuid():N} balm"));
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{master}", page = $"{hub}/multi-branch-order", review = $"{page}?step=review";
+        string start = await ReadAsync(browser, page);
+        await RedirectAsync(PostAsync(
+            browser, $"{page}?handler=Branches", start, [.. branches.Select(id => ("BranchIds", $"{id}"))]));
+        await SetAsync("24");
+        string old = await ReadAsync(browser, review);
+        Assert.Contains("Save 3 Draft Orders", old);
+        Assert.Contains($"action=\"{page}?step=review&handler=Split\"", old);
+
+        // A split that changed after the page opened is shown again.
+        await SetAsync("24", "12", "0");
+        string changed = await PostPageAsync(browser, $"{review}&handler=Split", old, ReadSplit(old));
+        Assert.Contains("the multi-branch order changed after this page opened", changed);
+        Assert.Contains("Save 2 Draft Orders", changed);
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{review}&handler=Split", changed, ReadSplit(changed))));
+
+        string saved = await ReadAsync(browser, hub);
+        Assert.Contains("2 Draft Orders created, one for each branch that gets something.", saved);
+        Assert.Contains(">Start multi-branch order<", saved);
+        Assert.Contains("Your Orders for branches (2)", saved);
+        int bray = (await FindOrderAsync(branches[1])).Id;
+        string path = $"/rep/locations/{branches[1]}", order = $"{path}/orders/{bray}";
+        Assert.Matches($@"(?s)Bray shop, Rathdrum</h3>.*href=""{order}\?tab=review""[^>]*>Continue<", saved);
+
+        // The branch is someone else's, but the rep finishes its draft like any other.
+        string branchHub = await ReadAsync(browser, path);
+        Assert.Contains("Not assigned to you", branchHub);
+        Assert.Contains("ordered by Murphy's Pharmacy", branchHub);
+        Assert.Matches($@"href=""{order}\?tab=review""[^>]*>Continue<", branchHub);
+        string draft = await ReadAsync(browser, $"{order}?tab=review");
+        Assert.Matches(@"(?s)Ordered by\s*<a href=""" + hub + @""">Murphy's Pharmacy, Rathdrum</a>\s*for this branch", draft);
+        Assert.Contains($"name=\"MasterId\" value=\"{master}\"", draft);
+        Assert.Contains("Order Pad", await ReadAsync(browser, order));
+        Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{order}?handler=Submit&tab=review", draft,
+            ("MasterId", $"{master}"), ("Reviewed[0].ProductId", $"{balm}"), ("Reviewed[0].Quantity", "12"),
+            ("Reviewed[0].UnitPrice", "1.00"))));
+        LocationOrder submitted = await FindOrderAsync(branches[1]);
+        Assert.Equal((LocationOrderState.Pending, master, rep.Subject), (submitted.State, submitted.OrderedById, submitted.RepId));
+
+        // The branch's own rep sees it once it is submitted, and so does Head Office.
+        using HttpClient ownerBrowser = site.Browser(owner);
+        Assert.Contains("ordered by Murphy's Pharmacy", await ReadAsync(ownerBrowser, path));
+        Assert.Contains("<dd>Murphy's Pharmacy, Rathdrum, for this branch</dd>", await ReadAsync(ownerBrowser, $"{order}/details"));
+        using HttpClient office = site.Browser(site.CreateAccount(["Head Office User"]));
+        Assert.Contains(
+            "<dd>Murphy's Pharmacy, Rathdrum, for this branch</dd>", await ReadAsync(office, $"/head-office/orders/{bray}"));
+
+        // Deleting a draft twice brings the rep back to the Master Location, also at a branch that they can't open then.
+        int arklow = (await FindOrderAsync(branches[0])).Id;
+        string delete = $"/rep/locations/{branches[0]}/orders/{arklow}?handler=Delete&tab=review";
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(hub, await RedirectAsync(PostAsync(browser, delete, draft, ("MasterId", $"{master}"))));
+        Assert.Contains("Your Orders for branches (1)", await ReadAsync(browser, hub));
+
+        Task<string> SetAsync(string all, params string[] own) => RedirectAsync(PostAsync(
+            browser, $"{page}?step=products&productId={balm}&handler=Set", start,
+            [
+                ("OrderUnit", "Each"), ("AllQuantity", all),
+                .. own.SelectMany((text, i) => new[]
+                {
+                    ($"Entries[{i}].BranchId", $"{branches[i + 1]}"), ($"Entries[{i}].Quantity", text)
+                })
+            ]));
+
+        static (string, string)[] ReadSplit(string html) =>
+        [
+            .. Regex.Matches(html, "name=\"(ReviewedId|ReviewedRevision|BranchIds)\" value=\"(\\d+)\"")
+                .Select(match => (match.Groups[1].Value, match.Groups[2].Value))
+        ];
+
+        static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
+        {
+            using HttpResponseMessage response = await request;
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return response.Headers.Location!.OriginalString;
+        }
+
+        async Task<LocationOrder> FindOrderAsync(int branch)
+        {
+            await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().LocationOrders.AsNoTracking()
+                .SingleAsync(o => o.LocationId == branch);
         }
     }
 

@@ -7,9 +7,10 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>
-///     Builds one order for several branches of a chain: which branches, then one product at a time with a quantity for
-///     all of them that can be adjusted for each, then how it splits. Each change is stored at once. The address says which
-///     step, search and product are open.
+///     Builds one order for several branches of a chain: which branches, then which products with a quantity for all of
+///     them that can be adjusted for each, then how it splits, which is saved as a Draft Order for each branch. A wide screen has the products and branches in a grid, and
+///     any other has one product at a time. Each change is stored at once. The address says which step, search and product
+///     are open.
 /// </summary>
 public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
 {
@@ -42,7 +43,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     /// <summary>Whether the rep is asked to confirm that the order should be deleted.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
-    /// <summary>The branches that are ticked.</summary>
+    /// <summary>The branches that are ticked, or those that the reviewed split was for.</summary>
     [BindProperty] public int[] BranchIds { get; set; } = [];
 
     /// <summary>The quantity for every branch that is not adjusted, as the rep typed it.</summary>
@@ -52,6 +53,11 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     [BindProperty] public string? OrderUnit { get; set; }
 
     [BindProperty] public List<BranchEntry> Entries { get; set; } = [];
+
+    /// <summary>The order that the rep reviewed the split of, and how it was then.</summary>
+    [BindProperty] public int ReviewedId { get; set; }
+
+    [BindProperty] public int ReviewedRevision { get; set; }
 
     /// <summary>Shown on the location's page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
@@ -102,25 +108,11 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             return BadRequest();
 
         Step = ProductsStep;
-        decimal? forAll = ReadQuantity(AllQuantity, 0m);
-        List<BranchQuantityDto> adjustments = [];
-        bool isReadable = forAll is not null;
-        foreach (BranchEntry entry in Entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Quantity)))
-        {
-            if (Units.Read(entry.Quantity) is { } quantity)
-                adjustments.Add(new BranchQuantityDto(entry.BranchId, quantity));
-            else
-                isReadable = false;
-        }
-
-        if (!isReadable)
+        if (ReadEntries() is not var (forAll, adjustments))
             return await ShowQuantityProblemsAsync(cancellationToken) ?? Page();
 
-        ApiCallResult<ChangedMultiBranchOrderDto> result = await ReadAccessAsync(api.SetMultiBranchLineAsync(
-            LocationId,
-            new OrderEntryDto(productId, forAll!.Value, OrderUnit ?? Units.Each),
-            adjustments,
-            cancellationToken));
+        ApiCallResult<ChangedMultiBranchOrderDto> result =
+            await SetLineAsync(productId, forAll, adjustments, cancellationToken);
         if (result.Value is not null)
             return RedirectToPage(null, null, Here(), $"product-{productId}");
 
@@ -130,14 +122,45 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         {
             if (await ShowQuantityProblemsAsync(cancellationToken) is { } page)
                 return page;
-            ErrorMessage = Order.Lines.Length >= CallLimits.MaxOrderLines
-                ? $"An Order can have up to {CallLimits.MaxOrderLines} products."
-                : "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again.";
+            ErrorMessage = DescribeRefusedLine();
         }
 
         if (result.StatusCode == HttpStatusCode.UnprocessableEntity)
-            ErrorMessage = "Nothing was saved, because this product can't be ordered any more.";
+            ErrorMessage = NotOrderable;
         return await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
+    }
+
+    /// <summary>
+    ///     Saves one row of the grid, whose script sends it. A row without quantities takes its product off the order. The
+    ///     answer is JSON: whether the product is on the order now, or what stopped it from being saved.
+    /// </summary>
+    public async Task<IActionResult> OnPostRowAsync(CancellationToken cancellationToken)
+    {
+        if (ProductId is not { } productId)
+            return BadRequest();
+
+        Step = ProductsStep;
+        if (ReadEntries() is not var (forAll, adjustments))
+            return await RefuseRowAsync(cancellationToken);
+
+        bool isOnOrder = forAll > 0m || adjustments.Exists(adjustment => adjustment.Quantity > 0m);
+        ApiCallResult<ChangedMultiBranchOrderDto> result = isOnOrder
+            ? await SetLineAsync(productId, forAll, adjustments, cancellationToken)
+            : await ReadAccessAsync(api.RemoveMultiBranchLineAsync(LocationId, productId, cancellationToken));
+        if (result.Value is not null)
+            return new JsonResult(new { isOnOrder });
+
+        return result.StatusCode switch
+        {
+            HttpStatusCode.BadRequest => await RefuseRowAsync(cancellationToken),
+            HttpStatusCode.UnprocessableEntity => RowProblem(result.StatusCode, NotOrderable),
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound => RowProblem(
+                result.StatusCode, "Not saved, because you can't order here now. Reload this page."),
+            HttpStatusCode.Conflict => RowProblem(result.StatusCode, $"Nothing was saved. {OrderIsGone}"),
+            HttpStatusCode.PreconditionFailed => RowProblem(
+                result.StatusCode, $"Nothing was saved. {BranchesChanged} Reload this page."),
+            _ => RowProblem(HttpStatusCode.ServiceUnavailable, "Nothing was saved. Try again.", canRetry: true)
+        };
     }
 
     /// <summary>Takes a product off the order for every branch.</summary>
@@ -151,6 +174,33 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The product was not removed.", cancellationToken)
             : RedirectToPage(null, null, Here(), $"product-{productId}");
+    }
+
+    /// <summary>Saves the split as the rep reviewed it, as a Draft Order for each branch. Sending it twice is safe.</summary>
+    public async Task<IActionResult> OnPostSplitAsync(CancellationToken cancellationToken)
+    {
+        Step = ReviewStep;
+        ApiCallResult<SavedSplitDto> result = await ReadAccessAsync(api.SplitMultiBranchOrderAsync(
+            LocationId, ReviewedId, ReviewedRevision, BranchIds, cancellationToken));
+        if (result.Value is { Orders: var orders })
+        {
+            StatusMessage = orders == 1
+                ? "1 Draft Order created. Submit it when it is ready."
+                : $"{orders} Draft Orders created, one for each branch that gets something. Submit each one when it is ready.";
+            return RedirectToPage("./LocationHub", new { LocationId });
+        }
+
+        ErrorMessage = result.StatusCode switch
+        {
+            HttpStatusCode.PreconditionFailed =>
+                "Nothing was saved, because the multi-branch order changed after this page opened. Check the split now, then save it.",
+            HttpStatusCode.UnprocessableEntity =>
+                "Nothing was saved, because something on the multi-branch order can't be ordered as it is.",
+            _ => null
+        };
+        return ErrorMessage is null
+            ? await ShowFailureAsync(result.StatusCode, "The Draft Orders were not created.", cancellationToken)
+            : await ShowAsync(cancellationToken);
     }
 
     /// <summary>Deletes the order. Sending it twice is safe.</summary>
@@ -215,6 +265,58 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             : QuantitySummary.Describe(forAll, measure.Unit, [.. each.Select(quantity => quantity!.Value)]);
     }
 
+    private const string NotOrderable = "Nothing was saved, because this product can't be ordered any more.";
+
+    private const string OrderIsGone =
+        "The multi-branch order was deleted after the page opened, or this Location was closed for good.";
+
+    private const string BranchesChanged =
+        "One of the branches was closed for good, left the chain or was taken off after this page opened.";
+
+    /// <summary>What the rep typed, without the branches that get the same as the others. Null when it has no number.</summary>
+    private (decimal ForAll, List<BranchQuantityDto> Adjustments)? ReadEntries()
+    {
+        List<BranchQuantityDto> adjustments = [];
+        foreach (BranchEntry entry in Entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Quantity)))
+        {
+            if (Units.Read(entry.Quantity) is not { } quantity)
+                return null;
+            adjustments.Add(new BranchQuantityDto(entry.BranchId, quantity));
+        }
+
+        return ReadQuantity(AllQuantity, 0m) is { } forAll ? (forAll, adjustments) : null;
+    }
+
+    private Task<ApiCallResult<ChangedMultiBranchOrderDto>> SetLineAsync(
+        Guid productId, decimal forAll, List<BranchQuantityDto> adjustments, CancellationToken cancellationToken) =>
+        ReadAccessAsync(api.SetMultiBranchLineAsync(
+            LocationId, new OrderEntryDto(productId, forAll, OrderUnit ?? Units.Each), adjustments, cancellationToken));
+
+    // Why the API refused quantities that the product can have.
+    private string DescribeRefusedLine() =>
+        Order.Lines.Length >= CallLimits.MaxOrderLines
+            ? $"An Order can have up to {CallLimits.MaxOrderLines} products."
+            : "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again.";
+
+    private static JsonResult RowProblem(HttpStatusCode? status, string problem, bool canRetry = false) =>
+        new(new { problem, canRetry }) { StatusCode = (int?)status };
+
+    /// <summary>Says what is wrong with the quantities of a row, and in which column.</summary>
+    private async Task<JsonResult> RefuseRowAsync(CancellationToken cancellationToken)
+    {
+        IActionResult? page = await ShowQuantityProblemsAsync(cancellationToken);
+        if (page is not (null or PageResult))
+            return RowProblem(HttpStatusCode.ServiceUnavailable, "Nothing was saved. Try again.", canRetry: true);
+        if (page is null)
+            return RowProblem(HttpStatusCode.BadRequest, Product is null ? NotOrderable : DescribeRefusedLine());
+
+        IEnumerable<string> problems = Order.ChosenBranches.Select(branch => (Key: EntryName(branch.Id), branch.Name))
+            .Prepend((Key: nameof(AllQuantity), Name: "All"))
+            .Where(column => ModelState[column.Key] is { Errors.Count: > 0 })
+            .Select(column => $"{column.Name}: {ModelState[column.Key]!.Errors[0].ErrorMessage}.");
+        return RowProblem(HttpStatusCode.BadRequest, $"Not saved. {string.Join(" ", problems)}");
+    }
+
     private static decimal? ReadQuantity(string? text, decimal whenEmpty) =>
         string.IsNullOrWhiteSpace(text) ? whenEmpty : Units.Read(text);
 
@@ -260,11 +362,11 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound:
                 return StaffAccessFilter.Failure(status);
             case HttpStatusCode.Conflict:
-                return Leave($"{whatFailed} The multi-branch order was deleted after the page opened, or this Location was closed for good.");
+                return Leave($"{whatFailed} {OrderIsGone}");
         }
 
         ErrorMessage ??= status == HttpStatusCode.PreconditionFailed
-            ? $"{whatFailed} One of the branches was closed for good, left the chain or was taken off after this page opened. Check the branches now."
+            ? $"{whatFailed} {BranchesChanged} Check the branches now."
             : $"{whatFailed} Try again. Doing it twice is safe.";
         if (status == HttpStatusCode.PreconditionFailed)
             Step = BranchesStep;

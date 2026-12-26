@@ -488,6 +488,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<LocationOrder>(order =>
         {
             order.HasOne(o => o.Location).WithMany().HasForeignKey(o => o.LocationId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.OrderedBy).WithMany().HasForeignKey(o => o.OrderedById)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasIndex(o => new { o.OrderedById, o.RepId }).HasFilter("OrderedById IS NOT NULL");
             order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
             order.HasOne(o => o.Call).WithMany(c => c.Orders).HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));

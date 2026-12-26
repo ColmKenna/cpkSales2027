@@ -125,7 +125,7 @@ internal sealed record LowProducts(DateTimeOffset CalledAt, bool HasFollowUps, I
 /// <summary>
 ///     What a rep needs to build an order, or to change one that is pending. Id is null when the order has not been
 ///     started. CanEdit is false for a draft at a location that is no longer the rep's or is closed for good, which they can only
-///     delete.
+///     delete. One that a Master Location ordered can be edited by a rep of that one too.
 ///     Low comes from the call that the order was taken on, or else from the location's latest call with the calls
 ///     that it is linked to, and is null when there is none. CutOffAt is when a pending order is accepted, or the
 ///     next cut-off for one that is not submitted, in the reps' local time. SpecialistBrands are those that the rep is a
@@ -141,6 +141,9 @@ internal sealed record DraftOrder(
     DateTimeOffset CutOffAt,
     IReadOnlyList<RepBrand> SpecialistBrands)
 {
+    /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
+    public OrderingMaster? OrderedBy { get; init; }
+
     /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
     public decimal DiscountPercent { get; init; }
 
@@ -160,6 +163,9 @@ internal sealed record DraftOrder(
     /// </summary>
     public IReadOnlyList<DraftOfferWithinReach> WithinReach { get; init; } = [];
 }
+
+/// <param name="CanOpen">Whether the rep may work there now, and so can go on to the orders for its other branches.</param>
+internal sealed record OrderingMaster(int Id, string Name, string Town, bool CanOpen);
 
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
 internal sealed record ReviewedLine(Guid ProductId, decimal Quantity, decimal UnitPrice);
@@ -265,7 +271,9 @@ internal sealed class DraftOrderStore(
 
         LocationOrderState state = order?.State ?? LocationOrderState.Draft;
         bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
-        bool canDraft = isAssigned && !await db.IsClosedForGoodAsync(locationId, cancellationToken);
+        bool canDraft = order is null
+            ? await CanDraftAsync(locationId, repId, cancellationToken)
+            : await CanChangeDraftAsync(order.Id, repId, cancellationToken);
         if (order is null && !canDraft)
             return (DraftOrderStatus.Closed, null);
 
@@ -347,6 +355,13 @@ internal sealed class DraftOrderStore(
                 new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                 l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .SingleAsync(cancellationToken);
+        IQueryable<Location> assigned = coverage.AssignedTo(repId);
+        OrderingMaster? orderedBy = order?.OrderedById is { } masterId
+            ? await db.Locations.AsNoTracking()
+                .Where(l => l.Id == masterId)
+                .Select(l => new OrderingMaster(l.Id, l.Name, l.Town.Name, assigned.Any(own => own.Id == l.Id)))
+                .SingleAsync(cancellationToken)
+            : null;
         return (DraftOrderStatus.Done, new DraftOrder(
             order?.Id,
             state,
@@ -378,6 +393,7 @@ internal sealed class DraftOrderStore(
             BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow())),
             await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
         {
+            OrderedBy = orderedBy,
             DiscountPercent = discountPercent,
             FreePerMonth = allowances.FreePerMonth,
             FreeRemaining = freeRemaining,
@@ -831,7 +847,11 @@ internal sealed class DraftOrderStore(
         await coverage.IsAssignedAsync(locationId, repId, cancellationToken) ||
         await db.LocationOrders.AnyAsync(o => o.LocationId == locationId && o.RepId == repId, cancellationToken);
 
-    /// <summary>Whether a rep can start, change and submit drafts at a location: it is theirs now, and open.</summary>
+    /// <summary>Whether a rep can change and submit a draft of theirs.</summary>
+    private Task<bool> CanChangeDraftAsync(int orderId, string repId, CancellationToken cancellationToken) =>
+        db.LocationOrders.DraftableAt(coverage.AssignedTo(repId)).AnyAsync(o => o.Id == orderId, cancellationToken);
+
+    /// <summary>Whether a rep can start a draft at a location: it is theirs now, and open.</summary>
     private async Task<bool> CanDraftAsync(int locationId, string repId, CancellationToken cancellationToken) =>
         await coverage.IsAssignedAsync(locationId, repId, cancellationToken) &&
         !await db.IsClosedForGoodAsync(locationId, cancellationToken);
@@ -846,7 +866,7 @@ internal sealed class DraftOrderStore(
     /// </summary>
     /// <param name="state">The state that the order must be in, draft or pending.</param>
     /// <param name="isDoneAlready">Tells whether an order in another state is what the change would make.</param>
-    /// <param name="needsLocation">Whether a draft can change only while the location is open and the rep's.</param>
+    /// <param name="needsLocation">Whether the rep must be able to change the draft, as <see cref="CanChangeDraftAsync" /> says.</param>
     /// <param name="changedProductId">
     ///     The product that the customer buys more or less of with the change. The result then says which offers that lost.
     /// </param>
@@ -877,7 +897,7 @@ internal sealed class DraftOrderStore(
                     ? new DraftOrderResult(DraftOrderStatus.Done, orderId)
                     : new DraftOrderResult(DraftOrderStatus.Closed);
             if (needsLocation && state == LocationOrderState.Draft &&
-                !await CanDraftAsync(locationId, repId, cancellationToken))
+                !await CanChangeDraftAsync(orderId, repId, cancellationToken))
                 return new DraftOrderResult(DraftOrderStatus.Closed);
 
             Dictionary<Guid, RepProduct> sold = [];

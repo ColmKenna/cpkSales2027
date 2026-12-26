@@ -5,6 +5,9 @@ public sealed record BranchQuantityDto(int BranchId, decimal Quantity);
 
 public sealed record ChangedMultiBranchOrderDto(int LocationId);
 
+/// <param name="Orders">How many Draft Orders were made.</param>
+public sealed record SavedSplitDto(int Orders);
+
 /// <summary>A product that the rep orders for several branches.</summary>
 /// <param name="Product">Null when the signed-in rep may no longer see it.</param>
 /// <param name="Quantity">What every branch gets that is not in Adjustments. It can be zero.</param>
@@ -33,12 +36,16 @@ public sealed record MultiBranchLineDto(
 }
 
 /// <summary>What the rep orders for several branches of a Master Location, or what that starts from.</summary>
+/// <param name="Id">Null when there is none yet.</param>
+/// <param name="Revision">Goes up with every change. Saving the split says which one the rep reviewed.</param>
 /// <param name="IsStarted">Whether there is one to go on with. Without one, no branch is chosen yet.</param>
 /// <param name="Branches">Every branch that is not closed for good.</param>
 /// <param name="ClosedBranches">How many are left out because they are closed for good.</param>
 /// <param name="ChosenIds">The branches that the order is for.</param>
 /// <param name="Dropped">How many that the rep chose have closed for good or left the chain since.</param>
 public sealed record MultiBranchOrderDto(
+    int? Id,
+    int Revision,
     LocationDto Location,
     DateOnly Today,
     bool IsStarted,
@@ -61,6 +68,9 @@ public sealed record MultiBranchOrderDto(
     /// <summary>What one branch gets, by product, without those that it gets none of.</summary>
     public (MultiBranchLineDto Line, decimal Quantity)[] SplitFor(int branchId) =>
         [.. Lines.Select(line => (line, line.QuantityFor(branchId))).Where(part => part.Item2 > 0m)];
+
+    /// <summary>How many branches get anything, which is how many Orders the split makes.</summary>
+    public int SplitCount => ChosenIds.Count(id => SplitFor(id).Length > 0);
 
     /// <summary>Such as "6 lines, 138 units", or "No order".</summary>
     public string DescribeSplit(int branchId) => SplitFor(branchId) switch
