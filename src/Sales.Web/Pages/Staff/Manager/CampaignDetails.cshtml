@@ -28,7 +28,7 @@
 @if (Model.NewEndsOn is { } newEndsOn)
 {
     <section class="card" id="confirm" aria-labelledby="confirm-heading">
-        <h2 id="confirm-heading" tabindex="-1" autofocus>Extend the due date to @VisitDueDto.Format(newEndsOn)?</h2>
+        <h2 id="confirm-heading">Extend the due date to @VisitDueDto.Format(newEndsOn)?</h2>
         <ul class="impact">
             <li><strong>@AbsenceVisitsModel.CountOpenVisits(open) @(open == 1 ? "gets" : "get") until then, instead of @VisitDueDto.Format(campaign.EndsOn)</strong></li>
             <li>The days that the reps have planned stay as they are</li>
@@ -45,15 +45,15 @@
 @if (Model.ToCancel.Length > 0)
 {
     <section class="card" id="confirm" aria-labelledby="confirm-heading">
-        <h2 id="confirm-heading" tabindex="-1" autofocus>Cancel @AbsenceVisitsModel.CountVisits(Model.ToCancel.Length)?</h2>
+        <h2 id="confirm-heading">Cancel @AbsenceVisitsModel.CountVisits(Model.ToCancel.Length)?</h2>
         <ul class="impact">
             @foreach (CampaignVisitDto visit in Model.ToCancel)
             {
                 <li>@visit.Location.FullName (@visit.Customer.Name), @(visit.RepName ?? TeamVisitDetailsDto.NoRep)</li>
             }
         </ul>
-        <p>The reps don't have to make these visits any more, and this can't be undone. Other visits due at these Locations
-            stay. A rep who has a Location only because of this visit can't open it any more.</p>
+        <p>Nobody has to make @(Model.ToCancel.Length == 1 ? "this visit" : "these visits") any more, and this can't be undone. Other
+            visits due there stay. A rep who has a Location only because of a cancelled visit can't open it any more.</p>
         <form method="post" class="actions" asp-page="./CampaignDetails" asp-page-handler="Cancel" asp-route-id="@campaign.Id">
             @foreach (CampaignVisitDto visit in Model.ToCancel)
             {

@@ -1308,6 +1308,10 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     overflow-wrap: anywhere;
 }
 
+.campaign-rep ~ .actions {
+    margin-top: 1rem;
+}
+
 .campaign-rep a {
     color: var(--accent);
 }
