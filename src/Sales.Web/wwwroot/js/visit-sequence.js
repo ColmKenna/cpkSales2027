@@ -52,8 +52,8 @@
 
         event.preventDefault();
         const before = place.isBefore ? place.visit : visits[visits.indexOf(place.visit) + 1];
-        form.elements.locationId.value = dragged.dataset.visit;
-        form.elements.beforeId.value = before?.dataset.visit ?? "";
+        form.elements.stop.value = dragged.dataset.visit;
+        form.elements.before.value = before?.dataset.visit ?? "";
         form.requestSubmit();
     });
 })();

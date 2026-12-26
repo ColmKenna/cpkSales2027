@@ -238,6 +238,36 @@ public sealed class PlannerModelTests
         Assert.Equal("500 m", map.ScaleText);
     }
 
+    [Fact]
+    public void Should_KeepAOneOffVisitApart_When_TheLocationHasAUsualVisitToo()
+    {
+        var oneOff = new OneOffDto(7, "Range order closes", null, null, 45);
+        PlannedLocationDto usual = At(1, "Arklow", Visit(-5, 8, scheduledOn: 1));
+        PlannedLocationDto asked = usual with { OneOff = oneOff };
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 15), [usual, asked]);
+
+        Assert.Equal(["1", "1-7"], planner.On(Today.AddDays(1)).Select(location => location.Stop.ToString()));
+        Assert.Equal(["Shop 1", "Shop 1 (one-off visit)"], planner.Locations.Select(location => location.Name));
+    }
+
+    [Theory]
+    [InlineData("12", 12, null)]
+    [InlineData("12-345", 12, 345)]
+    [InlineData("", null, null)]
+    [InlineData("12-", null, null)]
+    [InlineData("-345", null, null)]
+    [InlineData("12-3-4", null, null)]
+    [InlineData("Murphy's", null, null)]
+    public void Should_ReadAStop_When_AFormSendsIt(string text, int? locationId, int? oneOffId)
+    {
+        Assert.Equal(locationId is not null, VisitStop.TryParse(text, null, out VisitStop stop));
+        if (locationId is { } id)
+        {
+            Assert.Equal(new VisitStop(id, oneOffId), stop);
+            Assert.Equal(text, stop.ToString());
+        }
+    }
+
     private static (double Left, double Top) Read(string style)
     {
         MatchCollection numbers = Regex.Matches(style, @"([\d.]+)%");

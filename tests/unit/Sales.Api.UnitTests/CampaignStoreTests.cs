@@ -405,7 +405,7 @@ public sealed class CampaignStoreTests : IAsyncLifetime
         Assert.Empty((await _calls.ReadCampaignsAsync(_rathdrum, Aoife.Id, []))!);
         Assert.False(Assert.Single((await _calls.ReadCampaignsAsync(_rathdrum, Aoife.Id, [accepted]))!).IsWaiting);
         Assert.Equal(
-            SaveCallStatus.CampaignChanged,
+            SaveCallStatus.VisitChanged,
             (await _calls.SaveAsync(_rathdrum, Aoife.Id, Submission(CallChannel.InPerson, accepted))).Status);
         Assert.Equal(2, await _db.Calls.CountAsync());
     }
@@ -447,7 +447,7 @@ public sealed class CampaignStoreTests : IAsyncLifetime
         Assert.Equal(0, await _db.Calls.CountAsync());
 
         async Task AssertRefusedAsync(int shop, params int[] outcomes) => Assert.Equal(
-            SaveCallStatus.CampaignChanged,
+            SaveCallStatus.VisitChanged,
             (await _calls.SaveAsync(shop, Aoife.Id, Submission(CallChannel.InPerson, outcomes))).Status);
     }
 

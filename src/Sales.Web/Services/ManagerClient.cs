@@ -229,6 +229,27 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.PutJsonAsync<VisitPlanDto>(
             VisitsPath(locationId), new { plan.EveryWeeks, plan.Minutes, plan.CycleStart, replaces }, cancellationToken);
 
+    /// <summary>Reads what a manager needs to ask for a one-off visit at a location, with the current reps.</summary>
+    internal Task<ApiCallResult<OneOffFormDto>> GetOneOffFormAsync(int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<OneOffFormDto>($"{OneOffsPath(locationId)}/new", cancellationToken);
+
+    /// <summary>
+    ///     Asks for a one-off visit. Sending it again creates no other. It is a conflict when the location was closed or
+    ///     got another Primary Rep since the manager saw it.
+    /// </summary>
+    internal Task<ApiCallResult<SavedOneOffDto>> CreateOneOffAsync(
+        int locationId, NewOneOffDto visit, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedOneOffDto>(OneOffsPath(locationId), visit, cancellationToken);
+
+    /// <summary>Cancels a one-off visit. Sending it again is safe. It is a conflict when the visit is not open any more.</summary>
+    internal Task<ApiCallResult<SavedOneOffDto>> CancelOneOffAsync(
+        int locationId, int visitId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<SavedOneOffDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{OneOffsPath(locationId)}/{visitId}"), cancellationToken);
+
+    private static string OneOffsPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/one-offs");
+
     /// <summary>Reads a place with the current reps, and the impact of assigning one of them if chosen.</summary>
     internal Task<ApiCallResult<AssignmentFormDto>> GetAssignmentAsync(
         string level, int id, string? repId, CancellationToken cancellationToken)

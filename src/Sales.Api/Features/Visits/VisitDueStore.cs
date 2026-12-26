@@ -97,7 +97,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
                 ? null
                 : await db.Calls
                     .Where(call => call.LocationId == locationId && call.Channel == CallChannel.InPerson &&
-                        call.CapturedAtUtc >= startsAt)
+                        call.OneOffVisitId == null && call.CapturedAtUtc >= startsAt)
                     .OrderBy(call => call.CapturedAtUtc)
                     .Select(call => (int?)call.Id)
                     .FirstOrDefaultAsync(cancellationToken);

@@ -17,6 +17,7 @@ namespace Sales.Api.Features.Visits;
 ///     the cover ends.
 /// </param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
+/// <param name="OneOff">What a manager asked for, when it is a single one-off. Otherwise null.</param>
 internal sealed record AffectedVisit(
     int Id,
     LocationSummary Location,
@@ -31,7 +32,8 @@ internal sealed record AffectedVisit(
     DateOnly? CoverEndsOn,
     DateOnly SuggestedExtension,
     bool NeedsDecision,
-    CampaignSummary? Campaign);
+    CampaignSummary? Campaign,
+    OneOffSummary? OneOff);
 
 /// <summary>An absence with the visits that it affects, first deadline first.</summary>
 /// <param name="Today">The day in Ireland that this was read on.</param>
@@ -96,6 +98,7 @@ internal sealed class AbsenceVisitStore(
         IQueryable<VisitDue> held = db.VisitsHeldBy(repId);
         IQueryable<VisitCover> otherCovers = db.CoversNow(today).Where(cover => cover.AbsenceId != absenceId);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
         var rows = await (
                 from due in db.VisitDues.AsNoTracking()
                 where due.State == VisitDueState.Open && held.Any(own => own.Id == due.Id) &&
@@ -131,7 +134,8 @@ internal sealed class AbsenceVisitStore(
                     ExtendedTo = visit == null ? null : visit.ExtendedTo,
                     CoveringRepId = visit == null ? null : visit.CoveringRepId,
                     CoveringRepName = visit == null ? null : visit.CoveringRep!.Name,
-                    Campaign = campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)
+                    Campaign = campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
+                    OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id)
                 })
             .ToListAsync(cancellationToken);
 
@@ -161,7 +165,8 @@ internal sealed class AbsenceVisitStore(
                 coverEndsOn,
                 AbsenceRules.SuggestExtension(deadline, startsOn, endsOn, today),
                 day is null && (row.Decision is null || row.ExtendedTo <= endsOn || !canCover),
-                row.Campaign);
+                row.Campaign,
+                row.OneOff);
         });
     }
 

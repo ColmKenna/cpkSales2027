@@ -2193,6 +2193,82 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_CreateAndCompleteOneVisit_When_CopiesOfAOneOffRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
+        StaffMember colm = new("colm", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await CoverageOn(db).AssignAsync(
+            new PlaceKey(CoverageLevel.Location, shop), colm, "manager", [new ExpectedMove(null, 1)]));
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        db.VisitDues.Add(new VisitDue
+        {
+            LocationId = shop, StartsOn = today.AddDays(-2), EndsOn = today.AddDays(4), State = VisitDueState.Open
+        });
+        await db.SaveChangesAsync();
+        var entry = new OneOffEntry(
+            Guid.NewGuid(), colm, colm.Id, today, today.AddDays(10), "Range order closes", 1, today.AddDays(2), 45);
+
+        CreateOneOffResult[] created = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await OneOffsOn(own).CreateAsync(shop, entry, "manager");
+        }));
+
+        Assert.Equal(CreateOneOffStatus.Created, created[0].Status);
+        Assert.All(created, result => Assert.Equal(created[0], result));
+        int id = created[0].Id!.Value;
+
+        // Every page that lists visits reads both from SQL Server, and the rep plans them apart.
+        var calendar = new BusinessCalendar(TimeProvider.System);
+        var home = new RepHomeStore(db, calendar);
+        Assert.Equal([null, id], (await home.ReadUpcomingAsync(colm.Id)).Select(visit => visit.Due.OneOff?.Id));
+        Assert.Equal(2, (await OneOffsOn(db).ReadFormAsync(shop))!.VisitsDue.Count);
+        var schedule = new VisitScheduleStore(db, CoverageOn(db), TimeProvider.System);
+        foreach (int? oneOffId in new int?[] { null, id })
+            Assert.Equal(
+                ScheduleVisitStatus.Saved,
+                (await schedule.SetDayAsync(shop, colm.Id, null, today, isLateConfirmed: false, oneOffId)).Status);
+        Assert.Equal(1, (await schedule.MoveInSequenceAsync(
+            new VisitStop(shop, id), colm.Id, today, new VisitStop(shop)))!.Number);
+        Assert.Equal([id, null], (await home.ReadTodayAsync(colm.Id)).Visits.Select(visit => visit.Due.OneOff?.Id));
+        var workingDays = new RepWorkingDayStore(db, new RepStore(db));
+        Assert.Equal(2, (await new PlannerStore(db, new LocationSetupStore(db), workingDays, calendar)
+            .ReadAsync(colm.Id, null)).Locations.Count);
+        Assert.Empty((await new CycleEndStore(db, TimeProvider.System).ReadAsync(colm.Id)).Waiting);
+
+        // Two devices record a call for it. Only one of them made the visit.
+        SaveCallResult[] calls = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new CallStore(
+                    own, CoverageOn(own), new RepProductStore(own, TimeProvider.System), TimeProvider.System)
+                .SaveAsync(shop, colm.Id, new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Pitched", [], [])
+                {
+                    OneOffVisitId = id
+                });
+        }));
+        Assert.Equal([SaveCallStatus.Saved, SaveCallStatus.VisitChanged], calls.Select(call => call.Status).Order());
+        Assert.Equal(
+            [VisitDueState.Open, VisitDueState.Done],
+            await db.VisitDues.AsNoTracking().OrderBy(due => due.IsOneOff).Select(due => due.State).ToListAsync());
+
+        static OneOffStore OneOffsOn(OrderingDbContext context) => new(
+            context, new RepStore(context), new LocationSetupStore(context),
+            new VisitDueStore(context, TimeProvider.System), TimeProvider.System);
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    [Fact]
     public async Task Should_ReadEachRepsOwnDay_When_SubjectIdsDifferOnlyByCase()
     {
         await MigrateAsync();

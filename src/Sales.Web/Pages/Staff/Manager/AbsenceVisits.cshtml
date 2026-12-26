@@ -116,6 +116,7 @@ else
                         <strong>@visit.Location.FullName</strong>
                         <div>@visit.PlanText</div>
                         <partial name="_Campaign" model="visit.Campaign" />
+                        <partial name="_OneOff" model="visit.OneOff" />
                         @if (visit.NeedsDecision)
                         {
                             <div class="notice"><span>@visit.DecisionText</span></div>

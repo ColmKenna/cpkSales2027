@@ -31,6 +31,7 @@
         <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
+        <Compile Include="..\Shared\OneOffRules.cs" Link="Shared\OneOffRules.cs" />
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceTierRules.cs" Link="Shared\PriceTierRules.cs" />
         <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />

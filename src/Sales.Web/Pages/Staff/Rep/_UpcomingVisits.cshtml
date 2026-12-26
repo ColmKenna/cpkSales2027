@@ -9,8 +9,9 @@
             {
                 <div><strong>@handover</strong></div>
             }
-            <div>@visit.Due.DeadlineText · @visit.DayText</div>
+            <div>@visit.DueText · @visit.DayText</div>
             <partial name="_Campaign" model="visit.Due.Campaign" />
+            <partial name="_OneOff" model="visit.Due.OneOff" />
         </li>
     }
 </ul>

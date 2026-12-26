@@ -36,6 +36,7 @@ internal sealed record TeamVisitOverview(
 /// <param name="EndsOn">Its deadline, or the first one when a Call would complete several visits due.</param>
 /// <param name="ScheduledOn">The day that the rep plans to make it on, or null.</param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
+/// <param name="OneOff">What a manager asked for, when it is a single one-off. Otherwise null.</param>
 internal sealed record TeamVisit(
     int LocationId,
     string Location,
@@ -44,7 +45,8 @@ internal sealed record TeamVisit(
     string? RepName,
     DateOnly EndsOn,
     DateOnly? ScheduledOn,
-    CampaignSummary? Campaign = null);
+    CampaignSummary? Campaign = null,
+    OneOffSummary? OneOff = null);
 
 /// <param name="IsKept">Whether the rep said in the Cycle End Digest that they still mean to make it.</param>
 internal sealed record OverdueVisit(TeamVisit Visit, bool IsKept);
@@ -240,6 +242,7 @@ internal sealed class TeamVisitStore(
         Dictionary<string, string> repNames = await db.Reps.AsNoTracking()
             .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, StringComparer.Ordinal, cancellationToken);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
         List<Due> dues = await db.VisitDues.AsNoTracking()
             .Where(due =>
                 (due.State == VisitDueState.Open &&
@@ -258,7 +261,8 @@ internal sealed class TeamVisitStore(
                     null,
                     row.due.EndsOn,
                     row.due.State == VisitDueState.Open && row.due.ScheduledOn >= today ? row.due.ScheduledOn : null,
-                    campaigns.FirstOrDefault(campaign => campaign.Id == row.due.CampaignId)),
+                    campaigns.FirstOrDefault(campaign => campaign.Id == row.due.CampaignId),
+                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == row.due.Id)),
                 row.due.State,
                 row.due.StartsOn,
                 row.due.ScheduledOn,
@@ -283,10 +287,11 @@ internal sealed class TeamVisitStore(
         Due[] inScope = [.. dues.Where(due => placeOf[due.Visit.LocationId].IsInScope)];
 
         // One Call completes all the recurring visits that a rep has to make at a location, so those are one visit. A
-        // campaign's has a deadline and an outcome of its own.
+        // campaign's has a deadline and an outcome of its own, and a single one-off needs a Call of its own.
         foreach (var visit in inScope
                      .Where(due => due.State == VisitDueState.Open && due.StartsOn <= today && due.Visit.EndsOn <= last)
-                     .GroupBy(due => (due.Visit.LocationId, RepId: FindMaker(due), due.Visit.Campaign?.Id)))
+                     .GroupBy(due =>
+                         (due.Visit.LocationId, RepId: FindMaker(due), CampaignId: due.Visit.Campaign?.Id, OneOffId: due.Visit.OneOff?.Id)))
         {
             TeamVisit first = visit.First().Visit with
             {
@@ -316,7 +321,8 @@ internal sealed class TeamVisitStore(
         Found<PendingHandover>[] handovers =
         [
             .. inScope.Where(due => due is { State: VisitDueState.Open, LeftWithId: not null })
-                .GroupBy(due => (due.Visit.LocationId, due.LeftWithId, due.Visit.Campaign?.Id))
+                .GroupBy(due =>
+                    (due.Visit.LocationId, due.LeftWithId, CampaignId: due.Visit.Campaign?.Id, OneOffId: due.Visit.OneOff?.Id))
                 .Select(visit => new Found<PendingHandover>(
                     visit.Key.LeftWithId,
                     RegionsOf(visit.Key.LocationId),
@@ -344,7 +350,8 @@ internal sealed class TeamVisitStore(
                             NameOf(row.RepId),
                             row.Visit.EndsOn,
                             row.Visit.ScheduledOn,
-                            row.Visit.Campaign),
+                            row.Visit.Campaign,
+                            row.Visit.OneOff),
                         row.AbsenceId)))
         ];
         return new Findings(
@@ -385,8 +392,9 @@ internal sealed class TeamVisitStore(
                 WorkingDay workingDay = own.GetValueOrDefault(repId, WorkingDay.Usual);
                 int?[] visits =
                 [
-                    .. day.GroupBy(due => due.Visit.LocationId).Select(visit => visit.Max(due => due.Minutes) ??
-                        (minutes.TryGetValue(visit.Key, out int usual) ? usual : null))
+                    .. day.GroupBy(due => new VisitStop(due.Visit.LocationId, due.Visit.OneOff?.Id))
+                        .Select(visit => visit.Max(due => due.Minutes ?? due.Visit.OneOff?.Minutes) ??
+                            (minutes.TryGetValue(visit.Key.LocationId, out int usual) ? usual : null))
                 ];
                 int total = WorkingDayRules.AddUp(visits, workingDay.TravelMinutes);
                 int available = WorkingDayRules.Shorten(workingDay.Minutes, off?.MinutesOff);
