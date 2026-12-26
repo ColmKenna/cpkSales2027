@@ -22,6 +22,7 @@ public sealed class DeviceSignInTests : IAsyncLifetime
     {
         _userId = await _site.CreateUserAsync(Email);
         await _site.AddClientAsync(DeviceClient(), new StandardScopes.OpenId(), new StandardScopes.Email());
+        await _site.AddApiScopesAsync(new ApiScope("orders", "Orders"));
     }
 
     public ValueTask DisposeAsync()
@@ -65,6 +66,12 @@ public sealed class DeviceSignInTests : IAsyncLifetime
 
         await browser.OpenAsync(code.Link);
         AssertHeadingAndTitle("Connect a device", browser);
+        var codeInput = browser.Page.QuerySelector("#user-code");
+        Assert.NotNull(codeInput);
+        Assert.Null(browser.Page.QuerySelector("#auth-error"));
+        Assert.Equal("true", codeInput.GetAttribute("aria-required"));
+        Assert.False(codeInput.HasAttribute("aria-invalid"));
+        Assert.False(codeInput.HasAttribute("aria-describedby"));
         await browser.PressAsync("Continue", ("userCode", $" {code.UserCode[..3]}-{code.UserCode[3..6]} {code.UserCode[6..]}"));
 
         AssertHeadingAndTitle("Connect Living room TV?", browser);
@@ -137,6 +144,41 @@ public sealed class DeviceSignInTests : IAsyncLifetime
         AssertCodeWasNotAccepted(browser);
     }
 
+    [Fact]
+    public async Task Should_LinkScopeValidationError_When_AllowedWithNoPermissions()
+    {
+        using HttpClient device = _site.CreateClient();
+        DeviceCode code = await RequestCodeAsync(device, "orders");
+        using Browser browser = await OpenSignedInBrowserAsync();
+        await browser.OpenAsync(code.LinkWithCode);
+
+        var initialFieldset = browser.Page.QuerySelector("fieldset.requested-permissions");
+        Assert.NotNull(initialFieldset);
+        Assert.Null(browser.Page.QuerySelector("#auth-error"));
+        Assert.False(initialFieldset.HasAttribute("aria-describedby"));
+        var initialCheckbox = Assert.Single(browser.Page.QuerySelectorAll("input[name=scopes]"));
+        Assert.False(initialCheckbox.HasAttribute("aria-invalid"));
+        Assert.False(initialCheckbox.HasAttribute("aria-describedby"));
+
+        browser.Clear("Orders");
+        await browser.PressAsync("Allow");
+
+        AssertHeadingAndTitle("Connect Living room TV?", browser);
+        var alert = browser.Page.QuerySelector("#auth-error[role=alert]");
+        Assert.NotNull(alert);
+        Assert.Contains("Choose at least one permission", alert.TextContent);
+
+        var fieldset = browser.Page.QuerySelector("fieldset.requested-permissions");
+        Assert.NotNull(fieldset);
+        Assert.Equal("auth-error", fieldset.GetAttribute("aria-describedby"));
+        Assert.False(fieldset.HasAttribute("aria-invalid"));
+
+        var checkbox = Assert.Single(browser.Page.QuerySelectorAll("input[name=scopes]"));
+        Assert.Equal("true", checkbox.GetAttribute("aria-invalid"));
+        Assert.Equal("auth-error", checkbox.GetAttribute("aria-describedby"));
+        await AssertTokensAreRefusedAsync(device, code, "authorization_pending");
+    }
+
     private static Client DeviceClient() => new()
     {
         ClientId = ClientId,
@@ -144,7 +186,7 @@ public sealed class DeviceSignInTests : IAsyncLifetime
         AllowedGrantTypes = GrantTypes.DeviceFlow,
         RequireClientSecret = false,
         AllowOfflineAccess = true,
-        AllowedScopes = { "openid", "email" }
+        AllowedScopes = { "openid", "email", "orders" }
     };
 
     private static void AssertHeadingAndTitle(string expected, Browser browser)
@@ -156,7 +198,15 @@ public sealed class DeviceSignInTests : IAsyncLifetime
     private static void AssertCodeWasNotAccepted(Browser browser)
     {
         AssertHeadingAndTitle("Connect a device", browser);
-        Assert.Contains("That code did not work", browser.Page.QuerySelector("[role=alert]")?.TextContent);
+        var alert = browser.Page.QuerySelector("#auth-error[role=alert]");
+        Assert.NotNull(alert);
+        Assert.Contains("That code did not work", alert.TextContent);
+
+        var input = browser.Page.QuerySelector("#user-code");
+        Assert.NotNull(input);
+        Assert.Equal("true", input.GetAttribute("aria-required"));
+        Assert.Equal("true", input.GetAttribute("aria-invalid"));
+        Assert.Equal("auth-error", input.GetAttribute("aria-describedby"));
     }
 
     private async Task<Browser> OpenSignedInBrowserAsync()
@@ -166,10 +216,10 @@ public sealed class DeviceSignInTests : IAsyncLifetime
         return browser;
     }
 
-    private static async Task<DeviceCode> RequestCodeAsync(HttpClient device)
+    private static async Task<DeviceCode> RequestCodeAsync(HttpClient device, string scope = "openid email offline_access")
     {
         (HttpStatusCode status, JsonElement body) = await PostAsync(device, "/connect/deviceauthorization",
-            ("client_id", ClientId), ("scope", "openid email offline_access"));
+            ("client_id", ClientId), ("scope", scope));
         Assert.Equal(HttpStatusCode.OK, status);
         return new DeviceCode(
             body.GetProperty("device_code").GetString()!,
