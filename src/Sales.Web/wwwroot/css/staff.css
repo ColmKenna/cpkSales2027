@@ -267,6 +267,42 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: .25rem;
 }
 
+/* What belongs to a Master Location: its branches, Agreed Ranges and Range Proposals. */
+.listed {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.listed li {
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.listed strong {
+    display: block;
+    color: var(--text);
+    font-size: 1.1rem;
+}
+
+.listed li > span {
+    display: block;
+}
+
+.listed a, .listed a strong {
+    color: var(--accent);
+}
+
+.listed + p, .listed + h3 {
+    margin: 1rem 0 0;
+}
+
+.listed + h3 {
+    margin-bottom: .75rem;
+}
+
 /* Recording a call. */
 .choices {
     display: flex;

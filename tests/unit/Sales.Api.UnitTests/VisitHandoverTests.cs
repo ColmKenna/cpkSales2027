@@ -64,7 +64,8 @@ public sealed class VisitHandoverTests : IAsyncLifetime
         _home = new RepHomeStore(_db, calendar);
         _locations = new RepLocationStore(
             _db, _coverage, new LocationPositionStore(_db, _coverage, _clock),
-            new TemporaryClosureStore(_db, _coverage, _clock), products, calendar);
+            new TemporaryClosureStore(_db, _coverage, _clock), products,
+            new ChainStore(_db, _coverage, products, calendar), calendar);
         _calls = new CallStore(_db, _coverage, products, _clock);
         _digest = new CycleEndStore(_db, _clock);
         await AssignAsync(CoverageLevel.County, _wicklow, Colm);
