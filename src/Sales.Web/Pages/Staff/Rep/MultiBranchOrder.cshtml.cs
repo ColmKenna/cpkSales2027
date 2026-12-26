@@ -186,7 +186,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         {
             StatusMessage = orders == 1
                 ? "1 Draft Order created. Submit it when it is ready."
-                : $"{orders} Draft Orders created, one for each branch. Submit each one when it is ready.";
+                : $"{orders} Draft Orders created, one for each branch that gets something. Submit each one when it is ready.";
             return RedirectToPage("./LocationHub", new { LocationId });
         }
 

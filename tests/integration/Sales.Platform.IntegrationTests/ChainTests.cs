@@ -317,7 +317,7 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{review}&handler=Split", changed, ReadSplit(changed))));
 
         string saved = await ReadAsync(browser, hub);
-        Assert.Contains("2 Draft Orders created, one for each branch.", saved);
+        Assert.Contains("2 Draft Orders created, one for each branch that gets something.", saved);
         Assert.Contains(">Start multi-branch order<", saved);
         Assert.Contains("Your Orders for branches (2)", saved);
         int bray = (await FindOrderAsync(branches[1])).Id;
