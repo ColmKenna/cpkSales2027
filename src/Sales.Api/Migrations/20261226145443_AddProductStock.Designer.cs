@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226145135_CoverRepProductSearch")]
-partial class _20261226145135_CoverRepProductSearch
+[Migration("20261226145443_AddProductStock")]
+partial class _20261226145443_AddProductStock
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261226145135_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -1816,6 +1812,36 @@ partial class _20261226145135_CoverRepProductSearch
                 b.HasIndex("ProspectId");
 
                 b.ToTable("ProspectSusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.ProductStock", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("OnHand")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("ProductId");
+
+                b.ToTable("ProductStocks", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
@@ -3785,6 +3811,17 @@ partial class _20261226145135_CoverRepProductSearch
                     .HasForeignKey("ProspectId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.ProductStock", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.StockAllocation.ProductStock", "ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
