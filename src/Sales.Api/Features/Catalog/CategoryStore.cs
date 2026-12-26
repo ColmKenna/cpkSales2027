@@ -159,7 +159,7 @@ internal sealed class CategoryStore(OrderingDbContext db)
     public async Task<CategoryMatches> SearchAsync(
         string text, bool includeArchived = false, CancellationToken cancellationToken = default)
     {
-        CategoryTree tree = await LoadTreeAsync(cancellationToken);
+        CategoryHierarchy tree = await LoadHierarchyAsync(cancellationToken);
         List<CategoryMatch> matches = tree.Search(NameRules.Normalize(text))
             .Where(path => includeArchived || !path[^1].IsArchived)
             .Take(PageLimit + 1)
@@ -174,7 +174,7 @@ internal sealed class CategoryStore(OrderingDbContext db)
     public async Task<IReadOnlyList<CategoryLink>> FindPathAsync(
         int categoryId, CancellationToken cancellationToken = default)
     {
-        CategoryTree tree = await LoadTreeAsync(cancellationToken);
+        CategoryHierarchy tree = await LoadHierarchyAsync(cancellationToken);
         return tree.Find(categoryId) is { } category ? tree.LinksTo(category) : [];
     }
 
@@ -341,6 +341,18 @@ internal sealed class CategoryStore(OrderingDbContext db)
             ? CategoryMoveStatus.DuplicateName
             : CategoryMoveStatus.Allowed;
     }
+
+    /// <summary>Reads the whole category hierarchy, with archived categories and without product counts.</summary>
+    public Task<CategoryHierarchy> LoadHierarchyAsync(CancellationToken cancellationToken) =>
+        LoadHierarchyAsync(db, cancellationToken);
+
+    /// <summary>Reads the whole category hierarchy, with archived categories and without product counts.</summary>
+    internal static async Task<CategoryHierarchy> LoadHierarchyAsync(
+        OrderingDbContext db, CancellationToken cancellationToken) =>
+        new(await db.Categories.AsNoTracking()
+            .OrderBy(c => c.NormalizedName)
+            .Select(c => new CategoryHierarchyNode(c.Id, c.ParentId, c.Name, c.NormalizedName, c.IsArchived))
+            .ToListAsync(cancellationToken));
 
     /// <summary>Reads the whole tree, with archived categories and how many products each category holds.</summary>
     public async Task<CategoryTree> LoadTreeAsync(CancellationToken cancellationToken) =>
