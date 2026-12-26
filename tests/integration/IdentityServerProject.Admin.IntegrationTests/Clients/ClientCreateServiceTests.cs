@@ -1,7 +1,3 @@
-using System.Net;
-using AngleSharp;
-using AngleSharp.Dom;
-using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
@@ -11,12 +7,10 @@ using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Clients;
 using IdentityServerProject.Services.Validation;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Client = Duende.IdentityServer.Models.Client;
-using IdentityResource = Duende.IdentityServer.Models.IdentityResource;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Clients;
 
@@ -29,24 +23,11 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedIdentityScopesAsync()
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
-            if (!await db.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
-            {
-                db.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                db.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
-                await db.SaveChangesAsync();
-            }
-        });
-    }
 
     [Fact]
     public async Task Should_CreateClientWithPresetDefaultsAndGenerateHashedSecret_When_CreatingClient()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string clientId = $"test-web-{Guid.NewGuid():N}";
         var input = new ClientCreateInputModel
         {
@@ -136,7 +117,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_CreatePublicClientWithoutSecret_When_RequireSecretIsFalse()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string clientId = $"test-spa-{Guid.NewGuid():N}";
         var input = new ClientCreateInputModel
         {
@@ -214,7 +195,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_CopyConfigurationButGenerateANewSecret_When_CloneClient()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string tag = Guid.NewGuid().ToString("N");
         string sourceClientId = $"clone-source-{tag}";
         string clonedClientId = $"clone-target-{tag}";
@@ -321,7 +302,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_UseAdditiveSplitQueries_When_CloneClientWithSourceHavingMultipleCollections()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         var tag = Guid.NewGuid().ToString("N");
         var sourceClientId = $"clone-query-source-{tag}";
         var clonedClientId = $"clone-query-target-{tag}";
@@ -424,7 +405,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_UseTargetedSqlWhereInPredicatesForIdentityAndApiScopes_When_CreateClient()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string tag = Guid.NewGuid().ToString("N");
         string apiScope1 = $"{tag}.api.read";
         string apiScope2 = $"{tag}.api.write";
@@ -478,7 +459,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_SkipAllScopeQueries_When_CreateClientWithM2MWithEmptyScopes()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string clientId = $"m2m-empty-scopes-{Guid.NewGuid():N}";
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
@@ -511,7 +492,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_SkipAllScopeQueries_When_CreateClientWithOverlongScope()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string clientId = $"overlong-scope-{Guid.NewGuid():N}";
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
@@ -547,7 +528,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_UseOrdinalCaseSensitiveScopeLookupAndAggregateValidationErrors_When_CreateClient()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -603,7 +584,7 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task Should_UseInjectedTimeProviderForInitialSecretCreatedTimestamp_When_CreateAndCloneClient()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string tag = Guid.NewGuid().ToString("N");
         string createdClientId = $"time-create-{tag}";
         string clonedClientId = $"time-clone-{tag}";

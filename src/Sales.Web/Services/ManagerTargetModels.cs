@@ -77,3 +77,111 @@ public sealed record RepRangeTargetSheetDto(
 
 public sealed record SavedRepRangeTargetsDto(
     int RangeId, string RangeName, string PeriodCode, int SavedCount, int ClearedCount);
+
+public sealed record LocationTargetListItemDto(
+    int LocationId,
+    string LocationName,
+    string Town,
+    string County,
+    int CustomerId,
+    string CustomerName,
+    string? OwnerRepName,
+    int? MasterLocationId,
+    string? MasterLocationName,
+    int OpenBranchCount,
+    int TargetedBranchCount,
+    decimal? OwnValueTarget,
+    decimal? OwnUnitsTarget,
+    decimal? ChainValueRollUp,
+    decimal? ChainUnitsRollUp)
+{
+    public bool IsMaster => OpenBranchCount > 0;
+}
+
+public sealed record LocationTargetPageDto(
+    TargetPeriodInfoDto Period,
+    ScopeAreaDto[] Area,
+    bool Everywhere,
+    string? Search,
+    bool OnlyTargeted,
+    int TargetedLocationCount,
+    LocationTargetListItemDto[] Items,
+    int? NextLocationId);
+
+public sealed record LocationTargetBranchRowDto(
+    int LocationId,
+    string Name,
+    string Town,
+    string County,
+    string? OwnerRepName,
+    decimal? ValueTarget,
+    decimal? UnitsTarget,
+    decimal? PriorValueTarget,
+    decimal? PriorUnitsTarget)
+{
+    public string? PriorSummaryText
+    {
+        get
+        {
+            List<string> parts = [];
+            if (PriorValueTarget is { } value)
+                parts.Add(value.ToString("C"));
+            if (PriorUnitsTarget is { } units)
+                parts.Add($"{Units.Format(units)} units");
+            return parts.Count == 0 ? null : string.Join(" · ", parts);
+        }
+    }
+}
+
+public sealed record ChainRollUpSummaryDto(
+    int OpenBranchCount,
+    int ClosedBranchCount,
+    int BranchesWithValue,
+    int BranchesWithUnits,
+    decimal BranchesValueTotal,
+    decimal BranchesUnitsTotal,
+    decimal ChainValueTotal,
+    decimal ChainUnitsTotal,
+    bool HasAnyTarget);
+
+public sealed record MasterLocationLinkDto(int Id, string Name, string Town);
+
+public sealed record LocationTargetDetailsDto(
+    TargetPeriodInfoDto Period,
+    int LocationId,
+    string Name,
+    string Town,
+    string County,
+    int CustomerId,
+    string CustomerName,
+    bool IsClosed,
+    string? OwnerRepName,
+    MasterLocationLinkDto? MasterLocation,
+    decimal? OwnValueTarget,
+    decimal? OwnUnitsTarget,
+    decimal? PriorOwnValueTarget,
+    decimal? PriorOwnUnitsTarget,
+    ChainRollUpSummaryDto? Chain,
+    LocationTargetBranchRowDto[] Branches,
+    bool CanCarryForward,
+    int PriorTargetCount,
+    int ExistingTargetCount)
+{
+    public string? PriorOwnSummaryText
+    {
+        get
+        {
+            List<string> parts = [];
+            if (PriorOwnValueTarget is { } value)
+                parts.Add(value.ToString("C"));
+            if (PriorOwnUnitsTarget is { } units)
+                parts.Add($"{Units.Format(units)} units");
+            return parts.Count == 0 ? null : string.Join(" · ", parts);
+        }
+    }
+}
+
+public sealed record SaveLocationTargetRowDto(int LocationId, decimal? ValueTarget, decimal? UnitsTarget);
+
+public sealed record SavedLocationTargetsDto(
+    int LocationId, string LocationName, string PeriodCode, int SavedCount, int ClearedCount);

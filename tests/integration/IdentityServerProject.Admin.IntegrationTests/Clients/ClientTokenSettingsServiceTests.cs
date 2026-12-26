@@ -1,5 +1,4 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
@@ -20,15 +19,6 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedClientAsync(Client client)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.Clients.Add(client.ToEntity());
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     [Fact]
     public async Task Should_ReturnNull_When_GetClientTokenSettingsWithNonExistentClient()
@@ -46,7 +36,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnCurrentSettings_When_GetClientTokenSettingsWithExistingClient()
     {
         string clientId = "token-settings-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Token Settings Client",
@@ -73,7 +63,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_UpdateAllFields_When_UpdateClientTokenSettingsWithExistingClient()
     {
         string clientId = "token-settings-update-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Token Settings Update Client",
@@ -140,7 +130,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_RetainRefreshConfiguration_When_UpdateClientTokenSettingsWithDisablingOfflineAccess()
     {
         string clientId = "token-settings-disable-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Disable Offline Access Client",
@@ -209,7 +199,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
         string expectedField)
     {
         string clientId = "token-settings-invalid-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Token Settings Validation Client",
@@ -246,7 +236,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReadEachRowOnceAndPreserveChildCollections_When_UpdateClientTokenSettingsWithConfidentialClient()
     {
         string clientId = "token-settings-single-read-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Confidential Token Settings Client",
@@ -341,7 +331,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_PreserveErrorWithoutMutating_When_UpdateClientTokenSettingsInvalidDuendeConfiguration()
     {
         string clientId = "token-settings-invalid-config-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Invalid Config Token Settings Client",
@@ -399,7 +389,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_OnlyApplyWithOfflineAccess_When_RefreshLifetimeValidation(bool offline, int absolute, int sliding, string? error)
     {
         string clientId = "token-settings-invalid-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Token Settings Validation Client",
@@ -472,7 +462,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_UseDefaultRefreshTokenSettings_When_UpdateClientTokenSettingsWithNullRefreshTokenAndOfflineAccessEnabled()
     {
         string clientId = "token-settings-null-refresh-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Null Refresh Token Fallback Client",

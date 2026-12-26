@@ -102,6 +102,8 @@ public sealed class ConsentPageTests
         Assert.IsType<PageResult>(await _page.OnPostAsync(ReturnUrl, true, []));
 
         Assert.NotNull(_page.ErrorMessage);
+        Assert.True(_page.ModelState.TryGetValue("scopes", out var scopesEntry));
+        Assert.Equal(_page.ErrorMessage, Assert.Single(scopesEntry.Errors).ErrorMessage);
         Assert.False(Assert.Single(_page.Permissions).IsSelected);
         Assert.DoesNotContain(_interaction.Invocations, i => i.Method.Name == "GrantConsentAsync");
         _events.VerifyNoOtherCalls();

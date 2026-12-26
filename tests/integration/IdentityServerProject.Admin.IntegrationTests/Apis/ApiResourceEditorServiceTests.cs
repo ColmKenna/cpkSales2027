@@ -21,15 +21,6 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedApiResourceAsync(ApiResource resource)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.ApiResources.Add(resource);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     // ---------- GetForEditAsync ----------
 
@@ -38,7 +29,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(new ApiResource
+        await _factory.SeedApiResourcesAsync(new ApiResource
         {
             Name = name,
             DisplayName = "Display",
@@ -103,7 +94,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string originalName = $"{tag}-original";
         string newName = $"{tag}-renamed";
-        await SeedApiResourceAsync(new ApiResource { Name = originalName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = originalName, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -126,7 +117,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-unchanged-name";
-        await SeedApiResourceAsync(new ApiResource
+        await _factory.SeedApiResourcesAsync(new ApiResource
         {
             Name = name,
             DisplayName = "Old Display",
@@ -155,7 +146,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string existingName = $"{tag}-existing";
-        await SeedApiResourceAsync(new ApiResource { Name = existingName, DisplayName = "Original", Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = existingName, DisplayName = "Original", Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -181,8 +172,8 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string existingName = $"{tag}-existing";
         string otherName = $"{tag}-other";
-        await SeedApiResourceAsync(new ApiResource { Name = existingName, Enabled = true });
-        await SeedApiResourceAsync(new ApiResource { Name = otherName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = existingName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = otherName, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -245,7 +236,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
         string scopeName = $"{tag}-scope";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         await _factory.RunInScopeAsync(async sp =>
         {
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
@@ -295,7 +286,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -329,7 +320,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -354,7 +345,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -403,7 +394,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
         DateTime expiration = DateTime.UtcNow.AddDays(30);
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -426,7 +417,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string resourceName = $"{tag}-api";
         string scopeName = $"{tag}-scope";
-        await SeedApiResourceAsync(new ApiResource { Name = resourceName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = resourceName, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -451,7 +442,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_PersistBothSuccessfulMutations_When_SetEnabledThenDelete()
     {
         string name = $"{Guid.NewGuid():N}-api";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -469,7 +460,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_RemoveTheSecretWithoutReturningItsValue_When_RevokeSecretWithExistingSecret()
     {
         string name = $"{Guid.NewGuid():N}-api";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -501,7 +492,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
             UserClaims = new List<ApiResourceClaim> { new() { Type = "claim1" } }
         };
 
-        await SeedApiResourceAsync(resource);
+        await _factory.SeedApiResourcesAsync(resource);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 
@@ -548,7 +539,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
             }
         };
 
-        await SeedApiResourceAsync(resource);
+        await _factory.SeedApiResourcesAsync(resource);
         return resource;
     }
 
@@ -817,7 +808,7 @@ public class ApiResourceEditorServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_RecordErrorUnderCreateScopeScopeDisplayName_When_CreateScopeDisplayNameExceedsMaxLength()
     {
         string name = $"{Guid.NewGuid():N}-scope-display-api";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {

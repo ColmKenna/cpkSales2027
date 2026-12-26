@@ -280,21 +280,21 @@ public class DbContextExecutionExtensionsTests
         await using (connection)
         await using (context)
         {
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("dbContext", () =>
                 DbContextExecutionExtensions.ExecuteWithRetryAsync(null!, _ => Task.CompletedTask));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("operation", () =>
                 context.ExecuteWithRetryAsync((Func<CancellationToken, Task>)null!));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("dbContext", () =>
                 DbContextExecutionExtensions.ExecuteWithRetryAsync<int>(null!, _ => Task.FromResult(1)));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("operation", () =>
                 context.ExecuteWithRetryAsync((Func<CancellationToken, Task<int>>)null!));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("dbContext", () =>
                 DbContextExecutionExtensions.ExecuteInTransactionAsync(null!, (_, _) => Task.CompletedTask));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("operation", () =>
                 context.ExecuteInTransactionAsync((Func<IDbContextTransaction, CancellationToken, Task>)null!));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("dbContext", () =>
                 DbContextExecutionExtensions.ExecuteInTransactionAsync<int>(null!, (_, _) => Task.FromResult(1)));
-            await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            await Assert.ThrowsAsync<ArgumentNullException>("operation", () =>
                 context.ExecuteInTransactionAsync((Func<IDbContextTransaction, CancellationToken, Task<int>>)null!));
         }
     }
