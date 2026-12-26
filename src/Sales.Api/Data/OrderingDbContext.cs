@@ -33,6 +33,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<IncomingStock> IncomingStocks => Set<IncomingStock>();
     public DbSet<AllocationRelease> AllocationReleases => Set<AllocationRelease>();
     public DbSet<AllocationReleaseLine> AllocationReleaseLines => Set<AllocationReleaseLine>();
+    public DbSet<AllocationDraft> AllocationDrafts => Set<AllocationDraft>();
+    public DbSet<AllocationDraftLine> AllocationDraftLines => Set<AllocationDraftLine>();
+    public DbSet<AllocationDraftIncoming> AllocationDraftIncomings => Set<AllocationDraftIncoming>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
@@ -903,6 +906,36 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.Property(l => l.ReleasedQuantity).HasPrecision(12, Quantities.MaxDecimals);
             line.HasIndex(l => l.OrderId);
             line.ToTable(table => table.HasCheckConstraint("CK_AllocationReleaseLines_NonNegative", "ReleasedQuantity >= 0"));
+        });
+
+        modelBuilder.Entity<AllocationDraft>(draft =>
+        {
+            draft.HasKey(d => d.ProductId);
+            draft.HasOne(d => d.Product).WithOne().HasForeignKey<AllocationDraft>(d => d.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            draft.Property(d => d.SavedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(draft.Property(d => d.SavedById).HasMaxLength(Order.MaxSubjectIdLength));
+            draft.Property(d => d.Revision).IsConcurrencyToken();
+            draft.HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            draft.HasMany(d => d.IncludedIncoming).WithOne().HasForeignKey(i => i.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AllocationDraftLine>(line =>
+        {
+            line.HasKey(l => new { l.ProductId, l.OrderId });
+            line.HasOne(l => l.Order).WithMany().HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.AllocatedQuantity).HasPrecision(12, Quantities.MaxDecimals);
+            line.ToTable(table => table.HasCheckConstraint("CK_AllocationDraftLines_NonNegative", "AllocatedQuantity >= 0"));
+        });
+
+        modelBuilder.Entity<AllocationDraftIncoming>(link =>
+        {
+            link.HasKey(i => new { i.ProductId, i.IncomingStockId });
+            link.HasOne(i => i.IncomingStock).WithMany().HasForeignKey(i => i.IncomingStockId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<BasePrice>(price =>
