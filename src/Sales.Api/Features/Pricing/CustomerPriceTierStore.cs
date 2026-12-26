@@ -46,7 +46,7 @@ internal sealed class CustomerPriceTierStore(OrderingDbContext db, PriceTierStor
     public async Task<CustomerPriceTiers?> FindAsync(int customerId, CancellationToken cancellationToken = default)
     {
         var customer = await db.Customers.AsNoTracking()
-            .Where(c => c.Id == customerId)
+            .Where(c => c.Id == customerId && !c.IsProspect)
             .Select(c => new
             {
                 Summary = new CustomerSummary(c.Id, c.Name),
@@ -76,7 +76,7 @@ internal sealed class CustomerPriceTierStore(OrderingDbContext db, PriceTierStor
         CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(async cancellation =>
         {
-            if (!await db.Customers.AnyAsync(c => c.Id == customerId, cancellation))
+            if (!await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsProspect, cancellation))
                 return SetCustomerPriceTiersStatus.CustomerNotFound;
 
             HashSet<int> saved = [.. await ReadAssignedAsync(customerId, cancellation)];

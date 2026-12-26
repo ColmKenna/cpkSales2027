@@ -33,7 +33,11 @@
                     <div>
                         <span>
                             <a asp-page="./OrderDetails" asp-route-orderId="@order.Id">Order @order.Id</a>
-                            for @order.Location, @order.Town (@order.Customer)
+                            for @order.Location, @order.Town@(order.IsProspect ? null : $" ({order.Customer})")
+                            @if (order.IsProspect && current == "Pending")
+                            {
+                                <strong>· @ProspectOrders.Annotation</strong>
+                            }
                             @if (DespatchProgressNames.Describe(order.Despatched) is { } progress)
                             {
                                 <strong>· @progress</strong>

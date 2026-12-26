@@ -20,6 +20,8 @@ internal static class ProspectEndpoints
 
     private sealed record RateProspect(Susceptibility? Susceptibility, string? Notes);
 
+    private sealed record OpenedLocation(int LocationId);
+
     private sealed record ReadPosition(double? Latitude, double? Longitude, double? AccuracyMetres);
 
     public static void MapProspectEndpoints(this RouteGroupBuilder rep)
@@ -30,6 +32,7 @@ internal static class ProspectEndpoints
         rep.MapGet("/prospects/{id:int}", FindAsync);
         rep.MapPut("/prospects/{id:int}/details", CompleteAsync);
         rep.MapPut("/prospects/{id:int}/susceptibility", RateAsync);
+        rep.MapPost("/prospects/{id:int}/location", OpenLocationAsync);
         rep.MapGet("/towns", FindTownsAsync);
     }
 
@@ -50,7 +53,7 @@ internal static class ProspectEndpoints
             : Results.NotFound();
 
     /// <summary>
-    ///     Answers 409 when the details were changed since the rep read them or Head Office closed the prospect, and refuses a location type that can't be
+    ///     Answers 409 when the details were changed since the rep read them, Head Office closed the prospect, or it became a customer that has the detail already, and refuses a location type that can't be
     ///     chosen. A detail that is blank is still missing.
     /// </summary>
     private static async Task<IResult> CompleteAsync(
@@ -86,7 +89,20 @@ internal static class ProspectEndpoints
         };
     }
 
-    /// <summary>Answers 409 when Head Office closed the prospect.</summary>
+    /// <summary>
+    ///     Gives the prospect a location for calls and orders, or finds the one that it has. Answers 409 when Head Office
+    ///     closed the prospect or the location is somebody else's now.
+    /// </summary>
+    private static async Task<IResult> OpenLocationAsync(
+        int id, HttpContext context, ProspectLocationStore store, CancellationToken cancellationToken) =>
+        await store.OpenAsync(context.GetStaffMember(), id, cancellationToken) switch
+        {
+            { LocationId: { } locationId } => Results.Ok(new OpenedLocation(locationId)),
+            { Status: OpenProspectLocationStatus.NotFound } => Results.NotFound(),
+            _ => Results.Conflict()
+        };
+
+    /// <summary>Answers 409 when Head Office closed the prospect or it became a customer.</summary>
     private static async Task<IResult> RateAsync(
         int id, RateProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
     {

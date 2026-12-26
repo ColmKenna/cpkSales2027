@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Prospecting;
 
 namespace Sales.Api.Features.Visits;
 
@@ -11,6 +12,7 @@ namespace Sales.Api.Features.Visits;
 ///     run-out with nothing left, stay on: the first come back, and these orders took the last of the others. An offer
 ///     stays when what earned it cannot be supplied, unless its reward is all that is left. What is left of a bundle or a
 ///     mix and match keeps its share of what that saved, and so does an order that no longer reaches its spend threshold.
+///     A prospect whose order is accepted becomes a customer.
 /// </summary>
 internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cutOff, TimeProvider timeProvider)
 {
@@ -41,6 +43,9 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
         foreach (int orderId in others)
             if (await RemoveAndAcceptAsync(orderId, now, cancellationToken))
                 accepted++;
+
+        // An order that was accepted just before the application stopped still converts its prospect.
+        await db.ConvertProspectsAsync(now, cancellationToken);
         return accepted;
     }
 

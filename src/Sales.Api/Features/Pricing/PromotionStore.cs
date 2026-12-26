@@ -290,7 +290,7 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
         {
             string text = NameRules.Normalize(find.Trim());
             found = await ListCustomersAsync(db.Customers
-                .Where(c => c.NormalizedName.Contains(text) && !chosenIds.Contains(c.Id))
+                .Where(c => !c.IsProspect && c.NormalizedName.Contains(text) && !chosenIds.Contains(c.Id))
                 .OrderBy(c => c.NormalizedName)
                 .Take(MaxCustomersFound + 1));
         }

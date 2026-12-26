@@ -10,8 +10,14 @@ namespace Sales.Web.Pages.Staff.Rep;
 /// </summary>
 public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 {
+    /// <summary>What the rep goes on to do at the prospect.</summary>
+    internal const string RecordCall = "call", NewOrder = "order";
+
     private const string ClosedMessage =
         "Your changes were not saved, because Head Office closed this Prospect in the meantime.";
+
+    private const string CustomerMessage =
+        "Your changes were not saved, because this Prospect became a customer in the meantime.";
 
     [BindProperty(SupportsGet = true)] public int ProspectId { get; set; }
 
@@ -75,8 +81,8 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 
                     // What the rep typed is gone, because it was a change to details that are not there any more.
                     ShowSavedDetails();
-                    ErrorMessage = Prospect.Outcome is not null
-                        ? ClosedMessage
+                    ErrorMessage = Prospect.Outcome is not null ? ClosedMessage
+                        : Prospect.CustomerSince is not null ? CustomerMessage
                         : "Your changes were not saved, because these details were changed on another page. " +
                         "They are shown as they are now. Make your changes again.";
                     return Page();
@@ -116,7 +122,8 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
             if (await LoadAsync(cancellationToken) is { } unread)
                 return unread;
 
-            ErrorMessage = ClosedMessage;
+            ShowSavedDetails();
+            ErrorMessage = Prospect.CustomerSince is null ? ClosedMessage : CustomerMessage;
             return Page();
         }
 
@@ -126,6 +133,29 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
         ShowSavedDetails();
         IsRating = true;
         ErrorMessage = "The Susceptibility is not changed yet. Correct what is marked below.";
+        return Page();
+    }
+
+    /// <summary>Goes on to a new call or order at the prospect, which gets a location for them the first time.</summary>
+    /// <param name="next"><see cref="RecordCall" /> or <see cref="NewOrder" />.</param>
+    public async Task<IActionResult> OnPostOpenAsync(string? next, CancellationToken cancellationToken)
+    {
+        if (next is not (RecordCall or NewOrder))
+            return BadRequest();
+
+        ApiCallResult<ProspectLocationDto> result = await ReadAccessAsync(
+            api.OpenProspectLocationAsync(ProspectId, cancellationToken));
+        if (result.Value is { LocationId: var locationId })
+            return RedirectToPage(next == RecordCall ? "./RecordCall" : "./OrderEntry", new { locationId });
+        if (result.StatusCode != HttpStatusCode.Conflict)
+            return StaffAccessFilter.Failure(result.StatusCode);
+        if (await LoadAsync(cancellationToken) is { } unread)
+            return unread;
+
+        ShowSavedDetails();
+        ErrorMessage = Prospect.Outcome is not null
+            ? "You can't record anything here, because Head Office closed this Prospect in the meantime."
+            : "You can't record anything here, because this Location is no longer assigned to you.";
         return Page();
     }
 

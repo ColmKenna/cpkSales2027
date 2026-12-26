@@ -14,7 +14,11 @@
             {
                 <partial name="_ProspectOutcome" model="outcome" />
             }
-            else if (prospect.ToComplete.Length > 0)
+            @if (prospect.CustomerSince is { } since)
+            {
+                <div><strong>A customer since @VisitDueDto.Format(since)</strong></div>
+            }
+            @if (prospect.Outcome is null && prospect.ToComplete.Length > 0)
             {
                 <div><strong>To complete:</strong> @prospect.ToCompleteText</div>
             }
