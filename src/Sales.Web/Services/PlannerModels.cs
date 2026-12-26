@@ -55,8 +55,9 @@ public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDura
 /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
 /// <param name="TownId">The location's town, when the day was saved.</param>
 /// <param name="Campaigns">Those that the rep would be late for.</param>
+/// <param name="OneOff">The single one-off that the rep would be late for, or null.</param>
 public sealed record ScheduledVisitDto(
-    string Location, DateOnly? DueBy, int? TownId = null, CampaignDto[]? Campaigns = null);
+    string Location, DateOnly? DueBy, int? TownId = null, CampaignDto[]? Campaigns = null, OneOffDto? OneOff = null);
 
 /// <summary>Another visit in a town where the rep has just moved one.</summary>
 /// <param name="MissedDeadline">The deadline that the new day is after, or null.</param>
@@ -111,11 +112,14 @@ public sealed record HandedOverVisitDto(
         (ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet");
 }
 
-/// <summary>A location that the planner shows, with its visits, first deadline first.</summary>
+/// <summary>
+///     A stop that the planner shows, with its visits, first deadline first: a location, or a single one-off there. A
+///     location with one-offs comes several times.
+/// </summary>
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
 /// <param name="Position">The location's own position, or null while it has none.</param>
 /// <param name="Closure">When it is closed for a while, now or later, or null.</param>
-/// <param name="Minutes">Its Visit Duration, or null when nobody has said.</param>
+/// <param name="Minutes">What the manager expects for a single one-off, or the location's Visit Duration. Null when nobody has said.</param>
 public sealed record PlannedLocationDto(
     LocationDto Location,
     string Customer,
@@ -127,6 +131,17 @@ public sealed record PlannedLocationDto(
 {
     /// <summary>Set when the rep covers the visits there for its owner. Null when it is their own.</summary>
     public RepCoverDto? Cover { get; init; }
+
+    /// <summary>What a manager asked for, or null when these are the location's usual visits.</summary>
+    public OneOffDto? OneOff { get; init; }
+
+    public VisitStop Stop => new(Location.Id, OneOff?.Id);
+
+    /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
+    public string Name => Describe(Location.Name, Stop);
+
+    internal static string Describe(string location, VisitStop stop) =>
+        stop.OneOffId is null ? location : $"{location} (one-off visit)";
 
     /// <summary>How open visits came to the rep, or stayed with them, when the location changed hands. Usually nothing.</summary>
     public IEnumerable<string> HandoverTexts =>

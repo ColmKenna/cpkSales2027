@@ -211,7 +211,8 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
         async Task<SequencedVisit?> MoveAsync(int location, int? before, DateOnly? day = null, string repId = Colm)
         {
             await using OrderingDbContext db = _database.CreateContext();
-            return await Schedules(db).MoveInSequenceAsync(location, repId, day ?? Day(0), before);
+            return await Schedules(db).MoveInSequenceAsync(
+                new VisitStop(location), repId, day ?? Day(0), before is { } next ? new VisitStop(next) : null);
         }
 
         async Task ScheduleAsync(int location, int from, int to)

@@ -26,6 +26,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<TeamVisitStore>();
         services.AddScoped<CampaignStore>();
         services.AddScoped<CampaignChangeStore>();
+        services.AddScoped<OneOffStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
@@ -58,21 +59,26 @@ internal static class RepHomeEndpoints
     /// <param name="From">The day that the visit is moved from, or null when it still needs a day.</param>
     /// <param name="Day">The day to visit on, or null to only take the visit off its day.</param>
     /// <param name="IsLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
-    private sealed record SetVisitDay(DateOnly? From, DateOnly? Day, bool IsLateConfirmed);
+    /// <param name="OneOffId">The single one-off to move, or null for the location's other visits.</param>
+    private sealed record SetVisitDay(DateOnly? From, DateOnly? Day, bool IsLateConfirmed, int? OneOffId);
 
     /// <param name="Day">The day that the visit is on.</param>
-    /// <param name="Minutes">Null for the location's Visit Duration.</param>
-    private sealed record SetVisitDuration(DateOnly? Day, int? Minutes);
+    /// <param name="Minutes">Null for what the visit takes unless the rep says so.</param>
+    /// <param name="OneOffId">The single one-off to change, or null for the location's other visits.</param>
+    private sealed record SetVisitDuration(DateOnly? Day, int? Minutes, int? OneOffId);
 
     /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
     /// <param name="TownId">The location's town, when the day was saved.</param>
     /// <param name="Campaigns">Those that the rep would be late for.</param>
+    /// <param name="OneOff">The single one-off that the rep would be late for, or null.</param>
     private sealed record ScheduledVisit(
-        string Location, DateOnly? DueBy, int? TownId, IReadOnlyList<CampaignSummary> Campaigns);
+        string Location, DateOnly? DueBy, int? TownId, IReadOnlyList<CampaignSummary> Campaigns, OneOffSummary? OneOff);
 
     /// <param name="Day">The day that the caller saw, which has to be today still.</param>
     /// <param name="BeforeId">The location to visit right after this one, or null to visit this one last.</param>
-    private sealed record SetVisitSequence(DateOnly? Day, int? BeforeId);
+    /// <param name="OneOffId">The single one-off to move, or null for the location's other visits.</param>
+    /// <param name="BeforeOneOffId">The single one-off there to visit right after this one, or null for its other visits.</param>
+    private sealed record SetVisitSequence(DateOnly? Day, int? BeforeId, int? OneOffId, int? BeforeOneOffId);
 
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
@@ -118,7 +124,11 @@ internal static class RepHomeEndpoints
                 [nameof(request.Day)] = ["Give the day of the visits."]
             });
         return await store.MoveInSequenceAsync(
-            locationId, user.FindFirstValue("sub")!, day, request.BeforeId, cancellationToken) is { } moved
+            new VisitStop(locationId, request.OneOffId),
+            user.FindFirstValue("sub")!,
+            day,
+            request.BeforeId is { } beforeId ? new VisitStop(beforeId, request.BeforeOneOffId) : null,
+            cancellationToken) is { } moved
             ? Results.Ok(moved)
             : Results.Conflict();
     }
@@ -141,6 +151,7 @@ internal static class RepHomeEndpoints
             request.From,
             request.Day,
             request.IsLateConfirmed,
+            request.OneOffId,
             cancellationToken));
 
     /// <summary>Answers 409 when no visit is on that day any more.</summary>
@@ -158,14 +169,15 @@ internal static class RepHomeEndpoints
             });
         return LocationProfileEndpoints.CheckVisits(everyWeeks: null, request.Minutes) ??
             Describe(await store.SetDurationAsync(
-                locationId, user.FindFirstValue("sub")!, day, request.Minutes, cancellationToken));
+                locationId, user.FindFirstValue("sub")!, day, request.Minutes, request.OneOffId, cancellationToken));
     }
 
     private static IResult Describe(ScheduleVisitResult result) =>
         result.Status switch
         {
             ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
-                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy, result.TownId, result.Campaigns ?? [])),
+                Results.Ok(new ScheduledVisit(
+                    result.Location!, result.DueBy, result.TownId, result.Campaigns ?? [], result.OneOff)),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
             ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
                 new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
