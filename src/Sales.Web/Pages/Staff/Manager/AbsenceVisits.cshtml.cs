@@ -21,8 +21,6 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
 
     [BindProperty] public string? CoveringRepId { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Why the decision was not saved.</summary>
     public string? Problem { get; private set; }
 
@@ -140,7 +138,7 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
         return page;
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<AbsenceVisitPageDto> result =
             await ReadAccessAsync(api.GetAbsenceVisitsAsync(Id, cancellationToken));

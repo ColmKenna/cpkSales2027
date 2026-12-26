@@ -1,5 +1,4 @@
 @page "/head-office/customers/{customerId:int}/locations/{locationId:int}"
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.HeadOffice.LocationDetailsModel
 @{
     LocationDto location = Model.Details.Location;
@@ -7,8 +6,6 @@
     ViewData["Title"] = $"{location.Name}, {location.Town.Name}";
     string DescribeContact(ContactDto contact) =>
         contact.Type is { } type ? $"{contact.Name} · {type.Label}" : contact.Name;
-    string? InvalidField(string field) =>
-        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -343,7 +340,7 @@ else if (Model.Closure!.Text is { } closed)
             <div class="field">
                 <label asp-for="ContactId">Existing contact</label>
                 <select asp-for="ContactId" required aria-describedby="contact-error"
-                        aria-invalid="@InvalidField(nameof(Model.ContactId))">
+                        aria-invalid="@Model.InvalidField(nameof(Model.ContactId))">
                     <option value="">Choose a contact</option>
                     @foreach (ContactDto contact in Model.Details.OtherContacts)
                     {
@@ -359,14 +356,14 @@ else if (Model.Closure!.Text is { } closed)
         <div class="field">
             <label asp-for="Name">New contact name</label>
             <input asp-for="Name" required maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="name-error"
-                   aria-invalid="@InvalidField(nameof(Model.Name))" />
+                   aria-invalid="@Model.InvalidField(nameof(Model.Name))" />
             <span id="name-error" asp-validation-for="Name"></span>
         </div>
         @if (Model.Details.ContactTypes.Length > 0)
         {
             <div class="field">
                 <label asp-for="TypeId">Contact Type</label>
-                <select asp-for="TypeId" aria-describedby="type-error" aria-invalid="@InvalidField(nameof(Model.TypeId))">
+                <select asp-for="TypeId" aria-describedby="type-error" aria-invalid="@Model.InvalidField(nameof(Model.TypeId))">
                     <option value="">None</option>
                     @foreach (TypeChoiceDto type in Model.Details.ContactTypes)
                     {

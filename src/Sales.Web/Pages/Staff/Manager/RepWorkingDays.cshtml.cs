@@ -16,8 +16,6 @@ public sealed class RepWorkingDaysModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The Travel Allowance that was sent, as the manager typed it.</summary>
     [BindProperty] public string? TravelMinutes { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public RepWorkingDayDto[] Reps { get; private set; } = [];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);

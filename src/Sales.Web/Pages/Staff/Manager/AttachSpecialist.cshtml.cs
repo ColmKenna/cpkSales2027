@@ -27,8 +27,6 @@ public sealed class AttachSpecialistModel(ManagerClient api) : StaffDataPageMode
 
     [BindProperty] public List<ScopeGroupInput> Groups { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public SpecialistFormDto Form { get; private set; } = null!;
 
     /// <summary>What to confirm, or null while there is nothing to.</summary>

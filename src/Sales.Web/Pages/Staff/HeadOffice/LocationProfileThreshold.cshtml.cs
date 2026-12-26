@@ -26,9 +26,6 @@ public sealed class LocationProfileThresholdModel(HeadOfficeLocationProfileClien
     /// <inheritdoc cref="LocationProfileDetailsModel.ExpectedAffected" />
     [BindProperty] public int? ExpectedAffected { get; set; }
 
-    /// <summary>Shown by the profile's page, which saving leads back to.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public LocationProfileThresholdDto Details { get; private set; } = null!;
 
     /// <summary>Null when there is nothing to ask.</summary>

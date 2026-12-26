@@ -23,8 +23,6 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The moves that the page showed, sent back so that nothing else is moved.</summary>
     [BindProperty] public List<ExpectedMoveDto> Moving { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public AssignmentFormDto Form { get; private set; } = null!;
@@ -76,7 +74,7 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
         return RedirectToPage("./Territories", TerritoriesModel.RouteTo(assigned.Path[..^1]));
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<AssignmentFormDto> result = await ReadAccessAsync(
             api.GetAssignmentAsync(Level, Id, RepId, cancellationToken));

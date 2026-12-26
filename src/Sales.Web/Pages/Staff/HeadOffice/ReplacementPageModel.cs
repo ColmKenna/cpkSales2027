@@ -28,8 +28,6 @@ public abstract class ReplacementPageModel(HeadOfficeCatalogClient catalog) : St
     /// <summary>Words that the names and codes of the products to choose from contain.</summary>
     [BindProperty(SupportsGet = true)] public string? Find { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Why the product that was chosen could not be linked.</summary>
     public string? LinkProblem { get; private set; }
 
@@ -102,6 +100,9 @@ public abstract class ReplacementPageModel(HeadOfficeCatalogClient catalog) : St
 
     /// <summary>Reads what the page shows, and ends with <see cref="ShowWithPickerAsync" />.</summary>
     protected abstract Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken);
+
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        ShowPageAsync(cancellationToken);
 
     /// <summary>Shows the page, with the popover over it when it is open.</summary>
     protected async Task<IActionResult> ShowWithPickerAsync(CancellationToken cancellationToken)

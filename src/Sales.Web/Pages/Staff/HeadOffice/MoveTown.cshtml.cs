@@ -18,8 +18,6 @@ public sealed class MoveTownModel(HeadOfficeGeographyClient api) : StaffDataPage
     /// <summary>What the page showed, sent back so that nothing else happens.</summary>
     [BindProperty] public AgreedTownMoveDto? Agreed { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public TownMoveFormDto Form { get; private set; } = null!;
@@ -47,7 +45,7 @@ public sealed class MoveTownModel(HeadOfficeGeographyClient api) : StaffDataPage
         return RedirectToPage("./TownDetails", new { TownId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<TownMoveFormDto> result = await ReadAccessAsync(
             api.PreviewTownMoveAsync(TownId, CountyId, cancellationToken));

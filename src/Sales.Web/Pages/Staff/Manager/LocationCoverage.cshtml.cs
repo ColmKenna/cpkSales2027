@@ -13,9 +13,6 @@ public sealed class LocationCoverageModel(ManagerClient api) : StaffDataPageMode
 {
     [BindProperty(SupportsGet = true)] public int Id { get; set; }
 
-    /// <summary>What was changed about the visits. The pages that change them set it too.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public LocationCoverageDto Coverage { get; private set; } = null!;
@@ -47,7 +44,7 @@ public sealed class LocationCoverageModel(ManagerClient api) : StaffDataPageMode
         return RedirectToPage(new { Id });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<LocationCoverageDto> result = await ReadAccessAsync(
             api.GetLocationCoverageAsync(Id, cancellationToken));

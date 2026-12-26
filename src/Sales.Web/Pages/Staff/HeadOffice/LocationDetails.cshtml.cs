@@ -45,9 +45,6 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CustomerDirectory.MaxNameLength)] public string? Name { get; set; }
 
-    /// <summary>Also set by the page that changes the setup.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public LocationDetailsDto Details { get; private set; } = null!;
@@ -106,7 +103,11 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
             return await LoadAsync(cancellationToken);
         }
 
-        return Finish(result, contact => $"Added {contact.Name}.");
+        if (result.Value is not { } contact)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Added {contact.Name}.";
+        return RedirectToPage(new { CustomerId, LocationId });
     }
 
     public async Task<IActionResult> OnPostSetTypeAsync(CancellationToken cancellationToken)
@@ -115,23 +116,23 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
         if (ContactId is not { } contactId || !ModelState.IsValid)
             return BadRequest();
 
-        ApiCallResult<ContactDto> result = await ReadAccessAsync(
-            api.SetContactTypeAsync(CustomerId, LocationId, contactId, TypeId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ErrorMessage = "Someone else has just archived or deleted that Contact Type, so nothing was saved. " +
-                "Choose another.";
-            TypingId = contactId;
+        return await FinishPostAsync(
+            api.SetContactTypeAsync(CustomerId, LocationId, contactId, TypeId, cancellationToken),
+            contact => contact.Type is null
+                ? $"{contact.Name} has no Contact Type now."
+                : $"{contact.Name} now has the Contact Type {contact.Type.Name} at every location they are linked to.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            () =>
+            {
+                ErrorMessage = "Someone else has just archived or deleted that Contact Type, so nothing was saved. " +
+                    "Choose another.";
+                TypingId = contactId;
 
-            // The question shows what is saved, and the form for a new contact starts empty again.
-            ModelState.Remove(nameof(TypeId));
-            TypeId = null;
-            return await LoadAsync(cancellationToken);
-        }
-
-        return Finish(result, contact => contact.Type is null
-            ? $"{contact.Name} has no Contact Type now."
-            : $"{contact.Name} now has the Contact Type {contact.Type.Name} at every location they are linked to.");
+                // The question shows what is saved, and the form for a new contact starts empty again.
+                ModelState.Remove(nameof(TypeId));
+                TypeId = null;
+            },
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostLinkAsync(CancellationToken cancellationToken)
@@ -142,15 +143,12 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
             return await LoadAsync(cancellationToken);
         }
 
-        ApiCallResult<ContactDto> result = await ReadAccessAsync(
-            api.LinkContactAsync(CustomerId, LocationId, contactId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ErrorMessage = "Someone else has just marked that contact inactive, so nobody was linked.";
-            return await LoadAsync(cancellationToken);
-        }
-
-        return Finish(result, contact => $"Linked {contact.Name}.");
+        return await FinishPostAsync(
+            api.LinkContactAsync(CustomerId, LocationId, contactId, cancellationToken),
+            contact => $"Linked {contact.Name}.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            () => ErrorMessage = "Someone else has just marked that contact inactive, so nobody was linked.",
+            cancellationToken);
     }
 
     public Task<IActionResult> OnPostMarkInactiveAsync(CancellationToken cancellationToken) =>
@@ -175,7 +173,11 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
             return page;
         }
 
-        return Finish(result, contact => $"{contact.Name} is now the main contact.");
+        if (result.Value is not { } contact)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"{contact.Name} is now the main contact.";
+        return RedirectToPage(new { CustomerId, LocationId });
     }
 
     /// <summary>Closes the location for good. Sending it twice is safe.</summary>
@@ -186,12 +188,14 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     public Task<IActionResult> OnPostReopenLocationAsync(CancellationToken cancellationToken) =>
         SetPermanentlyClosedAsync(false, cancellationToken);
 
-    private async Task<IActionResult> SetPermanentlyClosedAsync(bool isClosed, CancellationToken cancellationToken) =>
-        Finish(
-            await ReadAccessAsync(api.SetPermanentlyClosedAsync(CustomerId, LocationId, isClosed, cancellationToken)),
+    private Task<IActionResult> SetPermanentlyClosedAsync(bool isClosed, CancellationToken cancellationToken) =>
+        FinishPostAsync(
+            api.SetPermanentlyClosedAsync(CustomerId, LocationId, isClosed, cancellationToken),
             _ => isClosed
                 ? "The location is closed for good."
-                : "The location is active again. Reps can record Calls and take Orders there.");
+                : "The location is active again. Reps can record Calls and take Orders there.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            cancellationToken: cancellationToken);
 
     private protected override Task<ApiCallResult<SavedClosureDto>> SetClosureAsync(
         ClosedDaysDto? days, ClosedDaysDto? replaces, CancellationToken cancellationToken) =>
@@ -203,59 +207,49 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
         if (ContactId is not { } contactId || !ModelState.IsValid)
             return BadRequest();
 
-        ApiCallResult<ContactActiveChangeDto> result = await ReadAccessAsync(
+        return await FinishPostAsync(
             api.SetContactActiveAsync(
-                CustomerId, LocationId, contactId, isActive, isActive ? null : NewMainId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            // Whoever they chose was for the old question, so the page does not ask about them again.
-            NewMainId = null;
-            ErrorMessage = "Someone else has just changed the main contact or marked the new one inactive, so nothing " +
-                "was saved. Check the contacts here and try again.";
-            return await LoadAsync(cancellationToken);
-        }
-
-        return Finish(result, change => isActive
-            ? $"{change.Contact.Name} is active again at every location they are linked to."
-            : change.InactiveText);
-    }
-
-    private IActionResult Finish<T>(ApiCallResult<T> result, Func<T, string> describe) where T : class
-    {
-        if (result.Value is not { } value)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = describe(value);
-        return RedirectToPage(new { CustomerId, LocationId });
+                CustomerId, LocationId, contactId, isActive, isActive ? null : NewMainId, cancellationToken),
+            change => isActive
+                ? $"{change.Contact.Name} is active again at every location they are linked to."
+                : change.InactiveText,
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            () =>
+            {
+                // Whoever they chose was for the old question, so the page does not ask about them again.
+                NewMainId = null;
+                ErrorMessage = "Someone else has just changed the main contact or marked the new one inactive, so " +
+                    "nothing was saved. Check the contacts here and try again.";
+            },
+            cancellationToken);
     }
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<LocationDetailsDto> result = await ReadAccessAsync(
+        (LocationDetailsDto? details, IActionResult? failure) = await ReadOrFailAsync(
             api.GetLocationAsync(CustomerId, LocationId, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
+        if (failure is not null)
+            return failure;
 
-        ApiCallResult<LocationOverviewDto> overview = await ReadAccessAsync(
+        (LocationOverviewDto? overview, IActionResult? overviewFailure) = await ReadOrFailAsync(
             api.GetLocationOverviewAsync(CustomerId, LocationId, After, cancellationToken));
-        if (overview.Value is null)
-            return StaffAccessFilter.Failure(overview.StatusCode);
+        if (overviewFailure is not null)
+            return overviewFailure;
 
-        ApiCallResult<ClosureStateDto> closure = await ReadAccessAsync(
+        (ClosureStateDto? closure, IActionResult? closureFailure) = await ReadOrFailAsync(
             api.GetClosureAsync(CustomerId, LocationId, cancellationToken));
-        if (closure.Value is null)
-            return StaffAccessFilter.Failure(closure.StatusCode);
+        if (closureFailure is not null)
+            return closureFailure;
 
-        ApiCallResult<PermanentClosureDto> permanent = await ReadAccessAsync(
-            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken));
-        if (permanent.Value is null)
-            return StaffAccessFilter.Failure(permanent.StatusCode);
-
-        Details = result.Value;
-        Overview = overview.Value;
-        _closure = closure.Value;
-        PermanentClosure = permanent.Value;
-        return Page();
+        return await LoadPageAsync(
+            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken),
+            permanent =>
+            {
+                Details = details!;
+                Overview = overview!;
+                _closure = closure!;
+                PermanentClosure = permanent;
+            });
     }
 
     private ContactDto? FindContact(int? id) => Array.Find(Details.Contacts, contact => contact.Id == id);

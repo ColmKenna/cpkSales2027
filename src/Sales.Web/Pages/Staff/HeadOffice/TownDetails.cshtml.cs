@@ -20,8 +20,6 @@ public sealed class TownDetailsModel(HeadOfficeGeographyClient api) : StaffDataP
     /// <summary>Whether to ask about archiving or deleting the town.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public TownDetailsDto Details { get; private set; } = null!;

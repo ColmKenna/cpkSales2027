@@ -24,8 +24,6 @@ public sealed class TransferAreasModel(ManagerClient api) : StaffDataPageModel
 
     [BindProperty] public List<int> AgreedRegionIds { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public TransferFormDto Form { get; private set; } = null!;
@@ -74,7 +72,7 @@ public sealed class TransferAreasModel(ManagerClient api) : StaffDataPageModel
     /// <summary>Whether anything inside the area is ticked, so that it has to be open.</summary>
     public bool HasTickedPart(HeldAreaDto area) => area.Parts.Any(part => IsTicked(part) || HasTickedPart(part));
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         if (ReadPlaces() is not { } places)
             return BadRequest();

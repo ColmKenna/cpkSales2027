@@ -12,8 +12,6 @@ public sealed class TerritoriesModel(ManagerClient api) : StaffDataPageModel
     [BindProperty(SupportsGet = true)] public int? TownId { get; set; }
     [BindProperty(SupportsGet = true)] public string? After { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public TerritoryPageDto Territories { get; private set; } = null!;
 
     /// <summary>The place whose contents are listed, or null for the list of regions.</summary>

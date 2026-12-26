@@ -188,7 +188,7 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             ? problem
             : "Choose another day.";
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid || !Enum.IsDefined(View))
             return BadRequest();

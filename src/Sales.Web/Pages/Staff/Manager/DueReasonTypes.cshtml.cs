@@ -22,8 +22,6 @@ public sealed class DueReasonTypesModel(ManagerClient api) : StaffDataPageModel
 
     [BindProperty] public string? Colour { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public MaintainedReasonTypeDto[] Types { get; private set; } = [];
 
     /// <summary>The type to change, if one was chosen.</summary>
@@ -37,7 +35,7 @@ public sealed class DueReasonTypesModel(ManagerClient api) : StaffDataPageModel
     {
         if (!ModelState.IsValid)
             return BadRequest();
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadTypesAsync(cancellationToken) is { } failure)
             return failure;
 
         if (ToChange is { Type: var type })
@@ -59,14 +57,14 @@ public sealed class DueReasonTypesModel(ManagerClient api) : StaffDataPageModel
         if (!DueReasonTypeDto.Colours.Contains(Colour))
             ModelState.AddModelError(nameof(Colour), "Choose a colour.");
         if (!ModelState.IsValid)
-            return await LoadAsync(cancellationToken) ?? Page();
+            return await LoadTypesAsync(cancellationToken) ?? Page();
 
         ApiCallResult<MaintainedReasonTypeDto> result = await ReadAccessAsync(
             api.SaveReasonTypeAsync(ChangeId, name, Icon!, Colour!, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name), "Another type already has this name. It may be archived.");
-            return await LoadAsync(cancellationToken) ?? Page();
+            return await LoadTypesAsync(cancellationToken) ?? Page();
         }
 
         return Finish(result, type => ChangeId is null ? $"Added {type.Name}." : $"Saved {type.Name}.");
@@ -99,7 +97,7 @@ public sealed class DueReasonTypesModel(ManagerClient api) : StaffDataPageModel
     }
 
     /// <summary>Reads the list. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadTypesAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<MaintainedReasonTypeDto[]> result = await ReadAccessAsync(api.GetReasonTypesAsync(cancellationToken));
         if (result.Value is null)

@@ -30,9 +30,6 @@ public sealed class MoveProductsModel(HeadOfficeCatalogClient api) : StaffDataPa
     /// <summary>The ticked products. Every listed product starts ticked.</summary>
     [BindProperty] public Guid[] ProductIds { get; set; } = [];
 
-    /// <summary>Shown by the category's own page, which a move leads back to.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public CategoryProductsDto Products { get; private set; } = null!;
 
     /// <summary>From the top of the tree to the chosen destination. Empty until one is chosen.</summary>
@@ -82,7 +79,7 @@ public sealed class MoveProductsModel(HeadOfficeCatalogClient api) : StaffDataPa
         return RedirectToPage("./Categories", new { CategoryId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<CategoryProductsDto> products = await ReadAccessAsync(
             api.GetCategoryProductsAsync(CategoryId, Filter, After, cancellationToken));

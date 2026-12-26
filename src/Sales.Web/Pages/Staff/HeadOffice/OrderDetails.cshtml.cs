@@ -11,9 +11,6 @@ public sealed class OrderDetailsModel(HeadOfficeOrdersClient api) : StaffDataPag
 {
     [BindProperty(SupportsGet = true)] public int OrderId { get; set; }
 
-    /// <summary>Set by the page that records a despatch.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Set by the page that records a despatch, when it could not.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 

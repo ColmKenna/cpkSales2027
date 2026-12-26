@@ -17,8 +17,6 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The hours off for part of one day, as the manager typed them. Empty for whole days.</summary>
     [BindProperty] public string? Hours { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Why the absence was not saved.</summary>
     public string? Problem { get; private set; }
 
@@ -116,7 +114,7 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
         return page;
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<AbsencePageDto> result = await ReadAccessAsync(api.GetAbsencesAsync(cancellationToken));
         if (result.Value is null)

@@ -44,8 +44,6 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
     /// <summary>The locations whose open visits stay with the first rep, when the manager chooses for each.</summary>
     [BindProperty] public List<int> LeaveVisitsAt { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public BatchFormDto Form { get; private set; } = null!;
@@ -65,7 +63,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadFormAsync(cancellationToken) is { } failure)
             return failure;
 
         LocationIds = [.. (Form.Found?.Locations ?? []).Select(item => item.Location.Id)];
@@ -74,7 +72,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
 
     /// <summary>Asks to confirm what was chosen.</summary>
     public async Task<IActionResult> OnPostPreviewAsync(CancellationToken cancellationToken) =>
-        await LoadAsync(cancellationToken) ?? Review();
+        await LoadFormAsync(cancellationToken) ?? Review();
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
@@ -94,7 +92,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
 
         // The second is one of the two who has just stopped being a rep. Reviewing the choice again says so.
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
-            return await LoadAsync(cancellationToken) ?? Review();
+            return await LoadFormAsync(cancellationToken) ?? Review();
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -147,7 +145,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
     }
 
     /// <summary>Reads the form. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadFormAsync(CancellationToken cancellationToken)
     {
         PlaceKeyDto? area = string.IsNullOrEmpty(Area) ? null : PlaceKeyDto.Parse(Area);
         if (!ModelState.IsValid || (!string.IsNullOrEmpty(Area) && area is not { Level: "County" or "Town" }))

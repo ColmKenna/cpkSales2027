@@ -36,8 +36,6 @@ public sealed class ProductListsModel(HeadOfficeCatalogClient api) : StaffDataPa
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CatalogLimits.MaxListEntryNameLength)] public string? Name { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public ProductList Current { get; private set; } = All[0];
@@ -139,7 +137,7 @@ public sealed class ProductListsModel(HeadOfficeCatalogClient api) : StaffDataPa
         return true;
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<ProductListSummaryDto[]> result = await ReadAccessAsync(
             api.GetProductListAsync(Current.Path, cancellationToken));

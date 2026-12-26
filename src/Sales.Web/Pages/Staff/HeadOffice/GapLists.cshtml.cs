@@ -40,8 +40,6 @@ public sealed class GapListsModel(HeadOfficeCustomerClient api, ManagerClient ma
     /// <summary>Whether they have seen that the position is far from the town.</summary>
     [BindProperty] public bool IsConfirmed { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public LocationGapDto Current { get; private set; } = LocationGapDto.InactiveMainContact;
@@ -212,7 +210,7 @@ public sealed class GapListsModel(HeadOfficeCustomerClient api, ManagerClient ma
         return RedirectToPage(new { Gap = Current.Id, After, Fix = (int?)null });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<LocationGapPageDto> result = await ReadAccessAsync(
             api.GetLocationGapsAsync(Current.Id, After, cancellationToken));

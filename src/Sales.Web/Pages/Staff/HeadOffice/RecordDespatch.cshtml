@@ -1,11 +1,8 @@
 @page "/head-office/orders/{orderId:int}/despatch"
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.HeadOffice.RecordDespatchModel
 @{
     HeadOfficeOrderDetailsDto order = Model.Order;
     ViewData["Title"] = $"Record Despatch for Order {order.Id}";
-    string? InvalidField(string field) =>
-        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -29,7 +26,7 @@
         <label for="despatched-on">Date of Despatch</label>
         <input id="despatched-on" name="@nameof(Model.DespatchedOn)" type="date" required value="@Model.DespatchedOn"
                min="@RecordDespatchModel.FormatDate(Model.Window.First)" max="@RecordDespatchModel.FormatDate(Model.Window.Last)"
-               aria-describedby="date-error" aria-invalid="@InvalidField(nameof(Model.DespatchedOn))" />
+               aria-describedby="date-error" aria-invalid="@Model.InvalidField(nameof(Model.DespatchedOn))" />
         <span id="date-error" asp-validation-for="DespatchedOn"></span>
     </div>
     <ul class="products" role="list">
@@ -48,7 +45,7 @@
                         <input id="quantity-@i" name="@RecordDespatchModel.QuantityField(i)" type="text" inputmode="@Units.InputMode(line.Unit)"
                                autocomplete="off" required value="@Model.Lines[i].Quantity"
                                aria-describedby="progress-@i quantity-error-@i"
-                               aria-invalid="@InvalidField(RecordDespatchModel.QuantityField(i))" />
+                               aria-invalid="@Model.InvalidField(RecordDespatchModel.QuantityField(i))" />
                     </div>
                 </div>
                 <span id="quantity-error-@i" asp-validation-for="Lines[i].Quantity"></span>

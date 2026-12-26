@@ -109,9 +109,6 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The offers that applied on the page that the rep submitted.</summary>
     [BindProperty] public List<ReviewedOffer> ReviewedOffers { get; set; } = [];
 
-    /// <summary>Shown on the location's page, which reads the same entry.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Shown on the location's page, or on the order's own when that can no longer be changed.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 

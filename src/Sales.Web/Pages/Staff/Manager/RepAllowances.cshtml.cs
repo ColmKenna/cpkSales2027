@@ -16,8 +16,6 @@ public sealed class RepAllowancesModel(ManagerClient api) : StaffDataPageModel
     /// <summary>How much the rep may give free of charge in a month, as the manager typed it.</summary>
     [BindProperty] public string? FreePerMonth { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public RepAllowanceDto[] Reps { get; private set; } = [];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);

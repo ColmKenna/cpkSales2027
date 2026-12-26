@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -13,8 +12,6 @@ public sealed class GeographyModel(HeadOfficeGeographyClient api) : StaffDataPag
 
     [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(GeographyLevel.MaxNameLength)]
     public string Name { get; set; } = string.Empty;
-
-    [TempData] public string? StatusMessage { get; set; }
 
     public GeographyDto Geography { get; private set; } = null!;
 
@@ -40,35 +37,24 @@ public sealed class GeographyModel(HeadOfficeGeographyClient api) : StaffDataPag
         if (!ModelState.IsValid)
             return await LoadAsync(cancellationToken);
 
-        ApiCallResult<PlaceDto> result = await ReadAccessAsync(
-            api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            string archived = Listed == GeographyLevel.Town ? " It may be archived." : string.Empty;
-            ModelState.AddModelError(nameof(Name), $"A {Level} with this name already exists here.{archived}");
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } created)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"Added {created.Name}.";
-        (int regionId, int? countyId) = ListFor(created);
-        return RedirectToPage(new { regionId, countyId });
+        string archived = Listed == GeographyLevel.Town ? " It may be archived." : string.Empty;
+        return await FinishPostAsync(
+            api.AddPlaceAsync(Name, RegionId, CountyId, cancellationToken),
+            nameof(Name),
+            $"A {Level} with this name already exists here.{archived}",
+            created => $"Added {created.Name}.",
+            created =>
+            {
+                (int regionId, int? countyId) = ListFor(created);
+                return RedirectToPage(new { regionId, countyId });
+            },
+            cancellationToken);
     }
 
     /// <summary>The list a place opens: the places under it or, for a town, the list it is in.</summary>
     public (int RegionId, int? CountyId) ListFor(PlaceDto place) =>
         RegionId is { } regionId ? (regionId, CountyId ?? place.Id) : (place.Id, null);
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
-    {
-        ApiCallResult<GeographyDto> result = await ReadAccessAsync(
-            api.GetGeographyAsync(RegionId, CountyId, After, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Geography = result.Value;
-        return Page();
-    }
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        LoadPageAsync(api.GetGeographyAsync(RegionId, CountyId, After, cancellationToken), geography => Geography = geography);
 }

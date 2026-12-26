@@ -75,9 +75,6 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
     /// <summary>The promotions that beat this one, so that it was not created yet.</summary>
     public PromotionOverlapDto[] Overlaps { get; private set; } = [];
 
-    /// <summary>Shown by the list of promotions.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>What the page shows to choose who the promotion is for. Null until the page has loaded.</summary>
     public PromotionReachFields? ReachFields { get; private set; }
 
@@ -91,7 +88,7 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
 
     /// <summary>Loads the page. Reading who the promotion can be for comes first, because it also checks access.</summary>
-    private protected async Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
         await LoadReachAsync(cancellationToken) ?? await LoadOfferAsync(cancellationToken);
 
     /// <summary>Loads what the reader has chosen for the offer so far.</summary>

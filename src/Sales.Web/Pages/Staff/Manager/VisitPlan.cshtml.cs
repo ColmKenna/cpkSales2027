@@ -28,9 +28,6 @@ public sealed class VisitPlanModel(ManagerClient api) : StaffDataPageModel
     /// </summary>
     [BindProperty(Name = nameof(Seen))] public SeenPlan Seen { get; set; } = new();
 
-    /// <summary>Shown by the location's page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public VisitPlanDetailsDto Details { get; private set; } = null!;
@@ -93,7 +90,7 @@ public sealed class VisitPlanModel(ManagerClient api) : StaffDataPageModel
         return RedirectToPage("./LocationCoverage", new { Id });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<VisitPlanDetailsDto> result = await ReadAccessAsync(
             api.GetVisitPlanAsync(Id, cancellationToken));

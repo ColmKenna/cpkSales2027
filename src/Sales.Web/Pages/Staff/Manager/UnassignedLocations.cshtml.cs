@@ -23,8 +23,6 @@ public sealed class UnassignedLocationsModel(ManagerClient api) : StaffDataPageM
     /// <summary>How many locations the form said would go to the rep.</summary>
     [BindProperty] public int Count { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public UnassignedLocationPageDto Listed { get; private set; } = null!;
@@ -75,7 +73,7 @@ public sealed class UnassignedLocationsModel(ManagerClient api) : StaffDataPageM
         return LoadAsync(cancellationToken);
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<UnassignedLocationPageDto> result = await ReadAccessAsync(
             api.GetUnassignedLocationsAsync(Everywhere, After, cancellationToken));
