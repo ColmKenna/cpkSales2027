@@ -34,6 +34,7 @@ AddAuthorizedApiClient<HeadOfficePriceTierClient>();
 AddAuthorizedApiClient<HeadOfficePromotionClient>();
 AddAuthorizedApiClient<HeadOfficeRestrictionGroupClient>();
 AddAuthorizedApiClient<HeadOfficeOrdersClient>();
+AddAuthorizedApiClient<HeadOfficeStockAllocationClient>();
 AddAuthorizedApiClient<ManagerClient>();
 AddAuthorizedApiClient<RepClient>();
 
