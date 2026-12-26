@@ -986,7 +986,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     left: .5rem;
 }
 
-.branch-grid .btn[hidden] {
+.btn[hidden] {
     display: none;
 }
 

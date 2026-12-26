@@ -2,8 +2,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
@@ -76,6 +78,102 @@ public sealed class ProspectStoreTests : IAsyncLifetime
         Assert.Equal(refused, await _store.CreateAsync(Colm, entry with { SubmissionId = Guid.NewGuid() }));
         Assert.Equal(refused, await _store.CreateAsync(Colm, entry with { LeadId = (await CaptureAsync()).Id }));
         Assert.Equal(1, await _db.Prospects.CountAsync());
+    }
+
+    [Fact]
+    public async Task Should_SaveADraftThatSaysWhatIsMissing_When_TheRepHasNoLead()
+    {
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("BAL-1", "Balm", 2m)).Item!.Id;
+        Guid codeine = (await catalog.TryAddAsync("COD-1", "Codeine", 5m)).Item!.Id;
+        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(codeine, group.Id);
+        var rival = new CompetitorNoteEntry("A cheaper balm", CompetitorNoteLink.Products, [balm], null);
+        var stand = new CompetitorNoteEntry("A stand of sun cream", CompetitorNoteLink.None, [], null);
+        ProspectEntry entry = Entry() with { Sells = [rival, stand] };
+
+        foreach (CompetitorNoteEntry unusable in new[]
+        {
+            rival with { ProductIds = [balm, codeine] }, rival with { ProductIds = [Guid.NewGuid()] },
+            new CompetitorNoteEntry("Vitamins", CompetitorNoteLink.Category, [], 999)
+        })
+            Assert.Equal(
+                CreateProspectStatus.ProductUnavailable,
+                (await _store.CreateAsync(Colm, entry with { Sells = [unusable] })).Status);
+        CreateProspectResult created = await _store.CreateAsync(Colm, entry);
+        Assert.Equal(CreateProspectStatus.Created, created.Status);
+        Assert.Equal(created, await _store.CreateAsync(Colm, entry));
+        await _store.CreateAsync(Colm, Entry() with { Name = "Harbour Vet", Susceptibility = Susceptibility.Low, Position = null });
+
+        foreach (ProspectEntry changed in new[]
+        {
+            entry with { Susceptibility = Susceptibility.Low }, entry with { SusceptibilityNotes = null },
+            entry with { Position = null }, entry with { Sells = [stand, rival] }, entry with { Sells = [rival] },
+            entry with { Notes = null }
+        })
+            Assert.Equal(CreateProspectStatus.Refused, (await _store.CreateAsync(Colm, changed)).Status);
+
+        IReadOnlyList<RepProspect> mine = await _store.ListAsync(Colm);
+        Assert.Equal(["Harbour Vet", "Main Street Pharmacy"], mine.Select(prospect => prospect.Name));
+        Assert.Equal([Susceptibility.Low, Susceptibility.High], mine.Select(prospect => prospect.Susceptibility));
+        Assert.Equal(new DateOnly(2026, 10, 9), mine[1].SavedOn);
+        Assert.Equal(
+            [ProspectDetail.Address, ProspectDetail.ContactDetails, ProspectDetail.LocationType], mine[1].ToComplete);
+        Assert.Empty(await _store.ListAsync("rep-aoife"));
+        Prospect saved = await _db.Prospects.AsNoTracking().SingleAsync(p => p.Id == mine[1].Id);
+        Assert.Equal((null, entry.Position), (saved.LeadId, saved.Position));
+    }
+
+    [Fact]
+    public async Task Should_SaveTheLikelyDuplicates_When_TheTownHasThem()
+    {
+        int wexford = await AddTownAsync("Wexford", _wicklow);
+        int byCustomer = await AddLocationAsync("Murphy's Pharmacy Ltd", "Main Street", _arklow);
+        int byLocation = await AddLocationAsync("Leinster Health", "Murphy Chemist", _arklow);
+        await AddLocationAsync("Harbour Vet", "Harbour Vet", _arklow);
+        await AddLocationAsync("Murphy Pharmacies", "Murphy", wexford);
+
+        CreateProspectResult first = await _store.CreateAsync(Colm, Entry() with { Name = "Murphys, Main Street" });
+        Assert.Equal(
+            [(first.Prospect!.Id, byCustomer, null), (first.Prospect.Id, byLocation, null)],
+            (await MatchesAsync()).Select(match => (match.ProspectId, match.LocationId, match.EarlierProspectId)));
+
+        // Another rep's prospect counts too, and saving is never refused. Sending it again finds nothing new.
+        ProspectEntry same = Entry() with { Name = "Murphy's Pharmacy" };
+        CreateProspectResult second = await _store.CreateAsync("rep-aoife", same);
+        Assert.Equal(CreateProspectStatus.Created, second.Status);
+        await _store.CreateAsync("rep-aoife", same);
+        List<DuplicateMatch> matches = await MatchesAsync();
+        Assert.Equal(5, matches.Count);
+        Assert.Equal((second.Prospect!.Id, null, first.Prospect.Id),
+            (matches[^1].ProspectId, matches[^1].LocationId, matches[^1].EarlierProspectId));
+
+        await _store.CreateAsync(Colm, Entry() with { Name = "Doyle's Pharmacy, Main Street" });
+        Assert.Equal(5, await _db.DuplicateMatches.CountAsync());
+    }
+
+    [Theory]
+    [InlineData("Murphy's Pharmacy", "MURPHY CHEMISTS LTD", true)]
+    [InlineData("O’Brien’s", "O Brien Pharmacy", true)]
+    [InlineData("Ó Briain", "O'Briain & Co.", true)]
+    [InlineData("McCabes Arklow", "Mc Cabe's Pharmacy, Upper Main Street", true)]
+    [InlineData("Gallagher Pharmacy", "Gallaher Pharmacy", true)]
+    [InlineData("Hickeys", "Hickey Doyle Pharmacy", true)]
+    [InlineData("The Pharmacy, Arklow", "Arklow Chemist", true)]
+    [InlineData("Main Street Pharmacy", "Main St. Pharmacy", true)]
+    [InlineData("Main Street Pharmacy", "Main Street Chemist", true)]
+    [InlineData("Main Street Pharmacy", "Main Street", false)]
+    [InlineData("Murphy's, Main Street", "Doyle's, Main Street", false)]
+    [InlineData("Moran Pharmacy", "Doran Pharmacy", false)]
+    [InlineData("Daly", "Day", false)]
+    [InlineData("Murphy Kelly", "Murphy Doyle", false)]
+    [InlineData("Arklow", "Arklow", false)]
+    public void Should_TellWhetherTwoNamesAreAlike_When_TheyAreInOneTown(string name, string other, bool expected)
+    {
+        Assert.Equal(expected, BusinessNames.AreAlike(name, other, "Arklow"));
+        Assert.Equal(expected, BusinessNames.AreAlike(other, name, "Arklow"));
     }
 
     [Fact]
@@ -155,10 +253,24 @@ public sealed class ProspectStoreTests : IAsyncLifetime
         (await _leads.CaptureAsync(
             Colm, new LeadEntry(Guid.NewGuid(), description, "Mentioned by Murphy's Rathdrum", actionableFrom)))!;
 
-    private ProspectEntry Entry(int leadId) =>
-        new(Guid.NewGuid(), leadId, "Main Street Pharmacy", _arklow, "Ask for Mary");
+    private ProspectEntry Entry(int? leadId = null) =>
+        new(Guid.NewGuid(), leadId, "Main Street Pharmacy", _arklow, Susceptibility.High, "Unhappy with their wholesaler", "Ask for Mary")
+        {
+            Position = new PositionReading(new GeoPosition(52.7941, -6.1649), 12.5)
+        };
+
+    private async Task<int> AddLocationAsync(string customer, string location, int town)
+    {
+        var customers = new CustomerStore(_db);
+        int id = (await customers.AddAsync(customer))!.Id;
+        return (await customers.AddLocationAsync(id, location, town)).Location!.Id;
+    }
+
+    private Task<List<DuplicateMatch>> MatchesAsync() =>
+        _db.DuplicateMatches.AsNoTracking().OrderBy(match => match.Id).ToListAsync();
 
     private LeadStore Leads(OrderingDbContext db) => new(db, _clock, Options.Create(new LeadOptions()));
 
-    private ProspectStore Prospects(OrderingDbContext db) => new(db, _clock, Leads(db), new GeographyStore(db));
+    private ProspectStore Prospects(OrderingDbContext db) => 
+        new(db, _clock, Leads(db), new GeographyStore(db), new RepProductStore(db, _clock));
 }
