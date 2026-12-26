@@ -22,6 +22,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<VisitScheduleStore>();
         services.AddScoped<PlannedAbsenceStore>();
         services.AddScoped<AbsenceVisitStore>();
+        services.AddScoped<TeamCoverStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();

@@ -924,6 +924,16 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var calendar = new BusinessCalendar(TimeProvider.System);
         Assert.Equal(ids.Length, (await new RepHomeStore(db, calendar).ReadCoveringAsync("rep-b")).Count);
         Assert.Equal(ids.Length, await CoverageOn(db).AssignedTo("rep-b").CountAsync());
+
+        // Aoife owns nothing in the area of another manager, so she is not one of their reps.
+        var areas = new ManagedAreaStore(db);
+        var teamCovers = new TeamCoverStore(db, areas, calendar);
+        Assert.True((await teamCovers.ReadAsync("other-manager")).NeedsArea);
+        Assert.True(await areas.SetAsync("other-manager",
+            [.. (await areas.ReadChoicesAsync("other-manager")).Areas.Select(area => new PlaceKey(area.Level, area.Id))]));
+        TeamCovers told = await teamCovers.ReadAsync("other-manager");
+        Assert.False(told.NeedsArea);
+        Assert.Empty(told.Covers);
         var planner = new PlannerStore(
             db, new LocationSetupStore(db), new RepWorkingDayStore(db, new RepStore(db)), calendar);
         RepPlanner covering = await planner.ReadAsync("rep-b", null);
