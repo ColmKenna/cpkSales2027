@@ -5,7 +5,13 @@ namespace Sales.Api.Features.Directory;
 /// </summary>
 internal static class ContactEndpoints
 {
-    private sealed record CreateContact(string? Name);
+    /// <param name="TypeId">The Contact Type, or null for none.</param>
+    private sealed record CreateContact(string? Name, int? TypeId);
+
+    private sealed record SetType(int? TypeId);
+
+    /// <param name="NewMainContactId">Who replaces the location's main contact as they are marked inactive.</param>
+    private sealed record SetActive(bool IsActive, int? NewMainContactId);
 
     private sealed record ReplaceMainContact(int ContactId, int ReplacesContactId);
 
@@ -21,6 +27,8 @@ internal static class ContactEndpoints
         location.MapGet("/", FindLocationAsync);
         location.MapPost("/contacts", CreateAsync);
         location.MapPut("/contacts/{contactId:int}", LinkAsync);
+        location.MapPut("/contacts/{contactId:int}/active", SetActiveAsync);
+        location.MapPut("/contacts/{contactId:int}/type", SetTypeAsync);
         location.MapPut("/main-contact", ReplaceMainAsync);
     }
 
@@ -30,6 +38,10 @@ internal static class ContactEndpoints
             ? Results.Ok(location)
             : Results.NotFound();
 
+    /// <summary>
+    ///     Answers 409 when the customer already has a contact with the name, and refuses a Contact Type that is
+    ///     archived or does not exist.
+    /// </summary>
     private static async Task<IResult> CreateAsync(
         int customerId,
         int locationId,
@@ -40,20 +52,69 @@ internal static class ContactEndpoints
         if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
             return problem;
 
-        AddContactResult result = await store.AddAsync(customerId, locationId, name, cancellationToken);
+        AddContactResult result = await store.AddAsync(
+            customerId, locationId, name, request.TypeId, cancellationToken);
         return result.Status switch
         {
             AddContactStatus.LocationNotFound => Results.NotFound(),
             AddContactStatus.DuplicateName => Results.Conflict(),
+            AddContactStatus.TypeNotAvailable => Results.ValidationProblem(
+                new Dictionary<string, string[]> { [nameof(request.TypeId)] = ["Choose another Contact Type."] }),
             _ => Results.Created((string?)null, result.Contact)
         };
     }
 
+    /// <summary>Answers 409 when the Contact Type can't be chosen any more.</summary>
+    private static async Task<IResult> SetTypeAsync(
+        int customerId,
+        int locationId,
+        int contactId,
+        SetType request,
+        ContactStore store,
+        CancellationToken cancellationToken)
+    {
+        SetContactTypeResult result = await store.SetTypeAsync(
+            customerId, locationId, contactId, request.TypeId, cancellationToken);
+        return result.Status switch
+        {
+            SetContactTypeStatus.NotFound => Results.NotFound(),
+            SetContactTypeStatus.TypeNotAvailable => Results.Conflict(),
+            _ => Results.Ok(result.Contact)
+        };
+    }
+
     private static async Task<IResult> LinkAsync(
-        int customerId, int locationId, int contactId, ContactStore store, CancellationToken cancellationToken) =>
-        await store.LinkAsync(customerId, locationId, contactId, cancellationToken) is { } contact
-            ? Results.Ok(contact)
-            : Results.NotFound();
+        int customerId, int locationId, int contactId, ContactStore store, CancellationToken cancellationToken)
+    {
+        LinkContactResult result = await store.LinkAsync(customerId, locationId, contactId, cancellationToken);
+        return result.Status switch
+        {
+            LinkContactStatus.NotFound => Results.NotFound(),
+            LinkContactStatus.ContactInactive => Results.Conflict(),
+            _ => Results.Ok(result.Contact)
+        };
+    }
+
+    private static async Task<IResult> SetActiveAsync(
+        int customerId,
+        int locationId,
+        int contactId,
+        SetActive request,
+        ContactStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.NewMainContactId is { } newMainId && (request.IsActive || newMainId == contactId))
+            return Results.BadRequest();
+
+        SetContactActiveResult result = await store.SetActiveAsync(
+            customerId, locationId, contactId, request.IsActive, request.NewMainContactId, cancellationToken);
+        return result.Status switch
+        {
+            SetContactActiveStatus.NotFound => Results.NotFound(),
+            SetContactActiveStatus.NotReplaced => Results.Conflict(),
+            _ => Results.Ok(result.Change)
+        };
+    }
 
     private static async Task<IResult> ReplaceMainAsync(
         int customerId,
@@ -67,7 +128,8 @@ internal static class ContactEndpoints
         return result.Status switch
         {
             ReplaceMainContactStatus.NotFound => Results.NotFound(),
-            ReplaceMainContactStatus.MainContactChanged => Results.Conflict(),
+            ReplaceMainContactStatus.MainContactChanged or ReplaceMainContactStatus.ContactInactive =>
+                Results.Conflict(),
             _ => Results.Ok(result.Contact)
         };
     }

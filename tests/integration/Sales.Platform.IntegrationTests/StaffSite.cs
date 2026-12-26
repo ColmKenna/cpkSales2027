@@ -66,10 +66,24 @@ public sealed class StaffSite : IAsyncLifetime
                         TokenEndpoint = Issuer + "/connect/token",
                         EndSessionEndpoint = Issuer + "/connect/endsession"
                     });
-                services.AddHttpClient<SalesAuthorizedApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
-                services.AddHttpClient<SalesPublicApiClient>(client => client.BaseAddress = new Uri("https://localhost"))
-                    .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+                void AddTestApiClient<TClient>() where TClient : class =>
+                    services.AddHttpClient<TClient>(client => client.BaseAddress = new Uri("https://localhost"))
+                        .ConfigurePrimaryHttpMessageHandler(() => _api.Server.CreateHandler());
+
+                AddTestApiClient<SalesAuthorizedApiClient>();
+                AddTestApiClient<HeadOfficeGeographyClient>();
+                AddTestApiClient<HeadOfficeCustomerClient>();
+                AddTestApiClient<HeadOfficeLocationProfileClient>();
+                AddTestApiClient<HeadOfficeCatalogClient>();
+                AddTestApiClient<HeadOfficeRangeClient>();
+                AddTestApiClient<HeadOfficeDuplicateClient>();
+                AddTestApiClient<HeadOfficePriceTierClient>();
+                AddTestApiClient<HeadOfficePromotionClient>();
+                AddTestApiClient<HeadOfficeRestrictionGroupClient>();
+                AddTestApiClient<HeadOfficeOrdersClient>();
+                AddTestApiClient<ManagerClient>();
+                AddTestApiClient<RepClient>();
+                AddTestApiClient<SalesPublicApiClient>();
             });
         });
     }
@@ -172,7 +186,7 @@ public sealed class StaffSite : IAsyncLifetime
 
             return Task.FromResult(new HttpResponseMessage(account.Status)
             {
-                Content = JsonContent.Create(new { sub = account.Subject, account.Roles })
+                Content = JsonContent.Create(new { sub = account.Subject, name = account.Name, email = account.Email, account.Roles })
             });
         }
 

@@ -1,8 +1,8 @@
 import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, CatalogItem, OrderSummary, createOrder } from '../api/bffClient';
-import { describeItem } from '../utils/catalogHelpers';
+import { describeItem, isOrderable } from '../utils/catalogHelpers';
 import { getErrorMessage } from '../utils/errorHelpers';
-import { describeRule, formatQuantity, formatUnitPrice } from '../utils/measures';
+import { describeRule, formatQuantity, formatUnitLabel, formatUnitPrice } from '../utils/measures';
 import { AsyncActionButton } from './AsyncActionButton';
 import {
   DEFAULT_VALIDATION_SUMMARY,
@@ -55,10 +55,15 @@ function OrderFormComponent({
   const focusSeqRef = useRef<number>(0);
   const submittingRef = useRef<boolean>(false);
 
-  const activeItemId = selectedItemId === null ? (catalog[0]?.id ?? '') : selectedItemId;
+  const activeItemId = selectedItemId === null ? (catalog.find(isOrderable)?.id ?? '') : selectedItemId;
 
   const activeMeasure = catalog.find((item) => item.id === activeItemId)?.measure;
   const byMeasure = activeMeasure?.unit === 'Each' ? undefined : activeMeasure;
+  const unitLabel = byMeasure ? formatUnitLabel(byMeasure.unit) : null;
+  const qtyDescribedBy =
+    [fieldErrors.quantity ? 'qty-input-error' : null, byMeasure ? 'qty-input-hint' : null]
+      .filter((id): id is string => id !== null)
+      .join(' ') || undefined;
 
   const requestFocus = useCallback((target: FocusTarget) => {
     focusSeqRef.current += 1;
@@ -84,7 +89,7 @@ function OrderFormComponent({
   const catalogOptions = useMemo(
     () =>
       catalog.map((item) => (
-        <option key={item.id} value={item.id}>
+        <option key={item.id} value={item.id} disabled={!isOrderable(item)}>
           {item.sku} - {describeItem(item)} ({formatUnitPrice(item.unitPrice, item.measure.unit)}
           {item.measure.unit === 'Each' ? '' : `, ${describeRule(item.measure)}`})
         </option>
@@ -211,7 +216,7 @@ function OrderFormComponent({
           )}
         </div>
         <div className="field">
-          <label htmlFor="qty-input">Quantity</label>
+          <label htmlFor="qty-input">{unitLabel ? `Quantity (${unitLabel})` : 'Quantity'}</label>
           <input
             ref={qtyInputRef}
             id="qty-input"
@@ -222,7 +227,7 @@ function OrderFormComponent({
             required
             aria-required="true"
             aria-invalid={fieldErrors.quantity ? true : undefined}
-            aria-describedby={fieldErrors.quantity ? 'qty-input-error' : undefined}
+            aria-describedby={qtyDescribedBy}
             value={quantity}
             onChange={(e) => {
               setQuantity(e.target.value);
@@ -231,6 +236,11 @@ function OrderFormComponent({
               }
             }}
           />
+          {byMeasure && (
+            <p id="qty-input-hint" className="field-hint">
+              Order {describeRule(byMeasure)}, up to {MAX_ORDER_QUANTITY}.
+            </p>
+          )}
           {fieldErrors.quantity && (
             <p id="qty-input-error" className="field-error">
               {fieldErrors.quantity}

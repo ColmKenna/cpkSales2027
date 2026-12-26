@@ -39,12 +39,12 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
 
     /// <summary>
     ///     Merges the location's last stock check with its latest accepted orders. Products that the rep may not
-    ///     see are left out. Returns null unless the rep owns the location now.
+    ///     see are left out. Returns null unless the location is assigned to the rep now.
     /// </summary>
     public async Task<SuggestedStock?> ReadAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return null;
 
         // Stock that was mentioned on the phone is not a stock check. Neither is a follow-up, which only adds to one.
@@ -116,12 +116,12 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
 
     /// <summary>
     ///     Reads what a follow-up to a call starts from. Following up a follow-up adds to the first call. Returns
-    ///     null unless the rep owns the location now and the call was made there.
+    ///     null unless the location is assigned to the rep now and the call was made there.
     /// </summary>
     public async Task<FollowUpStart?> ReadFollowUpAsync(
         int locationId, string repId, int callId, CancellationToken cancellationToken = default)
     {
-        if (await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken) != RepOwnership.Current)
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return null;
 
         int originalId = await db.Calls

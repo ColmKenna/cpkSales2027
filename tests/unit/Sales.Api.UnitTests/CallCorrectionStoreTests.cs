@@ -42,7 +42,7 @@ public sealed class CallCorrectionStoreTests : IAsyncLifetime
         await _db.SaveChangesAsync();
         await _db.CatalogItems.Where(item => item.Id == _codeine)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group.Id));
-        _store = new CallCorrectionStore(_db, new RepProductStore(_db));
+        _store = new CallCorrectionStore(_db, new RepProductStore(_db, TimeProvider.System));
     }
 
     public async ValueTask DisposeAsync()
@@ -183,7 +183,7 @@ public sealed class CallCorrectionStoreTests : IAsyncLifetime
         await using OrderingDbContext late = _database.CreateContext(
             new BeforeSaveInterceptor(() => CorrectAsync(call, winner)));
 
-        CorrectCallStatus status = await new CallCorrectionStore(late, new RepProductStore(late))
+        CorrectCallStatus status = await new CallCorrectionStore(late, new RepProductStore(late, TimeProvider.System))
             .CorrectAsync(_shop, Colm, call, correction);
 
         Assert.Equal(isSame ? CorrectCallStatus.Corrected : CorrectCallStatus.Changed, status);

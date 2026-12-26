@@ -1,0 +1,92 @@
+@model ChainDto
+@if (Model.Orders.Length > 0)
+{
+    <section class="card" id="branch-orders">
+        <h2>Your Orders for branches (@Model.Orders.Length)</h2>
+        <p>Taken here, for the branch that each one names. They leave this list when they are accepted at the order cut-off.</p>
+        <ul class="products" role="list">
+            @foreach (ChainOrderDto row in Model.Orders)
+            {
+                <li>
+                    <div>
+                        <h3>@row.Branch, @row.Town</h3>
+                        <partial name="_RecordedOrder" model="new RecordedOrderRow(row.BranchId, row.Order, row.Order.DescribeAction(canDraft: false))" />
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}
+<section class="card" id="branches">
+    <h2>Branches (@Model.Branches.Length)</h2>
+    @if (Model.Branches.Length > 0)
+    {
+        <ul class="listed" role="list">
+            @foreach (ChainBranchDto branch in Model.Branches)
+            {
+                <li>
+                    @if (branch.CanOpen)
+                    {
+                        <a asp-page="./LocationHub" asp-route-locationId="@branch.Id"><strong>@branch.Name, @branch.Town</strong></a>
+                    }
+                    else
+                    {
+                        <strong>@branch.Name, @branch.Town</strong>
+                    }
+                    <span>@branch.RepText</span>
+                    @if (branch.DescribeClosure(Model.Today) is { } closed)
+                    {
+                        <span class="notice">@closed</span>
+                    }
+                </li>
+            }
+        </ul>
+        @if (Model.Branches.Any(branch => !branch.CanOpen))
+        {
+            <p>You can open only the branches that you work at.</p>
+        }
+    }
+    @if (Model.ClosedText is { } left)
+    {
+        <p>@left</p>
+    }
+</section>
+<section class="card" id="agreed-ranges">
+    <h2>Agreed Ranges</h2>
+    @if (Model.AgreedRanges.Length == 0)
+    {
+        <p>No Ranges are agreed for this chain yet.</p>
+    }
+    else
+    {
+        <ul class="listed" role="list">
+            @foreach (ChainRangeDto range in Model.AgreedRanges)
+            {
+                <li>
+                    <strong>@range.Name@(range.IsArchived ? " (archived)" : null)</strong>
+                    <span>@range.Text</span>
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.Proposals.Length > 0)
+    {
+        <h3>Waiting for Head Office</h3>
+        <ul class="listed" role="list">
+            @foreach (OpenRangeProposalDto proposal in Model.Proposals)
+            {
+                <li>
+                    <strong>@proposal.ProposedText</strong>
+                    @if (proposal.Assign.Length > 0)
+                    {
+                        <span>Add: @string.Join(", ", proposal.Assign)</span>
+                    }
+                    @if (proposal.Remove.Length > 0)
+                    {
+                        <span>Remove: @string.Join(", ", proposal.Remove)</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</section>

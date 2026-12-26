@@ -1,6 +1,6 @@
+using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
@@ -11,10 +11,13 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     follow-up is recorded the same way, but starts from what is still not checked on the call that it adds to.
 /// </summary>
 [RequestFormLimits(ValueCountLimit = 2048)] // A full Call has more fields than a form can send by default.
-public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
+
+    /// <summary>What <see cref="VisitFor" /> says when the call is for no one-off visit.</summary>
+    public const string UsualVisit = "Usual";
 
     /// <summary>What the rep's button says about a product that they add.</summary>
     public enum Mention
@@ -59,24 +62,29 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         /// <summary>What the quantity is in: the product's unit when the rep entered it.</summary>
         public string Unit { get; set; } = Units.Each;
 
+        /// <summary>The products that the rep ordered this one instead of.</summary>
+        public List<Guid> Replaces { get; set; } = [];
+
         internal decimal Amount => Units.Read(Quantity) ?? 0m;
         internal string QuantityText => Units.Describe(Amount, Unit);
     }
 
-    /// <summary>What the rep noticed about competitors. It keeps only what its link uses.</summary>
-    public sealed class CompetitorNote
-    {
-        // The browser counts a line break as one character but sends two.
-        public string? Text { get; set => field = value?.ReplaceLineEndings("\n"); }
-
-        public CompetitorNoteLink Link { get; set; }
-        public List<Guid> ProductIds { get; set; } = [];
-        public int? CategoryId { get; set; }
-
-        internal bool HasLinked => ProductIds.Count > 0 || CategoryId is not null;
-    }
-
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
+
+    private protected override RepClient Api => api;
+    private protected override int? PricedLocationId => LocationId;
+
+    public override CompetitorNoteWording Wording { get; } = new(
+        "Competitor Notes",
+        "Write down which competitor products you saw. You can link a note to our products or to a category.",
+        "Add a competitor note",
+        $"A Call can have up to {CallLimits.MaxCompetitorNotes} competitor notes.",
+        "On this Call");
+
+    public override IDictionary<string, string> FormRoute => new Dictionary<string, string>
+    {
+        ["locationId"] = LocationId.ToString(CultureInfo.InvariantCulture)
+    };
 
     /// <summary>The call that this one adds to, or null when it stands alone.</summary>
     [BindProperty(SupportsGet = true)] public int? FollowUpOf { get; set; }
@@ -103,10 +111,30 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The unit that the quantity popover asked for the quantity in.</summary>
     [BindProperty] public string? OrderUnit { get; set; }
 
-    [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
+    /// <summary>
+    ///     The id of the single one-off visit that the call is for, or <see cref="UsualVisit" />. Null while the rep has not
+    ///     said. A link to this page can choose a one-off.
+    /// </summary>
+    [BindProperty(SupportsGet = true)] public string? VisitFor { get; set; }
 
-    /// <summary>What the rep searched for in the popover that links products to a competitor note.</summary>
-    [BindProperty] public string? NoteProductSearch { get; set; }
+    /// <summary>Whether the page asked what the call is for, which it does while a one-off visit waits here.</summary>
+    [BindProperty] public bool AsksVisitFor { get; set; }
+
+    /// <summary>The outcome that the rep chose for each campaign, by the campaign's id. Null for no outcome.</summary>
+    // Without a name, a form that has no campaigns would not bind.
+    [BindProperty(Name = nameof(Outcomes))] public Dictionary<int, int?> Outcomes { get; set; } = [];
+
+    /// <summary>The Ranges that the rep proposes to add to the chain.</summary>
+    [BindProperty] public List<int> AddedRanges { get; set; } = [];
+
+    /// <summary>The Agreed Ranges that the rep proposes to remove from the chain.</summary>
+    [BindProperty] public List<int> RemovedRanges { get; set; } = [];
+
+    /// <summary>The Range that is chosen in the list, ready to add.</summary>
+    [BindProperty] public int? AddRangeId { get; set; }
+
+    /// <summary>Whether the page offered a Range Review, which it does at a Master Location.</summary>
+    [BindProperty] public bool AsksRanges { get; set; }
 
     [BindProperty] public string? ProductSearch { get; set; }
 
@@ -126,14 +154,11 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>The product whose quantity popover is open, or null when it is closed.</summary>
     public RepProductDto? Ordering { get; private set; }
 
-    /// <summary>The popover that links products to a competitor note, or null when it is closed.</summary>
-    public NoteProductPicker? Picker { get; private set; }
-
     /// <summary>
-    ///     The note, by its index, whose link the rep is changing, and to what. The page asks first, because that clears what the
-    ///     note is linked to now.
+    ///     The product that the popover's one is ordered instead of, or null when the rep did not choose it as a
+    ///     Replacement.
     /// </summary>
-    public (int Note, CompetitorNoteLink Link)? Relinking { get; private set; }
+    public RepProductDto? Replacing { get; private set; }
 
     /// <summary>Whether the page shows the summary of an in-person call instead of the form.</summary>
     public bool IsReview { get; private set; }
@@ -149,13 +174,26 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     /// <summary>Why each product was suggested. It includes products that the rep has removed from the list.</summary>
     public Dictionary<Guid, SuggestedProductDto> Suggested { get; private set; } = [];
 
-    public RepCategoryDto[] Categories { get; private set; } = [];
+    /// <summary>
+    ///     The campaigns that the call can have an outcome for, and those that the rep chose one for before their visit was
+    ///     made or cancelled. The saved call can be the one that made it, when its reply was lost.
+    /// </summary>
+    public CallCampaignDto[] Campaigns { get; private set; } = [];
+
+    /// <summary>
+    ///     The single one-off visits that the call can be for, and the one that the rep chose before it was made or
+    ///     cancelled.
+    /// </summary>
+    public CallOneOffDto[] OneOffs { get; private set; } = [];
+
+    /// <summary>The chain's Ranges and the active ones that it could have, by name. Empty at other locations.</summary>
+    public ReviewedRangeDto[] Ranges { get; private set; } = [];
 
     /// <summary>What the search found, or null when nothing was searched for.</summary>
     public RepProductMatchesDto? Found { get; private set; }
 
-    /// <summary>The products on the call that the rep may see now.</summary>
-    public Dictionary<Guid, RepProductDto> Products { get; private set; } = [];
+    /// <summary>The low-stock levels that apply here to the products in the stock list.</summary>
+    public Dictionary<Guid, LowStockLevelDto> LowStockLevels { get; private set; } = [];
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -165,17 +203,21 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         SubmissionId = Guid.CreateVersion7();
         IActionResult page = await ShowAsync(cancellationToken);
 
-        // The location's own page explains why a former owner cannot record anything.
-        return Hub is { IsAssigned: false } ? RedirectToPage("./LocationHub", new { LocationId }) : page;
+        // The location's own page explains why nothing can be recorded.
+        return Hub is { CanRecord: false } ? RedirectToPage("./LocationHub", new { LocationId }) : page;
     }
 
     /// <summary>Saves the call, or shows the summary first when it was in person and has not been confirmed.</summary>
-    public async Task<IActionResult> OnPostAsync(bool confirmed, CancellationToken cancellationToken)
+    /// <param name="thenBranches">Whether the rep goes on to the multi-branch order once the call is saved.</param>
+    public async Task<IActionResult> OnPostAsync(
+        bool confirmed, bool thenBranches, CancellationToken cancellationToken)
     {
         // Every field is text that Validate checks, so only a form that this page did not make fails to bind.
         if (!ModelState.IsValid || SubmissionId == Guid.Empty)
             return BadRequest();
 
+        // A Range that the rep chose without pressing Add Range is meant too.
+        AddChosenRange();
         Validate();
         if (!ModelState.IsValid)
         {
@@ -198,23 +240,34 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 [.. Recorded.Select(line => new StockEntryDto(
                     line.ProductId, ReadCount(line), line.IsLow, line.CountUnit))],
                 [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
-                [.. CompetitorNotes.Select(note => new CompetitorNoteEntryDto(
-                    note.Text, note.Link, [.. note.ProductIds], note.CategoryId))],
-                FollowUpOf),
+                NoteEntries,
+                FollowUpOf,
+                [.. Order.SelectMany(line => line.Replaces.Distinct()
+                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
+                [.. ChosenOutcomes],
+                OneOffId)
+            {
+                RangeChanges =
+                [
+                    .. AddedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Assign)),
+                    .. RemovedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Remove))
+                ]
+            },
             cancellationToken));
         if (result.Value is { } saved)
         {
             StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel, FollowUpOf is not null)} saved." +
-                (Order.Count > 0 ? " Its Order is a Draft." : null);
-            return RedirectToPage("./LocationHub", new { LocationId });
+                (Order.Count > 0 ? " Its Order is a Draft." : null) +
+                (HasRangeChanges ? " Its Range changes wait for Head Office." : null);
+            return RedirectToPage(thenBranches ? "./MultiBranchOrder" : "./LocationHub", new { LocationId });
         }
 
         switch (result.StatusCode)
         {
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest:
                 return StaffAccessFilter.Failure(result.StatusCode);
-            case HttpStatusCode.NotFound:
-                // Showing the page again says that the location is no longer the rep's.
+            case HttpStatusCode.NotFound or HttpStatusCode.Gone:
+                // Showing the page again says that the location is no longer the rep's, or closed.
                 break;
             case HttpStatusCode.Conflict:
                 IsSavedAlready = true;
@@ -227,12 +280,57 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                         ? " Check the category of your competitor notes too."
                         : null);
                 break;
+            case HttpStatusCode.PreconditionFailed:
+                return await ShowWithoutClosedChoicesAsync(cancellationToken);
             default:
                 ErrorMessage = "Saving did not finish. Choose Save Call to try again. It will be recorded only once.";
                 break;
         }
 
         return await ShowAsync(cancellationToken);
+    }
+
+    /// <summary>Takes off the outcomes, the one-off visit or the Range changes that the call was refused for, and says so.</summary>
+    private async Task<IActionResult> ShowWithoutClosedChoicesAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await ShowAsync(cancellationToken);
+        if (ChosenOneOff is { IsWaiting: false } made)
+        {
+            VisitFor = null;
+            OneOffs = [.. OneOffs.Except([made])];
+            ErrorMessage = "The Call is not saved yet. The one-off visit that you chose was made or cancelled since." +
+                (OneOffs.Length > 0 ? " Choose again what this Call is for." : " Save the Call again as the usual visit.");
+            return page;
+        }
+
+        CallCampaignDto[] closed = [.. Campaigns.Where(campaign => !campaign.IsWaiting)];
+        foreach (CallCampaignDto campaign in closed)
+            Outcomes.Remove(campaign.Campaign.Id);
+        Campaigns = [.. Campaigns.Except(closed)];
+        int[] closedRanges = closed.Length > 0
+            ? []
+            :
+            [
+                .. AddedRanges.Where(id => FindRange(id) is not { CanAdd: true, IsWaiting: false }),
+                .. RemovedRanges.Where(id => FindRange(id) is not { IsAgreed: true, IsWaiting: false })
+            ];
+        if (closedRanges.Length > 0)
+        {
+            AddedRanges.RemoveAll(closedRanges.Contains);
+            RemovedRanges.RemoveAll(closedRanges.Contains);
+            ErrorMessage = "The Call is not saved yet. These Range changes can't be proposed any more, so they were taken off: " +
+                string.Join(", ", closedRanges.Select(DescribeRange)) +
+                ". Someone else proposed or decided one for the same Range, or the Range or the chain has changed. " +
+                "Save the Call again without them.";
+            return page;
+        }
+
+        ErrorMessage = closed.Length == 0
+            ? "The Call is not saved yet, because what you can choose here has changed. Check your choices and save it again."
+            : "The Call is not saved yet. The visit for " +
+              string.Join(" and ", closed.Select(campaign => $"\"{campaign.Campaign.Name}\"")) +
+              " was made or cancelled since you chose an outcome, so that outcome was taken off. Save the Call again without it.";
+        return page;
     }
 
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
@@ -252,17 +350,8 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     public Task<IActionResult> OnPostAddAsync(Guid productId, Mention mention, CancellationToken cancellationToken)
     {
         StockLine? line = Stock.Find(l => l.ProductId == productId);
-
-        // A phone call does not show or save the suggestions, so they must not take the place of a product.
-        bool isNew = line is null && FindOrdered(productId) is null;
-        if (isNew && Channel == Phone && ProductIds.Count() >= CallLimits.MaxProducts &&
-            Stock.FindLast(l => l.IsOnlySuggested && FindOrdered(l.ProductId) is null) is { } unused)
-            Stock.Remove(unused);
-        if (isNew && ProductIds.Count() >= CallLimits.MaxProducts)
-        {
-            ErrorMessage = $"A Call can have up to {CallLimits.MaxProducts} products.";
+        if (!MakeRoomFor(productId))
             return ShowAsync(cancellationToken);
-        }
 
         if (line is null)
             Stock.Add(line = new StockLine { ProductId = productId });
@@ -274,6 +363,23 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         return ShowAsync(cancellationToken);
     }
 
+    /// <summary>Checks that the call can hold a product. If it cannot, the page says so.</summary>
+    private bool MakeRoomFor(Guid productId)
+    {
+        if (ProductIds.Contains(productId))
+            return true;
+
+        // A phone call does not show or save the suggestions, so they must not take the place of a product.
+        if (Channel == Phone && ProductIds.Count() >= CallLimits.MaxProducts &&
+            Stock.FindLast(l => l.IsOnlySuggested && FindOrdered(l.ProductId) is null) is { } unused)
+            Stock.Remove(unused);
+        if (ProductIds.Count() < CallLimits.MaxProducts)
+            return true;
+
+        ErrorMessage = $"A Call can have up to {CallLimits.MaxProducts} products.";
+        return false;
+    }
+
     public Task<IActionResult> OnPostRemoveAsync(Guid productId, CancellationToken cancellationToken)
     {
         Stock.RemoveAll(line => line.ProductId == productId);
@@ -281,9 +387,11 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     /// <summary>Opens the popover that asks how many of a product to order.</summary>
-    public async Task<IActionResult> OnPostOrderAsync(Guid productId, CancellationToken cancellationToken)
+    /// <param name="replaces">The product that the rep orders it instead of, if any.</param>
+    public async Task<IActionResult> OnPostOrderAsync(
+        Guid productId, Guid? replaces, CancellationToken cancellationToken)
     {
-        IActionResult page = await ShowAsync(cancellationToken, productId);
+        IActionResult page = await ShowAsync(cancellationToken, productId, replaces);
 
         // A quantity in the unit that the product had before says nothing about the new one.
         OrderQuantity = FindOrdered(productId) is { } line && line.Unit == Ordering?.Measure.Unit ? line.Quantity : null;
@@ -291,11 +399,13 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     }
 
     /// <summary>Puts a product on the order, or changes how much of it is ordered, and closes the popover.</summary>
-    public async Task<IActionResult> OnPostSetOrderAsync(Guid productId, CancellationToken cancellationToken)
+    /// <param name="replaces">The product that the rep orders it instead of, if any.</param>
+    public async Task<IActionResult> OnPostSetOrderAsync(
+        Guid productId, Guid? replaces, CancellationToken cancellationToken)
     {
         // The page reads the product as it is sold now, which decides what quantity it can have.
-        IActionResult page = await ShowAsync(cancellationToken, productId);
-        if (Ordering is not { Measure: var measure })
+        IActionResult page = await ShowAsync(cancellationToken, productId, replaces);
+        if (Ordering is not { Measure: var measure } ordered)
             return page;
 
         string? problem = (OrderUnit ?? Units.Each) == measure.Unit
@@ -308,8 +418,18 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         OrderLine? line = FindOrdered(productId);
+        if (line is null && !MakeRoomFor(productId))
+        {
+            Ordering = null;
+            return page;
+        }
+
+        // A Replacement may be new to the call, so the page has not read it on its own.
+        Products.TryAdd(productId, ordered);
         if (line is null)
             Order.Add(line = new OrderLine { ProductId = productId });
+        if (Replacing is { } original && !line.Replaces.Contains(original.Id))
+            line.Replaces.Add(original.Id);
         line.Quantity = Units.Format(Units.Read(OrderQuantity)!.Value);
         line.Unit = measure.Unit;
         Ordering = null;
@@ -322,126 +442,92 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         return ShowAsync(cancellationToken);
     }
 
-    public Task<IActionResult> OnPostAddNoteAsync(CancellationToken cancellationToken)
+    public Task<IActionResult> OnPostAddRangeAsync(CancellationToken cancellationToken)
     {
-        if (CompetitorNotes.Count < CallLimits.MaxCompetitorNotes)
-            CompetitorNotes.Add(new CompetitorNote());
+        AddChosenRange();
         return ShowAsync(cancellationToken);
     }
 
-    public async Task<IActionResult> OnPostRemoveNoteAsync(int note, CancellationToken cancellationToken)
+    public Task<IActionResult> OnPostRemoveRangeAsync(int rangeId, CancellationToken cancellationToken)
     {
-        if (!HasNote(note))
-            return BadRequest();
-
-        CompetitorNotes.RemoveAt(note);
-        return await ShowAsync(cancellationToken);
+        AddedRanges.RemoveAll(id => id == rangeId);
+        return ShowAsync(cancellationToken);
     }
 
-    /// <summary>Changes what a note is linked to. Unless clear is set, the page asks before anything is lost.</summary>
-    public async Task<IActionResult> OnPostLinkNoteAsync(
-        int note, CompetitorNoteLink link, bool clear, CancellationToken cancellationToken)
+    private void AddChosenRange()
     {
-        if (!ModelState.IsValid || !HasNote(note))
-            return BadRequest();
-
-        CompetitorNote linked = CompetitorNotes[note];
-        if (linked.Link == link)
-            return await ShowAsync(cancellationToken);
-        if (linked.HasLinked && !clear)
-        {
-            Relinking = (note, link);
-            return await ShowAsync(cancellationToken);
-        }
-
-        linked.Link = link;
-        linked.ProductIds = [];
-        linked.CategoryId = null;
-        return link == CompetitorNoteLink.Products
-            ? await PickAsync(note, null, cancellationToken)
-            : await ShowAsync(cancellationToken);
+        if (AddRangeId is { } id && !AddedRanges.Contains(id))
+            AddedRanges.Add(id);
+        AddRangeId = null;
     }
 
-    /// <summary>Opens the popover that links products to a note, or searches in it.</summary>
-    public Task<IActionResult> OnPostPickProductsAsync(int note, CancellationToken cancellationToken) =>
-        PickAsync(note, null, cancellationToken);
+    // The rep has just looked at what is on the call, so a note is most likely about one of those.
+    private protected override IEnumerable<Guid> LikelyNoteProducts =>
+        Stock.Where(line => !line.IsBlank).Select(line => line.ProductId);
 
-    /// <summary>Links a product to a note, and leaves the popover open for the next one.</summary>
-    public Task<IActionResult> OnPostAddNoteProductAsync(int note, Guid productId, CancellationToken cancellationToken)
+    private protected override Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken) =>
+        ShowAsync(cancellationToken);
+
+    /// <summary>What replaces a product on the call, ready to order.</summary>
+    /// <param name="hasId">Whether the page comes back to this list. Only one list of a product can have the id.</param>
+    /// <param name="isInStock">Whether it is beneath a product in the stock list, which orders only what is Low.</param>
+    internal ReplacementList ListReplacements(RepProductDto product, bool hasId, bool isInStock) => new(
+        product,
+        id => FindOrdered(id)?.QuantityText,
+        id => Url.Page(
+            null, "Order", new { LocationId, productId = id, replaces = product.Id }, null, null, ReplacementsId(product.Id)))
     {
-        string? problem = null;
-        if (HasNote(note) && !CompetitorNotes[note].ProductIds.Contains(productId))
-        {
-            if (CompetitorNotes[note].ProductIds.Count < CallLimits.MaxCompetitorNoteProducts)
-                CompetitorNotes[note].ProductIds.Add(productId);
-            else
-                problem = $"A note can have up to {CallLimits.MaxCompetitorNoteProducts} products.";
-        }
+        // While the popover is open, its box has the id.
+        Id = hasId && OrderingFieldId != ReplacementsId(product.Id) ? ReplacementsId(product.Id) : null,
+        CssClass = isInStock && FindOrdered(product.Id) is null && DescribeReplacements(product.Id) is null ? "low-only" : null,
+        IsInForm = true
+    };
 
-        return PickAsync(note, problem, cancellationToken);
-    }
+    /// <summary>The id of the box in the quantity popover, or null when it is closed.</summary>
+    internal string? OrderingFieldId =>
+        Ordering is null ? null : Replacing is null ? $"order-{Ordering.Id}" : ReplacementsId(Replacing.Id);
 
-    public async Task<IActionResult> OnPostRemoveNoteProductAsync(
-        int note, Guid productId, CancellationToken cancellationToken)
-    {
-        if (!HasNote(note))
-            return BadRequest();
+    internal static string ReplacementsId(Guid productId) => $"replace-{productId}";
 
-        CompetitorNotes[note].ProductIds.Remove(productId);
-        return await ShowAsync(cancellationToken);
-    }
-
-    private bool HasNote(int note) => note >= 0 && note < CompetitorNotes.Count;
-
-    private async Task<IActionResult> PickAsync(int note, string? problem, CancellationToken cancellationToken)
-    {
-        if (!HasNote(note) || CompetitorNotes[note].Link != CompetitorNoteLink.Products)
-            return BadRequest();
-
-        IActionResult page = await ShowAsync(cancellationToken);
-        if (page is not PageResult)
-            return page;
-
-        RepProductMatchesDto? found = null;
-        if (!string.IsNullOrWhiteSpace(NoteProductSearch))
-        {
-            ApiCallResult<RepProductMatchesDto> result = await api.FindRepProductsAsync(
-                NoteProductSearch, null, null, 1, cancellationToken);
-            if (result.Value is null)
-                return StaffAccessFilter.Failure(result.StatusCode);
-            found = result.Value;
-        }
-
-        // The rep has just looked at what is on the call, so the note is most likely about one of those.
-        RepProductDto[] onCall =
-        [
-            .. Stock.Where(line => !line.IsBlank)
-                .Select(line => Products.GetValueOrDefault(line.ProductId))
-                .OfType<RepProductDto>()
-        ];
-        Picker = new NoteProductPicker(note, onCall, found, problem);
-        return page;
-    }
+    /// <summary>What is on the order instead of a product, such as "Suncream 200ml, 6", or null when nothing is.</summary>
+    internal string? DescribeReplacements(Guid productId) =>
+        Order.Where(line => line.Replaces.Contains(productId) && Products.ContainsKey(line.ProductId))
+            .Select(line => $"{Products[line.ProductId].Name}, {line.QuantityText}")
+            .ToArray() is { Length: > 0 } replacements
+            ? string.Join("; ", replacements)
+            : null;
 
     internal OrderLine? FindOrdered(Guid productId) => Order.Find(line => line.ProductId == productId);
+
+    /// <summary>The single one-off visit that the call is for, or null.</summary>
+    internal int? OneOffId =>
+        int.TryParse(VisitFor, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : null;
+
+    internal CallOneOffDto? ChosenOneOff => Array.Find(OneOffs, item => item.OneOff.Id == OneOffId);
+
+    private IEnumerable<int> ChosenOutcomes => Outcomes.Values.OfType<int>();
+
+    /// <summary>The outcome that the rep chose for a campaign, or null.</summary>
+    internal CampaignOutcomeDto? FindOutcome(CallCampaignDto campaign) =>
+        Outcomes.GetValueOrDefault(campaign.Campaign.Id) is { } id
+            ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
+            : null;
+
+    internal bool HasRangeChanges => AddedRanges.Count + RemovedRanges.Count > 0;
+
+    /// <summary>Whether the page has a Range Review. What the rep chose stays in sight if the location has lost its branches since.</summary>
+    internal bool ShowsRangeReview => Hub.Chain is not null || HasRangeChanges;
+
+    private ReviewedRangeDto? FindRange(int id) => Array.Find(Ranges, range => range.Id == id);
+
+    internal string DescribeRange(int id) => FindRange(id)?.FullName ?? "Unavailable Range";
 
     private IEnumerable<Guid> ProductIds =>
         Stock.Select(line => line.ProductId).Union(Order.Select(line => line.ProductId));
 
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
-    internal static string NoteField(int index, string field) => $"{nameof(CompetitorNotes)}[{index}].{field}";
-
-    /// <summary>What a note is linked to, or null when it is linked to nothing.</summary>
-    internal string? DescribeLink(CompetitorNote note) => note.Link switch
-    {
-        CompetitorNoteLink.Products => "Products: " + string.Join(", ", note.ProductIds.Select(
-            id => Products.GetValueOrDefault(id)?.Name ?? "Unavailable product")),
-        CompetitorNoteLink.Category => "Category: " + (Array.Find(Categories, c => c.Id == note.CategoryId) is { } category
-            ? string.Join(" > ", category.Path)
-            : "No longer available to you"),
-        _ => null
-    };
+    internal static string ReplacesField(int index) => $"{nameof(Order)}[{index}].{nameof(OrderLine.Replaces)}";
 
     /// <summary>The lines that saving the call would keep.</summary>
     internal IEnumerable<StockLine> Recorded =>
@@ -451,17 +537,24 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     {
         if (Channel is not (InPerson or Phone))
             ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
+        if (AsksVisitFor && Channel == InPerson && OneOffId is null && VisitFor != UsualVisit)
+            ModelState.AddModelError(nameof(VisitFor), "Choose what this Call is for.");
 
         if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
             ModelState.AddModelError(
                 nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 &&
+        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && !ChosenOutcomes.Any() && !HasRangeChanges &&
                  (Channel == InPerson ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
             ModelState.AddModelError(
                 nameof(PitchNotes),
-                Channel == InPerson
+                (Channel == InPerson
                     ? "Enter pitch notes or a competitor note, or count a product or tick Low."
-                    : "Enter pitch notes, or add a competitor note or a product.");
+                    : "Enter pitch notes, or add a competitor note or a product.") +
+                (Outcomes.Count > 0 ? " A campaign outcome is enough too." : null) +
+                (AsksRanges ? " A Range change is enough too." : null));
+        if (AddedRanges.Count + RemovedRanges.Count > CallLimits.MaxRangeChanges)
+            ModelState.AddModelError(
+                nameof(AddRangeId), $"Propose up to {CallLimits.MaxRangeChanges} Range changes on one Call.");
 
         for (int i = 0; i < Stock.Count; i++)
         {
@@ -469,20 +562,7 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
                 ModelState.AddModelError(CountField(i), problem);
         }
 
-        for (int i = 0; i < CompetitorNotes.Count; i++)
-        {
-            CompetitorNote note = CompetitorNotes[i];
-            if (string.IsNullOrWhiteSpace(note.Text))
-                ModelState.AddModelError(NoteField(i, nameof(note.Text)), "Enter the note or remove it.");
-            else if (note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength)
-                ModelState.AddModelError(
-                    NoteField(i, nameof(note.Text)), $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters.");
-            if (note is { Link: CompetitorNoteLink.Products, ProductIds.Count: 0 })
-                ModelState.AddModelError(NoteField(i, nameof(note.ProductIds)), "Add a product, or link the note to None.");
-            if (note is { Link: CompetitorNoteLink.Category, CategoryId: null })
-                ModelState.AddModelError(
-                    NoteField(i, nameof(note.CategoryId)), "Choose a category, or link the note to None.");
-        }
+        ValidateNotes();
     }
 
     private string? FindCountProblem(StockLine line)
@@ -497,13 +577,37 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
     internal static decimal? ReadCount(StockLine line) => Units.ReadCount(line.Count, line.CountUnit);
 
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
-    private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken, Guid? orderingId = null)
+    /// <param name="replacesId">The product that the rep orders that one instead of, if any.</param>
+    private async Task<IActionResult> ShowAsync(
+        CancellationToken cancellationToken, Guid? orderingId = null, Guid? replacesId = null)
     {
         ApiCallResult<RepLocationDto> hub = await ReadAccessAsync(
             api.GetRepLocationAsync(LocationId, cancellationToken));
         if (hub.Value is null)
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
+
+        if (Hub.IsAssigned)
+        {
+            ApiCallResult<CallCampaignDto[]> campaigns = await api.GetCallCampaignsAsync(
+                LocationId, ChosenOutcomes, cancellationToken);
+            if (campaigns.Value is null)
+                return StaffAccessFilter.Failure(campaigns.StatusCode);
+            Campaigns = campaigns.Value;
+
+            ApiCallResult<CallOneOffDto[]> oneOffs = await api.GetCallOneOffsAsync(LocationId, OneOffId, cancellationToken);
+            if (oneOffs.Value is null)
+                return StaffAccessFilter.Failure(oneOffs.StatusCode);
+            OneOffs = oneOffs.Value;
+
+            if (ShowsRangeReview)
+            {
+                ApiCallResult<ReviewedRangeDto[]> ranges = await api.GetReviewedRangesAsync(LocationId, cancellationToken);
+                if (ranges.Value is null)
+                    return StaffAccessFilter.Failure(ranges.StatusCode);
+                Ranges = ranges.Value;
+            }
+        }
 
         if (FollowUpOf is { } followUpOf && Hub.IsAssigned)
         {
@@ -525,21 +629,22 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
 
         if (ProductIds.Any())
         {
-            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(ProductIds, cancellationToken);
+            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(LocationId, ProductIds, cancellationToken);
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Products = products.Value.ToDictionary(product => product.Id);
         }
 
-        Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(Products.Keys)];
-        if (linkedIds.Length > 0)
+        if (!IsReview && Stock.Count > 0)
         {
-            ApiCallResult<RepProductDto[]> linked = await api.GetRepProductsAsync(linkedIds, cancellationToken);
-            if (linked.Value is null)
-                return StaffAccessFilter.Failure(linked.StatusCode);
-            foreach (RepProductDto product in linked.Value)
-                Products[product.Id] = product;
+            // The hint is only a help, so the rep can carry on without it.
+            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
+                LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);
+            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
         }
+
+        if (await LoadNoteProductsAsync(cancellationToken) is { } failure)
+            return failure;
 
         // A count stays in the unit that the rep entered it in, even if the product's changes before the call is saved.
         foreach (StockLine line in Stock)
@@ -549,43 +654,35 @@ public sealed class RecordCallModel(SalesAuthorizedApiClient api) : StaffDataPag
         }
 
         // A product that the rep may no longer see or order has no popover. Its line says why.
-        if (orderingId is { } id && Products.GetValueOrDefault(id) is { IsOrderable: true } orderable)
-            Ordering = orderable;
+        if (orderingId is { } id)
+        {
+            Replacing = replacesId is { } originalId ? Products.GetValueOrDefault(originalId) : null;
+            RepProductDto? wanted = Products.GetValueOrDefault(id) ?? Replacing?.FindReplacement(id);
+            if (wanted is { IsOrderable: true })
+                Ordering = wanted;
+            else if (replacesId is not null)
+                ErrorMessage = "Nothing was added to the Draft Order, because that Replacement can no longer be ordered here.";
+        }
 
         if (!IsReview || CompetitorNotes.Any(note => note.CategoryId is not null))
         {
-            ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
-            if (categories.Value is null)
-                return StaffAccessFilter.Failure(categories.StatusCode);
-            Categories = categories.Value;
+            if (await LoadCategoriesAsync(cancellationToken) is { } unread)
+                return unread;
         }
 
-        // The list cannot show a category that is archived, empty or restricted now, so the rep is told instead.
-        for (int i = 0; i < CompetitorNotes.Count && !IsReview; i++)
-        {
-            CompetitorNote note = CompetitorNotes[i];
-            if (note.CategoryId is null || Array.Exists(Categories, category => category.Id == note.CategoryId))
-                continue;
-            note.CategoryId = null;
-            ModelState.AddModelError(
-                NoteField(i, nameof(note.CategoryId)), "The category that you chose is no longer available. Choose another.");
-        }
+        if (!IsReview)
+            ClearMissingCategories();
 
         if (!IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null))
         {
             ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-                ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
+                LocationId, ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken);
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value;
         }
 
-        // The fields must show the lines as they are now, not as they were sent. Only the errors are kept.
-        foreach ((string key, var entry) in ModelState.ToArray())
-        {
-            if (entry!.Errors.Count == 0)
-                ModelState.Remove(key);
-        }
+        ForgetSentValues();
 
         return Page();
     }

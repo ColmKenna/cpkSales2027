@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -64,50 +65,115 @@ internal sealed class CoverageStore(
         db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
 
     /// <summary>The locations that a rep owns now.</summary>
-    public IQueryable<Location> OwnedBy(string repId)
+    public IQueryable<Location> OwnedBy(string repId) =>
+        db.OwnersNow().Where(owner => owner.RepId == repId).Select(owner => owner.Location);
+
+    /// <summary>
+    ///     The locations that a rep may work at now: those they own, those they are a specialist at, those where they cover
+    ///     a visit for a rep who is off, those where they finish a visit since the location went to somebody else, and those
+    ///     where a manager asked them for a one-off visit.
+    /// </summary>
+    public IQueryable<Location> AssignedTo(string repId)
+    {
+        IQueryable<Location> owned = OwnedBy(repId);
+        IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
+        IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
+        IQueryable<VisitDue> elsewhere = db.VisitsElsewhere(repId, today);
+        return db.Locations.AsNoTracking().Where(l =>
+            owned.Any(own => own.Id == l.Id) || matches.Any(match => match.LocationId == l.Id) ||
+            covers.Any(cover => cover.LocationId == l.Id) || elsewhere.Any(due => due.LocationId == l.Id));
+    }
+
+    /// <summary>
+    ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
+    ///     orders. A specialist, a covering rep and one who has a visit to make there may do what the owner may.
+    /// </summary>
+    public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
+        AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);
+
+    /// <summary>The locations that nobody owns now.</summary>
+    public IQueryable<Location> Unassigned()
     {
         IQueryable<TerritoryAssignment> current = Current;
         return db.Locations.AsNoTracking().Where(l =>
-            (current.Where(a => a.LocationId == l.Id).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.TownId == l.TownId).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.CountyId == l.Town.CountyId).Select(a => a.RepId).FirstOrDefault() ??
-             current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault()) == repId);
+            !current.Any(a => a.LocationId == l.Id) &&
+            !current.Any(a => a.TownId == l.TownId) &&
+            !current.Any(a => a.CountyId == l.Town.CountyId) &&
+            !current.Any(a => a.RegionId == l.Town.County.RegionId));
     }
 
     /// <summary>Works out from the assignment history whether a rep owns a location or has ever owned it.</summary>
     public async Task<RepOwnership> ReadOwnershipAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
-        var history = await (
-            from location in db.Locations.AsNoTracking()
-            where location.Id == locationId
-            from a in db.TerritoryAssignments
-            where a.LocationId == location.Id || a.TownId == location.TownId ||
-                a.CountyId == location.Town.CountyId || a.RegionId == location.Town.County.RegionId
-            select new
+        if (await ReadHistoryAsync(locationId, cancellationToken) is not { } history)
+            return RepOwnership.Never;
+
+        List<AssignmentEffect> effects =
+            [.. history.Assignments.Where(period => period.RepId == repId).Select(period => period.Effect)];
+        return effects.Contains(AssignmentEffect.OwnerNow) ? RepOwnership.Current
+            : effects.Contains(AssignmentEffect.OwnerBefore) ? RepOwnership.Former
+            : RepOwnership.Never;
+    }
+
+    /// <summary>
+    ///     Reads who covers a location, why, and every assignment that has reached it. Returns null when it does not
+    ///     exist.
+    /// </summary>
+    public async Task<LocationCoverage?> FindLocationCoverageAsync(
+        int locationId, CancellationToken cancellationToken = default) =>
+        await FindAsync(new PlaceKey(CoverageLevel.Location, locationId), cancellationToken) is { } path &&
+        await ReadHistoryAsync(locationId, cancellationToken) is { } history
+            ? new LocationCoverage(path, history)
+            : null;
+
+    private async Task<LocationHistory?> ReadHistoryAsync(int locationId, CancellationToken cancellationToken)
+    {
+        var location = await db.Locations.AsNoTracking()
+            .Where(l => l.Id == locationId)
+            .Select(l => new
             {
-                Level = a.LocationId != null ? CoverageLevel.Location
-                    : a.TownId != null ? CoverageLevel.Town
-                    : a.CountyId != null ? CoverageLevel.County
-                    : CoverageLevel.Region,
-                a.RepId,
-                a.AssignedAtUtc,
-                a.EndedAtUtc
+                l.TownId,
+                Area = new TownArea(l.Town.CountyId, l.Town.County.Name, l.Town.County.RegionId)
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (location is null)
+            return null;
+
+        // The town can have been in other counties, whose reps owned the location then.
+        var moves = await db.TownMoves.AsNoTracking()
+            .Where(m => m.TownId == location.TownId)
+            .OrderBy(m => m.MovedAtUtc)
+            .ThenBy(m => m.Id)
+            .Select(m => new
+            {
+                m.MovedAtUtc,
+                From = new TownArea(m.FromCountyId, m.FromCounty.Name, m.FromCounty.RegionId)
             })
             .ToListAsync(cancellationToken);
+        int?[] counties = [location.Area.CountyId, .. moves.Select(m => m.From.CountyId)];
+        int?[] regions = [location.Area.RegionId, .. moves.Select(m => m.From.RegionId)];
 
-        // The most specific assignment comes first, so it decides the owner at any moment.
-        history = [.. history.OrderByDescending(a => a.Level)];
-        if (history.Find(a => a.EndedAtUtc is null)?.RepId == repId)
-            return RepOwnership.Current;
+        List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
+            .Where(a => a.LocationId == locationId || a.TownId == location.TownId ||
+                counties.Contains(a.CountyId) || regions.Contains(a.RegionId))
+            .ToRows()
+            .ToListAsync(cancellationToken);
+        return LocationHistory.Create(location.Area, [.. moves.Select(m => (m.From, m.MovedAtUtc))], rows);
+    }
 
-        // The owner can only change when an assignment starts or ends.
-        return history
-            .SelectMany(a => new[] { a.AssignedAtUtc, a.EndedAtUtc ?? a.AssignedAtUtc })
-            .Any(moment => history
-                .Find(a => a.AssignedAtUtc <= moment && !(a.EndedAtUtc <= moment))?.RepId == repId)
-            ? RepOwnership.Former
-            : RepOwnership.Never;
+    /// <summary>Counts the town's locations that have an assignment of their own, by rep.</summary>
+    public async Task<List<OwnedLocations>> CountAssignedInTownAsync(
+        int townId, CancellationToken cancellationToken = default)
+    {
+        var groups = await Current
+            .Where(a => a.Location!.TownId == townId)
+            .GroupBy(a => new { a.RepId, a.Rep.Name })
+            .Select(together => new { together.Key, Count = together.Count() })
+            .ToListAsync(cancellationToken);
+        return [.. Summarize(groups.Select(group =>
+            ((Holder?)new Holder(group.Key.RepId, group.Key.Name), group.Count)))];
     }
 
     /// <summary>
@@ -243,7 +309,7 @@ internal sealed class CoverageStore(
 
     /// <summary>
     ///     Assigns a rep to a place from this moment and keeps the previous assignment in the history. Assigning
-    ///     the rep who is assigned there already succeeds and adds nothing to the history.
+    ///     the rep who is assigned there already succeeds and adds nothing to the history. Open visits go to the new owners.
     /// </summary>
     /// <param name="expected">
     ///     The moves that the manager agreed to. Nothing changes when the assignment would now move other locations.
@@ -255,18 +321,36 @@ internal sealed class CoverageStore(
         IReadOnlyCollection<ExpectedMove> expected,
         CancellationToken cancellationToken = default)
     {
+        await reps.SaveAsync(rep, cancellationToken);
+
+        // Nobody can add a location or assign a rep between measuring the assignment and saving it.
+        return await db.InSerializableTransactionAsync(
+            cancellation => AssignInTransactionAsync(place, rep.Id, assignedById, expected, cancellation),
+            cancellationToken);
+    }
+
+    /// <summary>
+    ///     Does what <see cref="AssignAsync" /> does as part of a larger change. The caller has a serializable transaction,
+    ///     and the rep is known already.
+    /// </summary>
+    public async Task<AssignStatus> AssignInTransactionAsync(
+        PlaceKey place,
+        string repId,
+        string assignedById,
+        IReadOnlyCollection<ExpectedMove> expected,
+        CancellationToken cancellationToken)
+    {
         TerritoryAssignment? current = await db.TerritoryAssignments
             .Where(a => a.EndedAtUtc == null).Where(IsFor(place))
             .SingleOrDefaultAsync(cancellationToken);
-        if (current?.RepId == rep.Id)
+        if (current?.RepId == repId)
             return AssignStatus.Assigned;
 
-        if (await PreviewAsync(place, rep.Id, cancellationToken) is not { } impact)
+        if (await PreviewAsync(place, repId, cancellationToken) is not { } impact)
             return AssignStatus.PlaceNotFound;
         if (!impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count)).ToHashSet().SetEquals(expected))
             return AssignStatus.ImpactChanged;
 
-        await reps.SaveAsync(rep, cancellationToken);
         DateTimeOffset now = timeProvider.GetUtcNow();
         if (current is not null)
             current.EndedAtUtc = now;
@@ -276,26 +360,16 @@ internal sealed class CoverageStore(
             CountyId = place.Level == CoverageLevel.County ? place.Id : null,
             TownId = place.Level == CoverageLevel.Town ? place.Id : null,
             LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
-            RepId = rep.Id,
+            RepId = repId,
             AssignedById = assignedById,
             AssignedAtUtc = now
         });
-        try
-        {
-            // One transaction, so the place is never without its previous assignment and without the new one.
-            await db.SaveChangesAsync(cancellationToken);
-            return AssignStatus.Assigned;
-        }
-        catch (DbUpdateException)
-        {
-            db.ChangeTracker.Clear();
-
-            // Another request assigned the same place after it was read above, so what was agreed to is out of date.
-            int? savedId = await Current.Where(IsFor(place)).Select(a => (int?)a.Id).SingleOrDefaultAsync(cancellationToken);
-            if (savedId != current?.Id)
-                return AssignStatus.ImpactChanged;
-            throw;
-        }
+        await db.SaveNewOwnersAsync(
+            db.Locations.Where(IsLocationWithin(place)),
+            new BusinessCalendar(timeProvider).Today,
+            leaveAt: null,
+            cancellationToken);
+        return AssignStatus.Assigned;
     }
 
     private async Task<TerritoryPage> CoverAsync(

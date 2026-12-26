@@ -74,11 +74,15 @@ h2 + .actions {
     margin-block: 1rem;
 }
 
-h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .places + .form-row {
+form + #impact {
+    margin-top: 1.5rem;
+}
+
+h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .actions, .form-row + .table-scroll, .places + .form-row {
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .card p a, .table a, .places div a {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn), #outcome a {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -126,13 +130,50 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .places div > span + * {
-    flex-shrink: 0;
     align-self: center;
+}
+
+.places div > span + :not(span) {
+    flex-shrink: 0;
+}
+
+/* A name and a link line up with the taller button beside them. */
+.places div:has(> .actions), .places .actions {
+    align-items: center;
+}
+
+/* Hidden words in a link scroll with the table instead of widening the page. */
+.table .cell-action {
+    position: relative;
 }
 
 /* A short link in a narrow column stays in one piece. */
 .table .cell-action a {
     overflow-wrap: normal;
+}
+
+/* A date and time stay in one piece while the table scrolls. */
+.table time {
+    white-space: nowrap;
+}
+
+/* The overview's counts. The headings wrap so that all of them fit beside the name. */
+.table .count {
+    position: relative;
+    text-align: right;
+    white-space: normal;
+}
+
+.table .count a {
+    display: inline-block;
+    min-width: 1.5rem;
+    padding-block: .25rem;
+    font-weight: 700;
+    overflow-wrap: normal;
+}
+
+.table-scroll + p {
+    margin-top: 1rem;
 }
 
 .impact {
@@ -168,11 +209,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     overflow-wrap: anywhere;
 }
 
-.day h3, .day p {
+.day h4, .day p {
     margin: 0;
 }
 
-.day h3 {
+.day h4 {
     font-size: 1rem;
 }
 
@@ -184,9 +225,17 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     color: inherit;
 }
 
+.card h2 + .alert {
+    margin-top: 1rem;
+}
+
 .alert-warning {
     background: #fef6e0;
     color: var(--text);
+}
+
+.overlaps li + li {
+    margin-top: .75rem;
 }
 
 .found {
@@ -218,6 +267,42 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: .25rem;
 }
 
+/* What belongs to a Master Location: its branches, Agreed Ranges and Range Proposals. */
+.listed {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.listed li {
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.listed strong {
+    display: block;
+    color: var(--text);
+    font-size: 1.1rem;
+}
+
+.listed li > span {
+    display: block;
+}
+
+.listed a, .listed a strong {
+    color: var(--accent);
+}
+
+.listed + p, .listed + h3 {
+    margin: 1rem 0 0;
+}
+
+.listed + h3 {
+    margin-bottom: .75rem;
+}
+
 /* Recording a call. */
 .choices {
     display: flex;
@@ -242,6 +327,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .choices input, .stock-line > label input {
+    flex: none;
     width: 1.25rem;
     height: 1.25rem;
     accent-color: var(--accent);
@@ -286,9 +372,9 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     display: none;
 }
 
-/* A phone Call leaves out the suggestions that the rep has said nothing about. The Count box has a blank
-   placeholder, so that this can tell whether it is empty. */
-.call-form:has([value="Phone"]:checked) .suggested:not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
+/* A phone Call leaves out the suggestions that the rep has said nothing about, unless the rep is currently
+   editing the row. The Count box has a blank placeholder, so that this can tell whether it is empty. */
+.call-form:has([value="Phone"]:checked) .suggested:not(:focus-within):not(:has([type="checkbox"]:checked, [type="text"]:not(:placeholder-shown))) {
     display: none;
 }
 
@@ -302,8 +388,123 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
-/* The quantity is only for a product that is marked as Run-out. */
-form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out {
+/* A visit gets a new due date or another rep only with the decision that needs it. */
+.decision-form:not(:has(option[value="Extend"]:checked)) .extend-only,
+.decision-form:not(:has(option[value="Cover"]:checked)) .cover-only {
+    display: none;
+}
+
+/* The visits to leave are only listed for a manager who chooses for each. */
+.handover-form:not(:has([value="Choose"]:checked)) .each-visit {
+    display: none;
+}
+
+.handover-form .options input {
+    flex: none;
+}
+
+/* Only a visit that was missed has a reason, and only a Range change that is rejected. */
+.missed-visits li:not(:has([value="Missed"]:checked)) .missed-only,
+.range-decisions li:not(:has([value="Reject"]:checked)) .reject-only {
+    display: none;
+}
+
+/* A Prospect beside what it is likely to be. */
+.compare tbody td, .compare thead th {
+    min-width: min(11rem, 28vw);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.compare tbody th {
+    vertical-align: top;
+    white-space: normal;
+}
+
+.visit-notes + .visit-notes {
+    margin-top: 1rem;
+}
+
+.visit-notes p {
+    margin: .25rem 0 0;
+}
+
+.duplicate-decision .choice {
+    flex-basis: 100%;
+}
+
+.duplicate-decision .choice p {
+    margin: 0 0 0 1.75rem;
+    color: var(--muted);
+}
+
+.missed-visits h2 {
+    margin-top: 1.5rem;
+}
+
+.missed-visits .tier-product a, #decided .tier-product a {
+    color: var(--accent);
+}
+
+.missed-visits li > .choices, .range-decisions li > .choices {
+    margin: 0;
+}
+
+.missed-visits li > .missed-only, .range-decisions li > .reject-only {
+    flex: 1 1 100%;
+}
+
+.decision-form {
+    flex: 2 1 24rem;
+}
+
+.counts + .decision-form, .counts + .alert {
+    margin-top: 1.25rem;
+}
+
+/* A price-list tier has no % off. */
+.tier-form:has([value="PriceList"]:checked) .percentage-only {
+    display: none;
+}
+
+.promotion-form > * + * {
+    margin-top: 1rem;
+}
+
+.bundle-items {
+    display: grid;
+    gap: 1rem;
+    border: 0;
+    margin: 1rem 0 0;
+    padding: 0;
+}
+
+.bundle-items legend {
+    padding: 0;
+    margin-bottom: .5rem;
+    font-weight: 600;
+}
+
+.promotion-form:has([value="Free"]:checked) .discounted-only,
+.promotion-form:not(:has([value="PriceTiers"]:checked)) .tiers-only,
+.promotion-form:not(:has([value="Customers"]:checked)) .customers-only {
+    display: none;
+}
+
+/* Keeps the price boxes of every product in one column, beside names of any length. */
+.products .tier-product {
+    flex: 1 1 16rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.products + .actions {
+    margin-top: 1.25rem;
+}
+
+/* The quantity is only for a product that is marked as Run-out, and the day for one that is Temporarily Unavailable. */
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run-out,
+form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:checked)) .for-temporarily-unavailable {
     display: none;
 }
 
@@ -336,6 +537,14 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
 .popover h2 {
     margin: 0;
     font-size: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.popover .field + .field {
+    margin-top: 1rem;
+}
+
+.override-reason {
     overflow-wrap: anywhere;
 }
 
@@ -391,6 +600,10 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     border-bottom: 1px solid var(--border-control);
 }
 
+.actions + .tabs, main > .actions + .card {
+    margin-top: 1.25rem;
+}
+
 .tabs a {
     display: inline-flex;
     align-items: center;
@@ -406,10 +619,29 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     font-weight: 700;
 }
 
-.products .notice {
+.notice {
+    display: flex;
+    gap: .375rem;
     border-left: .25rem solid #e8ad41;
     margin-top: .25rem;
     padding-left: .5rem;
+}
+
+/* Keeps a row short where the table scrolls sideways on a phone. */
+.table .notice {
+    min-width: 14rem;
+}
+
+.notice .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .order-total {
@@ -473,6 +705,410 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     flex-basis: 100%;
 }
 
+/* A price that opens the ones that it was chosen from. */
+.line-price > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.offers h3 {
+    margin: 1.5rem 0 .5rem;
+    font-size: 1rem;
+}
+
+.offers .alert p {
+    margin: 0;
+}
+
+.offers li {
+    overflow-wrap: anywhere;
+}
+
+.break-prompt {
+    margin: .25rem 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.line-price table {
+    border-collapse: collapse;
+    margin-bottom: .5rem;
+}
+
+.line-price :is(th, td) {
+    border-top: 1px solid var(--border);
+    padding: .375rem .75rem .375rem 0;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+}
+
+/* Only a long tier name is split. A price stays in one piece. */
+.line-price td {
+    overflow-wrap: normal;
+}
+
+.line-price thead th {
+    border-top: 0;
+    color: var(--muted);
+}
+
+.line-price .winner :is(th, td) {
+    font-weight: 700;
+}
+
+/* What replaces a product, on a line of its own beneath it. */
+.replacements {
+    flex-basis: 100%;
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.replacements > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.replacements > .products {
+    margin: 0;
+}
+
+.replacements > .products > li:first-child {
+    border-top: 0;
+}
+
+/* An Agreed Range on the order pad of a branch, which opens and closes. */
+.agreed-products {
+    border-top: 1px solid var(--border);
+    margin: 1rem 0;
+}
+
+.agreed-products > summary {
+    padding: .75rem .25rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.agreed-products > summary h3 {
+    display: inline;
+    margin-right: .5rem;
+    font-size: 1rem;
+}
+
+.agreed-products > summary span {
+    color: var(--muted);
+}
+
+.agreed-products > .products {
+    margin-top: 0;
+}
+
+/* One order for several branches of a chain. */
+.branch-choices {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 0;
+}
+
+.branch-choices label {
+    align-items: flex-start;
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+    overflow-wrap: anywhere;
+}
+
+.branch-choices small {
+    display: block;
+    color: var(--muted);
+}
+
+.branch-summary {
+    color: var(--text);
+    font-weight: 700;
+}
+
+/* It stays in view while the rep goes down a long list of branches. */
+.branch-quantities > .branch-summary {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 1rem 0;
+    padding-block: .5rem;
+    background: var(--surface);
+}
+
+.branch-quantities > .field {
+    margin-top: 1rem;
+}
+
+.branch-quantities h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.branch-quantities li {
+    flex-wrap: nowrap;
+}
+
+.branch-quantities li:has(.field-validation-error) {
+    flex-wrap: wrap;
+}
+
+.branch-quantities li > div {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.branch-quantity {
+    flex: none;
+    width: 6rem;
+    min-height: 2.75rem;
+    padding: .5rem .65rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.branch-error:has(.field-validation-error) {
+    flex-basis: 100%;
+}
+
+/* A wide screen has the products and branches of that order in a grid instead. branch-grid.js uses the same width. */
+.branch-grid {
+    display: none;
+}
+
+@media (min-width: 64rem) and (scripting: enabled) {
+    .branch-grid {
+        display: block;
+    }
+
+    .card:has(.branch-grid) .by-product {
+        display: none;
+    }
+
+    body:has(.branch-grid) .container {
+        max-width: 100rem;
+    }
+}
+
+.grid-status {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    min-height: 2.75rem;
+}
+
+/* The headings, the products and the totals stay in view while the rest scrolls, and never cover the box in use. */
+.branch-grid .table-scroll {
+    max-height: 80vh;
+    overflow: auto;
+    scroll-padding: 9rem 8rem 11rem 23rem;
+    border: 1px solid var(--border);
+}
+
+.branch-grid .table {
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.branch-grid .table > * > tr > * {
+    min-width: 6.75rem;
+    padding: .5rem;
+    background: var(--surface);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    vertical-align: top;
+}
+
+.branch-grid .table > * > tr > th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    width: 15rem;
+    min-width: 15rem;
+    max-width: 15rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    font-weight: 400;
+}
+
+.branch-grid .table > * > tr > .grid-all {
+    position: sticky;
+    left: 15rem;
+    z-index: 1;
+    border-right: 1px solid var(--border-control);
+}
+
+.branch-grid .table > * > tr > .grid-total {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    min-width: 7rem;
+    border-left: 1px solid var(--border-control);
+    font-weight: 700;
+}
+
+.branch-grid .table > thead > tr > th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    max-width: 8rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: bottom;
+    border-bottom-color: var(--border-control);
+    font-size: .875rem;
+    font-weight: 700;
+}
+
+.branch-grid .table > tfoot > tr > * {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    border-top: 1px solid var(--border-control);
+    border-bottom: 0;
+    font-weight: 700;
+}
+
+.branch-grid .table > thead > tr > :is(:first-child, .grid-all, .grid-total),
+.branch-grid .table > tfoot > tr > :is(:first-child, .grid-all, .grid-total) {
+    z-index: 3;
+    font-weight: 700;
+}
+
+.branch-grid thead small {
+    display: block;
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.branch-grid thead .grid-closed {
+    color: var(--danger-text);
+}
+
+.branch-grid .table > tbody > .grid-section > th {
+    max-width: none;
+    background: var(--bg);
+    font-weight: 700;
+}
+
+.grid-section span {
+    position: sticky;
+    left: .5rem;
+}
+
+.branch-grid .table > tbody > tr > .grid-more {
+    text-align: left;
+}
+
+.grid-more .btn {
+    position: sticky;
+    left: .5rem;
+}
+
+.btn[hidden] {
+    display: none;
+}
+
+.branch-grid td input {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: .5rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    color: var(--muted);
+    font: inherit;
+    text-align: right;
+}
+
+.branch-grid .grid-all input {
+    color: var(--text);
+    font-weight: 600;
+}
+
+/* Lines up with the text in the boxes. */
+.branch-grid .table > tbody > tr > td:not(:has(input, .btn)) {
+    padding-top: 1.15rem;
+}
+
+/* A branch that keeps its own quantity. */
+.branch-grid .adjusted {
+    border-width: 2px;
+    border-color: var(--accent);
+    color: var(--text);
+    font-weight: 700;
+}
+
+.branch-grid input[aria-invalid] {
+    border-color: var(--danger-text);
+    background: var(--danger-bg);
+}
+
+.branch-grid tbody .actions:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
+.branch-grid tbody .actions {
+    margin-top: .25rem;
+}
+
+/* A short row leaves more products in view. */
+.branch-grid tbody .actions .btn {
+    padding: .15rem .6rem;
+    font-size: .875rem;
+}
+
+/* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
+.not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.not-supplied h3, .not-supplied li p {
+    margin: 0;
+}
+
+.not-supplied h3 {
+    font-size: 1rem;
+}
+
+.not-supplied h3 a {
+    color: var(--accent);
+}
+
+.not-supplied .counts li {
+    display: list-item;
+    border: 0;
+    padding: .25rem 0;
+}
+
+.not-supplied form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+}
+
+.not-supplied .told {
+    background: var(--bg);
+}
+
+.not-supplied .told, .not-supplied .told a {
+    color: var(--muted);
+}
+
 .stock-line {
     display: flex;
     flex-wrap: wrap;
@@ -482,6 +1118,18 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
 
 .stock-line .field {
     flex: 0 0 6rem;
+}
+
+/* A line of its own beneath Low. It starts empty, and then neither takes room nor widens the line above it. */
+.low-hint {
+    flex: 0 0 100%;
+    contain: inline-size;
+    margin-right: -1rem; /* The gap before it. */
+    font-weight: 600;
+}
+
+.low-hint:empty {
+    flex-basis: 0;
 }
 
 .summary dt {
@@ -494,6 +1142,39 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
 
 .summary a, .call-help a {
     color: var(--accent);
+}
+
+/* A location's position. */
+#set-position p {
+    margin: .5rem 0;
+}
+
+.revert p {
+    margin-top: 0;
+}
+
+/* A location's temporary closure. */
+.closure {
+    margin-bottom: 1rem;
+}
+
+/* The form that fixes a gap opens beneath its location. */
+.places li > .fix {
+    display: block;
+    border-top: 0;
+    border-left: .25rem solid var(--accent);
+    margin-bottom: 1rem;
+    padding: .25rem 0 .25rem 1rem;
+}
+
+.fix h3 {
+    margin: 0 0 .75rem;
+    font-size: 1rem;
+}
+
+.places .gap-detail {
+    display: block;
+    color: var(--muted);
 }
 
 /* Keeps the line breaks that the rep typed. */
@@ -512,6 +1193,13 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
         flex-wrap: wrap;
     }
 
+    .places div > span + *,
+    .places div > span + :not(span) {
+        flex-shrink: 1;
+        min-width: 0;
+        max-width: 100%;
+    }
+
     .auth-controls {
         margin-left: auto;
     }
@@ -523,4 +1211,519 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="RunOut"]:checked)) .for-run
     .form-row > .btn {
         margin-top: 0;
     }
+}
+
+/* What a rep holds, with counties inside their region and towns inside their county. */
+.areas {
+    border: 0;
+    margin: 0 0 1.25rem;
+    padding: 0;
+}
+
+.areas legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.areas ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.areas details {
+    margin-left: 1.75rem;
+}
+
+.areas details ul {
+    border-left: .25rem solid var(--border);
+    padding-left: .75rem;
+}
+
+.areas label {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    overflow-wrap: anywhere;
+}
+
+.areas input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.areas summary {
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.area-count, .held-by-other {
+    color: var(--muted);
+}
+
+.area-count {
+    margin-left: .75rem;
+}
+
+.held-by-other {
+    display: block;
+    min-height: 2.75rem;
+    align-content: center;
+}
+
+.transfer-offer {
+    margin-bottom: 1.25rem;
+}
+
+/* A town with its unassigned locations beneath it. */
+.town-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem 1rem;
+}
+
+.town-heading h2 {
+    overflow-wrap: anywhere;
+}
+
+.town-heading + .fix {
+    border-left: .25rem solid var(--accent);
+    margin-top: 1rem;
+    padding: .25rem 0 .25rem 1rem;
+}
+
+/* The offer to move the rest of a town beneath the message that a visit moved. */
+#town-move {
+    margin-top: 1.25rem;
+}
+
+/* A rep's planner: the week beside the visits that have no day yet. */
+.planner {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 1.5rem;
+    margin-top: 1.5rem;
+}
+
+.week, .visits {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.week > li {
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+}
+
+.week > .today {
+    background: var(--bg);
+}
+
+.planner h3 {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: 0;
+    font-size: 1rem;
+}
+
+.planner .towns h3, .planner .pin-help + h3 {
+    margin-top: 1rem;
+}
+
+.week p, .visits p {
+    margin: .25rem 0 0;
+}
+
+/* The day is too full. */
+.week .notice {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.visits > li {
+    border-left: .25rem solid var(--border);
+    margin-top: .5rem;
+    padding: .25rem .75rem;
+}
+
+.visits a:not(.btn) {
+    display: inline-block;
+    padding-block: .25rem;
+    color: var(--accent);
+}
+
+.visits a[data-location] {
+    font-weight: 600;
+}
+
+/* The Location that is selected, in the week, on the list and beneath the map. */
+.visits > li[aria-current], .visits > li:has(> [aria-current]) {
+    background: #fef6e0;
+    border-left-color: var(--accent);
+}
+
+/* My Leads. */
+.visits > [id^="lead-"] > .actions {
+    margin-top: .5rem;
+}
+
+/* Rep home. */
+#today h3, #upcoming h3 {
+    margin-top: 1.25rem;
+}
+
+/* The page opens at the visit that was moved, or at its button, beneath the message. */
+#visit-sequence li, #visit-sequence button {
+    scroll-margin-top: 12rem;
+}
+
+#visit-sequence .actions {
+    margin-block: .5rem;
+}
+
+#visit-sequence [draggable="true"] {
+    cursor: grab;
+}
+
+/* Where the visit goes that is being dragged. */
+#visit-sequence .drop-before {
+    box-shadow: 0 -.25rem var(--accent);
+}
+
+#visit-sequence .drop-after {
+    box-shadow: 0 .25rem var(--accent);
+}
+
+#upcoming details {
+    margin-top: .75rem;
+}
+
+/* Only the Location that is selected can be given a day, which keeps the lists short. */
+.visits > li:not([aria-current], :has(> [aria-current])) > .visit-day {
+    display: none;
+}
+
+.visit-day, .visit-day form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .5rem;
+}
+
+.visit-day {
+    padding-block: .5rem;
+}
+
+.visit-day label {
+    display: grid;
+    gap: .25rem;
+    font-weight: 600;
+}
+
+.visit-day label, .visit-day select, .visit-day input {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.visit-day select, .visit-day input {
+    padding: .5rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    background: var(--surface);
+    font: inherit;
+}
+
+#late-visit {
+    margin-top: 1rem;
+}
+
+.planner [draggable="true"] {
+    cursor: grab;
+}
+
+.drop-target {
+    outline: 3px dashed var(--accent);
+    outline-offset: -3px;
+}
+
+/* The list is long, and the page stays where the rep was. */
+.planner-message {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin-top: 1rem;
+}
+
+/* The colour and the letters of a day, in the week and on the map. */
+.day-mark {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    color: #ffffff;
+    font-size: .8rem;
+    font-weight: 700;
+    line-height: 1;
+    vertical-align: middle;
+}
+
+.day-monday { background: #1d4ed8; }
+.day-tuesday { background: #b45309; }
+.day-wednesday { background: #7e22ce; }
+.day-thursday { background: #0e7490; }
+.day-friday { background: #be123c; }
+.day-saturday { background: #4d7c0f; }
+.day-sunday { background: #475569; }
+
+.day-none {
+    background: #ffffff;
+    border: .25rem solid var(--text);
+}
+
+.map-frame {
+    overflow: auto;
+    aspect-ratio: 4 / 3;
+    margin-top: 1rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+}
+
+.map {
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    background: var(--bg);
+}
+
+.map > * {
+    position: absolute;
+    transform: translate(-50%, -50%);
+}
+
+.pin {
+    text-decoration: none;
+}
+
+.pin:hover, .pin:focus-visible {
+    z-index: 1;
+}
+
+.pin[aria-current] {
+    z-index: 2;
+    width: 2.25rem;
+    height: 2.25rem;
+    box-shadow: 0 0 0 .25rem #e8ad41, 0 0 0 .375rem var(--text);
+}
+
+/* The name of a town stands beneath its pins. */
+.map-town {
+    transform: translate(-50%, .9rem);
+    color: var(--muted);
+    font-size: .85rem;
+    white-space: nowrap;
+}
+
+.map-scale {
+    left: .5rem;
+    bottom: .5rem;
+    transform: none;
+    border: 1px solid var(--text);
+    border-top: 0;
+    font-size: .75rem;
+    line-height: 1.25;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.pin-details > li:not([aria-current]), .pin-details:has(> [aria-current]) + .pin-help {
+    display: none;
+}
+
+@media (max-width: 46rem) {
+    .planner {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+}
+
+/* Side by side, a long list scrolls beside the week instead of leaving it behind. */
+@media (min-width: 46.01rem) {
+    .planner .towns {
+        max-height: 48rem;
+        overflow-y: auto;
+    }
+}
+
+/* The campaign that a visit is for, with the reason in words beside its icon. */
+.campaign {
+    display: flex;
+    gap: .375rem;
+    margin-top: .25rem;
+    overflow-wrap: anywhere;
+}
+
+.reason-icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.reason-red {
+    color: #b3261e;
+}
+
+.reason-amber {
+    color: #8a5300;
+}
+
+.reason-green {
+    color: #1b6e3c;
+}
+
+.reason-purple {
+    color: #6b3fa0;
+}
+
+.reason-blue {
+    color: #1a5a9e;
+}
+
+.reason-grey {
+    color: #4a5560;
+}
+
+/* A Due Reason Type in its list, with its icon beside the words. */
+.reason-type {
+    display: flex;
+    gap: .5rem;
+}
+
+/* What a rep records for a campaign on a Call, one outcome to a line. */
+.outcome-choice {
+    flex-direction: column;
+    gap: 0;
+}
+
+.outcome-choice .about {
+    margin-bottom: .5rem;
+}
+
+.outcome-choice small {
+    display: block;
+}
+
+/* The locations of a new campaign, with who visits each at the end of its line. */
+.campaign-locations .choices + .choices {
+    margin-top: 1.5rem;
+}
+
+.campaign-locations .choices > p, .outcome-list > p {
+    flex-basis: 100%;
+    margin: 0 0 .5rem;
+}
+
+.who-visits, .outcome-list ol {
+    flex-basis: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.who-visits > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+    border-top: 1px solid var(--border);
+    padding-block: .375rem;
+    overflow-wrap: anywhere;
+}
+
+.who-visits > li > :first-child {
+    flex: 1 1 20rem;
+}
+
+.who-visits select {
+    flex: 0 1 20rem;
+    min-width: 0;
+}
+
+/* How far a campaign is, and its visits by rep. */
+.campaign-done {
+    margin-bottom: .5rem;
+}
+
+#progress progress {
+    width: 100%;
+    max-width: 30rem;
+    height: 1rem;
+    accent-color: var(--accent);
+}
+
+.campaign-rep > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.campaign-rep ~ .actions {
+    margin-top: 1rem;
+}
+
+.campaign-rep a {
+    color: var(--accent);
+}
+
+.campaign-rep label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+}
+
+.campaign-rep input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.outcome-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem 1rem;
+    margin-bottom: .5rem;
+}
+
+.outcome-list li > input {
+    flex: 0 1 24rem;
+    width: auto;
+    height: auto;
+    min-width: 0;
 }

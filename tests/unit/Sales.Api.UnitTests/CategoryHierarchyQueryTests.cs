@@ -33,7 +33,7 @@ public sealed class CategoryHierarchyQueryTests(ITestOutputHelper output) : IAsy
         _categories = new CategoryStore(_db);
         _catalog = new CatalogStore(_db, TimeProvider.System);
         _productSearch = new ProductSearchStore(_db);
-        _repProducts = new RepProductStore(_db);
+        _repProducts = new RepProductStore(_db, TimeProvider.System);
     }
 
     public async ValueTask DisposeAsync()
@@ -141,6 +141,15 @@ public sealed class CategoryHierarchyQueryTests(ITestOutputHelper output) : IAsy
         Assert.Equal(2, _recorder.Commands.Count);
         AssertUncountedCategoriesCommand(_recorder.Commands[0]);
         AssertScopedCatalogItemsCommand(_recorder.Commands[1], unrelatedRoot, unrelatedChild);
+
+        // Head Office (repId: null) sees all paths with only the uncounted Categories query and zero CatalogItems queries.
+        _recorder.Clear();
+        IReadOnlyDictionary<int, IReadOnlyList<string>> headOffice = await _repProducts.ReadCategoryPathsAsync(
+            null, [health, controlled, emptyUnderControlled, emptyUnderHealth, archivedUnderHealth]);
+
+        Assert.Equal(5, headOffice.Count);
+        Assert.Equal(["Health", "Controlled", "Empty Controlled"], headOffice[emptyUnderControlled]);
+        AssertSingleUncountedCategoriesQuery(_recorder.Commands);
 
         _ = plasters;
     }

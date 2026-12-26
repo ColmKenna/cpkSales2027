@@ -37,8 +37,10 @@ internal static class ProductRangeEndpoints
         ranges.MapPost("/{rangeId:int}/unarchive", UnarchiveAsync);
     }
 
-    private static async Task<IResult> ListAsync(ProductRangeStore store, CancellationToken cancellationToken) =>
-        Results.Ok(await store.ListAsync(cancellationToken));
+    /// <param name="archived">Whether to list the archived ranges instead of the active ones.</param>
+    private static async Task<IResult> ListAsync(
+        ProductRangeStore store, CancellationToken cancellationToken, bool archived = false) =>
+        Results.Ok(await store.ListAsync(archived, cancellationToken));
 
     /// <param name="after">The SKU to list the range's products after.</param>
     private static async Task<IResult> FindAsync(

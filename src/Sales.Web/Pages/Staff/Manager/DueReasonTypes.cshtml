@@ -1,0 +1,128 @@
+@page "/manager/due-reason-types"
+@model Sales.Web.Pages.Staff.Manager.DueReasonTypesModel
+@{
+    ViewData["Title"] = "Due Reason Types";
+    MaintainedReasonTypeDto? changing = Model.ToChange;
+    MaintainedReasonTypeDto[] active = [.. Model.Types.Where(item => !item.IsArchived)];
+    MaintainedReasonTypeDto[] archived = [.. Model.Types.Where(item => item.IsArchived)];
+}
+@functions {
+    private string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == Microsoft.AspNetCore.Mvc.ModelBinding.ModelValidationState.Invalid
+            ? "true"
+            : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Campaigns">Campaigns</a>
+    <span aria-current="page">Due Reason Types</span>
+</nav>
+<h1>Due Reason Types</h1>
+<p>The kinds of reason that you can give for a campaign or a one-off visit. Reps see the icon and name with each visit.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ToArchive is { } asked)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Archive @asked.Type.Name?</h2>
+        <p>@asked.UseText. Campaigns and visits that have it keep it, but you can't choose it for new ones while it is
+            archived. You can un-archive it later.</p>
+        <form method="post" class="actions" asp-page="./DueReasonTypes" asp-page-handler="Archive">
+            <input type="hidden" name="typeId" value="@asked.Type.Id" />
+            <button class="btn btn-primary" type="submit">Archive type</button>
+            <a class="btn btn-secondary" asp-page="./DueReasonTypes">Keep @asked.Type.Name active</a>
+        </form>
+    </section>
+}
+<section class="card" aria-labelledby="form-heading">
+    <h2 id="form-heading">@(changing is null ? "Add a type" : $"Change {changing.Type.Name}")</h2>
+    @if (changing is not null)
+    {
+        <p>@changing.UseText. The change shows wherever the type is used, also on earlier visits.</p>
+    }
+    <form method="post" asp-page="./DueReasonTypes" asp-page-handler="Save">
+        @if (changing is not null)
+        {
+            <input type="hidden" name="ChangeId" value="@changing.Type.Id" />
+        }
+        <div class="form-row">
+            <div class="field">
+                <label for="name">Name</label>
+                <input id="name" name="Name" value="@Model.Name" required autocomplete="off" maxlength="@CampaignRules.MaxReasonTypeNameLength"
+                       aria-describedby="name-error" aria-invalid="@Invalid(nameof(Model.Name))" />
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+        </div>
+        <fieldset class="choices" aria-describedby="icon-error">
+            <legend>Icon</legend>
+            @foreach (string icon in DueReasonTypeDto.Icons)
+            {
+                <label><input type="radio" name="Icon" value="@icon" required checked="@(icon == Model.Icon)" /> <partial name="_ReasonIcon" model="@(new DueReasonTypeDto(0, icon, icon, "Grey"))" /> @icon</label>
+            }
+            <span id="icon-error" asp-validation-for="Icon"></span>
+        </fieldset>
+        <fieldset class="choices" aria-describedby="colour-error">
+            <legend>Colour</legend>
+            @foreach (string colour in DueReasonTypeDto.Colours)
+            {
+                <label><input type="radio" name="Colour" value="@colour" required checked="@(colour == Model.Colour)" /> <partial name="_ReasonIcon" model="@(new DueReasonTypeDto(0, colour, Model.Icon ?? "Flag", colour))" /> @colour</label>
+            }
+            <span id="colour-error" asp-validation-for="Colour"></span>
+        </fieldset>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">@(changing is null ? "Add type" : "Save changes")</button>
+            @if (changing is not null)
+            {
+                <a class="btn btn-secondary" asp-page="./DueReasonTypes">Cancel</a>
+            }
+        </div>
+    </form>
+</section>
+<section class="card">
+    <h2>In this list</h2>
+    @if (active.Length == 0)
+    {
+        <p>Every type is archived, so a campaign or one-off visit can't have one.</p>
+    }
+    else
+    {
+        <ul class="places">
+            @foreach (MaintainedReasonTypeDto item in active)
+            {
+                <li>
+                    <div>
+                        <span class="reason-type"><partial name="_ReasonIcon" model="item.Type" /> <span>@item.Type.Name · @item.UseText</span></span>
+                        <div class="actions">
+                            <a class="btn btn-secondary" asp-page="./DueReasonTypes" asp-route-changeId="@item.Type.Id">Change<span class="sr-only">: @item.Type.Name</span></a>
+                            <a class="btn btn-secondary" asp-page="./DueReasonTypes" asp-route-archiveId="@item.Type.Id">Archive<span class="sr-only">: @item.Type.Name</span></a>
+                        </div>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+@if (archived.Length > 0)
+{
+    <section class="card">
+        <h2>Archived</h2>
+        <ul class="places">
+            @foreach (MaintainedReasonTypeDto item in archived)
+            {
+                <li>
+                    <div>
+                        <span class="reason-type"><partial name="_ReasonIcon" model="item.Type" /> <span>@item.Type.Name · @item.UseText</span></span>
+                        <form method="post" class="actions" asp-page="./DueReasonTypes" asp-page-handler="Unarchive">
+                            <input type="hidden" name="typeId" value="@item.Type.Id" />
+                            <a class="btn btn-secondary" asp-page="./DueReasonTypes" asp-route-changeId="@item.Type.Id">Change<span class="sr-only">: @item.Type.Name</span></a>
+                            <button class="btn btn-secondary" type="submit">Un-archive<span class="sr-only">: @item.Type.Name</span></button>
+                        </form>
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}

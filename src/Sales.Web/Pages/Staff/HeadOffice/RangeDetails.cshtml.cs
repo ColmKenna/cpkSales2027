@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Shows one Range with its products. An archived one can only be read, copied and un-archived.</summary>
-public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RangeDetailsModel(HeadOfficeRangeClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int RangeId { get; set; }
 
@@ -43,7 +43,7 @@ public sealed class RangeDetailsModel(SalesAuthorizedApiClient api) : StaffDataP
         StatusMessage = range switch
         {
             { WasArchived: false } => $"{range.Name} is Active already, so nothing changed.",
-            { BackOnSale: 0 } => $"Un-archived {range.Name}. No product was off sale.",
+            { BackOnSale: 0 } => $"Un-archived {range.Name}. No product came back on sale.",
             { BackOnSale: 1 } => $"Un-archived {range.Name}. 1 product is Active again.",
             _ => $"Un-archived {range.Name}. {range.BackOnSale} products are Active again."
         };

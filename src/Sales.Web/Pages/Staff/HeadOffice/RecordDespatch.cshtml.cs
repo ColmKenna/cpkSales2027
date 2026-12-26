@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Copies what the warehouse reports that it sent of an accepted order. The form starts with everything that is
 ///     outstanding, sent today.
 /// </summary>
-public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RecordDespatchModel(HeadOfficeOrdersClient api) : StaffDataPageModel
 {
     private const string DateFormat = "yyyy-MM-dd";
 
@@ -41,6 +41,9 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
 
     public string? ErrorMessage { get; private set; }
     public HeadOfficeOrderDetailsDto Order { get; private set; } = null!;
+
+    /// <summary>How many products on the order have been sent in full.</summary>
+    public int Finished { get; private set; }
 
     /// <summary>The products that still have something to send, in the same order as <see cref="Lines" />.</summary>
     public SavedOrderLineDto[] Outstanding { get; private set; } = [];
@@ -171,7 +174,10 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
             return RedirectToPage("./OrderDetails", new { OrderId });
         }
 
-        Outstanding = [.. Order.Lines.Where(line => line.Outstanding > 0)];
+        // The warehouse reports each product as a whole, also when some of it is free of charge.
+        SavedOrderLineDto[] products = [.. Order.Lines.GroupBy(line => line.ProductId).Select(Combine)];
+        Outstanding = [.. products.Where(line => line.Outstanding > 0)];
+        Finished = products.Length - Outstanding.Length;
         Dictionary<Guid, string?> entered = Lines
             .DistinctBy(line => line.ProductId)
             .ToDictionary(line => line.ProductId, line => line.Quantity);
@@ -186,5 +192,17 @@ public sealed class RecordDespatchModel(SalesAuthorizedApiClient api) : StaffDat
             })
         ];
         return null;
+
+        static SavedOrderLineDto Combine(IEnumerable<SavedOrderLineDto> lines) => lines.Aggregate((one, other) => one with
+        {
+            Quantity = one.Quantity + other.Quantity,
+            Despatches =
+            [
+                .. one.Despatches.Concat(other.Despatches)
+                    .GroupBy(despatch => despatch.On, despatch => despatch.Quantity)
+                    .OrderBy(day => day.Key)
+                    .Select(day => new LineDespatchDto(day.Key, day.Sum()))
+            ]
+        });
     }
 }

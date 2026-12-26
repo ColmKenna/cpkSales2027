@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features;
@@ -13,7 +14,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     private const string Aoife = "rep-aoife";
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly Clock _clock = new() { Now = Morning };
+    private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private RepLocationStore _store = null!;
@@ -29,7 +30,14 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
         _db = _database.CreateContext();
         var geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
-        _store = new RepLocationStore(_db, _coverage);
+        _store = new RepLocationStore(
+            _db,
+            _coverage,
+            new LocationPositionStore(_db, _coverage, _clock),
+            new TemporaryClosureStore(_db, _coverage, _clock),
+            new RepProductStore(_db, _clock),
+            new ChainStore(_db, _coverage, new RepProductStore(_db, _clock), new BusinessCalendar(_clock)),
+            new BusinessCalendar(_clock));
         _leinster = new PlaceKey(CoverageLevel.Region, (await geography.AddAsync("Leinster", null, null)).Place!.Id);
         _wicklow = new PlaceKey(
             CoverageLevel.County, (await geography.AddAsync("Wicklow", _leinster.Id, null)).Place!.Id);
@@ -120,13 +128,32 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ReturnNull_When_ContinuingAfterALocationTheRepDoesNotOwn()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        PlaceKey owned = await AddLocationAsync(customer, "Arklow shop", _arklow);
+        PlaceKey foreign = await AddLocationAsync(customer, "Byrne shop", _rathdrum);
+        PlaceKey unassigned = await AddLocationAsync(customer, "Unassigned shop", _rathdrum);
+        await AssignAsync(owned, Colm);
+        await AssignAsync(foreign, Aoife);
+
+        Assert.NotNull(await _store.SearchAsync(Colm, null, owned.Id));
+        Assert.Null(await _store.SearchAsync(Colm, null, foreign.Id));
+        Assert.Null(await _store.SearchAsync(Colm, null, unassigned.Id));
+
+        await AssignAsync(owned, Aoife);
+        Assert.Null(await _store.SearchAsync(Colm, null, owned.Id));
+    }
+
+    [Fact]
     public async Task Should_ShowWhoItIsAndWhatHappened_When_TheRepOwnsTheLocation()
     {
         int customer = await AddCustomerAsync("Murphy Group");
         PlaceKey shop = await AddLocationAsync(customer, "Murphy's Rathdrum", _rathdrum);
         await AssignAsync(_wicklow, Colm);
         Assert.Null((await _store.FindAsync(shop.Id, Colm))!.MainContact);
-        await new ContactStore(_db).AddAsync(customer, shop.Id, "Mary Walsh");
+        var contacts = new ContactStore(_db);
+        int mary = (await contacts.AddAsync(customer, shop.Id, "Mary Walsh")).Contact!.Id;
         Call visit = await AddCallAsync(shop, Aoife, Morning);
         LocationOrder accepted = await AddOrderAsync(shop, Aoife, Morning, LocationOrderState.Accepted, visit.Id);
         await AddOrderAsync(shop, Aoife, Morning, LocationOrderState.Draft, visit.Id);
@@ -137,7 +164,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
 
         Assert.True(hub.IsAssigned);
         Assert.Equal(
-            ("Murphy's Rathdrum", "Murphy Group", "Mary Walsh"),
+            ("Murphy's Rathdrum", "Murphy Group", new RepMainContact("Mary Walsh", true)),
             (hub.Location.Name, hub.Customer, hub.MainContact));
         Assert.Equal(("Rathdrum", "Wicklow", "Leinster"),
             (hub.Location.Town.Name, hub.Location.Town.County, hub.Location.Town.Region));
@@ -148,6 +175,9 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
             hub.Recent.Select(activity => ($"{activity.At:HH:mm}", activity.RepName, activity.Channel)));
         Assert.Equal([new RecordedOrder(own.Id, LocationOrderState.Draft)], hub.Recent[0].Orders);
         Assert.Equal([new RecordedOrder(accepted.Id, LocationOrderState.Accepted)], hub.Recent[1].Orders);
+
+        await contacts.SetActiveAsync(customer, shop.Id, mary, false);
+        Assert.Equal(new RepMainContact("Mary Walsh", false), (await _store.FindAsync(shop.Id, Colm))!.MainContact);
     }
 
     [Fact]
@@ -224,7 +254,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     // Each assignment is a day after the one before.
     private async Task AssignAsync(PlaceKey place, string repId)
     {
-        _clock.Now = _clock.Now.AddDays(1);
+        _clock.Advance(TimeSpan.FromDays(1));
         AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
         Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
             place,
@@ -255,12 +285,5 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
         _db.LocationOrders.Add(order);
         await _db.SaveChangesAsync();
         return order;
-    }
-
-    private sealed class Clock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; }
-
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }
