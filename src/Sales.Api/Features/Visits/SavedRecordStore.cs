@@ -34,12 +34,21 @@ internal sealed record SavedOutcome(
     CampaignSummary Campaign, int OutcomeId, bool CompletedVisit, IReadOnlyList<CampaignOutcomeSummary> Choices);
 
 /// <summary>What a rep asked Head Office on a call to change about the ranges of a chain.</summary>
-/// <param name="IsWaiting">Whether Head Office has still to decide it. Until then the rep can take changes off.</param>
+/// <param name="Status">What Head Office decided. While it is only proposed, the rep can take changes off.</param>
+/// <param name="DecidedAt">When they decided it, in the reps' local time, or null.</param>
 /// <param name="Changes">The ranges to assign first, each group by name.</param>
-internal sealed record SavedRangeReview(bool IsWaiting, IReadOnlyList<SavedRangeChange> Changes);
+internal sealed record SavedRangeReview(
+    RangeProposalStatus Status, DateTimeOffset? DecidedAt, IReadOnlyList<SavedRangeChange> Changes);
 
 /// <param name="Name">Null when the reader may not see the range.</param>
-internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind);
+internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind)
+{
+    /// <summary>Whether Head Office confirmed it or rejected it, or null while they have not decided.</summary>
+    public bool? IsConfirmed { get; init; }
+
+    /// <summary>Why they rejected it. Null too when the reader may not see the range, because it can be named there.</summary>
+    public string? RejectionReason { get; init; }
+}
 
 /// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
@@ -351,19 +360,30 @@ internal sealed class SavedRecordStore(
             .Where(p => p.CallId == callId)
             .Select(p => new
             {
-                IsWaiting = p.DecidedAtUtc == null,
-                Changes = p.Changes.Select(change => new SavedRangeChange(
+                p.DecidedAtUtc,
+                Changes = p.Changes.Select(change => new
+                {
                     change.RangeId,
-                    nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
-                    change.Kind)).ToList()
+                    Name = nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
+                    change.Kind,
+                    change.IsConfirmed,
+                    change.RejectionReason
+                }).ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
         return proposal is null
             ? null
             : new SavedRangeReview(
-                proposal.IsWaiting,
+                RangeProposal.StatusOf([.. proposal.Changes.Select(change => change.IsConfirmed)]),
+                proposal.DecidedAtUtc is { } decidedAt ? BusinessCalendar.ToLocal(decidedAt) : null,
                 [
-                    .. proposal.Changes.OrderBy(change => change.Kind)
+                    .. proposal.Changes
+                        .Select(change => new SavedRangeChange(change.RangeId, change.Name, change.Kind)
+                        {
+                            IsConfirmed = change.IsConfirmed,
+                            RejectionReason = change.Name is null ? null : change.RejectionReason
+                        })
+                        .OrderBy(change => change.Kind)
                         .ThenBy(change => change.Name is null)
                         .ThenBy(change => change.Name, StringComparer.OrdinalIgnoreCase)
                 ]);

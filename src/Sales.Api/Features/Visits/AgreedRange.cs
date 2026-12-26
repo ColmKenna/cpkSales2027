@@ -26,6 +26,19 @@ internal enum RangeChangeKind
     Remove
 }
 
+/// <summary>What Head Office decided about a whole <see cref="RangeProposal" />.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RangeProposalStatus>))]
+internal enum RangeProposalStatus
+{
+    /// <summary>It waits for them.</summary>
+    Proposed = 1,
+    Confirmed,
+
+    /// <summary>They confirmed some of its changes and rejected the others.</summary>
+    PartlyConfirmed,
+    Rejected
+}
+
 /// <summary>
 ///     The ranges that a rep asked Head Office to assign to a chain or to remove from it. The rep agreed them with the
 ///     buyer on a call at the Master Location, which says who proposed them, where and when.
@@ -42,7 +55,17 @@ internal sealed class RangeProposal
     /// </summary>
     public DateTimeOffset? DecidedAtUtc { get; set; }
 
+    /// <summary>The Head Office user who decided it, or null while it waits.</summary>
+    public string? DecidedById { get; set; }
+
     public ICollection<ProposedRangeChange> Changes { get; init; } = [];
+
+    /// <param name="confirmed">Whether each change was confirmed. All are null while the proposal waits.</param>
+    public static RangeProposalStatus StatusOf(IReadOnlyCollection<bool?> confirmed) =>
+        confirmed.Contains(null) ? RangeProposalStatus.Proposed
+        : !confirmed.Contains(false) ? RangeProposalStatus.Confirmed
+        : confirmed.Contains(true) ? RangeProposalStatus.PartlyConfirmed
+        : RangeProposalStatus.Rejected;
 }
 
 /// <summary>One range of a <see cref="RangeProposal" />.</summary>
@@ -52,4 +75,10 @@ internal sealed class ProposedRangeChange
     public required int RangeId { get; init; }
     public ProductRange Range { get; init; } = null!;
     public required RangeChangeKind Kind { get; init; }
+
+    /// <summary>Whether Head Office confirmed it or rejected it. Null until they decide the proposal.</summary>
+    public bool? IsConfirmed { get; set; }
+
+    /// <summary>Why Head Office rejected it, which the rep reads on the call. Null unless they did.</summary>
+    public string? RejectionReason { get; set; }
 }

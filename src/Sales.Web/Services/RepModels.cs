@@ -218,11 +218,17 @@ public sealed record RepLocationMatchDto(
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+/// <param name="RangeReview">One of <see cref="RangeProposalStatuses" />, or null when the call proposed no Range changes.</param>
 public sealed record LocationActivityDto(
-    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders)
+    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders,
+    string? RangeReview)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
     public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
+
+    /// <summary>Such as "Range Review: Partly Confirmed", or null when the call proposed no Range changes.</summary>
+    public string? RangeReviewText =>
+        RangeReview is null ? null : $"Range Review: {RangeProposalStatuses.Describe(RangeReview)}";
 }
 
 /// <param name="IsActive">False when they need a replacement.</param>

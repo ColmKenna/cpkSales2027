@@ -403,8 +403,9 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     flex: none;
 }
 
-/* Only a visit that was missed has a reason. */
-.missed-visits li:not(:has([value="Missed"]:checked)) .missed-only {
+/* Only a visit that was missed has a reason, and only a Range change that is rejected. */
+.missed-visits li:not(:has([value="Missed"]:checked)) .missed-only,
+.range-decisions li:not(:has([value="Reject"]:checked)) .reject-only {
     display: none;
 }
 
@@ -416,11 +417,11 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     color: var(--accent);
 }
 
-.missed-visits li > .choices {
+.missed-visits li > .choices, .range-decisions li > .choices {
     margin: 0;
 }
 
-.missed-visits li > .missed-only {
+.missed-visits li > .missed-only, .range-decisions li > .reject-only {
     flex: 1 1 100%;
 }
 

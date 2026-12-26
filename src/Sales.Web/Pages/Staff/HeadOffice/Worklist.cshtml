@@ -6,6 +6,10 @@
 
 <p class="eyebrow">Head Office</p>
 <h1>Worklist</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 <section class="card" id="range-proposals">
     <h2>Range Proposals (@Model.Proposals.Count)</h2>
     @if (Model.Proposals.Items.Length == 0)
@@ -14,12 +18,12 @@
     }
     else
     {
-        <p>Reps agreed these Range changes with the buyer of a chain. Nothing changes for the chain until Head Office confirms them, which isn't possible on this site yet.</p>
+        <p>Reps agreed these Range changes with the buyer of a chain. Nothing changes for the chain until Head Office confirms them. Open a proposal to decide it.</p>
         <ul class="listed" role="list">
             @foreach (WaitingRangeProposalDto proposal in Model.Proposals.Items)
             {
                 <li>
-                    <a asp-page="./LocationDetails" asp-route-customerId="@proposal.Customer.Id" asp-route-locationId="@proposal.Location.Id"><strong>@proposal.Customer.Name: @proposal.Location.FullName</strong></a>
+                    <a asp-page="./DecideRangeProposal" asp-route-proposalId="@proposal.Id"><strong>@proposal.Customer.Name: @proposal.Location.FullName</strong></a>
                     @if (proposal.Assign.Length > 0)
                     {
                         <span>Add: @proposal.AssignText</span>
