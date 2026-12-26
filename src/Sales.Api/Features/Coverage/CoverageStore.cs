@@ -70,7 +70,8 @@ internal sealed class CoverageStore(
 
     /// <summary>
     ///     The locations that a rep may work at now: those they own, those they are a specialist at, those where they cover
-    ///     a visit for a rep who is off, and those where they finish a visit since the location went to somebody else.
+    ///     a visit for a rep who is off, those where they finish a visit since the location went to somebody else, and those
+    ///     where a manager asked them for a one-off visit.
     /// </summary>
     public IQueryable<Location> AssignedTo(string repId)
     {
@@ -78,15 +79,15 @@ internal sealed class CoverageStore(
         IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
-        IQueryable<VisitDue> left = db.LeftVisits(repId, today);
+        IQueryable<VisitDue> elsewhere = db.VisitsElsewhere(repId, today);
         return db.Locations.AsNoTracking().Where(l =>
             owned.Any(own => own.Id == l.Id) || matches.Any(match => match.LocationId == l.Id) ||
-            covers.Any(cover => cover.LocationId == l.Id) || left.Any(due => due.LocationId == l.Id));
+            covers.Any(cover => cover.LocationId == l.Id) || elsewhere.Any(due => due.LocationId == l.Id));
     }
 
     /// <summary>
     ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
-    ///     orders. A specialist, a covering rep and one who finishes a visit may do what the owner may.
+    ///     orders. A specialist, a covering rep and one who has a visit to make there may do what the owner may.
     /// </summary>
     public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
         AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);

@@ -83,6 +83,67 @@ public sealed class PlannerModelTests
     }
 
     [Fact]
+    public void Should_PutTheVisitAtTheEndOfItsTown_When_ItGotTheDayLast()
+    {
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 15),
+        [
+            At(1, "Rathdrum", SetAt(3)), At(2, "Arklow", SetAt(9)), At(3, "Rathdrum", SetAt(1), SetAt(8)),
+            At(4, "Arklow", SetAt(2)), At(5, "Rathdrum", Visit(-5, 8, scheduledOn: 1))
+        ]);
+
+        Assert.Equal([4, 2, 5, 3, 1], planner.On(Today.AddDays(1)).Select(location => location.Location.Id));
+
+        static PlannedVisitDto SetAt(int hour) => Visit(-5, 8, scheduledOn: 1) with
+        {
+            ScheduledAtUtc = new DateTimeOffset(2026, 10, 13, hour, 0, 0, TimeSpan.Zero)
+        };
+    }
+
+    [Fact]
+    public void Should_ListTheDayInTheRepsSequence_When_TheyChoseOne()
+    {
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 15),
+        [
+            At(1, "Rathdrum", Placed(1)), At(2, "Arklow", Placed(2)), At(3, "Rathdrum", Placed(3)),
+            At(4, "Bray", Placed(4)), At(5, "Arklow", Placed(null)), At(6, "Rathdrum", Placed(null)),
+            At(7, "Carnew", Placed(null)), At(8, "Arklow", Placed(9) with { ScheduledOn = Today.AddDays(2) })
+        ]);
+
+        Assert.Equal([1, 2, 5, 3, 6, 4, 7], planner.On(Today.AddDays(1)).Select(location => location.Location.Id));
+
+        static PlannedVisitDto Placed(int? number) => Visit(-5, 8, scheduledOn: 1) with { SequenceNumber = number };
+    }
+
+    [Fact]
+    public void Should_OfferTheRestOfTheTown_When_OneOfItsVisitsMoved()
+    {
+        DateOnly from = Today.AddDays(1), to = Today.AddDays(6);
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 15),
+        [
+            At(1, "Rathdrum", Visit(-5, 8, scheduledOn: 1)),
+            At(2, "Rathdrum", Visit(-5, 4, scheduledOn: 1), Visit(5, 11)),
+            At(3, "Rathdrum", Visit(-5, 8, scheduledOn: 1)) with { Closure = new ClosedDaysDto(to, to) },
+            At(4, "Rathdrum", Visit(-5, 8, 1, "Done")),
+            At(5, "Rathdrum", Visit(-5, 8, scheduledOn: 2)),
+            At(6, "Arklow", Visit(-5, 8, scheduledOn: 1))
+        ]);
+        int rathdrum = planner.Locations[0].Location.Town.Id;
+
+        TownMove move = planner.OfferTownMove(rathdrum, from, to)!;
+        Assert.Equal(
+            [
+                (1, null, null), (2, Today.AddDays(4), null),
+                (3, (DateOnly?)null, "The Location is temporarily closed on this day.")
+            ],
+            move.Visits.Select(visit => (visit.Location.Location.Id, visit.MissedDeadline, visit.Problem)));
+
+        // The new day can be in the next week, where the rep can be off too.
+        Assert.Equal((Today, Today.AddDays(11)), (planner.DaysToMoveTo.First(), planner.DaysToMoveTo.Last()));
+        Assert.Null((planner with { Absences = [new AbsentDaysDto(to, to, null)] }).OfferTownMove(rathdrum, from, to));
+        Assert.Null(planner.OfferTownMove(rathdrum, Today, to));
+    }
+
+    [Fact]
     public void Should_SayNotVisitedAndStayPut_When_AVisitWasMissed()
     {
         PlannedLocationDto location = At(1, "Arklow", Visit(-20, -10, -1, "Missed"));

@@ -1,0 +1,46 @@
+@model TeamVisitList
+@functions {
+    private async Task WriteItems(IEnumerable<TeamVisitItem> items)
+    {
+        <ul class="visits" role="list">
+            @foreach (TeamVisitItem item in items)
+            {
+                <li>
+                    <a asp-page="./LocationCoverage" asp-route-id="@item.Visit.LocationId">@item.Visit.Location</a>
+                    <div>@item.Visit.Town, @item.Visit.County</div>
+                    @foreach (string line in item.Lines.OfType<string>())
+                    {
+                        <div>@line</div>
+                    }
+                    <partial name="_Campaign" model="item.Visit.Campaign" />
+                    @if (item.AbsenceId is { } absence)
+                    {
+                        <a asp-page="./AbsenceVisits" asp-route-id="@absence">Decide<span class="sr-only"> about @item.Visit.Location</span></a>
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+@if (Model.Items.Length > 0)
+{
+    <section class="card" id="@Model.Id">
+        <h2>@Model.Title (@Model.Items.Length)</h2>
+        @if (Model.Help is not null)
+        {
+            <p>@Model.Help</p>
+        }
+        @{
+            await WriteItems(Model.Items.Take(TeamVisitsModel.First));
+        }
+        @if (Model.Items.Length > TeamVisitsModel.First)
+        {
+            <details>
+                <summary>@(Model.Items.Length - TeamVisitsModel.First) more<span class="sr-only">: @Model.Title</span></summary>
+                @{
+                    await WriteItems(Model.Items.Skip(TeamVisitsModel.First));
+                }
+            </details>
+        }
+    </section>
+}

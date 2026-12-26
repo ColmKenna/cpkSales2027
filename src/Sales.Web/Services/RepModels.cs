@@ -46,7 +46,81 @@ public sealed record RecordedActivityDto(
     };
 }
 
-public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
+/// <summary>A location that the rep planned to visit today.</summary>
+/// <param name="Due">The visit due there with the first deadline.</param>
+/// <param name="CoverForRepName">Who has the visit and is off, when the rep covers it. Otherwise null.</param>
+/// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
+/// <param name="MadeAt">When the visit was made, or null while it is still to be made.</param>
+/// <param name="MadeBy">Who made it, or null when the rep did or nobody has.</param>
+/// <param name="Activity">The rep's own call that completed it, with its orders. Otherwise null.</param>
+/// <param name="Campaigns">The campaigns that the rep has still to visit for, first due date first.</param>
+public sealed record TodaysVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    TownDto Town,
+    VisitDueDto Due,
+    string? CoverForRepName,
+    bool IsLeft,
+    DateTimeOffset? MadeAt,
+    string? MadeBy,
+    RecordedActivityDto? Activity,
+    CampaignDto[] Campaigns)
+{
+    /// <summary>Why the rep makes the visit when it is not simply their own, such as "Covering for Colm".</summary>
+    public string? RoleText => CoverForRepName is not null ? RepCoverDto.Describe(CoverForRepName)
+        : IsLeft ? RepHandoverDto.FinishVisit
+        : Due.HandoverText;
+
+    /// <summary>Such as "by Aoife at 10:05" or "on Fri 9 Oct 2026 at 10:05". Null while it is still to be made.</summary>
+    public string? DescribeMade(DateOnly today) => MadeAt is not { } at ? null
+        : (MadeBy is null ? "" : $"by {MadeBy} ") +
+            (DateOnly.FromDateTime(at.DateTime) == today ? "" : $"on {VisitDueDto.Format(DateOnly.FromDateTime(at.DateTime))} ") +
+            $"at {at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+}
+
+/// <summary>Visits in the same town that the rep makes one after the other.</summary>
+/// <param name="FirstNumber">The place of the first one in the day, from 1.</param>
+public sealed record TownStop(TownDto Town, int FirstNumber, IReadOnlyList<TodaysVisitDto> Visits);
+
+/// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
+/// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
+public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities)
+{
+    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
+    public IEnumerable<TownStop> Towns
+    {
+        get
+        {
+            for (int first = 0, next; first < Visits.Length; first = next)
+            {
+                TownDto town = Visits[first].Town;
+                next = first + 1;
+                while (next < Visits.Length && Visits[next].Town.Id == town.Id)
+                    next++;
+                yield return new TownStop(town, first + 1, Visits[first..next]);
+            }
+        }
+    }
+}
+
+/// <summary>A visit that the rep has just given another place in today's sequence.</summary>
+/// <param name="Number">Its place, from 1.</param>
+public sealed record SequencedVisitDto(string Location, int Number, int Count);
+
+/// <summary>A visit of the rep's that is overdue or due soon: a location's recurring visits together, or one of a campaign.</summary>
+/// <param name="Due">The one with the first deadline.</param>
+/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
+public sealed record UpcomingVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    VisitDueDto Due,
+    DateOnly? ScheduledOn)
+{
+    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
+}
 
 /// <summary>An order that lost products at its cut-off.</summary>
 /// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
@@ -90,6 +164,7 @@ public sealed record LeftVisitDto(
     public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
 }
 
+/// <param name="Upcoming">The rep's visits that are overdue or due soon, first due date first.</param>
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
 /// </param>
@@ -98,6 +173,7 @@ public sealed record LeftVisitDto(
 /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
 public sealed record RepHomeDto(
     RepDayDto Today,
+    UpcomingVisitDto[] Upcoming,
     NotSuppliedOrderDto[] NotSupplied,
     CoveredVisitDto[] Covering,
     LeftVisitDto[] Left,
@@ -386,9 +462,10 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
+/// <param name="OutcomeIds">The outcomes of campaigns, one for each campaign at most.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced, int[] OutcomeIds);
 
 /// <summary>Says that the rep orders one product instead of another.</summary>
 public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
@@ -402,8 +479,10 @@ public sealed record CompetitorNoteTextDto(int Number, string? Text);
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
 /// <param name="CompetitorNotes">The notes that stay on the Call. One that is left out is removed.</param>
+/// <param name="OutcomeIds">The outcome that each campaign on the Call has now. A campaign without one loses it.</param>
 public sealed record CorrectCallDto(
-    int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes);
+    int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes,
+    int[] OutcomeIds);
 
 /// <param name="Product">
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
@@ -660,6 +739,17 @@ public sealed record SavedStockLineDto(
 public sealed record SavedCompetitorNoteDto(
     int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath);
 
+/// <summary>What a rep recorded on a call about a campaign.</summary>
+/// <param name="CompletedVisit">Whether the campaign's visit was made on this call. It stays made when the call is corrected.</param>
+/// <param name="Choices">The campaign's Outcome List.</param>
+public sealed record SavedOutcomeDto(CampaignDto Campaign, int OutcomeId, bool CompletedVisit, CampaignOutcomeDto[] Choices)
+{
+    public string? Name => Array.Find(Choices, choice => choice.Id == OutcomeId)?.Name;
+
+    public string EffectText =>
+        CompletedVisit ? "This Call completed the visit." : "This Call did not complete the visit.";
+}
+
 /// <param name="Revision">Goes up with every correction.</param>
 /// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
 /// <param name="Channel">InPerson or Phone.</param>
@@ -677,6 +767,7 @@ public sealed record SavedCallRecordDto(
     string? PitchNotes,
     SavedStockLineDto[] Stock,
     SavedCompetitorNoteDto[] CompetitorNotes,
+    SavedOutcomeDto[] Outcomes,
     RecordedOrderDto[] Orders,
     bool IsFollowUp,
     LinkedCallDto? Original,

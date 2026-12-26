@@ -8,9 +8,12 @@ namespace Sales.Api.Features.Visits;
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
+/// <param name="ScheduledAtUtc">When it got its day. Those in the same town are made in this order unless the rep chose another.</param>
+/// <param name="SequenceNumber">Where the rep put it in the sequence of its day, or null.</param>
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
 /// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
+/// <param name="Campaign">The campaign that it is for, or null.</param>
 internal sealed record PlannedVisit(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -18,9 +21,12 @@ internal sealed record PlannedVisit(
     bool IsOverdue,
     DateOnly? ScheduledOn,
     bool NeedsDay,
+    DateTimeOffset? ScheduledAtUtc,
+    int? SequenceNumber,
     int? Minutes,
     bool IsLeft,
-    string? InheritedFrom);
+    string? InheritedFrom,
+    CampaignSummary? Campaign);
 
 /// <summary>A rep's part at a location where they cover visits.</summary>
 /// <param name="ForRepName">The owner, who is off.</param>
@@ -53,7 +59,7 @@ internal sealed record PlannedLocation(
 /// <param name="Today">The day in Ireland that this was read on.</param>
 /// <param name="WeekStartsOn">The Monday of the week.</param>
 /// <param name="WorkingDay">How much fits in each of the rep's days.</param>
-/// <param name="Absences">When the rep is off in the week. They can begin before it and end after it.</param>
+/// <param name="Absences">When the rep is off in the week or the next one, to which visits can move. They can begin before and end after.</param>
 /// <param name="HandedOver">The rep's own visits that others still have to make, first end of the cover first.</param>
 internal sealed record RepPlanner(
     DateOnly Today,
@@ -73,7 +79,7 @@ internal sealed class PlannerStore(
     /// <summary>
     ///     Reads the visits that are scheduled in a week, and those that need a day and can be made by the end of it,
     ///     overdue ones included. They are the visits at the locations that the rep owns, those that they cover and those
-    ///     that were left with them: a specialist only helps there. Locations without such visits are left out.
+    ///     that were left with them or routed to them: otherwise a specialist only helps there. Locations without such visits are left out.
     /// </summary>
     /// <param name="day">Any day of the week, or null for this week. It is kept within a year from today.</param>
     public async Task<RepPlanner> ReadAsync(
@@ -84,6 +90,7 @@ internal sealed class PlannerStore(
         shown = shown < today.AddYears(-1) ? today.AddYears(-1) : shown > today.AddYears(1) ? today.AddYears(1) : shown;
         DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(6);
 
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         ILookup<int, PlannedVisit> visits = (await db.VisitsOf(repId, today)
                 .Where(due =>
                     (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
@@ -100,9 +107,12 @@ internal sealed class PlannerStore(
                         due.State == VisitDueState.Open && due.EndsOn < today,
                         due.ScheduledOn,
                         due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today),
+                        due.ScheduledAtUtc,
+                        due.SequenceNumber,
                         due.Minutes,
                         due.LeftWithId == repId,
-                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null)
+                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId))
                 })
                 .ToListAsync(cancellationToken))
             .ToLookup(row => row.LocationId, row => row.Visit);
@@ -142,7 +152,7 @@ internal sealed class PlannerStore(
             monday,
             await workingDays.ReadAsync(repId, cancellationToken),
             await db.PlannedAbsences.AsNoTracking()
-                .Where(a => a.RepId == repId && a.StartsOn <= sunday && a.EndsOn >= monday)
+                .Where(a => a.RepId == repId && a.StartsOn <= sunday.AddDays(7) && a.EndsOn >= monday)
                 .OrderBy(a => a.StartsOn)
                 .Select(a => new AbsentDays(a.StartsOn, a.EndsOn, a.MinutesOff))
                 .ToListAsync(cancellationToken),

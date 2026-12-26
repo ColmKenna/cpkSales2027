@@ -31,10 +31,29 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
     /// <summary>Why a visit was not scheduled.</summary>
     public string? Problem { get; private set; }
 
+    /// <summary>What happened to the other visits in the town that did not move with the rest.</summary>
+    [TempData] public string? NotMoved { get; set; }
+
+    /// <summary>The town where the rep has just moved a visit, and the days that it moved between.</summary>
+    [TempData] public int? MovedTownId { get; set; }
+
+    // TempData doesn't take DateOnly, and gives a date that is text back as DateTime.
+    [TempData] public DateTime? MovedFrom { get; set; }
+    [TempData] public DateTime? MovedTo { get; set; }
+
+    /// <summary>The offer to move the town's other visits too, or null.</summary>
+    public TownMove? TownMove { get; private set; }
+
     /// <summary>The visit that the rep must confirm to schedule after its deadline, or null.</summary>
     public LateVisit? Late { get; private set; }
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
+    public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await LoadAsync(cancellationToken);
+        if (page is PageResult && MovedTownId is { } townId && MovedFrom is { } from && MovedTo is { } to)
+            TownMove = Planner.OfferTownMove(townId, DateOnly.FromDateTime(from), DateOnly.FromDateTime(to));
+        return page;
+    }
 
     /// <summary>Puts a visit on a day, or moves it there from another one. Sending it twice is safe.</summary>
     public Task<IActionResult> OnPostScheduleAsync(
@@ -42,6 +61,45 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
         day is null
             ? Task.FromResult<IActionResult>(BadRequest())
             : SaveAsync(locationId, from, day, isLateConfirmed, cancellationToken);
+
+    /// <summary>
+    ///     Moves other visits in the same town to the day that one has just moved to. Each is saved by itself, so one that
+    ///     can't move doesn't hold up the rest. Sending it twice is safe.
+    /// </summary>
+    /// <param name="locationIds">Those that the rep ticked.</param>
+    /// <param name="lateIds">Those that the page said will be late on that day.</param>
+    public async Task<IActionResult> OnPostMoveTownAsync(
+        int[] locationIds, int[] lateIds, DateOnly? from, DateOnly? day, CancellationToken cancellationToken)
+    {
+        if (from is null || day is not { } newDay || !ModelState.IsValid || !Enum.IsDefined(View))
+            return BadRequest();
+
+        int[] chosen = [.. locationIds.Distinct()];
+        int moved = 0;
+        foreach (int locationId in chosen)
+        {
+            ApiCallResult<ScheduledVisitDto> result = await ReadAccessAsync(
+                api.ScheduleVisitAsync(locationId, from, newDay, lateIds.Contains(locationId), cancellationToken));
+            if (result.Value is { DueBy: null })
+                moved++;
+            else if (result.Value is null && result.StatusCode is not
+                         (HttpStatusCode.Conflict or HttpStatusCode.BadRequest or HttpStatusCode.NotFound))
+                return StaffAccessFilter.Failure(result.StatusCode);
+        }
+
+        int left = chosen.Length - moved;
+        if (moved > 0 || left == 0)
+            Message = moved switch
+            {
+                0 => "No other visits were moved.",
+                1 => $"1 more visit is scheduled for {PlannerDto.Name(newDay)}.",
+                _ => $"{moved} more visits are scheduled for {PlannerDto.Name(newDay)}."
+            };
+        if (left > 0)
+            NotMoved = $"{(left == 1 ? "1 visit was not moved. It" : $"{left} visits were not moved. They")} may have been moved, made or given " +
+                $"to another rep since, or can't be made on {PlannerDto.Name(newDay)} any more. This is your planner now.";
+        return ShowSaved(Selected);
+    }
 
     /// <summary>Takes a visit off its day, so that it needs another. Sending it twice is safe.</summary>
     public Task<IActionResult> OnPostUnscheduleAsync(
@@ -94,17 +152,20 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
         if (saved.DueBy is { } dueBy)
         {
-            Late = new LateVisit(locationId, saved.Location, from, day!.Value, dueBy);
+            Late = new LateVisit(locationId, saved.Location, from, day!.Value, dueBy, saved.Campaigns ?? []);
             return await LoadAsync(cancellationToken);
         }
 
         Message = day is { } scheduled
             ? $"{saved.Location} is scheduled for {PlannerDto.Name(scheduled)}."
             : $"{saved.Location} is off its day and needs another.";
+        if (from is { } movedFrom && day is { } movedTo)
+            (MovedTownId, MovedFrom, MovedTo) =
+                (saved.TownId, movedFrom.ToDateTime(TimeOnly.MinValue), movedTo.ToDateTime(TimeOnly.MinValue));
         return ShowSaved(locationId);
     }
 
-    private RedirectToPageResult ShowSaved(int locationId) =>
+    private RedirectToPageResult ShowSaved(int? locationId) =>
         RedirectToPage(null, null, new { week = Iso(Week), view = View, selected = locationId });
 
     /// <summary>Shows the planner as it is now, with why nothing was saved.</summary>
@@ -157,6 +218,9 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
 
     /// <summary>A day as addresses and forms have it, such as "2026-12-22".</summary>
     public static string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>The id of the place on the page where a visit gets another day.</summary>
+    public static string VisitId(int locationId, DateOnly? from) => $"visit-{locationId}{(from is null ? null : $"-{Iso(from)}")}";
 
     /// <summary>The value that marks the links to the location that is selected.</summary>
     public string? Current(PlannedLocationDto location) => location.Location.Id == Selected ? "true" : null;

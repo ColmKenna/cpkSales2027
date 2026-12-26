@@ -24,6 +24,10 @@
     <div class="alert alert-warning" id="late-visit" role="alert">
         <strong>@late.Location @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
         @PlannerDto.Name(late.Day) is after that. Nothing is saved yet.
+        @foreach (CampaignDto campaign in late.LateFor)
+        {
+            <partial name="_Campaign" model="campaign" />
+        }
     </div>
     <form method="post" class="actions" asp-page-handler="Schedule" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View">
         <input type="hidden" name="locationId" value="@late.LocationId" />
@@ -31,16 +35,56 @@
         <input type="hidden" name="day" value="@PlannerModel.Iso(late.Day)" />
         <input type="hidden" name="isLateConfirmed" value="true" />
         <button class="btn btn-primary" type="submit">Schedule it anyway</button>
-        <a class="btn btn-secondary" href="@Model.Link()">Don't schedule it</a>
+        <a class="btn btn-secondary" href="@Model.Link()#@PlannerModel.VisitId(late.LocationId, late.From)">Choose another day</a>
     </form>
 }
 @if (Model.Problem is not null)
 {
     <div class="alert alert-error planner-message" role="alert">@Model.Problem</div>
 }
+@if (Model.NotMoved is not null)
+{
+    <div class="alert alert-error planner-message" role="alert">@Model.NotMoved</div>
+}
 @if (Model.Message is not null)
 {
     <div class="alert alert-success planner-message" id="planner-saved" role="status">@Model.Message</div>
+}
+@if (Model.TownMove is { } move)
+{
+    <form method="post" class="card" id="town-move" asp-page-handler="MoveTown" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View" asp-route-selected="@Model.Selected">
+        <input type="hidden" name="from" value="@PlannerModel.Iso(move.From)" />
+        <input type="hidden" name="day" value="@PlannerModel.Iso(move.To)" />
+        <fieldset class="choices">
+            <legend>Move your other visits in @move.Town.Name to @PlannerDto.Name(move.To) too?</legend>
+            <p>They are still on @PlannerDto.Name(move.From).</p>
+            <div class="options review">
+                @foreach (TownMoveVisit visit in move.Visits)
+                {
+                    int id = visit.Location.Location.Id;
+                    <label>
+                        <input type="checkbox" name="locationIds" value="@id" checked="@(visit.CanMove && visit.MissedDeadline is null)" disabled="@(!visit.CanMove)" />
+                        <span>@visit.Location.Location.Name@if (visit.Problem is { } problem)
+                        {
+                            <br /><small>@problem</small>
+                        }
+                        else if (visit.MissedDeadline is { } deadline)
+                        {
+                            <br /><small>@(deadline < planner.Today ? "Was due" : "Due") by @VisitDueDto.Format(deadline). The new day is after that.@(string.Concat(visit.LateFor.Select(campaign => $" {campaign.Name}{(campaign.ReasonText is { } reason ? $" ({reason})" : "")} is late then.")))</small>
+                        }</span>
+                    </label>
+                    @if (visit is { CanMove: true, MissedDeadline: not null })
+                    {
+                        <input type="hidden" name="lateIds" value="@id" />
+                    }
+                }
+            </div>
+        </fieldset>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Move the ticked visits</button>
+            <a class="btn btn-secondary" href="@Model.Link()">Leave them</a>
+        </div>
+    </form>
 }
 <div class="planner" id="planner">
     <section class="card" aria-labelledby="week-heading">
@@ -76,7 +120,7 @@
                             @foreach (PlannedLocationDto location in planner.On(day))
                             {
                                 bool canMove = location.CanMove(day);
-                                <li data-visit="@(canMove ? location.Location.Id : null)" data-from="@(canMove ? PlannerModel.Iso(day) : null)">
+                                <li data-visit="@(canMove ? location.Location.Id : null)" data-from="@(canMove ? PlannerModel.Iso(day) : null)" id="@(canMove ? PlannerModel.VisitId(location.Location.Id, day) : null)">
                                     <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                        aria-current="@Model.Current(location)">@location.Location.Name</a>
                                     <div>@location.Location.Town.Name · @(location.MinutesOn(day) is { } minutes ? DayLoad.Format(minutes) : "No duration")@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
@@ -87,6 +131,10 @@
                                     @foreach (string handover in location.HandoverTexts)
                                     {
                                         <div><strong>@handover</strong></div>
+                                    }
+                                    @foreach (CampaignDto campaign in location.CampaignsOn(day))
+                                    {
+                                        <partial name="_Campaign" model="campaign" />
                                     }
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
                                        aria-label="Open @location.Location.Name">Open Location</a>
@@ -131,7 +179,7 @@
                     <ul class="visits" role="list">
                         @foreach (PlannedLocationDto location in town.Locations)
                         {
-                            <li data-visit="@location.Location.Id">
+                            <li data-visit="@location.Location.Id" id="@PlannerModel.VisitId(location.Location.Id, null)">
                                 <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                    aria-current="@Model.Current(location)">@location.Location.Name</a>
                                 <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, location)" />

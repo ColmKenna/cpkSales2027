@@ -53,7 +53,8 @@ public sealed class VisitScheduleStoreTests : IAsyncLifetime
         // The second visit has begun by then, and the third has not.
         ScheduleVisitResult late = await SetDayAsync(null, 20);
         Assert.Equal(
-            new ScheduleVisitResult(ScheduleVisitStatus.Late, "Murphy's", Oct(18)), late);
+            new ScheduleVisitResult(ScheduleVisitStatus.Late, "Murphy's", Oct(18)), late with { Campaigns = null });
+        Assert.Empty(late.Campaigns!);
         Assert.Equal([null, null, null], await DaysAsync());
 
         Assert.Equal(ScheduleVisitStatus.Saved, (await SetDayAsync(null, 20, isLateConfirmed: true)).Status);
@@ -75,6 +76,27 @@ public sealed class VisitScheduleStoreTests : IAsyncLifetime
         Assert.Equal(ScheduleVisitStatus.Saved, (await SetDayAsync(16, null)).Status);
         Assert.Equal(ScheduleVisitStatus.Saved, (await SetDayAsync(16, null)).Status);
         Assert.Equal([null, null], await DaysAsync());
+    }
+
+    [Fact]
+    public async Task Should_KeepWhenTheVisitGotItsDay_When_ItMoves()
+    {
+        await AddVisitsAsync((5, 18, 15), (19, 25, null));
+
+        ScheduleVisitResult moved = await SetDayAsync(15, 16);
+        Assert.Equal(await _db.Locations.Select(l => (int?)l.TownId).SingleAsync(), moved.TownId);
+        DateTimeOffset movedAt = _clock.GetUtcNow();
+        Assert.Equal([movedAt, null], await SetAtAsync());
+
+        // Sending it again doesn't put the visit behind those that came since.
+        _clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(moved, await SetDayAsync(15, 16));
+        Assert.Equal([movedAt, null], await SetAtAsync());
+        await SetDayAsync(16, 17);
+        Assert.Equal([movedAt.AddHours(1), null], await SetAtAsync());
+
+        Task<List<DateTimeOffset?>> SetAtAsync() =>
+            _db.VisitDues.AsNoTracking().OrderBy(due => due.EndsOn).Select(due => due.ScheduledAtUtc).ToListAsync();
     }
 
     [Fact]

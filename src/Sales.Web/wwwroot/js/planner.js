@@ -112,7 +112,10 @@
         towns?.scrollTo(0, view.towns ?? 0);
         setZoom(view.zoom);
         frame?.scrollTo(view.left ?? 0, view.top ?? 0);
-        scrollTo(0, view.page);
+
+        // The offer to move more visits is at the top.
+        if (!document.getElementById("town-move"))
+            scrollTo(0, view.page);
     }
 
     if (!frame) {

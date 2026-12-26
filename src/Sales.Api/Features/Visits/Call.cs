@@ -52,6 +52,9 @@ internal sealed class Call
 
     public ICollection<CompetitorNote> CompetitorNotes { get; init; } = [];
 
+    /// <summary>The results that the rep recorded for the location's campaigns, one for each campaign at most.</summary>
+    public ICollection<CallOutcome> Outcomes { get; init; } = [];
+
     /// <summary>What the location ordered on the call. A call is saved with one draft at most.</summary>
     public ICollection<LocationOrder> Orders { get; init; } = [];
 }

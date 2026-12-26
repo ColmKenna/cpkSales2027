@@ -157,14 +157,16 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
         await SetPlanAsync(4, CycleStart);
         GoTo(2026, 10, 14);
         await _db.VisitDues.Where(due => due.StartsOn == CycleStart).ExecuteUpdateAsync(
-            due => due.SetProperty(d => d.ScheduledOn, new DateOnly(2026, 10, 21)).SetProperty(d => d.Minutes, 60),
+            due => due.SetProperty(d => d.ScheduledOn, new DateOnly(2026, 10, 21)).SetProperty(d => d.Minutes, 60)
+                .SetProperty(d => d.ScheduledAtUtc, new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.Zero))
+                .SetProperty(d => d.SequenceNumber, 3),
             TestContext.Current.CancellationToken);
 
         // The periods begin a week later now, and then get shorter.
         await SetPlanAsync(4, CycleStart.AddDays(7));
-        Assert.Equal(["12 Oct 60"], await ScheduledAsync());
+        Assert.Equal(["12 Oct 60 set 1 Oct, 3"], await ScheduledAsync());
         await SetPlanAsync(1, CycleStart.AddDays(7));
-        Assert.Equal(["19 Oct 60"], await ScheduledAsync());
+        Assert.Equal(["19 Oct 60 set 1 Oct, 3"], await ScheduledAsync());
         Assert.Single(await _db.VisitDues.Where(due => due.Minutes != null).ToListAsync(TestContext.Current.CancellationToken));
         await SetPlanAsync(null, null);
         Assert.Empty(await ScheduledAsync());
@@ -172,7 +174,7 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
         async Task<string[]> ScheduledAsync() =>
         [
             .. (await _db.VisitDues.AsNoTracking().Where(due => due.ScheduledOn == new DateOnly(2026, 10, 21)).ToListAsync())
-            .Select(due => FormattableString.Invariant($"{due.StartsOn:d MMM} {due.Minutes}"))
+            .Select(due => FormattableString.Invariant($"{due.StartsOn:d MMM} {due.Minutes} set {due.ScheduledAtUtc:d MMM}, {due.SequenceNumber}"))
         ];
     }
 

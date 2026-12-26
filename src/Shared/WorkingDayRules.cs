@@ -18,4 +18,12 @@ internal static class WorkingDayRules
     public static bool IsWorkingDay(int minutes) => minutes is >= 60 and <= MaxHours * 60 && minutes % 15 == 0;
 
     public static bool IsTravel(int minutes) => minutes is >= 0 and <= MaxTravelMinutes;
+
+    /// <summary>What the visits of a day take together, with the Travel Allowance once for each location.</summary>
+    /// <param name="visitMinutes">How long the visit to each location takes, or null when nobody has said.</param>
+    public static int AddUp(IReadOnlyCollection<int?> visitMinutes, int travelMinutes) =>
+        visitMinutes.Sum(minutes => minutes ?? 0) + visitMinutes.Count * travelMinutes;
+
+    /// <summary>What is left of a Working Day when the rep is off for part of it.</summary>
+    public static int Shorten(int workingDayMinutes, int? minutesOff) => Math.Max(workingDayMinutes - (minutesOff ?? 0), 0);
 }

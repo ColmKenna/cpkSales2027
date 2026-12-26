@@ -21,6 +21,9 @@ internal sealed record RepAbsence(
     int UndecidedVisits = 0,
     int CoveredVisits = 0);
 
+/// <summary>A visit that waits for a manager's decision, because the rep who has it is off.</summary>
+internal sealed record UndecidedVisit(int AbsenceId, string RepId, AffectedVisit Visit);
+
 internal enum RecordAbsenceStatus
 {
     /// <summary>The rep is off on these days now.</summary>
@@ -79,6 +82,34 @@ internal sealed class PlannedAbsenceStore(
     /// </summary>
     public async Task<IReadOnlyList<RepAbsence>> ListAsync(CancellationToken cancellationToken = default)
     {
+        DateOnly today = Today;
+        List<RepAbsence> listed = [];
+        foreach ((RepAbsence absence, _, IReadOnlyList<AffectedVisit> affected) in await ReadAsync(cancellationToken))
+        {
+            int undecided = affected.Count(visit => visit.NeedsDecision);
+            int covered = affected.Count(visit => visit.CoverEndsOn >= today);
+            if (absence.Days.EndsOn >= today || undecided > 0 || covered > 0)
+                listed.Add(absence with
+                {
+                    AffectedVisits = affected.Count, UndecidedVisits = undecided, CoveredVisits = covered
+                });
+        }
+
+        return listed;
+    }
+
+    /// <summary>Lists the visits that <see cref="ListAsync" /> counts as undecided, those of the first absence first.</summary>
+    public async Task<IReadOnlyList<UndecidedVisit>> ListUndecidedAsync(CancellationToken cancellationToken = default) =>
+    [
+        .. (await ReadAsync(cancellationToken)).SelectMany(row => row.Visits
+            .Where(visit => visit.NeedsDecision)
+            .Select(visit => new UndecidedVisit(row.Absence.Id, row.RepId, visit)))
+    ];
+
+    /// <summary>Reads the absences that <see cref="ListAsync" /> can list, with the visits that they affect.</summary>
+    private async Task<IReadOnlyList<(RepAbsence Absence, string RepId, IReadOnlyList<AffectedVisit> Visits)>> ReadAsync(
+        CancellationToken cancellationToken)
+    {
         DateOnly today = Today, earliest = today.AddDays(-DaysToDecide);
         IQueryable<VisitCover> covers = db.CoversNow(today);
         var absences = await db.PlannedAbsences.AsNoTracking()
@@ -94,21 +125,17 @@ internal sealed class PlannedAbsenceStore(
             })
             .ToListAsync(cancellationToken);
 
-        List<RepAbsence> listed = [];
+        List<(RepAbsence, string, IReadOnlyList<AffectedVisit>)> read = [];
         foreach (var absence in absences)
         {
             IReadOnlyList<AffectedVisit> affected = absence.Days.MinutesOff is null
                 ? await visits.ListAsync(
                     absence.Id, absence.RepId, absence.Days.StartsOn, absence.Days.EndsOn, cancellationToken)
                 : [];
-            int undecided = affected.Count(visit => visit.NeedsDecision);
-            int covered = affected.Count(visit => visit.CoverEndsOn >= today);
-            if (absence.Days.EndsOn >= today || undecided > 0 || covered > 0)
-                listed.Add(new RepAbsence(
-                    absence.Id, absence.RepName, absence.Days, affected.Count, undecided, covered));
+            read.Add((new RepAbsence(absence.Id, absence.RepName, absence.Days), absence.RepId, affected));
         }
 
-        return listed;
+        return read;
     }
 
     /// <summary>

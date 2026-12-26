@@ -157,6 +157,25 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     white-space: nowrap;
 }
 
+/* The overview's counts. The headings wrap so that all of them fit beside the name. */
+.table .count {
+    position: relative;
+    text-align: right;
+    white-space: normal;
+}
+
+.table .count a {
+    display: inline-block;
+    min-width: 1.5rem;
+    padding-block: .25rem;
+    font-weight: 700;
+    overflow-wrap: normal;
+}
+
+.table-scroll + p {
+    margin-top: 1rem;
+}
+
 .impact {
     margin: 1rem 0;
     padding-left: 1.25rem;
@@ -190,11 +209,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     overflow-wrap: anywhere;
 }
 
-.day h3, .day p {
+.day h4, .day p {
     margin: 0;
 }
 
-.day h3 {
+.day h4 {
     font-size: 1rem;
 }
 
@@ -272,6 +291,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .choices input, .stock-line > label input {
+    flex: none;
     width: 1.25rem;
     height: 1.25rem;
     accent-color: var(--accent);
@@ -929,6 +949,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     padding: .25rem 0 .25rem 1rem;
 }
 
+/* The offer to move the rest of a town beneath the message that a visit moved. */
+#town-move {
+    margin-top: 1.25rem;
+}
+
 /* A rep's planner: the week beside the visits that have no day yet. */
 .planner {
     display: grid;
@@ -965,7 +990,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     margin-top: 1rem;
 }
 
-.week p {
+.week p, .visits p {
     margin: .25rem 0 0;
 }
 
@@ -995,6 +1020,37 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 .visits > li[aria-current], .visits > li:has(> [aria-current]) {
     background: #fef6e0;
     border-left-color: var(--accent);
+}
+
+/* Rep home. */
+#today h3, #upcoming h3 {
+    margin-top: 1.25rem;
+}
+
+/* The page opens at the visit that was moved, or at its button, beneath the message. */
+#visit-sequence li, #visit-sequence button {
+    scroll-margin-top: 12rem;
+}
+
+#visit-sequence .actions {
+    margin-block: .5rem;
+}
+
+#visit-sequence [draggable="true"] {
+    cursor: grab;
+}
+
+/* Where the visit goes that is being dragged. */
+#visit-sequence .drop-before {
+    box-shadow: 0 -.25rem var(--accent);
+}
+
+#visit-sequence .drop-after {
+    box-shadow: 0 .25rem var(--accent);
+}
+
+#upcoming details {
+    margin-top: .75rem;
 }
 
 /* Only the Location that is selected can be given a day, which keeps the lists short. */
@@ -1156,4 +1212,149 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
         max-height: 48rem;
         overflow-y: auto;
     }
+}
+
+/* The campaign that a visit is for, with the reason in words beside its icon. */
+.campaign {
+    display: flex;
+    gap: .375rem;
+    margin-top: .25rem;
+    overflow-wrap: anywhere;
+}
+
+.campaign .icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: .125rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.reason-red {
+    color: #b3261e;
+}
+
+.reason-amber {
+    color: #8a5300;
+}
+
+.reason-green {
+    color: #1b6e3c;
+}
+
+.reason-purple {
+    color: #6b3fa0;
+}
+
+/* What a rep records for a campaign on a Call, one outcome to a line. */
+.outcome-choice {
+    flex-direction: column;
+    gap: 0;
+}
+
+.outcome-choice .about {
+    margin-bottom: .5rem;
+}
+
+.outcome-choice small {
+    display: block;
+}
+
+/* The locations of a new campaign, with who visits each at the end of its line. */
+.campaign-locations .choices + .choices {
+    margin-top: 1.5rem;
+}
+
+.campaign-locations .choices > p, .outcome-list > p {
+    flex-basis: 100%;
+    margin: 0 0 .5rem;
+}
+
+.who-visits, .outcome-list ol {
+    flex-basis: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.who-visits > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+    border-top: 1px solid var(--border);
+    padding-block: .375rem;
+    overflow-wrap: anywhere;
+}
+
+.who-visits > li > :first-child {
+    flex: 1 1 20rem;
+}
+
+.who-visits select {
+    flex: 0 1 20rem;
+    min-width: 0;
+}
+
+/* How far a campaign is, and its visits by rep. */
+.campaign-done {
+    margin-bottom: .5rem;
+}
+
+#progress progress {
+    width: 100%;
+    max-width: 30rem;
+    height: 1rem;
+    accent-color: var(--accent);
+}
+
+.campaign-rep > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.campaign-rep ~ .actions {
+    margin-top: 1rem;
+}
+
+.campaign-rep a {
+    color: var(--accent);
+}
+
+.campaign-rep label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+}
+
+.campaign-rep input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+}
+
+.outcome-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem 1rem;
+    margin-bottom: .5rem;
+}
+
+.outcome-list li > input {
+    flex: 0 1 24rem;
+    width: auto;
+    height: auto;
+    min-width: 0;
 }

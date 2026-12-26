@@ -18,9 +18,12 @@ internal sealed class VisitCover
     public required string RepId { get; init; }
     public required string RepName { get; init; }
 
-    /// <summary>The rep who has the visit and is off: the owner, or the one it was left with.</summary>
+    /// <summary>The rep who has the visit and is off: the owner, or the one it was left with or routed to.</summary>
     public required string AbsentRepId { get; init; }
     public required string AbsentRepName { get; init; }
+
+    /// <summary>The manager who decided it last.</summary>
+    public required string? DecidedById { get; init; }
 
     /// <summary>The last day on which the rep can work at the location, as <see cref="AbsenceRules.LastCoverDay" /> says.</summary>
     public required DateOnly EndsOn { get; init; }
@@ -42,6 +45,13 @@ internal static class VisitCovers
         db.AllCovers().Where(cover => cover.EndsOn >= today);
 
     /// <summary>
+    ///     The covers that say who makes a visit: those that go on, and those of visits that were made. Of every other
+    ///     visit, that is the rep who has it.
+    /// </summary>
+    public static IQueryable<VisitCover> CoversThatCount(this OrderingDbContext db, DateOnly today) =>
+        db.AllCovers().Where(cover => cover.EndsOn >= today || cover.IsDone);
+
+    /// <summary>
     ///     The visits that are a rep's to make: those that they have, without the ones that somebody else covers, and those
     ///     that they cover. One that was not made is theirs again when the cover has ended, and one that was made stays with
     ///     the rep who covered it.
@@ -49,7 +59,7 @@ internal static class VisitCovers
     public static IQueryable<VisitDue> VisitsOf(this OrderingDbContext db, string repId, DateOnly today)
     {
         IQueryable<VisitDue> held = db.VisitsHeldBy(repId);
-        IQueryable<VisitCover> covers = db.AllCovers().Where(cover => cover.EndsOn >= today || cover.IsDone);
+        IQueryable<VisitCover> covers = db.CoversThatCount(today);
         return db.VisitDues.AsNoTracking().Where(due =>
             covers.Any(cover => cover.VisitDueId == due.Id && cover.RepId == repId) ||
             (held.Any(own => own.Id == due.Id) && !covers.Any(cover => cover.VisitDueId == due.Id)));
@@ -57,13 +67,13 @@ internal static class VisitCovers
 
     /// <summary>
     ///     The visits that a rep has, whoever covers them: those at the locations that they own, without the ones that were
-    ///     left with an earlier owner, and those that were left with them.
+    ///     left with an earlier owner or routed to somebody else, and those that were left with them or routed to them.
     /// </summary>
     public static IQueryable<VisitDue> VisitsHeldBy(this OrderingDbContext db, string repId)
     {
         IQueryable<LocationOwner> owned = db.OwnersNow().Where(owner => owner.RepId == repId);
-        return db.VisitDues.AsNoTracking().Where(due => due.LeftWithId == repId ||
-            (due.LeftWithId == null && owned.Any(own => own.Location.Id == due.LocationId)));
+        return db.VisitDues.AsNoTracking().Where(due => due.LeftWithId == repId || due.RoutedToId == repId ||
+            (due.LeftWithId == null && due.RoutedToId == null && owned.Any(own => own.Location.Id == due.LocationId)));
     }
 
     /// <summary>
@@ -75,8 +85,8 @@ internal static class VisitCovers
         where visit.Decision == AbsenceDecision.Cover
         join due in db.VisitDues on visit.VisitDueId equals due.Id
         where due.State != VisitDueState.Cancelled &&
-            (due.LeftWithId == visit.Absence.RepId ||
-                (due.LeftWithId == null && db.OwnersNow().Any(owner =>
+            (due.LeftWithId == visit.Absence.RepId || due.RoutedToId == visit.Absence.RepId ||
+                (due.LeftWithId == null && due.RoutedToId == null && db.OwnersNow().Any(owner =>
                     owner.Location.Id == due.LocationId && owner.RepId == visit.Absence.RepId)))
         select new VisitCover
         {
@@ -87,6 +97,7 @@ internal static class VisitCovers
             RepName = visit.CoveringRep!.Name,
             AbsentRepId = visit.Absence.RepId,
             AbsentRepName = visit.Absence.Rep.Name,
+            DecidedById = visit.DecidedById,
             EndsOn = due.EndsOn > visit.Absence.EndsOn ? due.EndsOn : visit.Absence.EndsOn,
             IsDone = due.State == VisitDueState.Done,
             IsOpen = due.State == VisitDueState.Open

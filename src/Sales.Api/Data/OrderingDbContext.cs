@@ -67,6 +67,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<PlannedAbsence> PlannedAbsences => Set<PlannedAbsence>();
     public DbSet<AbsenceVisit> AbsenceVisits => Set<AbsenceVisit>();
     public DbSet<VisitDue> VisitDues => Set<VisitDue>();
+    public DbSet<VisitCampaign> VisitCampaigns => Set<VisitCampaign>();
+    public DbSet<CampaignOutcome> CampaignOutcomes => Set<CampaignOutcome>();
+    public DbSet<CallOutcome> CallOutcomes => Set<CallOutcome>();
+    public DbSet<DueReasonType> DueReasonTypes => Set<DueReasonType>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
     public DbSet<BatchReversal> BatchReversals => Set<BatchReversal>();
@@ -272,15 +276,48 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
-            due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique();
+            due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique().HasFilter("IsOneOff = 0");
+            due.HasIndex(d => new { d.CampaignId, d.LocationId }).IsUnique().HasFilter("CampaignId IS NOT NULL");
+            due.HasOne(d => d.RoutedTo).WithMany().HasForeignKey(d => d.RoutedToId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne(d => d.LeftWith).WithMany().HasForeignKey(d => d.LeftWithId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne(d => d.InheritedFrom).WithMany().HasForeignKey(d => d.InheritedFromId)
                 .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(due.Property(d => d.RoutedToId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.LeftWithId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.InheritedFromId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.SettledById).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(due.Property(d => d.CancelledById).HasMaxLength(Order.MaxSubjectIdLength));
+            due.Property(d => d.CancelledAtUtc).HasConversion(UtcDateTime);
+            due.Property(d => d.ScheduledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.SettledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.MissedReason).HasMaxLength(CycleEndRules.MaxReasonLength);
+        });
+
+        modelBuilder.Entity<DueReasonType>(type =>
+        {
+            type.Property(t => t.Name).HasMaxLength(DueReasonType.MaxNameLength);
+            type.HasData(DueReasonType.Initial);
+        });
+
+        modelBuilder.Entity<VisitCampaign>(campaign =>
+        {
+            campaign.HasIndex(c => c.Key).IsUnique();
+            campaign.Property(c => c.Name).HasMaxLength(CampaignRules.MaxNameLength);
+            campaign.Property(c => c.Reason).HasMaxLength(CampaignRules.MaxReasonLength);
+            campaign.HasOne(c => c.ReasonType).WithMany().HasForeignKey(c => c.ReasonTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            campaign.HasMany(c => c.Outcomes).WithOne().HasForeignKey(o => o.CampaignId)
+                .OnDelete(DeleteBehavior.Cascade);
+            campaign.HasMany(c => c.Visits).WithOne().HasForeignKey(d => d.CampaignId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(campaign.Property(c => c.CreatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            campaign.Property(c => c.CreatedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<CampaignOutcome>(outcome =>
+        {
+            outcome.HasIndex(o => new { o.CampaignId, o.Position }).IsUnique();
+            outcome.Property(o => o.Name).HasMaxLength(CampaignRules.MaxOutcomeLength);
         });
 
         modelBuilder.Entity<TerritoryAssignment>(assignment =>
@@ -389,6 +426,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             call.Property(c => c.PitchNotes).HasMaxLength(CallLimits.MaxPitchNotesLength);
             call.HasMany(c => c.StockLines).WithOne().HasForeignKey(l => l.CallId).OnDelete(DeleteBehavior.Cascade);
             call.HasMany(c => c.CompetitorNotes).WithOne().HasForeignKey(n => n.CallId).OnDelete(DeleteBehavior.Cascade);
+            call.HasMany(c => c.Outcomes).WithOne().HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CallOutcome>(outcome =>
+        {
+            outcome.HasKey(o => new { o.CallId, o.VisitDueId });
+            outcome.HasOne<VisitDue>().WithMany().HasForeignKey(o => o.VisitDueId).OnDelete(DeleteBehavior.Restrict);
+            outcome.HasOne(o => o.Outcome).WithMany().HasForeignKey(o => o.OutcomeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CompetitorNote>(note =>

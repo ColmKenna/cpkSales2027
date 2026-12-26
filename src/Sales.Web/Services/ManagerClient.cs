@@ -9,6 +9,9 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string AllowancesPath = "/api/v1/staff/manager/allowances";
     private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
     private const string AbsencesPath = "/api/v1/staff/manager/absences";
+    private const string TeamCoversPath = "/api/v1/staff/manager/team-covers";
+    private const string TeamVisitsPath = "/api/v1/staff/manager/visits";
+    private const string CampaignsPath = "/api/v1/staff/manager/campaigns";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -53,6 +56,79 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         string repId, int minutes, int travelMinutes, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<RepWorkingDayDto>(
             $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
+
+    /// <summary>Reads which of the manager's reps cover for another team, because another manager decided so.</summary>
+    internal Task<ApiCallResult<TeamCoversDto>> GetTeamCoversAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamCoversDto>(TeamCoversPath, cancellationToken);
+
+    /// <summary>Reads what needs attention in the visits, for each rep or for each region.</summary>
+    /// <param name="everywhere">Whether to count what is outside the manager's area too.</param>
+    internal Task<ApiCallResult<TeamVisitOverviewDto>> GetTeamVisitsAsync(
+        bool byRegion, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamVisitOverviewDto>(
+            QueryHelpers.AddQueryString(TeamVisitsPath, new Dictionary<string, string?>
+            {
+                ["byRegion"] = byRegion ? "true" : null, ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
+
+    /// <summary>Reads what is behind one line of that. Without a rep and a region, that is the line for no rep.</summary>
+    internal Task<ApiCallResult<TeamVisitDetailsDto>> GetTeamVisitDetailsAsync(
+        string? repId, int? regionId, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamVisitDetailsDto>(
+            QueryHelpers.AddQueryString($"{TeamVisitsPath}/details", new Dictionary<string, string?>
+            {
+                ["repId"] = repId,
+                ["regionId"] = regionId?.ToString(CultureInfo.InvariantCulture),
+                ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
+
+    /// <summary>Reads the locations that a campaign's filter lets through with who can visit each, and what else to choose.</summary>
+    internal Task<ApiCallResult<CampaignFormDto>> FindCampaignLocationsAsync(
+        CampaignFilterDto filter, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CampaignFormDto>(
+            QueryHelpers.AddQueryString($"{CampaignsPath}/new", new Dictionary<string, string?>
+            {
+                ["search"] = filter.Search,
+                ["myArea"] = filter.MyArea ? "true" : null,
+                ["regionId"] = filter.RegionId?.ToString(CultureInfo.InvariantCulture),
+                ["countyId"] = filter.CountyId?.ToString(CultureInfo.InvariantCulture),
+                ["profileId"] = filter.ProfileId?.ToString(CultureInfo.InvariantCulture),
+                ["typeId"] = filter.TypeId?.ToString(CultureInfo.InvariantCulture),
+                ["brandId"] = filter.BrandId?.ToString(CultureInfo.InvariantCulture)
+            }),
+            cancellationToken);
+
+    /// <summary>Creates a campaign, or nothing when its locations or their reps have changed: a conflict.</summary>
+    internal Task<ApiCallResult<SavedCampaignDto>> CreateCampaignAsync(
+        NewCampaignDto campaign, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedCampaignDto>(CampaignsPath, campaign, cancellationToken);
+
+    /// <summary>Reads the campaigns, latest first.</summary>
+    internal Task<ApiCallResult<CampaignPageDto>> GetCampaignsAsync(int? after, CancellationToken cancellationToken) =>
+        _sender.GetAfterAsync<CampaignPageDto>(
+            CampaignsPath, after?.ToString(CultureInfo.InvariantCulture), cancellationToken);
+
+    internal Task<ApiCallResult<CampaignDetailsDto>> GetCampaignAsync(int id, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CampaignDetailsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}"), cancellationToken);
+
+    /// <summary>Gives a campaign's open visits a later due date. A conflict when the campaign has changed.</summary>
+    /// <param name="seen">The due date that the manager saw.</param>
+    internal Task<ApiCallResult<ExtendedVisitsDto>> ExtendCampaignAsync(
+        int id, DateOnly seen, DateOnly endsOn, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ExtendedVisitsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}/deadline"),
+            new { seen, endsOn },
+            cancellationToken);
+
+    internal Task<ApiCallResult<CancelledVisitsDto>> CancelCampaignVisitsAsync(
+        int id, IReadOnlyCollection<int> visitIds, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<CancelledVisitsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}/cancelled-visits"),
+            new { visitIds },
+            cancellationToken);
 
     /// <summary>Reads every current rep, and the absences that have not ended.</summary>
     internal Task<ApiCallResult<AbsencePageDto>> GetAbsencesAsync(CancellationToken cancellationToken) =>

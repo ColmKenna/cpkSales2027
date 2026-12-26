@@ -22,6 +22,10 @@ internal static class RepHomeEndpoints
         services.AddScoped<VisitScheduleStore>();
         services.AddScoped<PlannedAbsenceStore>();
         services.AddScoped<AbsenceVisitStore>();
+        services.AddScoped<TeamCoverStore>();
+        services.AddScoped<TeamVisitStore>();
+        services.AddScoped<CampaignStore>();
+        services.AddScoped<CampaignChangeStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
@@ -43,6 +47,7 @@ internal static class RepHomeEndpoints
     /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
     private sealed record RepHome(
         RepDay Today,
+        IReadOnlyList<UpcomingVisit> Upcoming,
         IReadOnlyList<NotSuppliedOrder> NotSupplied,
         IReadOnlyList<CoveredVisit> Covering,
         IReadOnlyList<LeftVisit> Left,
@@ -60,11 +65,19 @@ internal static class RepHomeEndpoints
     private sealed record SetVisitDuration(DateOnly? Day, int? Minutes);
 
     /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
-    private sealed record ScheduledVisit(string Location, DateOnly? DueBy);
+    /// <param name="TownId">The location's town, when the day was saved.</param>
+    /// <param name="Campaigns">Those that the rep would be late for.</param>
+    private sealed record ScheduledVisit(
+        string Location, DateOnly? DueBy, int? TownId, IReadOnlyList<CampaignSummary> Campaigns);
+
+    /// <param name="Day">The day that the caller saw, which has to be today still.</param>
+    /// <param name="BeforeId">The location to visit right after this one, or null to visit this one last.</param>
+    private sealed record SetVisitSequence(DateOnly? Day, int? BeforeId);
 
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapGet("/home", ReadAsync);
+        rep.MapPut("/home/visits/{locationId:int}/sequence", MoveInSequenceAsync);
         rep.MapGet("/planner", ReadPlannerAsync);
         rep.MapPut("/planner/locations/{locationId:int}/day", ScheduleAsync);
         rep.MapPut("/planner/locations/{locationId:int}/duration", SetDurationAsync);
@@ -84,10 +97,30 @@ internal static class RepHomeEndpoints
         string repId = user.FindFirstValue("sub")!;
         return Results.Ok(new RepHome(
             await home.ReadTodayAsync(repId, cancellationToken),
+            await home.ReadUpcomingAsync(repId, cancellationToken),
             await notSupplied.ReadAsync(repId, cancellationToken),
             await home.ReadCoveringAsync(repId, cancellationToken),
             await home.ReadLeftAsync(repId, cancellationToken),
             await cycleEnd.CountWaitingAsync(repId, cancellationToken)));
+    }
+
+    /// <summary>Answers 409 when either location is not one of the caller's visits for today any more.</summary>
+    private static async Task<IResult> MoveInSequenceAsync(
+        int locationId,
+        SetVisitSequence request,
+        ClaimsPrincipal user,
+        VisitScheduleStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Day is not { } day)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.Day)] = ["Give the day of the visits."]
+            });
+        return await store.MoveInSequenceAsync(
+            locationId, user.FindFirstValue("sub")!, day, request.BeforeId, cancellationToken) is { } moved
+            ? Results.Ok(moved)
+            : Results.Conflict();
     }
 
     /// <param name="week">Any day of the week to read, or null for this week.</param>
@@ -132,7 +165,7 @@ internal static class RepHomeEndpoints
         result.Status switch
         {
             ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
-                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy)),
+                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy, result.TownId, result.Campaigns ?? [])),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
             ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
                 new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),

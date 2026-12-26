@@ -17,6 +17,19 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
 
+    /// <summary>
+    ///     Moves one of the signed-in rep's visits in today's sequence. Sending it again is safe. The answer is 409 when
+    ///     either location is not one of today's visits any more.
+    /// </summary>
+    /// <param name="day">The day that the rep saw.</param>
+    /// <param name="beforeId">The location to visit right after this one, or null to visit this one last.</param>
+    internal Task<ApiCallResult<SequencedVisitDto>> MoveInSequenceAsync(
+        int locationId, DateOnly day, int? beforeId, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SequencedVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{locationId}/sequence"),
+            new { day, beforeId },
+            cancellationToken);
+
     /// <summary>Reads a week of the signed-in rep's planner.</summary>
     /// <param name="week">Any day of the week, or null for this week.</param>
     internal Task<ApiCallResult<PlannerDto>> GetPlannerAsync(DateOnly? week, CancellationToken cancellationToken) =>
@@ -267,6 +280,19 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             QueryHelpers.AddQueryString(
                 string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/low-stock-levels"),
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads the campaigns that a call can have an outcome for today, at a location that the signed-in rep has now.
+    /// </summary>
+    /// <param name="chosenIds">The outcomes that the rep chose. The answer has their campaigns even if the visit is not waiting.</param>
+    internal Task<ApiCallResult<CallCampaignDto[]>> GetCallCampaignsAsync(
+        int locationId, IEnumerable<int> chosenIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CallCampaignDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/campaigns"),
+                chosenIds.Select(id => KeyValuePair.Create(
+                    "outcomeId", (string?)id.ToString(CultureInfo.InvariantCulture)))),
             cancellationToken);
 
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>

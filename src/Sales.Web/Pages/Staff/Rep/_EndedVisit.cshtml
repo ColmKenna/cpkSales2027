@@ -6,6 +6,7 @@
     <a asp-page="./LocationHub" asp-route-locationId="@visit.Location.Id"><strong>@visit.Location.FullName</strong></a>
     <div>@visit.Customer</div>
     <div>@visit.Describe(Model.Today)</div>
+    <partial name="_Campaign" model="visit.Campaign" />
     @if (visit.CoveringFor is { } owner)
     {
         <div><strong>@RepCoverDto.Describe(owner)</strong></div>

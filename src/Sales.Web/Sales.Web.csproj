@@ -18,6 +18,7 @@
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\AbsenceRules.cs" Link="Shared\AbsenceRules.cs" />
         <Compile Include="..\Shared\BatchLimits.cs" Link="Shared\BatchLimits.cs" />
+        <Compile Include="..\Shared\CampaignRules.cs" Link="Shared\CampaignRules.cs" />
         <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
@@ -33,6 +34,7 @@
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />
         <Compile Include="..\Shared\VisitDayRules.cs" Link="Shared\VisitDayRules.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
+        <Compile Include="..\Shared\VisitSequence.cs" Link="Shared\VisitSequence.cs" />
         <Compile Include="..\Shared\WorkingDayRules.cs" Link="Shared\WorkingDayRules.cs" />
     </ItemGroup>
 
