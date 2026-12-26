@@ -3,7 +3,7 @@
 @model Sales.Web.Pages.Staff.Rep.LeadsModel
 @{
     ViewData["Title"] = "My Leads";
-    string? shown = Model.Show is "scheduled" or "dead" ? Model.Show : null;
+    string? shown = Model.Show is "scheduled" or "dead" or "converted" ? Model.Show : null;
     ViewData["Closing"] = Model.Closing;
     ViewData["Show"] = shown;
     string? Invalid(string field) =>
@@ -57,6 +57,7 @@
     <a asp-page="./Leads" asp-route-show="" aria-current="@(shown is null ? "page" : null)">Active and Stale (@(Model.Active.Length + Model.Stale.Length))</a>
     <a asp-page="./Leads" asp-route-show="scheduled" aria-current="@(shown == "scheduled" ? "page" : null)">Scheduled (@Model.Scheduled.Length)</a>
     <a asp-page="./Leads" asp-route-show="dead" aria-current="@(shown == "dead" ? "page" : null)">Dead (@Model.Dead.Length)</a>
+    <a asp-page="./Leads" asp-route-show="converted" aria-current="@(shown == "converted" ? "page" : null)">Converted (@Model.Converted.Length)</a>
 </nav>
 @if (shown == "scheduled")
 {
@@ -83,6 +84,20 @@ else if (shown == "dead")
         else
         {
             <partial name="_Leads" model="Model.Dead" />
+        }
+    </section>
+}
+else if (shown == "converted")
+{
+    <section class="card" id="converted-leads">
+        <h2>Converted (@Model.Converted.Length)</h2>
+        @if (Model.Converted.Length == 0)
+        {
+            <p>You have no Converted Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Converted" />
         }
     </section>
 }

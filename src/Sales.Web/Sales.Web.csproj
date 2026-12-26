@@ -31,6 +31,7 @@
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceTierRules.cs" Link="Shared\PriceTierRules.cs" />
         <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />
+        <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />

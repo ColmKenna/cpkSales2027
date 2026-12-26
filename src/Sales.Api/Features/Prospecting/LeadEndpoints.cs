@@ -17,7 +17,7 @@ internal static class LeadEndpoints
             .BindConfiguration(LeadOptions.SectionName)
             .ValidateDataAnnotations()
             .ValidateOnStart();
-        return services.AddScoped<LeadStore>();
+        return services.AddScoped<LeadStore>().AddScoped<ProspectStore>();
     }
 
     public static void MapLeadEndpoints(this RouteGroupBuilder rep)
@@ -58,12 +58,12 @@ internal static class LeadEndpoints
             : Results.Conflict();
     }
 
-    /// <summary>Answers 409 when the lead is scheduled or dead.</summary>
+    /// <summary>Answers 409 when the lead is scheduled, dead or converted.</summary>
     private static async Task<IResult> FollowUpAsync(
         int id, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken) =>
         Describe(await store.FollowUpAsync(user.FindFirstValue("sub")!, id, cancellationToken));
 
-    /// <summary>Answers 409 when the lead was closed before with another reason.</summary>
+    /// <summary>Answers 409 when the lead was closed before with another reason, or converted.</summary>
     private static async Task<IResult> CloseAsync(
         int id, CloseLead request, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken) =>
         request.Reason?.Trim() is { Length: > 0 and <= LeadRules.MaxTextLength } reason

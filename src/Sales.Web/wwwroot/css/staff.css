@@ -988,7 +988,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     margin-top: 0;
 }
 
-.branch-grid .btn[hidden] {
+.btn[hidden] {
     display: none;
 }
 
@@ -1329,7 +1329,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     padding: .25rem .75rem;
 }
 
-.visits a {
+.visits a:not(.btn) {
     display: inline-block;
     padding-block: .25rem;
     color: var(--accent);
