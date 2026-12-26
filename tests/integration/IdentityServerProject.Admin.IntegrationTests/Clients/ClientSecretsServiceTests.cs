@@ -1,5 +1,4 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.AuditLogs;
@@ -21,15 +20,6 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedClientAsync(Client client)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.Clients.Add(client.ToEntity());
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     [Fact]
     public async Task Should_ReturnNull_When_GetClientSecretsWithNonExistentClient()
@@ -47,7 +37,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnMetadataOnly_When_GetClientSecretsWithExistingClient()
     {
         string clientId = "secrets-client-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Secrets Test Client",
@@ -74,7 +64,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_AddHashedSecretAndReturnPlaintextOnce_When_GenerateClientSecretWithExistingClient()
     {
         string clientId = "generate-secret-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Generate Secret Client",
@@ -117,7 +107,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnFieldErrorAndNotMutate_When_GenerateClientSecretWithOverlongDescription()
     {
         string clientId = "generate-secret-validation-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Generate Secret Validation Client",
@@ -149,7 +139,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_Succeed_When_RevokeClientSecretWithNotLastSecret()
     {
         string clientId = "revoke-not-last-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Revoke Not Last Client",
@@ -181,7 +171,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_BeBlocked_When_RevokeClientSecretWithLastSecretOnConfidentialClient()
     {
         string clientId = "revoke-last-confidential-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Revoke Last Confidential Client",
@@ -215,7 +205,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     {
         // Client does not require a secret to authenticate, so removing its last stray secret is safe.
         string clientId = "revoke-last-public-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Revoke Last Public Client",
@@ -245,7 +235,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnFailure_When_RevokeClientSecretWithNonExistentSecret()
     {
         string clientId = "revoke-nonexistent-secret-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Revoke Nonexistent Secret Client",
@@ -280,7 +270,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
         var now = new DateTimeOffset(2026, 9, 10, 15, 30, 0, TimeSpan.Zero);
         var fakeTime = new FakeTimeProvider(now);
 
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "TimeProvider Secret Client",
@@ -345,7 +335,7 @@ public class ClientSecretsServiceTests : IClassFixture<AdminWebFactory>
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero));
         var now = clock.GetUtcNow().UtcDateTime;
         string id = Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = id,
             ClientName = "Expiring credentials",

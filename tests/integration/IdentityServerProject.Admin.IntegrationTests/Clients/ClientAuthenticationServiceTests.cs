@@ -21,15 +21,6 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedClientAsync(Client client)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.Clients.Add(client.ToEntity());
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     [Fact]
     public async Task Should_ReturnNull_When_GetClientAuthenticationWithNonExistentClient()
@@ -47,7 +38,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnCurrentConfiguration_When_GetClientAuthenticationWithExistingClient()
     {
         string clientId = "auth-client-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Authentication Test Client",
@@ -77,7 +68,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_AddAndRemoveRedirectUrisAndCorsOrigins_When_UpdateClientAuthentication()
     {
         string clientId = "auth-update-uris-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "URI Update Client",
@@ -116,7 +107,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ChangeGrantTypes_When_UpdateClientAuthentication()
     {
         string clientId = "auth-update-grants-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Grant Type Update Client",
@@ -168,7 +159,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     {
         // Legacy/manually-created client with no admin:preset ClientProperty - nothing to drift from.
         string clientId = "auth-legacy-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Legacy Client",
@@ -263,7 +254,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_UseScopedLoaderAndPreserveUnloadedCollections_When_UpdateClientAuthentication()
     {
         string clientId = "auth-scoped-loader-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Scoped Auth Loader Client",
@@ -352,7 +343,7 @@ public class ClientAuthenticationServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_RejectInvalidDuendeConfigurationWithoutMutating_When_UpdateClientAuthenticationRequiresSecretWithNoSecrets()
     {
         string clientId = "auth-invalid-duende-" + Guid.NewGuid().ToString("N");
-        await SeedClientAsync(new Client
+        await _factory.SeedClientsAsync(new Client
         {
             ClientId = clientId,
             ClientName = "Invalid Duende Auth Client",
