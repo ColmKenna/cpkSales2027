@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -17,6 +19,12 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
 
     public RepHomeDto Home { get; private set; } = null!;
 
+    /// <summary>Where the visit that the rep moved is now.</summary>
+    [TempData] public string? Moved { get; set; }
+
+    /// <summary>Why a visit was not moved.</summary>
+    [TempData] public string? NotMoved { get; set; }
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RepHomeDto> result = await ReadAccessAsync(api.GetRepHomeAsync(cancellationToken));
@@ -34,6 +42,43 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
     /// <summary>Takes it back. Sending it twice is safe.</summary>
     public async Task<IActionResult> OnPostUndoAsync(int locationId, int orderId, CancellationToken cancellationToken) =>
         ShowAgain(orderId, await ReadAccessAsync(api.UndoToldAsync(locationId, orderId, cancellationToken)));
+
+    /// <summary>Moves a visit in today's sequence. Sending it twice is safe.</summary>
+    /// <param name="day">The day that the page showed.</param>
+    /// <param name="beforeId">The location to visit right after this one, or null to visit this one last.</param>
+    /// <param name="isUp">Which button the rep used, or null when they dragged the visit.</param>
+    public async Task<IActionResult> OnPostSequenceAsync(
+        int locationId, DateOnly? day, int? beforeId, bool? isUp, CancellationToken cancellationToken)
+    {
+        if (day is not { } shown || !ModelState.IsValid)
+            return BadRequest();
+
+        ApiCallResult<SequencedVisitDto> result = await ReadAccessAsync(
+            api.MoveInSequenceAsync(locationId, shown, beforeId, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            NotMoved = "Today's visits changed while you had this page open, so nothing was moved. These are your visits now.";
+            return RedirectToPage(null, null, null, "today");
+        }
+
+        if (result.Value is not { } moved)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        Moved = string.Create(
+            CultureInfo.InvariantCulture, $"{moved.Location} is now visit {moved.Number} of {moved.Count}.");
+
+        // The browser focuses the button, so that the rep can go on. At either end only the other button works.
+        return RedirectToPage(null, null, null, isUp is { } up
+            ? MoveId(locationId, up ? moved.Number > 1 : moved.Number == moved.Count)
+            : VisitId(locationId));
+    }
+
+    /// <summary>The id of one of today's visits on the page.</summary>
+    public static string VisitId(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"visit-{locationId}");
+
+    /// <summary>The id of the button that moves one of today's visits up or down.</summary>
+    public static string MoveId(int locationId, bool isUp) => $"{VisitId(locationId)}-{(isUp ? "up" : "down")}";
 
     private IActionResult ShowAgain(int orderId, ApiCallResult<ChangedOrderDto> result) =>
         result.Value is null

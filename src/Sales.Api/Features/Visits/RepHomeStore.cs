@@ -46,7 +46,7 @@ internal sealed record TodaysVisit(
     string? MadeBy,
     RecordedActivity? Activity);
 
-/// <param name="Visits">The visits that are scheduled for the day, by town and then as they got the day.</param>
+/// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
 /// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
 internal sealed record RepDay(
     DateOnly Date, IReadOnlyList<TodaysVisit> Visits, IReadOnlyList<RecordedActivity> Activities);
@@ -104,10 +104,9 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
 
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
         var visits = await (
-                from due in db.VisitsOf(repId, today)
-                where due.ScheduledOn == today && (due.State == VisitDueState.Open || due.State == VisitDueState.Done)
+                from due in db.VisitsToday(repId, today)
                 join location in db.Locations on due.LocationId equals location.Id
-                orderby location.Town.Name, location.TownId, location.Name, location.Id, due.EndsOn
+                orderby location.Name, location.Id, due.EndsOn
                 select new
                 {
                     due.LocationId,
@@ -129,20 +128,23 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                         .Select(cover => cover.AbsentRepName).FirstOrDefault(),
                     IsLeft = due.LeftWithId == repId,
                     due.ScheduledAtUtc,
+                    due.SequenceNumber,
                     due.CallId,
                     Made = db.Calls.Where(call => call.Id == due.CallId)
                         .Select(call => new { call.CapturedAtUtc, call.RepId, RepName = call.Rep.Name }).FirstOrDefault()
                 })
             .ToListAsync(cancellationToken);
 
-        // The towns stay by name. A visit that got the day later comes after the others in its town. Another call is
-        // needed while any of a location's visits is open.
-        var shown = visits.GroupBy(visit => visit.Town.Id)
-            .SelectMany(town => town.GroupBy(visit => visit.LocationId)
-                .OrderBy(location => location.Min(visit => visit.ScheduledAtUtc ?? DateTimeOffset.MinValue)))
-            .Select(location =>
-                location.FirstOrDefault(visit => visit.Due.State == VisitDueState.Open) ?? location.First())
-            .ToList();
+        // Another call is needed while any of a location's visits is open.
+        var shown = VisitSequence.Arrange(
+                visits.GroupBy(visit => visit.LocationId),
+                location => new VisitPlace(
+                    location.Min(visit => visit.SequenceNumber),
+                    location.First().Town.Id,
+                    location.First().Town.Name,
+                    location.Min(visit => visit.ScheduledAtUtc ?? DateTimeOffset.MinValue)))
+            .ConvertAll(location =>
+                location.FirstOrDefault(visit => visit.Due.State == VisitDueState.Open) ?? location.First());
         int?[] madeOn = [.. shown.Select(visit => visit.CallId).Where(callId => callId is not null)];
 
         var calls = await db.Calls.AsNoTracking()

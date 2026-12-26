@@ -17,6 +17,19 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
 
+    /// <summary>
+    ///     Moves one of the signed-in rep's visits in today's sequence. Sending it again is safe. The answer is 409 when
+    ///     either location is not one of today's visits any more.
+    /// </summary>
+    /// <param name="day">The day that the rep saw.</param>
+    /// <param name="beforeId">The location to visit right after this one, or null to visit this one last.</param>
+    internal Task<ApiCallResult<SequencedVisitDto>> MoveInSequenceAsync(
+        int locationId, DateOnly day, int? beforeId, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SequencedVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{locationId}/sequence"),
+            new { day, beforeId },
+            cancellationToken);
+
     /// <summary>Reads a week of the signed-in rep's planner.</summary>
     /// <param name="week">Any day of the week, or null for this week.</param>
     internal Task<ApiCallResult<PlannerDto>> GetPlannerAsync(DateOnly? week, CancellationToken cancellationToken) =>
