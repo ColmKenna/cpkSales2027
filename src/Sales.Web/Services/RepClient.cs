@@ -9,6 +9,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     private const string RepPlannerPath = "/api/v1/staff/rep/planner";
     private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
+    private const string RepLeadsPath = "/api/v1/staff/rep/leads";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
@@ -383,8 +384,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have.</param>
-    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of a branch by Range, apart from the others.</param>
-    /// <param name="isForBranches">Whether the location is a Master Location, whose own Agreed Ranges to separate.</param>
+    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of the location's chain by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         int locationId,
         string? search,
@@ -394,8 +394,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
         int? brandId = null,
-        bool separateAgreed = false,
-        bool isForBranches = false) =>
+        bool separateAgreed = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -408,7 +407,6 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["separateAgreed"] = separateAgreed ? "true" : "false",
-                    ["isForBranches"] = isForBranches ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),
             cancellationToken);
@@ -443,6 +441,17 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/closure"),
             new { closure, replaces },
             cancellationToken);
+
+    /// <summary>Reads the leads of the signed-in rep.</summary>
+    internal Task<ApiCallResult<RepLeadsDto>> GetLeadsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepLeadsDto>(RepLeadsPath, cancellationToken);
+
+    /// <summary>
+    ///     Saves a lead for the signed-in rep. Sending the same one again is safe: it is saved once. It is a conflict when
+    ///     the submission id belongs to a lead that says something else.
+    /// </summary>
+    internal Task<ApiCallResult<LeadDto>> CaptureLeadAsync(CaptureLeadDto lead, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<LeadDto>(RepLeadsPath, lead, cancellationToken);
 
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");

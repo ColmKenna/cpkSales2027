@@ -59,7 +59,10 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public int ReviewedRevision { get; set; }
 
-    /// <summary>Shown on the location's page, which reads the same entry.</summary>
+    /// <summary>
+    ///     Shown on the location's page, which reads the same entry. It is shown here when the rep comes from a call that they
+    ///     have just saved.
+    /// </summary>
     [TempData] public string? StatusMessage { get; set; }
 
     /// <summary>Shown on the location's page, when there is nothing to build here any more.</summary>
@@ -380,6 +383,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     private RedirectToPageResult Leave(string problem)
     {
         ProblemMessage = problem;
+        TempData.Keep(nameof(StatusMessage));
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
@@ -433,8 +437,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             Pages,
             cancellationToken,
             excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-            separateAgreed: true,
-            isForBranches: true);
+            separateAgreed: true);
         if (categories.Value is null)
             return StaffAccessFilter.Failure(categories.StatusCode);
         if (ranges.Value is null)

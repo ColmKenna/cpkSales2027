@@ -337,6 +337,12 @@ public sealed record RepLocationDto(
     /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
     public bool CanRecord => IsAssigned && !Location.IsClosed;
 
+    /// <summary>
+    ///     Its chain when the rep can order for the branches there. A chain without an open branch is ordered for like any
+    ///     other Location.
+    /// </summary>
+    public ChainDto? OrderableChain => CanRecord && Chain is { Branches.Length: > 0 } ? Chain : null;
+
     /// <summary>Whether the rep took Orders for it at its Master Location.</summary>
     public bool HasChainOrders => Recent.Any(activity =>
         activity.RepName is null && Array.Exists(activity.Orders, order => order.OrderedBy is not null));
