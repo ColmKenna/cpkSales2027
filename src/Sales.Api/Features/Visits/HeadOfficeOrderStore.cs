@@ -61,6 +61,10 @@ internal sealed record UnavailableOrderProduct(Guid ProductId, string Sku, strin
 internal sealed record OversoldOrderProduct(
     Guid ProductId, string Sku, string Name, decimal OversoldBy, UnitOfMeasure Unit);
 
+/// <summary>Unshipped quantity of a product released to the warehouse via Stock Allocation.</summary>
+internal sealed record ReleasedOrderProduct(
+    Guid ProductId, string Sku, string Name, decimal ReleasedQuantity, UnitOfMeasure Unit);
+
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
 ///     is for. The times are in the reps' local time. CutOffAt is when a pending order is accepted, and null for any
@@ -107,6 +111,9 @@ internal sealed record HeadOfficeOrderDetails(
 
     /// <summary>Products on this order whose demand exceeds available stock.</summary>
     public IReadOnlyList<StockShortfallProduct> StockShortfalls { get; init; } = [];
+
+    /// <summary>Unshipped quantities released to the warehouse via Stock Allocation.</summary>
+    public IReadOnlyList<ReleasedOrderProduct> WarehouseReleases { get; init; } = [];
 
     public DateTimeOffset? HeldAt { get; init; }
     public string? HoldNote { get; init; }
@@ -376,6 +383,26 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             despatches,
             cancellationToken);
 
+        IReadOnlyList<ReleasedOrderProduct> warehouseReleases = [];
+        if (order.State == LocationOrderState.Accepted)
+        {
+            Dictionary<Guid, decimal> queued = await StockAllocationStore.ReadOrderWarehouseReleasesAsync(
+                db, orderId, despatches, cancellationToken);
+            if (queued.Count > 0)
+            {
+                warehouseReleases =
+                [
+                    .. order.Lines
+                        .Where(line => queued.ContainsKey(line.Ordered.ProductId))
+                        .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(line => line.Sku, StringComparer.Ordinal)
+                        .DistinctBy(line => line.Ordered.ProductId)
+                        .Select(line => new ReleasedOrderProduct(
+                            line.Ordered.ProductId, line.Sku, line.Name, queued[line.Ordered.ProductId], line.ProductUnit))
+                ];
+            }
+        }
+
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
         return new HeadOfficeOrderDetails(
             orderId,
@@ -437,6 +464,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             UnavailableLines = unavailableLines,
             OversoldProducts = oversoldProducts,
             StockShortfalls = stockShortfalls,
+            WarehouseReleases = warehouseReleases,
             HeldAt = order.HeldAtUtc is { } heldAt ? BusinessCalendar.ToLocal(heldAt) : null,
             HoldNote = order.HoldNote,
             RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,

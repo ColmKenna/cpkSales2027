@@ -115,7 +115,7 @@ public sealed class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Equal(stockPath, await RedirectAsync(PostAsync(
                 headOffice, $"{stockPath}?handler=OnHand", await ReadAsync(headOffice, stockPath),
                 ("OnHand", "200"))));
-            Assert.DoesNotContain(spfName, await ReadAsync(headOffice, "/head-office/short-products"));
+            Assert.DoesNotContain($"id=\"short-{spf30}\"", await ReadAsync(headOffice, "/head-office/short-products"));
         }
         finally
         {

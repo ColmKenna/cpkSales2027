@@ -12,6 +12,15 @@ internal static class StockAllocationEndpoints
 
     private sealed record ShortProductQueue(int Count, IReadOnlyList<ShortProductSummary> Items);
 
+    private sealed record PreviewReleaseRequest(
+        ReleaseAllocationEntry[]? Entries, int[]? IncludeIncomingIds, int? SingleOrderId);
+
+    private sealed record ConfirmReleaseRequest(
+        Guid SubmissionId, ReleaseAllocationEntry[]? Entries, int[]? IncludeIncomingIds, int? SingleOrderId);
+
+    private sealed record ReleaseOutcome(
+        bool Released, int? ReleaseId, decimal TotalReleased, ReleaseAllocationPreview? Preview);
+
     public static IServiceCollection AddStockAllocationFeature(this IServiceCollection services)
     {
         services.AddScoped<StockAllocationStore>();
@@ -27,6 +36,63 @@ internal static class StockAllocationEndpoints
         stock.MapDelete("/incoming/{incomingId:int}", RemoveIncomingAsync);
         headOffice.MapGet("/stock-allocation/short-products", ListShortProductsAsync);
         headOffice.MapGet("/stock-allocation/products/{productId:guid}", GetAllocationViewAsync);
+        headOffice.MapPost("/stock-allocation/products/{productId:guid}/releases/preview", PreviewReleaseAsync);
+        headOffice.MapPost("/stock-allocation/products/{productId:guid}/releases", ConfirmReleaseAsync);
+    }
+
+    private static async Task<IResult> PreviewReleaseAsync(
+        Guid productId,
+        PreviewReleaseRequest request,
+        StockAllocationStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Entries is { } entries &&
+            entries.Any(e => e.Quantity < 0m || e.Quantity > StockLimits.MaxOnHand || !Quantities.IsPrecise(e.Quantity)))
+            return Problem(nameof(PreviewReleaseRequest.Entries),
+                $"Each quantity must be between 0 and {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
+
+        return await store.PreviewReleaseAsync(
+                productId,
+                request.Entries ?? [],
+                request.IncludeIncomingIds,
+                request.SingleOrderId,
+                cancellationToken) is { } preview
+            ? Results.Ok(preview)
+            : Results.NotFound();
+    }
+
+    private static async Task<IResult> ConfirmReleaseAsync(
+        Guid productId,
+        ConfirmReleaseRequest request,
+        ClaimsPrincipal user,
+        StockAllocationStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.SubmissionId == Guid.Empty)
+            return Problem(nameof(ConfirmReleaseRequest.SubmissionId), "Give the release a submission id.");
+
+        if (request.Entries is { } entries &&
+            entries.Any(e => e.Quantity < 0m || e.Quantity > StockLimits.MaxOnHand || !Quantities.IsPrecise(e.Quantity)))
+            return Problem(nameof(ConfirmReleaseRequest.Entries),
+                $"Each quantity must be between 0 and {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
+
+        ReleaseAllocationResult result = await store.ReleaseAsync(
+            productId,
+            request.SubmissionId,
+            user.FindFirstValue("sub")!,
+            request.Entries ?? [],
+            request.IncludeIncomingIds,
+            request.SingleOrderId,
+            cancellationToken);
+        return result.Status switch
+        {
+            ReleaseAllocationStatus.Released => Results.Ok(
+                new ReleaseOutcome(true, result.ReleaseId, result.TotalReleased, result.Preview)),
+            ReleaseAllocationStatus.Blocked => Results.Ok(
+                new ReleaseOutcome(false, null, 0m, result.Preview)),
+            ReleaseAllocationStatus.NotFound => Results.NotFound(),
+            _ => Problem(nameof(ConfirmReleaseRequest.Entries), "Enter a whole number for a product sold as Each.")
+        };
     }
 
     private static async Task<IResult> GetAllocationViewAsync(

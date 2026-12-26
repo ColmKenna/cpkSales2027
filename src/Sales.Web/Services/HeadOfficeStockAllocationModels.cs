@@ -96,3 +96,42 @@ public sealed record AllocationViewDto(
     public static string FormatOrdersSummary(int complete, int stillShort) =>
         $"{(complete == 1 ? "1 order complete" : $"{complete} orders complete")}, {stillShort} still short";
 }
+
+public sealed record ReleaseAllocationEntryDto(int OrderId, decimal Quantity);
+
+public sealed record ReleaseExceptionDto(string Kind, string Message, int? OrderId = null);
+
+public sealed record ReleasePreviewLineDto(
+    int OrderId,
+    string Customer,
+    string Location,
+    string Town,
+    decimal Waiting,
+    decimal ToRelease,
+    decimal RemainingWaiting,
+    bool IsLocationClosed,
+    bool WillBePassedOver);
+
+public sealed record ReleaseAllocationPreviewDto(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    string Unit,
+    bool IsRunOut,
+    decimal? RunOutRemainingCap,
+    decimal PoolAvailable,
+    decimal TotalReleasing,
+    decimal PoolRemaining,
+    int CompletingCount,
+    int PartialCount,
+    int PassedOverCount,
+    int[] IncludedIncomingIds,
+    int? SingleOrderId,
+    ReleasePreviewLineDto[] Lines,
+    ReleaseExceptionDto[] Exceptions)
+{
+    public bool CanRelease => Exceptions.Length == 0 && TotalReleasing > 0m;
+}
+
+public sealed record ReleaseOutcomeDto(
+    bool Released, int? ReleaseId, decimal TotalReleased, ReleaseAllocationPreviewDto? Preview);
