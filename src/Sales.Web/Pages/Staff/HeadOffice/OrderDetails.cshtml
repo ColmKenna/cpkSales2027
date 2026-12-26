@@ -4,6 +4,7 @@
 @{
     HeadOfficeOrderDetailsDto order = Model.Order;
     LocationDto location = order.Location;
+    HashSet<Guid> shortProducts = [.. order.StockShortfalls.Select(s => s.ProductId)];
     ViewData["Title"] = $"Order {order.Id} for {location.Name}";
 }
 
@@ -201,6 +202,10 @@ else if (order.State == "Held")
                         @if (order.State == "Accepted")
                         {
                             <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                            @if (line.Outstanding > 0 && shortProducts.Contains(line.ProductId))
+                            {
+                                <div class="source">Shortfall — routed to Stock Allocation as Outstanding</div>
+                            }
                         }
                     </div>
                     <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>

@@ -7,6 +7,7 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -28,6 +29,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         value => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc)));
 
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
+    public DbSet<ProductStock> ProductStocks => Set<ProductStock>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
@@ -852,6 +854,18 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasOne(i => i.PrimaryBrand).WithMany().HasForeignKey(i => i.PrimaryBrandId)
                 .OnDelete(DeleteBehavior.Restrict);
             item.Property(i => i.WatchedNote).HasMaxLength(CatalogLimits.MaxWatchedNoteLength);
+        });
+
+        modelBuilder.Entity<ProductStock>(stock =>
+        {
+            stock.HasKey(s => s.ProductId);
+            stock.HasOne(s => s.Product).WithOne().HasForeignKey<ProductStock>(s => s.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            stock.Property(s => s.OnHand).HasPrecision(12, Quantities.MaxDecimals);
+            stock.Property(s => s.UpdatedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(stock.Property(s => s.UpdatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            stock.Property(s => s.Revision).IsConcurrencyToken();
+            stock.ToTable(table => table.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0"));
         });
 
         modelBuilder.Entity<BasePrice>(price =>

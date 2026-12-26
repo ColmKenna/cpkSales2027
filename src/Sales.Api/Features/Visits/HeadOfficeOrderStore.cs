@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.StockAllocation;
 
 namespace Sales.Api.Features.Visits;
 
@@ -103,6 +104,9 @@ internal sealed record HeadOfficeOrderDetails(
 
     /// <summary>Run-out products on this order whose total ordered quantity exceeds the run-out quantity.</summary>
     public IReadOnlyList<OversoldOrderProduct> OversoldProducts { get; init; } = [];
+
+    /// <summary>Products on this order whose demand exceeds available stock.</summary>
+    public IReadOnlyList<StockShortfallProduct> StockShortfalls { get; init; } = [];
 
     public DateTimeOffset? HeldAt { get; init; }
     public string? HoldNote { get; init; }
@@ -355,6 +359,23 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             }
         }
 
+        IReadOnlyList<StockShortfallProduct> stockShortfalls = await StockAllocationStore.ReadOrderShortfallsAsync(
+            db,
+            orderId,
+            order.State,
+            [
+                .. order.Lines.Select(line => new OrderLineDemand(
+                    line.Ordered.ProductId,
+                    line.Sku,
+                    line.Name,
+                    line.Ordered.Quantity,
+                    line.Ordered.Unit,
+                    line.MarkedAs,
+                    line.ProductUnit))
+            ],
+            despatches,
+            cancellationToken);
+
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
         return new HeadOfficeOrderDetails(
             orderId,
@@ -415,6 +436,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             ],
             UnavailableLines = unavailableLines,
             OversoldProducts = oversoldProducts,
+            StockShortfalls = stockShortfalls,
             HeldAt = order.HeldAtUtc is { } heldAt ? BusinessCalendar.ToLocal(heldAt) : null,
             HoldNote = order.HoldNote,
             RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
