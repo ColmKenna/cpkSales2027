@@ -10,6 +10,7 @@
                 <div><strong>@handover</strong></div>
             }
             <div>@visit.Due.DeadlineText · @visit.DayText</div>
+            <partial name="_Campaign" model="visit.Due.Campaign" />
         </li>
     }
 </ul>

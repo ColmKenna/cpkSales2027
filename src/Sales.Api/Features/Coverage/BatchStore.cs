@@ -6,7 +6,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
-/// <summary>Narrows a rep's locations. What is null or empty lets every location through.</summary>
+/// <summary>Narrows a list of locations. What is null or empty lets every location through.</summary>
 /// <param name="Search">Words that the location's name, town and customer together contain.</param>
 internal sealed record LocationFilter(string? Search, int? CountyId, int? TownId, int? ProfileId, int? TypeId);
 
@@ -67,7 +67,7 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
             .Select(town => new { town.Key, Count = town.Count() })
             .ToListAsync(cancellationToken);
 
-        IQueryable<Location> matching = Apply(filter, owned);
+        IQueryable<Location> matching = owned.Matching(filter, db);
         int count = await matching.CountAsync(cancellationToken);
         return new ReassignableLocations(
             towns.Sum(town => town.Count),
@@ -185,7 +185,24 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
                     .ToListAsync(cancellationToken))
             : null;
 
-    private IQueryable<Location> Apply(LocationFilter filter, IQueryable<Location> locations)
+    private static IQueryable<BatchSummary> Summarize(IQueryable<AssignmentBatch> batches) =>
+        batches.Select(batch => new BatchSummary(
+            batch.Id, batch.Name, batch.FromRep.Name, batch.ToRep.Name, batch.CreatedAtUtc,
+            batch.Assignments.Select(a => a.LocationId).Distinct().Count()));
+
+    private static Task<List<BatchLocation>> ReadAsync(
+        IQueryable<Location> locations, CancellationToken cancellationToken) =>
+        locations
+            .InListOrder()
+            .ToBatchLocations()
+            .ToListAsync(cancellationToken);
+}
+
+internal static class BatchLocations
+{
+    /// <summary>Keeps the locations that a filter lets through.</summary>
+    public static IQueryable<Location> Matching(
+        this IQueryable<Location> locations, LocationFilter filter, OrderingDbContext db)
     {
         foreach (string word in NameRules.SplitWords(filter.Search))
             locations = locations.Where(l =>
@@ -204,21 +221,6 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
         return locations;
     }
 
-    private static IQueryable<BatchSummary> Summarize(IQueryable<AssignmentBatch> batches) =>
-        batches.Select(batch => new BatchSummary(
-            batch.Id, batch.Name, batch.FromRep.Name, batch.ToRep.Name, batch.CreatedAtUtc,
-            batch.Assignments.Select(a => a.LocationId).Distinct().Count()));
-
-    private static Task<List<BatchLocation>> ReadAsync(
-        IQueryable<Location> locations, CancellationToken cancellationToken) =>
-        locations
-            .InListOrder()
-            .ToBatchLocations()
-            .ToListAsync(cancellationToken);
-}
-
-internal static class BatchLocations
-{
     public static IQueryable<BatchLocation> ToBatchLocations(this IQueryable<Location> locations) =>
         locations.Select(l => new BatchLocation(
             new CustomerSummary(l.CustomerId, l.Customer.Name),

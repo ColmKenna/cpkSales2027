@@ -30,6 +30,7 @@ public sealed record TeamVisitOverviewDto(ScopeAreaDto[] Area, int Unassigned, T
 /// <param name="RepName">Who makes it, or null when nobody does. For one that was missed, who said so.</param>
 /// <param name="EndsOn">Its due date, or the first one when a Call would complete several visits due.</param>
 /// <param name="ScheduledOn">The day that the rep plans to make it on, or null.</param>
+/// <param name="Campaign">The campaign that it is for, or null.</param>
 public sealed record TeamVisitDto(
     int LocationId,
     string Location,
@@ -37,7 +38,8 @@ public sealed record TeamVisitDto(
     string County,
     string? RepName,
     DateOnly EndsOn,
-    DateOnly? ScheduledOn)
+    DateOnly? ScheduledOn,
+    CampaignDto? Campaign = null)
 {
     public string DayText => ScheduledOn is { } day ? $"Scheduled for {VisitDueDto.Format(day)}" : "No day yet";
 }

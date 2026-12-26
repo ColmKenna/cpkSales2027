@@ -10,4 +10,6 @@ public sealed record PlannedLocationRow(PlannerModel Page, PlannedLocationDto Lo
 public sealed record VisitDayForm(PlannerModel Page, PlannedLocationDto Location, DateOnly? From);
 
 /// <summary>A visit that the rep is about to schedule after its deadline.</summary>
-public sealed record LateVisit(int LocationId, string Location, DateOnly? From, DateOnly Day, DateOnly DueBy);
+/// <param name="LateFor">The campaigns whose deadline has passed by then.</param>
+public sealed record LateVisit(
+    int LocationId, string Location, DateOnly? From, DateOnly Day, DateOnly DueBy, IReadOnlyList<CampaignDto> LateFor);

@@ -24,13 +24,20 @@ internal static class VisitHandovers
 {
     /// <summary>
     ///     The visits that a rep has to finish at locations that went to somebody else, and those that they made today or
-    ///     before the deadline. They give access to the location, also after the visit, so that the rep can finish the
-    ///     order that they took.
+    ///     before the deadline.
     /// </summary>
-    public static IQueryable<VisitDue> LeftVisits(this OrderingDbContext db, string repId, DateOnly today)
+    public static IQueryable<VisitDue> LeftVisits(this OrderingDbContext db, string repId, DateOnly today) =>
+        db.VisitsElsewhere(repId, today).Where(due => due.LeftWithId == repId);
+
+    /// <summary>
+    ///     The visits that a rep has to make at locations that are not theirs, because they were left with them or routed
+    ///     to them, and those that they made today or before the deadline. They give access to the location, also after
+    ///     the visit, so that the rep can finish the order that they took.
+    /// </summary>
+    public static IQueryable<VisitDue> VisitsElsewhere(this OrderingDbContext db, string repId, DateOnly today)
     {
         DateTimeOffset startOfToday = BusinessCalendar.StartOf(today);
-        return db.VisitDues.AsNoTracking().Where(due => due.LeftWithId == repId &&
+        return db.VisitDues.AsNoTracking().Where(due => (due.LeftWithId == repId || due.RoutedToId == repId) &&
             (due.State == VisitDueState.Open ||
                 (due.State == VisitDueState.Done && db.Calls.Any(call =>
                     call.Id == due.CallId && call.RepId == repId &&
@@ -135,11 +142,11 @@ internal static class VisitHandovers
 
     /// <summary>
     ///     The open visits that have begun, that a rep chose a day for or that were left with one. Later ones are not
-    ///     anybody's yet, so they are simply the next owner's.
+    ///     anybody's yet, so they are simply the next owner's. One-offs that were routed to a rep don't depend on the owner.
     /// </summary>
     private static IQueryable<VisitDue> VisitsToHandOver(
         this OrderingDbContext db, IQueryable<Location> locations, DateOnly today) =>
-        db.VisitDues.AsNoTracking().Where(due => due.State == VisitDueState.Open &&
+        db.VisitDues.AsNoTracking().Where(due => due.State == VisitDueState.Open && due.RoutedToId == null &&
             (due.StartsOn <= today || due.ScheduledOn != null || due.LeftWithId != null) &&
             locations.Any(location => location.Id == due.LocationId));
 }

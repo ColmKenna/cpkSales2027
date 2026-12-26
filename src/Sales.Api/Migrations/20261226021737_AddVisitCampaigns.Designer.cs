@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226021224_CoverRepProductSearch")]
-partial class _20261226021224_CoverRepProductSearch
+[Migration("20261226021737_AddVisitCampaigns")]
+partial class _20261226021737_AddVisitCampaigns
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226021224_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -1648,6 +1644,36 @@ partial class _20261226021224_CoverRepProductSearch
                 b.ToTable("CallStockLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CampaignOutcome", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CampaignId")
+                    .HasColumnType("int");
+
+                b.Property<bool>("CompletesVisit")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("nvarchar(60)");
+
+                b.Property<int>("Position")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CampaignId", "Position")
+                    .IsUnique();
+
+                b.ToTable("CampaignOutcomes");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
             {
                 b.Property<int>("CallId")
@@ -1743,6 +1769,60 @@ partial class _20261226021224_CoverRepProductSearch
                 b.HasIndex("ProductId");
 
                 b.ToTable("DespatchLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.DueReasonType", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("Colour")
+                    .HasColumnType("int");
+
+                b.Property<int>("Icon")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
+
+                b.HasKey("Id");
+
+                b.ToTable("DueReasonTypes");
+
+                b.HasData(
+                    new
+                    {
+                        Id = 1,
+                        Colour = 1,
+                        Icon = 1,
+                        Name = "Order deadline"
+                    },
+                    new
+                    {
+                        Id = 2,
+                        Colour = 4,
+                        Icon = 2,
+                        Name = "Range launch"
+                    },
+                    new
+                    {
+                        Id = 3,
+                        Colour = 3,
+                        Icon = 3,
+                        Name = "Promotion"
+                    },
+                    new
+                    {
+                        Id = 4,
+                        Colour = 2,
+                        Icon = 4,
+                        Name = "Problem to solve"
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
@@ -2105,6 +2185,54 @@ partial class _20261226021224_CoverRepProductSearch
                 b.ToTable("TemporaryClosures");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("Key")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("ReasonTypeId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Key")
+                    .IsUnique();
+
+                b.HasIndex("ReasonTypeId");
+
+                b.ToTable("VisitCampaigns");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
             {
                 var id = b.Property<int>("Id")
@@ -2114,6 +2242,9 @@ partial class _20261226021224_CoverRepProductSearch
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
                 b.Property<int?>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CampaignId")
                     .HasColumnType("int");
 
                 b.Property<DateOnly>("EndsOn")
@@ -2126,6 +2257,9 @@ partial class _20261226021224_CoverRepProductSearch
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<bool>("IsOneOff")
+                    .HasColumnType("bit");
 
                 b.Property<DateOnly?>("KeptDueBy")
                     .HasColumnType("date");
@@ -2144,6 +2278,11 @@ partial class _20261226021224_CoverRepProductSearch
                 b.Property<string>("MissedReason")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
+
+                b.Property<string>("RoutedToId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<DateTime?>("ScheduledAtUtc")
                     .HasColumnType("datetime2");
@@ -2176,8 +2315,15 @@ partial class _20261226021224_CoverRepProductSearch
 
                 b.HasIndex("LeftWithId");
 
+                b.HasIndex("RoutedToId");
+
+                b.HasIndex("CampaignId", "LocationId")
+                    .IsUnique()
+                    .HasFilter("CampaignId IS NOT NULL");
+
                 b.HasIndex("LocationId", "StartsOn")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("IsOneOff = 0");
 
                 b.ToTable("VisitDues");
             });
@@ -2988,6 +3134,15 @@ partial class _20261226021224_CoverRepProductSearch
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CampaignOutcome", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.VisitCampaign", null)
+                    .WithMany("Outcomes")
+                    .HasForeignKey("CampaignId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", null)
@@ -3222,11 +3377,26 @@ partial class _20261226021224_CoverRepProductSearch
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.DueReasonType", "ReasonType")
+                    .WithMany()
+                    .HasForeignKey("ReasonTypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("ReasonType");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", null)
                     .WithMany()
                     .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitCampaign", null)
+                    .WithMany("Visits")
+                    .HasForeignKey("CampaignId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "InheritedFrom")
@@ -3245,9 +3415,16 @@ partial class _20261226021224_CoverRepProductSearch
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "RoutedTo")
+                    .WithMany()
+                    .HasForeignKey("RoutedToId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("InheritedFrom");
 
                 b.Navigation("LeftWith");
+
+                b.Navigation("RoutedTo");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>
@@ -3368,6 +3545,13 @@ partial class _20261226021224_CoverRepProductSearch
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
             {
                 b.Navigation("Matches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
+            {
+                b.Navigation("Outcomes");
+
+                b.Navigation("Visits");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>

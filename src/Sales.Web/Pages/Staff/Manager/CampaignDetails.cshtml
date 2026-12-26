@@ -1,0 +1,60 @@
+@page "/manager/campaigns/{id:int}"
+@model Sales.Web.Pages.Staff.Manager.CampaignDetailsModel
+@{
+    CampaignListItemDto campaign = Model.Details.Campaign;
+    ViewData["Title"] = campaign.Name;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Campaigns">Campaigns</a>
+    <span aria-current="page">@campaign.Name</span>
+</nav>
+<h1>@campaign.Name</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <h2>About this campaign</h2>
+    <dl class="summary">
+        <dt>Due Window</dt>
+        <dd>@campaign.WindowText</dd>
+        <dt>Due Reason</dt>
+        <dd>@(Model.Details.About.ReasonText ?? "None given")</dd>
+        <dt>Outcome List</dt>
+        <dd>
+            <ul>
+                @foreach (CampaignOutcomeDto outcome in Model.Details.Outcomes)
+                {
+                    <li>@outcome.Name: @outcome.EffectText.ToLowerInvariant()</li>
+                }
+            </ul>
+        </dd>
+    </dl>
+</section>
+<section class="card">
+    <h2 id="visits-heading">Visits (@campaign.Visits)</h2>
+    <p>Open a Location to see the state of its visit.</p>
+    <div class="table-scroll" role="region" aria-labelledby="visits-heading" tabindex="0">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th scope="col">Location</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Rep</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (CampaignVisitDto visit in Model.Details.Visits)
+                {
+                    <tr>
+                        <td class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@visit.Location.Id">@visit.Location.FullName</a></td>
+                        <td class="cell-wrap">@visit.Customer.Name</td>
+                        <td class="cell-wrap">@(visit.RepName ?? TeamVisitDetailsDto.NoRep)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
