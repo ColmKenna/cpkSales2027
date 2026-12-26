@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,6 +7,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Sales.Web.Pages.Staff.Rep;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -39,6 +41,77 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
     }
 
     [Fact]
+    public async Task Should_ShowTheVisitsAsDone_When_TheRepMadeThemToday()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        await AddVisitAsync(location, today.AddDays(-3), today.AddDays(5), null);
+        using HttpClient browser = site.Browser(rep);
+        string upcoming = Text(await browser.GetStringAsync(Page));
+        Assert.Contains("You have no visits scheduled for today.", upcoming);
+        Assert.Contains("Due within 14 days (1)", upcoming);
+        Assert.Contains($"By {Short(today.AddDays(5))} · No day yet", upcoming);
+
+        await AddVisitAsync(location, today.AddDays(-20), today.AddDays(-4), today);
+        string planned = Text(await browser.GetStringAsync(Page));
+        Assert.Contains($"Visit due: Overdue since {Short(today.AddDays(-4))}", planned);
+        Assert.Contains("No other visits are overdue or due within 14 days.", planned);
+        Assert.DoesNotContain("Done", planned);
+
+        string callPage = $"/rep/locations/{location}/calls/new";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, callPage, await ReadAsync(browser, callPage), ("SubmissionId", $"{Guid.NewGuid()}"),
+            ("Channel", "InPerson"), ("PitchNotes", "Pitched"), ("confirmed", "true")));
+
+        string made = Text(await browser.GetStringAsync(Page));
+        Assert.Matches(@"Done at \d\d:\d\d In-person Call View Call Other Calls and Orders You have no other", made);
+        Assert.DoesNotContain("Visit due:", made);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheRestBehindALink_When_ManyVisitsAreOverdue()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            Location first = (await db.Locations.FindAsync([location], TestContext.Current.CancellationToken))!;
+            Location[] more =
+            [
+                .. Enumerable.Range(1, HomeModel.FirstVisits + 1).Select(i => new Location
+                {
+                    CustomerId = first.CustomerId, TownId = first.TownId, Name = $"Shop {i:D2}",
+                    NormalizedName = $"SHOP {i:D2}"
+                })
+            ];
+            db.Locations.AddRange(more);
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+            foreach (Location shop in more)
+            {
+                db.TerritoryAssignments.Add(new TerritoryAssignment
+                {
+                    LocationId = shop.Id, RepId = rep.Subject, AssignedAtUtc = DateTimeOffset.UtcNow,
+                    AssignedById = "manager"
+                });
+                db.VisitDues.Add(new VisitDue
+                {
+                    LocationId = shop.Id, StartsOn = today.AddDays(-9), EndsOn = today.AddDays(-2),
+                    State = VisitDueState.Open
+                });
+            }
+
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        using HttpClient browser = site.Browser(rep);
+        string home = Text(await browser.GetStringAsync(Page));
+
+        Assert.Contains($"Overdue ({HomeModel.FirstVisits + 1})", home);
+        Assert.Matches("Shop 10 .*Show 1 more Shop 11 ", home);
+    }
+
+    [Fact]
     public async Task Should_RefuseTheDay_When_TheCallerIsNotARep()
     {
         using HttpClient anonymous = site.Api();
@@ -54,8 +127,22 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
         await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(Page));
     }
 
+    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
+
     private static string Text(string html) =>
         TagsAndSpace().Replace(WebUtility.HtmlDecode(TagsAndSpace().Replace(html, " ")), " ");
+
+    private async Task AddVisitAsync(int location, DateOnly startsOn, DateOnly endsOn, DateOnly? scheduledOn)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        db.VisitDues.Add(new VisitDue
+        {
+            LocationId = location, StartsOn = startsOn, EndsOn = endsOn, State = VisitDueState.Open,
+            ScheduledOn = scheduledOn
+        });
+        await db.SaveChangesAsync();
+    }
 
     // Nothing in the site records these yet, so they are saved directly.
     private async Task<(int VisitOrder, int PhoneOrder)> RecordDayAsync(string repId)

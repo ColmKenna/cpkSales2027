@@ -281,6 +281,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(due.Property(d => d.LeftWithId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.InheritedFromId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.SettledById).HasMaxLength(Order.MaxSubjectIdLength));
+            due.Property(d => d.ScheduledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.SettledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.MissedReason).HasMaxLength(CycleEndRules.MaxReasonLength);
         });

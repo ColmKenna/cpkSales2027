@@ -22,6 +22,9 @@ internal sealed class VisitCover
     public required string AbsentRepId { get; init; }
     public required string AbsentRepName { get; init; }
 
+    /// <summary>The manager who decided it last.</summary>
+    public required string? DecidedById { get; init; }
+
     /// <summary>The last day on which the rep can work at the location, as <see cref="AbsenceRules.LastCoverDay" /> says.</summary>
     public required DateOnly EndsOn { get; init; }
 
@@ -87,6 +90,7 @@ internal static class VisitCovers
             RepName = visit.CoveringRep!.Name,
             AbsentRepId = visit.Absence.RepId,
             AbsentRepName = visit.Absence.Rep.Name,
+            DecidedById = visit.DecidedById,
             EndsOn = due.EndsOn > visit.Absence.EndsOn ? due.EndsOn : visit.Absence.EndsOn,
             IsDone = due.State == VisitDueState.Done,
             IsOpen = due.State == VisitDueState.Open

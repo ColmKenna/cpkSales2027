@@ -46,7 +46,54 @@ public sealed record RecordedActivityDto(
     };
 }
 
-public sealed record RepDayDto(DateOnly Date, RecordedActivityDto[] Activities);
+/// <summary>A location that the rep planned to visit today.</summary>
+/// <param name="Due">The visit due there with the first deadline.</param>
+/// <param name="CoverForRepName">Who has the visit and is off, when the rep covers it. Otherwise null.</param>
+/// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
+/// <param name="MadeAt">When the visit was made, or null while it is still to be made.</param>
+/// <param name="MadeBy">Who made it, or null when the rep did or nobody has.</param>
+/// <param name="Activity">The rep's own call that completed it, with its orders. Otherwise null.</param>
+public sealed record TodaysVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    TownDto Town,
+    VisitDueDto Due,
+    string? CoverForRepName,
+    bool IsLeft,
+    DateTimeOffset? MadeAt,
+    string? MadeBy,
+    RecordedActivityDto? Activity)
+{
+    /// <summary>Why the rep makes the visit when it is not simply their own, such as "Covering for Colm".</summary>
+    public string? RoleText => CoverForRepName is not null ? RepCoverDto.Describe(CoverForRepName)
+        : IsLeft ? RepHandoverDto.FinishVisit
+        : Due.HandoverText;
+
+    /// <summary>Such as "by Aoife at 10:05" or "on Fri 9 Oct 2026 at 10:05". Null while it is still to be made.</summary>
+    public string? DescribeMade(DateOnly today) => MadeAt is not { } at ? null
+        : (MadeBy is null ? "" : $"by {MadeBy} ") +
+            (DateOnly.FromDateTime(at.DateTime) == today ? "" : $"on {VisitDueDto.Format(DateOnly.FromDateTime(at.DateTime))} ") +
+            $"at {at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+}
+
+/// <param name="Visits">The visits that are scheduled for the day, by town and then by location.</param>
+/// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
+public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities);
+
+/// <summary>A location of the rep's own with a visit that is overdue or due soon.</summary>
+/// <param name="Due">The one with the first deadline.</param>
+/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
+public sealed record UpcomingVisitDto(
+    int LocationId,
+    string Location,
+    string Customer,
+    string Town,
+    VisitDueDto Due,
+    DateOnly? ScheduledOn)
+{
+    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
+}
 
 /// <summary>An order that lost products at its cut-off.</summary>
 /// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
@@ -90,6 +137,7 @@ public sealed record LeftVisitDto(
     public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
 }
 
+/// <param name="Upcoming">The rep's own locations with a visit that is overdue or due soon, first due date first.</param>
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
 /// </param>
@@ -98,6 +146,7 @@ public sealed record LeftVisitDto(
 /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
 public sealed record RepHomeDto(
     RepDayDto Today,
+    UpcomingVisitDto[] Upcoming,
     NotSuppliedOrderDto[] NotSupplied,
     CoveredVisitDto[] Covering,
     LeftVisitDto[] Left,

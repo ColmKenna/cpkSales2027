@@ -924,6 +924,16 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         var calendar = new BusinessCalendar(TimeProvider.System);
         Assert.Equal(ids.Length, (await new RepHomeStore(db, calendar).ReadCoveringAsync("rep-b")).Count);
         Assert.Equal(ids.Length, await CoverageOn(db).AssignedTo("rep-b").CountAsync());
+
+        // Aoife owns nothing in the area of another manager, so she is not one of their reps.
+        var areas = new ManagedAreaStore(db);
+        var teamCovers = new TeamCoverStore(db, areas, calendar);
+        Assert.True((await teamCovers.ReadAsync("other-manager")).NeedsArea);
+        Assert.True(await areas.SetAsync("other-manager",
+            [.. (await areas.ReadChoicesAsync("other-manager")).Areas.Select(area => new PlaceKey(area.Level, area.Id))]));
+        TeamCovers told = await teamCovers.ReadAsync("other-manager");
+        Assert.False(told.NeedsArea);
+        Assert.Empty(told.Covers);
         var planner = new PlannerStore(
             db, new LocationSetupStore(db), new RepWorkingDayStore(db, new RepStore(db)), calendar);
         RepPlanner covering = await planner.ReadAsync("rep-b", null);
@@ -2015,6 +2025,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await new RepHomeStore(db, new BusinessCalendar(TimeProvider.System)).ReadLeftAsync("colm");
         Assert.Equal(left.Order(), toFinish.Select(visit => visit.LocationId).Order());
         Assert.All(toFinish, visit => Assert.Equal(details.Batch.ToRep, visit.OwnerName));
+        var home = new RepHomeStore(db, new BusinessCalendar(TimeProvider.System));
+        Assert.Empty(await home.ReadUpcomingAsync("colm"));
+        IReadOnlyList<UpcomingVisit> moved = await home.ReadUpcomingAsync(batch.ToRepId);
+        Assert.Equal(shops.Length - left.Count, moved.Count);
+        Assert.All(moved, visit => Assert.Equal(("Colm", null), (visit.Due.InheritedFrom, visit.ScheduledOn)));
+        await db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.ScheduledOn, today));
+        Assert.Equal(left.Count, (await home.ReadTodayAsync("colm")).Visits.Count);
+        Assert.Equal(moved.Count, (await home.ReadTodayAsync(batch.ToRepId)).Visits.Count);
+        Assert.Empty(await home.ReadUpcomingAsync(batch.ToRepId));
         Assert.True(await coverage.IsAssignedAsync(shops[0], "colm"));
         Assert.False(await coverage.IsAssignedAsync(shops[1], "colm"));
 
