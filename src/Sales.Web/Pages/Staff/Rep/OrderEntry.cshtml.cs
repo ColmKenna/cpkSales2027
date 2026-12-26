@@ -702,7 +702,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken));
         if (order.StatusCode == HttpStatusCode.Conflict && OrderId is { } closedId)
         {
-            ProblemMessage = $"You can no longer change Order {closedId}, because it was accepted or cancelled.";
+            ProblemMessage = $"You can no longer change Order {closedId}, because it is on hold, accepted, rejected or cancelled.";
             return RedirectToPage("./SavedOrder", new { LocationId, orderId = closedId });
         }
 

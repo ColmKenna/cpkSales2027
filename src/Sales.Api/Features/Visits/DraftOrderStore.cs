@@ -1497,7 +1497,7 @@ internal sealed class DraftOrderStore(
         DateOnly from = FirstOfMonth;
         return db.LocationOrderLines.Where(line => line.IsFree && line.GivenOn >= from &&
             db.LocationOrders.Any(order => order.Id == line.OrderId && order.RepId == repId &&
-                order.State != LocationOrderState.Cancelled));
+                order.State != LocationOrderState.Cancelled && order.State != LocationOrderState.Rejected));
     }
 
     /// <summary>Whether the customer pays for a line, so that it is neither from the rep's allowance nor from an offer.</summary>
@@ -1576,7 +1576,9 @@ internal sealed class DraftOrderStore(
 
         var ordered = await db.LocationOrders.AsNoTracking()
             .Where(order => order.LocationId == locationId && order.Id != orderId &&
-                order.State != LocationOrderState.Draft && order.State != LocationOrderState.Cancelled)
+                order.State != LocationOrderState.Draft &&
+                order.State != LocationOrderState.Cancelled &&
+                order.State != LocationOrderState.Rejected)
             .OrderByDescending(order => order.CapturedAtUtc)
             .ThenByDescending(order => order.Id)
             .Take(UsualOrders)

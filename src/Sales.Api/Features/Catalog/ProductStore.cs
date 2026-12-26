@@ -402,7 +402,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                     await db.LocationOrderLines
                         .Where(line => line.ProductId == productId && db.LocationOrders.Any(order =>
                             order.Id == line.OrderId &&
-                            (order.State == LocationOrderState.Pending || order.State == LocationOrderState.Accepted)))
+                            (order.State == LocationOrderState.Pending ||
+                             order.State == LocationOrderState.Held ||
+                             order.State == LocationOrderState.Accepted)))
                         .ExecuteUpdateAsync(
                             line => line.SetProperty(l => l.QuantityBeforeRunOut, l => l.Quantity), cancellation);
                     DateTimeOffset now = timeProvider.GetUtcNow();

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226141223_AddOrderRepFlag";
+    public override string LastMigrationId => "20261226143331_AddOrderHoldAndReject";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2208,6 +2208,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
 
+                b.Property<DateTime?>("HeldAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("HeldById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("HoldNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
                 b.Property<bool>("IsFlagged")
                     .HasColumnType("bit");
 
@@ -2216,6 +2228,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int?>("OrderedById")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("RejectedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RejectedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("RejectionReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.Property<string>("RepId")
                     .IsRequired()
@@ -2242,6 +2266,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("CallId");
+
+                b.HasIndex("HeldAtUtc")
+                    .HasFilter("HeldAtUtc IS NOT NULL");
 
                 b.HasIndex("LocationId");
 

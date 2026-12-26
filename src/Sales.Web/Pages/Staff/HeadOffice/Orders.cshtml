@@ -20,6 +20,10 @@
 <section class="card">
     <h2>@current</h2>
     <p>@HeadOfficeOrderDetailsDto.DescribeState(current)</p>
+    @if (current == "Held")
+    {
+        <p><a asp-page="./HeldOrders">Work Held Orders</a> to release or reject them.</p>
+    }
     @if (Model.Orders.Items.Length == 0)
     {
         <p>No @current Orders here.</p>
@@ -34,7 +38,7 @@
                         <span>
                             <a asp-page="./OrderDetails" asp-route-orderId="@order.Id">Order @order.Id</a>
                             for @order.Location, @order.Town@(order.IsProspect ? null : $" ({order.Customer})")
-                            @if (order.IsProspect && current == "Pending")
+                            @if (order.IsProspect && current is "Pending" or "Held")
                             {
                                 <strong>· @ProspectOrders.Annotation</strong>
                             }
@@ -43,7 +47,17 @@
                                 <strong>· @progress</strong>
                             }
                         </span>
-                        <span>Submitted by @order.RepName, <time datetime="@order.SubmittedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@order.SubmittedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></span>
+                        <span>
+                            @if (current == "Held" && order.HoldNote is { } holdNote)
+                            {
+                                @:Hold note: @holdNote ·
+                            }
+                            else if (current == "Rejected" && order.RejectionReason is { } reason)
+                            {
+                                @:Reason: @reason ·
+                            }
+                            Submitted by @order.RepName, <time datetime="@order.SubmittedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@order.SubmittedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+                        </span>
                     </div>
                 </li>
             }

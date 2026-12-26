@@ -17,7 +17,9 @@ internal enum LocationOrderState
     Draft = 1,
     Pending,
     Accepted,
-    Cancelled
+    Cancelled,
+    Held,
+    Rejected
 }
 
 /// <summary>
@@ -90,6 +92,24 @@ internal sealed class LocationOrder
 
     /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
     public string? FlagNote { get; set; }
+
+    /// <summary>When Head Office held this order before the cut-off, or null.</summary>
+    public DateTimeOffset? HeldAtUtc { get; set; }
+
+    /// <summary>Subject id of the Head Office user who held this order, or null.</summary>
+    public string? HeldById { get; set; }
+
+    /// <summary>Internal Head Office note explaining why the order is on hold. Never shown to reps or customers.</summary>
+    public string? HoldNote { get; set; }
+
+    /// <summary>When Head Office rejected this order, or null.</summary>
+    public DateTimeOffset? RejectedAtUtc { get; set; }
+
+    /// <summary>Subject id of the Head Office user who rejected this order, or null.</summary>
+    public string? RejectedById { get; set; }
+
+    /// <summary>Reason shown to Head Office, reps and customers when the order is rejected.</summary>
+    public string? RejectionReason { get; set; }
 
     public ICollection<LocationOrderLine> Lines { get; init; } = [];
 

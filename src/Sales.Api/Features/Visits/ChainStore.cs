@@ -78,7 +78,9 @@ internal sealed class ChainStore(
         IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
         return db.LocationOrders.AsNoTracking()
             .Where(order => order.OrderedById == masterLocationId && order.RepId == repId &&
-                (order.State == LocationOrderState.Draft || order.State == LocationOrderState.Pending))
+                (order.State == LocationOrderState.Draft ||
+                 order.State == LocationOrderState.Pending ||
+                 order.State == LocationOrderState.Held))
             .OrderBy(order => order.State)
             .ThenBy(order => order.Location.NormalizedName)
             .ThenBy(order => order.Id)

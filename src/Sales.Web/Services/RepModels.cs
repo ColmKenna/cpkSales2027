@@ -692,6 +692,12 @@ public sealed record DraftOrderDto(
     /// <summary>Optional note written by the rep when flagging this Order for Head Office.</summary>
     public string? FlagNote { get; init; }
 
+    /// <summary>When Head Office rejected this Order, or null.</summary>
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Reason shown when Head Office rejects the Order. HoldNote is never sent to reps.</summary>
+    public string? RejectionReason { get; init; }
+
     /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
     public OrderingMasterDto? OrderedBy { get; init; }
 
@@ -923,6 +929,12 @@ public sealed record SavedOrderRecordDto(
     /// <summary>Optional note written by the rep when flagging this Order for Head Office.</summary>
     public string? FlagNote { get; init; }
 
+    /// <summary>When Head Office rejected this Order, or null.</summary>
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Reason shown when Head Office rejects the Order. HoldNote is never sent to reps.</summary>
+    public string? RejectionReason { get; init; }
+
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
 
@@ -935,6 +947,8 @@ public sealed record SavedOrderRecordDto(
     public string? StateText => (State, Despatched) switch
     {
         ("Pending", _) => "Submitted, and waiting for the order cut-off.",
+        ("Held", _) => "On hold — we'll be in touch",
+        ("Rejected", _) => "Rejected by Head Office. Nothing on this Order will be supplied.",
         (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
         (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
         ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",

@@ -38,6 +38,9 @@ internal static class CallLimits
     /// <summary>For an optional note when a rep flags an Order for Head Office.</summary>
     public const int MaxOrderFlagNoteLength = 200;
 
+    /// <summary>For Head Office's internal note when holding a Pending Order.</summary>
+    public const int MaxHoldNoteLength = 200;
+
     /// <summary>The most that a manager can let a rep give free of charge in a month. It catches typing mistakes.</summary>
     public const int MaxFreePerMonth = 99_999;
 
