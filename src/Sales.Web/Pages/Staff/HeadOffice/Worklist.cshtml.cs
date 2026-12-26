@@ -3,22 +3,24 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Where Head Office starts: the Range Proposals that wait for a decision, and the way to everything else.</summary>
-public sealed class WorklistModel(HeadOfficeRangeClient api) : StaffDataPageModel
+/// <summary>Where Head Office starts: what waits for a decision, and the way to everything else.</summary>
+public sealed class WorklistModel(HeadOfficeRangeClient ranges, HeadOfficeDuplicateClient duplicates) : StaffDataPageModel
 {
-    /// <summary>What was decided about the last proposal.</summary>
+    /// <summary>What was decided last.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
     public WaitingRangeProposalsDto Proposals { get; private set; } = null!;
+    public WaitingDuplicatesDto Duplicates { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<WaitingRangeProposalsDto> result = await ReadAccessAsync(
-            api.GetWaitingProposalsAsync(cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
+        Task<ApiCallResult<WaitingRangeProposalsDto>> proposals = ranges.GetWaitingProposalsAsync(cancellationToken);
+        ApiCallResult<WaitingDuplicatesDto> prospects = await ReadAccessAsync(duplicates.GetWaitingAsync(cancellationToken));
+        ApiCallResult<WaitingRangeProposalsDto> result = await ReadAccessAsync(proposals);
+        if (result.Value is null || prospects.Value is null)
+            return StaffAccessFilter.Failure(result.Value is null ? result.StatusCode : prospects.StatusCode);
 
-        Proposals = result.Value;
+        (Proposals, Duplicates) = (result.Value, prospects.Value);
         return Page();
     }
 }

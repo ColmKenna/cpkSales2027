@@ -11,19 +11,26 @@ namespace Sales.Api.Auth;
 /// </summary>
 internal sealed record StaffRoleResult
 {
-    private StaffRoleResult(int statusCode, IReadOnlyList<string> roles)
+    private StaffRoleResult(int statusCode, IReadOnlyList<string> roles, StaffMember? member = null)
     {
         StatusCode = statusCode;
         Roles = roles;
+        Member = member;
     }
 
     public static StaffRoleResult Unavailable { get; } = Refused(StatusCodes.Status503ServiceUnavailable);
 
     public int StatusCode { get; }
     public IReadOnlyList<string> Roles { get; }
+
+    /// <summary>Who the user is. Null when their roles could not be confirmed.</summary>
+    public StaffMember? Member { get; }
+
     public bool IsConfirmed => StatusCode == StatusCodes.Status200OK;
 
-    public static StaffRoleResult Confirmed(IReadOnlyList<string> roles) => new(StatusCodes.Status200OK, roles);
+    public static StaffRoleResult Confirmed(IReadOnlyList<string> roles, StaffMember member) =>
+        new(StatusCodes.Status200OK, roles, member);
+
     public static StaffRoleResult Refused(int statusCode) => new(statusCode, []);
 }
 
@@ -36,7 +43,7 @@ internal sealed record StaffMember(string Id, string Name, string? Email);
 /// </summary>
 internal sealed class StaffRoleClient(HttpClient client, ILogger<StaffRoleClient> logger)
 {
-    private sealed record Membership(string Sub, string[] Roles);
+    private sealed record Membership(string Sub, string? Name, string? Email, string[] Roles);
 
     private sealed record Member(string? Sub, string? Name, string? Email);
 
@@ -64,7 +71,7 @@ internal sealed class StaffRoleClient(HttpClient client, ILogger<StaffRoleClient
             Member[]? members = await response.Content.ReadFromJsonAsync<Member[]>(cancellationToken);
             return members?
                 .Where(member => !string.IsNullOrWhiteSpace(member.Sub))
-                .Select(member => new StaffMember(member.Sub!, NameOf(member), member.Email))
+                .Select(member => new StaffMember(member.Sub!, NameOf(member.Sub!, member.Name, member.Email), member.Email))
                 .ToArray();
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or ExecutionRejectedException)
@@ -75,8 +82,8 @@ internal sealed class StaffRoleClient(HttpClient client, ILogger<StaffRoleClient
         }
     }
 
-    private static string NameOf(Member member) =>
-        !string.IsNullOrWhiteSpace(member.Name) ? member.Name.Trim() : member.Email ?? member.Sub!;
+    private static string NameOf(string id, string? name, string? email) =>
+        !string.IsNullOrWhiteSpace(name) ? name.Trim() : email ?? id;
 
     public async Task<StaffRoleResult> GetRolesAsync(
         string subject, string accessToken, CancellationToken cancellationToken)
@@ -115,6 +122,7 @@ internal sealed class StaffRoleClient(HttpClient client, ILogger<StaffRoleClient
         }
 
         return StaffRoleResult.Confirmed(
-            membership.Roles.Where(role => StaffRoles.All.Contains(role, StringComparer.Ordinal)).ToArray());
+            membership.Roles.Where(role => StaffRoles.All.Contains(role, StringComparer.Ordinal)).ToArray(),
+            new StaffMember(subject, NameOf(subject, membership.Name, membership.Email), membership.Email));
     }
 }

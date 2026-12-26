@@ -10,8 +10,11 @@ public sealed record ProspectDto(int Id, string Name, TownDto Town)
 /// <summary>A prospect in the rep's own list.</summary>
 /// <param name="Susceptibility">"High", "Medium" or "Low", or null when the rep was not asked.</param>
 /// <param name="ToComplete">What is still missing: "Address", "ContactDetails" or "LocationType".</param>
+/// <param name="Outcome">How Head Office closed it as a duplicate, or null while the rep can go on with it.</param>
+/// <param name="HasMerged">Whether another Prospect was merged into it.</param>
 public sealed record RepProspectDto(
-    int Id, string Name, TownDto Town, string? Susceptibility, DateOnly SavedOn, string[] ToComplete)
+    int Id, string Name, TownDto Town, string? Susceptibility, DateOnly SavedOn, string[] ToComplete,
+    ProspectOutcomeDto? Outcome, bool HasMerged)
 {
     public string ToCompleteText => ProspectProgressDto.Describe(ToComplete);
 }
@@ -48,6 +51,12 @@ public sealed record ProspectRecordDto(
     ProspectRatingDto[] Ratings, SavedCompetitorNoteDto[] Sells, string? Notes, ProspectPositionDto? Position,
     string[] ToComplete, TypeChoiceDto[] LocationTypes)
 {
+    /// <summary>How Head Office closed it as a duplicate. The rep can only read it then.</summary>
+    public ProspectOutcomeDto? Outcome { get; init; }
+
+    /// <summary>What was written about the Prospects that were merged into it.</summary>
+    public ProspectVisitDto[] Merged { get; init; } = [];
+
     public string ToCompleteText => ProspectProgressDto.Describe(ToComplete);
 }
 

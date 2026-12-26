@@ -43,7 +43,7 @@ internal static class BusinessNames
     }
 
     /// <summary>Reads "O'Brien", "O Brien" and "Ó Briain's" as one word each, without accents.</summary>
-    private static List<string> Words(string text)
+    internal static List<string> Words(string text)
     {
         var letters = new StringBuilder(text.Length);
         foreach (char c in text.Normalize(NormalizationForm.FormD))

@@ -1,0 +1,224 @@
+@page "/head-office/duplicates/{prospectId:int}"
+@model Sales.Web.Pages.Staff.HeadOffice.DecideDuplicateModel
+@{
+    DuplicateReviewDto review = Model.Review;
+    ComparedProspectDto prospect = review.Prospect;
+    ComparedProspectDto[] prospects = [prospect, .. review.Prospects.Select(match => match.Prospect)];
+    string rep = review.RepName;
+    ViewData["Title"] = $"Duplicate Review: {prospect.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Duplicate Review</span>
+</nav>
+<h1>@prospect.Name</h1>
+<p>A Prospect in @prospect.Town.Name, @prospect.Town.County. Saved by @rep on @OrderingPatternDto.Format(prospect.Visits.First(visit => visit.ProspectId == prospect.Id).SavedOn).</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (!review.IsWaiting)
+{
+    <section class="card">
+        <h2>Nothing to decide</h2>
+        <p>@(review.Outcome switch
+        {
+            null => "This Prospect is not a likely duplicate of anything, or Head Office decided that it is new.",
+            { Outcome: DuplicateOutcomes.Merged, DecidedText: var decided } => $"{decided}: merged into another Prospect.",
+            { Outcome: DuplicateOutcomes.HandedOver, DecidedText: var decided } => $"{decided}: a customer already, handed over to {rep}.",
+            { DecidedText: var decided } => $"{decided}: a customer already, kept as it was."
+        })</p>
+        <div class="actions">
+            <a class="btn btn-secondary" asp-page="./Worklist">Back to the Worklist</a>
+        </div>
+    </section>
+    return;
+}
+<section class="card">
+    <h2 id="compare-heading">Compare</h2>
+    <div class="table-scroll" role="region" aria-labelledby="compare-heading" tabindex="0">
+        <table class="table compare">
+            <thead>
+                <tr>
+                    <td></td>
+                    <th scope="col">This Prospect</th>
+                    @foreach (LocationMatchDto _ in review.Locations)
+                    {
+                        <th scope="col">Customer</th>
+                    }
+                    @foreach (ProspectMatchDto _ in review.Prospects)
+                    {
+                        <th scope="col">Another Prospect</th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <th scope="row">Name</th>
+                    <td>@prospect.Name</td>
+                    @foreach (LocationMatchDto match in review.Locations)
+                    {
+                        <td><a asp-page="./LocationDetails" asp-route-customerId="@match.Customer.Id" asp-route-locationId="@match.Location.Id">@match.Customer.Name: @match.Location.Name</a>@(match.Location.IsClosed ? " (closed for good)" : null)</td>
+                    }
+                    @foreach (ProspectMatchDto match in review.Prospects)
+                    {
+                        <td>@match.Prospect.Name</td>
+                    }
+                </tr>
+                <tr>
+                    <th scope="row">Rep</th>
+                    <td>@(prospect.RepName ?? "Name not known yet")</td>
+                    @foreach (LocationMatchDto match in review.Locations)
+                    {
+                        <td>@(match.OwnerName ?? "None")</td>
+                    }
+                    @foreach (ProspectMatchDto match in review.Prospects)
+                    {
+                        <td>@(match.Prospect.RepName ?? "Name not known yet")</td>
+                    }
+                </tr>
+                <tr>
+                    <th scope="row">Orders</th>
+                    <td>None</td>
+                    @foreach (LocationMatchDto match in review.Locations)
+                    {
+                        <td>@match.Orders.Text</td>
+                    }
+                    @foreach (ProspectMatchDto _ in review.Prospects)
+                    {
+                        <td>None</td>
+                    }
+                </tr>
+                <tr>
+                    <th scope="row">Address</th>
+                    <td class="typed">@(prospect.Address ?? "Not entered yet")</td>
+                    @foreach (LocationMatchDto _ in review.Locations)
+                    {
+                        <td>Not kept for customers</td>
+                    }
+                    @foreach (ProspectMatchDto match in review.Prospects)
+                    {
+                        <td class="typed">@(match.Prospect.Address ?? "Not entered yet")</td>
+                    }
+                </tr>
+                <tr>
+                    <th scope="row">Main Contact</th>
+                    <td>@(prospect.MainContact ?? "Not entered yet")</td>
+                    @foreach (LocationMatchDto match in review.Locations)
+                    {
+                        <td>@(match.MainContact ?? "None")</td>
+                    }
+                    @foreach (ProspectMatchDto match in review.Prospects)
+                    {
+                        <td>@(match.Prospect.MainContact ?? "Not entered yet")</td>
+                    }
+                </tr>
+                <tr>
+                    <th scope="row">Location Type</th>
+                    <td>@(prospect.LocationType ?? "Not entered yet")</td>
+                    @foreach (LocationMatchDto match in review.Locations)
+                    {
+                        <td>@(match.LocationType ?? "None")</td>
+                    }
+                    @foreach (ProspectMatchDto match in review.Prospects)
+                    {
+                        <td>@(match.Prospect.LocationType ?? "Not entered yet")</td>
+                    }
+                </tr>
+                <tr>
+                    <th scope="row">From the visit</th>
+                    @for (int i = 0; i < prospects.Length; i++)
+                    {
+                        <td>
+                            @foreach (ProspectVisitDto visit in prospects[i].Visits)
+                            {
+                                <partial name="../_ProspectVisit" model="visit" />
+                            }
+                        </td>
+                        if (i == 0)
+                        {
+                            foreach (LocationMatchDto _ in review.Locations)
+                            {
+                                <td><span aria-hidden="true">–</span><span class="sr-only">Nothing</span></td>
+                            }
+                        }
+                    }
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+<form method="post" class="card duplicate-decision" asp-page="./DecideDuplicate" asp-route-prospectId="@prospect.Id">
+    <h2>What is this Prospect?</h2>
+    <p>A decision can't be changed here afterwards.</p>
+    <span id="decision-error" asp-validation-for="Decision"></span>
+    @foreach (int id in review.Locations.Select(match => match.MatchId).Concat(review.Prospects.Select(match => match.MatchId)))
+    {
+        <input type="hidden" name="Matches" value="@id" />
+    }
+    @foreach (LocationMatchDto match in review.Locations)
+    {
+        string owner = match.OwnerName ?? "nobody";
+        <input type="hidden" name="Owners" value="@DecideDuplicateModel.Own(match.MatchId, match.OwnerId)" />
+        <fieldset class="choices" aria-describedby="decision-error">
+            <legend>It is the customer @match.Customer.Name: @match.Location.Name</legend>
+            @if (!match.CanKeep)
+            {
+                <p>This Location is closed for good. If it is open again, <a asp-page="./LocationDetails" asp-route-customerId="@match.Customer.Id" asp-route-locationId="@match.Location.Id">reopen it</a> first.</p>
+            }
+            else
+            {
+                string keep = match.IsOwnedByProspectsRep ? $"It is already with {rep}"
+                    : match.OwnerId is null ? "Keep it without a rep"
+                    : $"Keep it with {owner}";
+                string told = match.IsOwnedByProspectsRep ? "Already your customer"
+                    : match.OwnerId is null ? "Already a customer, without a rep"
+                    : $"Already covered by {owner}";
+                @Choice(DecideDuplicateModel.Keep(match.MatchId), keep, $"The Prospect is closed. {rep} sees “{told}”.")
+                @if (match.CanHandOver)
+                {
+                    @Choice(
+                        DecideDuplicateModel.HandOver(match.MatchId),
+                        $"Hand it over to {rep}",
+                        $"The Location moves from {owner} to {rep} at once, with its open visits. The Prospect is closed.")
+                }
+                else if (!match.IsOwnedByProspectsRep)
+                {
+                    <p>It can't be handed over yet, because the name of the rep who saved the Prospect is not known. It will be once they save something about a Prospect.</p>
+                }
+            }
+        </fieldset>
+    }
+    @foreach (ProspectMatchDto match in review.Prospects)
+    {
+        <fieldset class="choices" aria-describedby="decision-error">
+            <legend>It is the same as the other Prospect, @match.Prospect.Name</legend>
+            @foreach (ComparedProspectDto kept in new[] { match.Prospect, prospect })
+            {
+                bool isThis = kept.Id == prospect.Id;
+                @Choice(
+                    DecideDuplicateModel.Merge(match.MatchId, kept.Id),
+                    $"Merge them, and {DuplicateReviewDto.NameRep(kept.RepName)} goes on with {(isThis ? "this" : "the other")} one",
+                    $"It gets the notes of both. {(isThis ? "The other" : "This")} one is closed.")
+            }
+        </fieldset>
+    }
+    <fieldset class="choices" aria-describedby="decision-error">
+        <legend>It is none of these</legend>
+        @Choice(DecideDuplicateModel.IsNew, "It is new", $"{rep} goes on with the Prospect, and it leaves the Worklist.")
+    </fieldset>
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Save decision</button>
+        <a class="btn btn-secondary" asp-page="./Worklist">Cancel</a>
+    </div>
+</form>
+@functions {
+    private Microsoft.AspNetCore.Html.IHtmlContent Choice(string value, string label, string effect) => Choose((value, label, effect));
+
+    private Func<(string Value, string Label, string Effect), Microsoft.AspNetCore.Html.IHtmlContent> Choose =>
+        @<div class="choice">
+            <label><input type="radio" name="Decision" value="@item.Value" checked="@(Model.Decision == item.Value)" aria-describedby="effect-@item.Value" /> @item.Label</label>
+            <p id="effect-@item.Value">@item.Effect</p>
+        </div>;
+}
