@@ -53,7 +53,8 @@ public sealed class OneOffStoreTests : IAsyncLifetime
         _corrections = new CallCorrectionStore(_db, products);
         _locations = new RepLocationStore(
             _db, _coverage, new LocationPositionStore(_db, _coverage, _clock),
-            new TemporaryClosureStore(_db, _coverage, _clock), products, _calendar);
+            new TemporaryClosureStore(_db, _coverage, _clock), products,
+            new ChainStore(_db, _coverage, products, _calendar), _calendar);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
         int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;

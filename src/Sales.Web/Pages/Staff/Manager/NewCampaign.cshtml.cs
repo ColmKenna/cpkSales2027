@@ -93,6 +93,9 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
         string.IsNullOrWhiteSpace(Reason) ? null : Reason.Trim(),
         Array.Find(Form.Choices.ReasonTypes, type => type.Id == ReasonTypeId));
 
+    private bool IsReasonTypeGone =>
+        ReasonTypeId is not null && !Array.Exists(Form.Choices.ReasonTypes, type => type.Id == ReasonTypeId);
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         if (await LoadFormAsync(cancellationToken) is { } failure)
@@ -145,7 +148,9 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
             foreach (CampaignLocationDto item in Form.Choices.Locations)
                 if (item.NeedsOwner && !AssignIds.Contains(item.Location.Id))
                     RepIds.Remove(item.Location.Id);
-            ErrorMessage = "Nothing was created, because the Locations or their reps have changed. Check them again.";
+            ErrorMessage = IsReasonTypeGone
+                ? "Nothing was created, because the Due Reason Type can't be chosen any more. Choose another, or none."
+                : "Nothing was created, because the Locations or their reps have changed. Check them again.";
             return Review();
         }
 
@@ -206,7 +211,7 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
             ModelState.AddModelError(nameof(EndsOn), windowProblem);
         if (Reason?.Trim().Length > CampaignRules.MaxReasonLength)
             ModelState.AddModelError(nameof(Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
-        if (ReasonTypeId is not null && !Array.Exists(Form.Choices.ReasonTypes, type => type.Id == ReasonTypeId))
+        if (IsReasonTypeGone)
             ModelState.AddModelError(nameof(ReasonTypeId), "Choose a type from the list.");
         if (Outcomes.Exists(outcome => outcome.Completes && string.IsNullOrWhiteSpace(outcome.Name)))
             ModelState.AddModelError(nameof(Outcomes), "Enter a name for each outcome that completes the visit.");

@@ -52,6 +52,21 @@ internal sealed record CallSubmission(
 
     /// <summary>The single one-off visit that the call is for, or null for the location's usual visit.</summary>
     public int? OneOffVisitId { get; init; }
+
+    /// <summary>The ranges to ask Head Office for, each once. Only a call at a Master Location can have any.</summary>
+    public IReadOnlyList<RangeChange> RangeChanges { get; init; } = [];
+}
+
+/// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
+internal readonly record struct RangeChange(int RangeId, RangeChangeKind Kind);
+
+/// <summary>A range that a call at a Master Location can propose a change for, or could until one was proposed.</summary>
+/// <param name="IsAgreed">Whether the chain has it now, so that it can be removed.</param>
+/// <param name="CanAdd">Whether it is an active range that the chain does not have. Otherwise it can't be assigned.</param>
+/// <param name="IsWaiting">Whether Head Office has still to decide a change for it here. Until then nobody can propose another.</param>
+internal sealed record ReviewedRange(int Id, string Name, bool IsArchived, bool IsAgreed, bool CanAdd, bool IsWaiting)
+{
+    public bool Allows(RangeChangeKind kind) => !IsWaiting && (kind == RangeChangeKind.Assign ? CanAdd : IsAgreed);
 }
 
 /// <summary>A campaign that a call to a location can have an outcome for.</summary>
@@ -102,7 +117,13 @@ internal enum SaveCallStatus
     ///     An outcome is not for a visit that the location waits for now. The visit was made, missed or cancelled since,
     ///     or another outcome is for the same campaign. Or the one-off that the call is for is not waiting any more.
     /// </summary>
-    VisitChanged
+    VisitChanged,
+
+    /// <summary>
+    ///     A range can't be assigned or removed as proposed. It was agreed, removed, archived or proposed since, or the
+    ///     location is not a Master Location.
+    /// </summary>
+    RangesChanged
 }
 
 internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallId = null);
@@ -183,6 +204,11 @@ internal sealed class CallStore(
                     !await db.OneOffVisitsOn(locationId, today).AnyAsync(due => due.Id == oneOffId, cancellation)))
                 return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
                     new SaveCallResult(SaveCallStatus.VisitChanged);
+
+            // The first copy of this submission can have proposed the same just now.
+            if (!await CanProposeAsync(locationId, repId, submission.RangeChanges, cancellation))
+                return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
+                    new SaveCallResult(SaveCallStatus.RangesChanged);
 
             Call call = NewCall([
                 .. outcomes.Select(outcome => new CallOutcome
@@ -273,9 +299,64 @@ internal sealed class CallStore(
                     })
                 ],
                 Outcomes = outcomes,
+                RangeProposal = submission.RangeChanges.Count == 0
+                    ? null
+                    : new RangeProposal
+                    {
+                        CallId = 0,
+                        Changes =
+                        [
+                            .. submission.RangeChanges.Select(change => new ProposedRangeChange
+                            {
+                                RangeId = change.RangeId, Kind = change.Kind
+                            })
+                        ]
+                    },
                 Orders = orders
             };
         }
+    }
+
+    /// <summary>
+    ///     Lists the ranges of a chain and the active ones that it could have, by name. The list is empty when the location
+    ///     is not a Master Location. Returns null when it is not assigned to the rep now.
+    /// </summary>
+    public async Task<IReadOnlyList<ReviewedRange>?> ReadReviewedRangesAsync(
+        int locationId, string repId, CancellationToken cancellationToken = default) =>
+        await coverage.IsAssignedAsync(locationId, repId, cancellationToken)
+            ? await ReviewedRanges(locationId, repId).ToListAsync(cancellationToken)
+            : null;
+
+    private IQueryable<ReviewedRange> ReviewedRanges(int locationId, string repId)
+    {
+        IQueryable<ProductRange> active = products.RangesOf(repId);
+        IQueryable<AgreedRange> agreed = db.AgreedRanges.Where(a => a.MasterLocationId == locationId);
+        IQueryable<ProposedRangeChange> waiting = db.RangeProposals
+            .Where(proposal => proposal.Call.LocationId == locationId && proposal.DecidedAtUtc == null)
+            .SelectMany(proposal => proposal.Changes);
+        return products.NameableTo(repId)
+            .Where(range => db.Locations.Any(branch => branch.MasterLocationId == locationId) &&
+                (active.Any(a => a.Id == range.Id) || agreed.Any(a => a.RangeId == range.Id)))
+            .OrderBy(range => range.NormalizedName)
+            .ThenBy(range => range.Id)
+            .Select(range => new ReviewedRange(
+                range.Id,
+                range.Name,
+                range.IsArchived,
+                agreed.Any(a => a.RangeId == range.Id),
+                active.Any(a => a.Id == range.Id) && !agreed.Any(a => a.RangeId == range.Id),
+                waiting.Any(change => change.RangeId == range.Id)));
+    }
+
+    private async Task<bool> CanProposeAsync(
+        int locationId, string repId, IReadOnlyList<RangeChange> changes, CancellationToken cancellationToken)
+    {
+        if (changes.Count == 0)
+            return true;
+
+        Dictionary<int, ReviewedRange> ranges = await ReviewedRanges(locationId, repId)
+            .ToDictionaryAsync(range => range.Id, cancellationToken);
+        return changes.All(change => ranges.GetValueOrDefault(change.RangeId)?.Allows(change.Kind) == true);
     }
 
     /// <summary>
@@ -361,6 +442,7 @@ internal sealed class CallStore(
             .Include(c => c.StockLines)
             .Include(c => c.CompetitorNotes).ThenInclude(note => note.Products)
             .Include(c => c.Outcomes)
+            .Include(c => c.RangeProposal).ThenInclude(proposal => proposal!.Changes)
             .Include(c => c.Orders).ThenInclude(order => order.Lines)
             .AsSplitQuery()
             .SingleOrDefaultAsync(
@@ -379,6 +461,8 @@ internal sealed class CallStore(
             call.CompetitorNotes.OrderBy(note => note.Number).Zip(submission.CompetitorNotes)
                 .All(pair => pair.Second.IsSavedAs(pair.First)) &&
             call.Outcomes.Select(outcome => outcome.OutcomeId).ToHashSet().SetEquals(submission.OutcomeIds) &&
+            (call.RangeProposal?.Changes ?? []).Select(change => new RangeChange(change.RangeId, change.Kind))
+                .ToHashSet().SetEquals(submission.RangeChanges) &&
             call.Orders.SelectMany(order => order.Lines)
                 .Where(line => !line.IsReward)
                 .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))

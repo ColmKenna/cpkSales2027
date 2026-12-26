@@ -105,10 +105,7 @@ internal sealed class OneOffStore(
                     .Where(due => due.State == VisitDueState.Open && due.StartsOn <= last)
                     .OrderBy(due => due.EndsOn)
             ],
-            await db.DueReasonTypes.AsNoTracking()
-                .OrderBy(type => type.Name)
-                .Select(type => new DueReasonTypeSummary(type.Id, type.Name, type.Icon, type.Colour))
-                .ToListAsync(cancellationToken));
+            await db.DueReasonTypeChoices().ToListAsync(cancellationToken));
     }
 
     /// <summary>
@@ -131,7 +128,8 @@ internal sealed class OneOffStore(
             string? ownerId = await OwnerOf(locationId).Select(rep => rep.Id).SingleOrDefaultAsync(cancellation);
             if (ownerId != entry.SeenOwnerId || await db.IsClosedForGoodAsync(locationId, cancellation))
                 return new CreateOneOffResult(CreateOneOffStatus.LocationChanged);
-            if (entry.ReasonTypeId is { } typeId && !await db.DueReasonTypes.AnyAsync(t => t.Id == typeId, cancellation))
+            if (entry.ReasonTypeId is { } typeId &&
+                !await db.DueReasonTypes.AnyAsync(type => type.Id == typeId && !type.IsArchived, cancellation))
                 return new CreateOneOffResult(CreateOneOffStatus.UnknownReasonType);
 
             var visit = new VisitDue

@@ -12,6 +12,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string TeamCoversPath = "/api/v1/staff/manager/team-covers";
     private const string TeamVisitsPath = "/api/v1/staff/manager/visits";
     private const string CampaignsPath = "/api/v1/staff/manager/campaigns";
+    private const string ReasonTypesPath = "/api/v1/staff/manager/due-reason-types";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -129,6 +130,25 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}/cancelled-visits"),
             new { visitIds },
             cancellationToken);
+
+    /// <summary>Reads the Due Reason Types by name, with those that are archived.</summary>
+    internal Task<ApiCallResult<MaintainedReasonTypeDto[]>> GetReasonTypesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<MaintainedReasonTypeDto[]>(ReasonTypesPath, cancellationToken);
+
+    /// <summary>Adds a type, or changes the one with the id. A conflict when another has the name.</summary>
+    internal Task<ApiCallResult<MaintainedReasonTypeDto>> SaveReasonTypeAsync(
+        int? id, string name, string icon, string colour, CancellationToken cancellationToken)
+    {
+        var type = new { name, icon, colour };
+        return id is { } typeId
+            ? _sender.PutJsonAsync<MaintainedReasonTypeDto>(ReasonTypePath(typeId), type, cancellationToken)
+            : _sender.PostJsonAsync<MaintainedReasonTypeDto>(ReasonTypesPath, type, cancellationToken);
+    }
+
+    internal Task<ApiCallResult<MaintainedReasonTypeDto>> SetReasonTypeArchivedAsync(
+        int id, bool isArchived, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<MaintainedReasonTypeDto>(
+            $"{ReasonTypePath(id)}/archived", new { isArchived }, cancellationToken);
 
     /// <summary>Reads every current rep, and the absences that have not ended.</summary>
     internal Task<ApiCallResult<AbsencePageDto>> GetAbsencesAsync(CancellationToken cancellationToken) =>
@@ -381,6 +401,9 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
 
     private static string VisitsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{TerritoriesPath}/locations/{locationId}/visits");
+
+    private static string ReasonTypePath(int id) =>
+        string.Create(CultureInfo.InvariantCulture, $"{ReasonTypesPath}/{id}");
 
     private static string SpecialistPath(int id) =>
         string.Create(CultureInfo.InvariantCulture, $"{SpecialistsPath}/{id}");

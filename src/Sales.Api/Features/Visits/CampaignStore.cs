@@ -147,10 +147,7 @@ internal sealed class CampaignStore(
                 .OrderBy(type => type.NormalizedName)
                 .Select(type => new FilterChoice(type.Id, type.Name))
                 .ToListAsync(cancellationToken),
-            await db.DueReasonTypes.AsNoTracking()
-                .OrderBy(type => type.Name)
-                .Select(type => new DueReasonTypeSummary(type.Id, type.Name, type.Icon, type.Colour))
-                .ToListAsync(cancellationToken));
+            await db.DueReasonTypeChoices().ToListAsync(cancellationToken));
     }
 
     /// <summary>
@@ -176,7 +173,8 @@ internal sealed class CampaignStore(
                     .Select(campaign => (int?)campaign.Id)
                     .SingleOrDefaultAsync(cancellation) is { } earlier)
                 return new CreateCampaignResult(CreateCampaignStatus.Created, earlier);
-            if (entry.ReasonTypeId is { } typeId && !await db.DueReasonTypes.AnyAsync(t => t.Id == typeId, cancellation))
+            if (entry.ReasonTypeId is { } typeId &&
+                !await db.DueReasonTypes.AnyAsync(type => type.Id == typeId && !type.IsArchived, cancellation))
                 return new CreateCampaignResult(CreateCampaignStatus.UnknownReasonType);
 
             Dictionary<int, CampaignLocation> locations = (await ReadAsync(

@@ -3,14 +3,40 @@ using System.Globalization;
 namespace Sales.Web.Services;
 
 /// <summary>A kind of reason for asking for a visit.</summary>
-/// <param name="Icon">Clock, Star, Tag or Warning.</param>
-/// <param name="Colour">Red, Amber, Green or Purple.</param>
+/// <param name="Icon">One of <see cref="Icons" />.</param>
+/// <param name="Colour">One of <see cref="Colours" />.</param>
 public sealed record DueReasonTypeDto(int Id, string Name, string Icon, string Colour)
 {
+    /// <summary>What a manager can choose from. <c>_ReasonIcon</c> draws each icon, and staff.css has the colours.</summary>
+    internal static readonly string[] Icons = ["Clock", "Star", "Tag", "Warning", "Calendar", "Box", "Speech", "Flag"];
+
+    internal static readonly string[] Colours = ["Red", "Amber", "Green", "Blue", "Purple", "Grey"];
+
     /// <summary>Puts a type and a reason together. Either can be null.</summary>
     internal static string? Describe(DueReasonTypeDto? type, string? reason) => type is null ? reason
         : reason is null ? type.Name
         : $"{type.Name}: {reason}";
+}
+
+/// <summary>A Due Reason Type in the list that managers maintain.</summary>
+/// <param name="Campaigns">How many campaigns have it, whatever became of their visits.</param>
+/// <param name="OneOffs">How many single one-off visits have it, whatever became of them.</param>
+public sealed record MaintainedReasonTypeDto(DueReasonTypeDto Type, bool IsArchived, int Campaigns, int OneOffs)
+{
+    /// <summary>Such as "Used by 2 campaigns and 1 one-off visit".</summary>
+    public string UseText
+    {
+        get
+        {
+            string[] uses =
+            [
+                .. new[] { (Count: Campaigns, One: "campaign"), (Count: OneOffs, One: "one-off visit") }
+                    .Where(use => use.Count > 0)
+                    .Select(use => $"{use.Count} {use.One}{(use.Count == 1 ? null : "s")}")
+            ];
+            return uses.Length == 0 ? "Not used" : $"Used by {string.Join(" and ", uses)}";
+        }
+    }
 }
 
 /// <summary>What everybody who sees one of a Visit Campaign's visits reads about it.</summary>
