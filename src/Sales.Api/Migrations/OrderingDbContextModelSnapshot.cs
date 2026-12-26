@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226025405_AddCampaignChanges";
+    public override string LastMigrationId => "20261226032336_AddCallOutcomes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1621,6 +1621,26 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Calls");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OutcomeId")
+                    .HasColumnType("int");
+
+                b.HasKey("CallId", "VisitDueId");
+
+                b.HasIndex("OutcomeId");
+
+                b.HasIndex("VisitDueId");
+
+                b.ToTable("CallOutcomes");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
             {
                 b.Property<int>("CallId")
@@ -2289,9 +2309,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
 
-                b.Property<int?>("OutcomeId")
-                    .HasColumnType("int");
-
                 b.Property<string>("RoutedToId")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
@@ -2327,8 +2344,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("InheritedFromId");
 
                 b.HasIndex("LeftWithId");
-
-                b.HasIndex("OutcomeId");
 
                 b.HasIndex("RoutedToId");
 
@@ -3132,6 +3147,29 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany("Outcomes")
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Outcome");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", null)
@@ -3430,11 +3468,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
-                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
-                    .WithMany()
-                    .HasForeignKey("OutcomeId")
-                    .OnDelete(DeleteBehavior.Restrict);
-
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "RoutedTo")
                     .WithMany()
                     .HasForeignKey("RoutedToId")
@@ -3443,8 +3476,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("InheritedFrom");
 
                 b.Navigation("LeftWith");
-
-                b.Navigation("Outcome");
 
                 b.Navigation("RoutedTo");
             });
@@ -3535,6 +3566,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("CompetitorNotes");
 
                 b.Navigation("Orders");
+
+                b.Navigation("Outcomes");
 
                 b.Navigation("StockLines");
             });

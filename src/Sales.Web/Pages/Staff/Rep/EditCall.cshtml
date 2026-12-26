@@ -54,6 +54,19 @@
             <p>No pitch notes were recorded.</p>
         }
     </section>
+    @if (call.Outcomes.Length > 0)
+    {
+        <section class="card">
+            <h2>Campaign outcomes</h2>
+            <p>Choose another outcome to correct it, or No outcome to remove it.</p>
+            <p class="phone-only">A phone Call is not a visit, so a visit that is still due stays due.</p>
+            @foreach (SavedOutcomeDto saved in call.Outcomes)
+            {
+                string note = saved.EffectText + (saved.CompletedVisit ? " It stays done, whatever you choose here." : null);
+                <partial name="_OutcomeChoice" model="new OutcomeChoice(saved.Campaign, note, saved.Choices, Model.Outcomes.GetValueOrDefault(saved.Campaign.Id))" />
+            }
+        </section>
+    }
     @if (Model.Stock.Count > 0)
     {
         <section class="card stock">
