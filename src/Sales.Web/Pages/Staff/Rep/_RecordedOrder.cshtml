@@ -4,6 +4,10 @@
 }
 <p>
     Order @order.Id: <strong>@order.StateName</strong>
+    @if (order.OrderedBy is { } master)
+    {
+        @:ordered by @master
+    }
     @if (order.IsSubmitted)
     {
         <a asp-page="./SavedOrder" asp-route-locationId="@Model.LocationId" asp-route-orderId="@order.Id"

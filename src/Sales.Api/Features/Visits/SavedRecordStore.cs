@@ -218,8 +218,8 @@ internal sealed record SavedNotSupplied(
 internal sealed record OrderCall(int Id, CallChannel Channel);
 
 /// <summary>
-///     A submitted order and its state now. RepName is who took it, or null when the reader did. Call is null when
-///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. NotSupplied is
+///     A submitted order and its state now. RepName is who took it, or null when the reader did. OrderedBy is the
+///     Master Location that ordered it for this branch, or null when the location did. Call is null when it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. NotSupplied is
 ///     null when the order lost nothing at its cut-off. The times are in the reps' local time.
 /// </summary>
 internal sealed record SavedOrderRecord(
@@ -232,6 +232,7 @@ internal sealed record SavedOrderRecord(
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
     string? RepName,
+    string? OrderedBy,
     OrderCall? Call,
     SavedNotSupplied? NotSupplied,
     IReadOnlyList<SavedOrderLine> Lines,
@@ -406,6 +407,7 @@ internal sealed class SavedRecordStore(
                 o.AcceptedAtUtc,
                 o.RepId,
                 RepName = o.Rep.Name,
+                OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
                 {
@@ -479,6 +481,7 @@ internal sealed class SavedRecordStore(
                 ? BusinessCalendar.ToLocal(cutOff.NextAfter(pendingSince))
                 : null,
             order.RepId == repId ? null : order.RepName,
+            order.OrderedBy,
             order.Call,
             notSupplied,
             [
