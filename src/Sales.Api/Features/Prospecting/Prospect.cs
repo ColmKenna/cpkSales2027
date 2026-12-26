@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
@@ -81,6 +82,39 @@ internal sealed class Prospect
 
     /// <summary>Goes up each time that the address, main contact or location type changes.</summary>
     public int Revision { get; set; }
+
+    /// <summary>
+    ///     How Head Office closed it as a duplicate. Null while the rep can go on with it, also when they decided that it
+    ///     is <see cref="DuplicateOutcome.New" />.
+    /// </summary>
+    public DuplicateOutcome? Outcome { get; private set; }
+
+    public DateTimeOffset? ClosedAtUtc { get; private set; }
+
+    /// <summary>The location that it is, when that was kept with its rep or handed over.</summary>
+    public int? DuplicateOfId { get; private set; }
+
+    public Location? DuplicateOf { get; init; }
+
+    /// <summary>Who had the location when it was kept with its rep. Null when nobody did.</summary>
+    public string? CoveredById { get; private set; }
+
+    public Rep? CoveredBy { get; init; }
+
+    /// <summary>The prospect that goes on with its notes, when it was merged.</summary>
+    public int? MergedIntoId { get; private set; }
+
+    public Prospect? MergedInto { get; init; }
+
+    /// <param name="coveredById">Who has the location, when it stays with them.</param>
+    public void CloseAsLocation(DuplicateOutcome outcome, int locationId, string? coveredById, DateTimeOffset now) =>
+        (Outcome, DuplicateOfId, CoveredById, ClosedAtUtc) = (outcome, locationId, coveredById, now);
+
+    public void MergeInto(Prospect kept, DateTimeOffset now) =>
+        (Outcome, MergedIntoId, ClosedAtUtc) = (DuplicateOutcome.Merged, kept.Id, now);
+
+    /// <summary>Points to the prospect that goes on, after the one that this was merged into was merged itself.</summary>
+    public void FollowMerge(int keptId) => MergedIntoId = keptId;
 
     /// <summary>Lists what the rep still has to add. None of it is asked for in the shop.</summary>
     public static IReadOnlyList<ProspectDetail> FindMissing(string? address, string? mainContact, int? locationTypeId)

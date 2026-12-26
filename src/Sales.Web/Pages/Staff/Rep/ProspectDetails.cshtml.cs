@@ -10,6 +10,9 @@ namespace Sales.Web.Pages.Staff.Rep;
 /// </summary>
 public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 {
+    private const string ClosedMessage =
+        "Your changes were not saved, because Head Office closed this Prospect in the meantime.";
+
     [BindProperty(SupportsGet = true)] public int ProspectId { get; set; }
 
     /// <summary>Which version of the details the rep is changing.</summary>
@@ -72,7 +75,9 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 
                     // What the rep typed is gone, because it was a change to details that are not there any more.
                     ShowSavedDetails();
-                    ErrorMessage = "Your changes were not saved, because these details were changed on another page. " +
+                    ErrorMessage = Prospect.Outcome is not null
+                        ? ClosedMessage
+                        : "Your changes were not saved, because these details were changed on another page. " +
                         "They are shown as they are now. Make your changes again.";
                     return Page();
                 case HttpStatusCode.BadRequest:
@@ -100,11 +105,19 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
         {
             ApiCallResult<ProspectRatingDto> result = await ReadAccessAsync(
                 api.RateProspectAsync(ProspectId, Susceptibility!, SusceptibilityNotes, cancellationToken));
-            if (result.Value is not { } rating)
-                return StaffAccessFilter.Failure(result.StatusCode);
+            if (result.Value is { } rating)
+            {
+                StatusMessage = $"Susceptibility is now {rating.Susceptibility}.";
+                return RedirectToPage(new { ProspectId });
+            }
 
-            StatusMessage = $"Susceptibility is now {rating.Susceptibility}.";
-            return RedirectToPage(new { ProspectId });
+            if (result.StatusCode != HttpStatusCode.Conflict)
+                return StaffAccessFilter.Failure(result.StatusCode);
+            if (await LoadAsync(cancellationToken) is { } unread)
+                return unread;
+
+            ErrorMessage = ClosedMessage;
+            return Page();
         }
 
         if (await LoadAsync(cancellationToken) is { } failure)

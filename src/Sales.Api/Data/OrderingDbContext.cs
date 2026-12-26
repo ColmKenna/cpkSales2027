@@ -650,6 +650,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             prospect.Property(p => p.MainContact).HasMaxLength(CustomerDirectory.MaxNameLength);
             prospect.HasOne(p => p.LocationType).WithMany().HasForeignKey(p => p.LocationTypeId)
                 .OnDelete(DeleteBehavior.Restrict);
+            prospect.Property(p => p.ClosedAtUtc).HasConversion(UtcDateTime);
+            prospect.HasOne(p => p.DuplicateOf).WithMany().HasForeignKey(p => p.DuplicateOfId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(prospect.Property(p => p.CoveredById).HasMaxLength(Order.MaxSubjectIdLength));
+            prospect.HasOne(p => p.CoveredBy).WithMany().HasForeignKey(p => p.CoveredById)
+                .OnDelete(DeleteBehavior.Restrict);
+            prospect.HasOne(p => p.MergedInto).WithMany().HasForeignKey(p => p.MergedIntoId)
+                .OnDelete(DeleteBehavior.Restrict);
             prospect.HasMany(p => p.SellingNotes).WithOne().HasForeignKey(n => n.ProspectId)
                 .OnDelete(DeleteBehavior.Cascade);
             prospect.HasMany(p => p.SusceptibilityRatings).WithOne().HasForeignKey(r => r.ProspectId)
@@ -688,6 +696,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             match.HasOne(m => m.EarlierProspect).WithMany().HasForeignKey(m => m.EarlierProspectId)
                 .OnDelete(DeleteBehavior.Restrict);
             match.Property(m => m.FoundAtUtc).HasConversion(UtcDateTime);
+            match.Property(m => m.DecidedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(match.Property(m => m.DecidedById).HasMaxLength(Order.MaxSubjectIdLength));
             match.ToTable(table => table.HasCheckConstraint(
                 "CK_DuplicateMatches_OneKind",
                 "(LocationId IS NULL AND EarlierProspectId IS NOT NULL) OR (LocationId IS NOT NULL AND EarlierProspectId IS NULL)"));
