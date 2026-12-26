@@ -59,6 +59,14 @@ else if (location.IsClosed)
         <input type="hidden" asp-for="PitchNotes" />
         <input type="hidden" asp-for="VisitFor" />
         <input type="hidden" asp-for="AsksVisitFor" />
+        @foreach (int id in Model.AddedRanges)
+        {
+            <input type="hidden" name="AddedRanges" value="@id" />
+        }
+        @foreach (int id in Model.RemovedRanges)
+        {
+            <input type="hidden" name="RemovedRanges" value="@id" />
+        }
         <p>The Call is not saved yet.</p>
         <dl class="summary">
             <dt>Channel</dt>
@@ -98,6 +106,23 @@ else if (location.IsClosed)
                             </li>
                         }
                     </ul>
+                </dd>
+            }
+            @if (Model.HasRangeChanges)
+            {
+                <dt>Range Review</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (int id in Model.AddedRanges)
+                        {
+                            <li>Add: <strong>@Model.DescribeRange(id)</strong></li>
+                        }
+                        @foreach (int id in Model.RemovedRanges)
+                        {
+                            <li>Remove: <strong>@Model.DescribeRange(id)</strong></li>
+                        }
+                    </ul>
+                    <p class="source">Subject to Head Office confirmation</p>
                 </dd>
             }
             @if (Model.Recorded.Any())
@@ -261,6 +286,10 @@ else
         @foreach ((int campaignId, int? outcomeId) in Model.Outcomes.Where(chosen => Model.Campaigns.All(campaign => campaign.Campaign.Id != chosen.Key)))
         {
             <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
+        @if (Model.ShowsRangeReview)
+        {
+            <partial name="_RangeReview" model="Model" />
         }
         @* What the rep has recorded about a product stays in sight when they switch channel. *@
         <section class="card stock" id="stock">

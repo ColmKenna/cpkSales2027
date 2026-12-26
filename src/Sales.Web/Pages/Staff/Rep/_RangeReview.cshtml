@@ -1,0 +1,88 @@
+@model Sales.Web.Pages.Staff.Rep.RecordCallModel
+@{
+    ReviewedRangeDto[] agreed = [.. Model.Ranges.Where(range => range.IsAgreed)];
+    ReviewedRangeDto[] offered = [.. Model.Ranges.Where(range => range is { CanAdd: true, IsWaiting: false } && !Model.AddedRanges.Contains(range.Id))];
+}
+<section class="card" id="range-review">
+    <span asp-validation-for="AddRangeId"></span>
+    <input type="hidden" name="AsksRanges" value="true" />
+    <h2>Range Review</h2>
+    <p>Propose whole Ranges to add or remove for this chain. Every change is subject to Head Office confirmation, so nothing changes until they decide.</p>
+    <h3>Agreed Ranges</h3>
+    @if (agreed.Length == 0)
+    {
+        <p>No Ranges are agreed for this chain yet.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @foreach (ReviewedRangeDto range in agreed)
+            {
+                bool isChosen = Model.RemovedRanges.Contains(range.Id);
+                <li>
+                    <strong>@range.FullName</strong>
+                    @* What the rep chose stays, because their own Call can be what is waiting when its reply was lost. *@
+                    @if (range.IsWaiting && !isChosen)
+                    {
+                        <span>Waiting for Head Office</span>
+                    }
+                    else
+                    {
+                        <div class="stock-line">
+                            <label><input type="checkbox" name="RemovedRanges" value="@range.Id" checked="@isChosen" aria-label="Propose to remove @range.Name" /> Propose to remove</label>
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @foreach (int id in Model.RemovedRanges.Where(id => !Array.Exists(agreed, range => range.Id == id)))
+    {
+        <input type="hidden" name="RemovedRanges" value="@id" />
+    }
+    @if (Model.AddedRanges.Count > 0)
+    {
+        <h3>To add</h3>
+        <ul class="products" role="list">
+            @foreach (int id in Model.AddedRanges)
+            {
+                string name = Model.DescribeRange(id);
+                <li>
+                    <input type="hidden" name="AddedRanges" value="@id" />
+                    <strong>@name</strong>
+                    <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="RemoveRange"
+                            asp-route-locationId="@Model.LocationId" asp-route-rangeId="@id" asp-fragment="range-review"
+                            aria-label="Take off @name">Take off</button>
+                </li>
+            }
+        </ul>
+    }
+    @{
+        string[] waiting = [.. Model.Ranges.Where(range => range is { CanAdd: true, IsWaiting: true } && !Model.AddedRanges.Contains(range.Id)).Select(range => range.Name)];
+    }
+    @if (waiting.Length > 0)
+    {
+        <p>Already proposed and waiting for Head Office: @string.Join(", ", waiting).</p>
+    }
+    @if (offered.Length > 0)
+    {
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="AddRangeId">Add a Range</label>
+                <select asp-for="AddRangeId">
+                    <option value="">Choose a Range</option>
+                    @foreach (ReviewedRangeDto range in offered)
+                    {
+                        <option value="@range.Id">@range.Name</option>
+                    }
+                </select>
+            </div>
+            <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="AddRange"
+                    asp-route-locationId="@Model.LocationId" asp-fragment="range-review">Add Range</button>
+        </div>
+    }
+    else
+    {
+        <p>There are no other active Ranges to add.</p>
+    }
+</section>

@@ -307,6 +307,16 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 new Dictionary<string, string?> { ["chosenId"] = chosenId?.ToString(CultureInfo.InvariantCulture) }),
             cancellationToken);
 
+    /// <summary>
+    ///     Reads the Ranges that a call can propose to add or remove, by name, at a location that the signed-in rep has now.
+    ///     There are none unless it is a Master Location.
+    /// </summary>
+    internal Task<ApiCallResult<ReviewedRangeDto[]>> GetReviewedRangesAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ReviewedRangeDto[]>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/reviewed-ranges"),
+            cancellationToken);
+
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
         int locationId, int callId, CancellationToken cancellationToken) =>
