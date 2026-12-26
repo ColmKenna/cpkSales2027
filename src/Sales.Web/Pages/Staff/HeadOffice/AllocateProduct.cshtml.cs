@@ -1,13 +1,13 @@
 using System.Globalization;
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     Allocation View (H-10): shows Waiting Orders ranked Sole Blockers first then oldest first, computes a
-///     complete-what-you-can Proposed Split, and recalculates live as Head Office adjusts lines or includes Incoming
-///     delivery pools.
+///     Allocation View (H-10): shows Waiting Orders (newly arrived since draft first, then Sole Blockers, then oldest),
+///     computes a complete-what-you-can Proposed Split or resumes a saved Draft Allocation, and recalculates live.
 /// </summary>
 public sealed class AllocateProductModel(HeadOfficeStockAllocationClient api) : StaffDataPageModel
 {
@@ -37,19 +37,19 @@ public sealed class AllocateProductModel(HeadOfficeStockAllocationClient api) : 
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        ApplyProposed(result.Value);
+        ApplyView(result.Value);
         return Page();
     }
 
     public async Task<IActionResult> OnPostProposedSplitAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<AllocationViewDto> result = await ReadAccessAsync(
-            api.GetAllocationViewAsync(ProductId, IncludedIncomingIds, cancellationToken));
+            api.GetAllocationViewAsync(ProductId, IncludedIncomingIds, cancellationToken, ignoreDraft: true));
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
         ModelState.Clear();
-        ApplyProposed(result.Value);
+        ApplyView(result.Value);
         return Page();
     }
 
@@ -60,7 +60,64 @@ public sealed class AllocateProductModel(HeadOfficeStockAllocationClient api) : 
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        Allocation = result.Value;
+        ParseAndCompute(result.Value);
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostSaveDraftAsync(CancellationToken cancellationToken)
+    {
+        ApiCallResult<AllocationViewDto> result = await ReadAccessAsync(
+            api.GetAllocationViewAsync(ProductId, IncludedIncomingIds, cancellationToken));
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        ParseAndCompute(result.Value);
+        if (RowErrors.Count > 0)
+            return Page();
+
+        List<ReleaseAllocationEntryDto> entries =
+            [.. Allocation.Orders.Select(o => new ReleaseAllocationEntryDto(o.OrderId, ParsedAllocations.GetValueOrDefault(o.OrderId)))];
+        ApiCallResult<SavedAllocationDraftDto> save = await ReadAccessAsync(
+            api.SaveDraftAsync(ProductId, entries, IncludedIncomingIds, cancellationToken));
+        if (save.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(string.Empty, "Could not save draft allocation. Check quantities and try again.");
+            return Page();
+        }
+
+        if (save.Value is null)
+            return StaffAccessFilter.Failure(save.StatusCode);
+
+        StatusMessage = "Draft allocation saved.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostDiscardDraftAsync(CancellationToken cancellationToken)
+    {
+        ApiCallResult<DiscardedAllocationDraftDto> result = await ReadAccessAsync(
+            api.DiscardDraftAsync(ProductId, cancellationToken));
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = "Draft allocation discarded.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    private void ApplyView(AllocationViewDto view)
+    {
+        Allocation = view;
+        IncludedIncomingIds = [.. view.IncludedIncomingIds];
+        Allocations = view.Orders.ToDictionary(o => o.OrderId, o => (string?)Units.Format(o.EffectiveQuantity));
+        ParsedAllocations = view.Orders.ToDictionary(o => o.OrderId, o => o.EffectiveQuantity);
+        PoolAvailable = view.PoolAvailable;
+        AllocatedTotal = view.Orders.Sum(o => o.EffectiveQuantity);
+        CompleteCount = view.Orders.Count(o => o.EffectiveQuantity >= o.Outstanding);
+        StillShortCount = view.Orders.Length - CompleteCount;
+    }
+
+    private void ParseAndCompute(AllocationViewDto view)
+    {
+        Allocation = view;
         IncludedIncomingIds = [.. Allocation.IncludedIncomingIds];
         PoolAvailable = Allocation.PoolAvailable;
         bool isEach = Allocation.Unit == Units.Each;
@@ -105,19 +162,6 @@ public sealed class AllocateProductModel(HeadOfficeStockAllocationClient api) : 
         AllocatedTotal = ParsedAllocations.Values.Sum();
         CompleteCount = Allocation.Orders.Count(o => ParsedAllocations.GetValueOrDefault(o.OrderId) >= o.Outstanding);
         StillShortCount = Allocation.Orders.Length - CompleteCount;
-        return Page();
-    }
-
-    private void ApplyProposed(AllocationViewDto view)
-    {
-        Allocation = view;
-        IncludedIncomingIds = [.. view.IncludedIncomingIds];
-        Allocations = view.Orders.ToDictionary(o => o.OrderId, o => (string?)Units.Format(o.ProposedQuantity));
-        ParsedAllocations = view.Orders.ToDictionary(o => o.OrderId, o => o.ProposedQuantity);
-        PoolAvailable = view.PoolAvailable;
-        AllocatedTotal = view.Orders.Sum(o => o.ProposedQuantity);
-        CompleteCount = view.CompleteOrderCount;
-        StillShortCount = view.StillShortOrderCount;
     }
 
     private void SetRowError(int orderId, string message)

@@ -24,9 +24,17 @@
     {
         <div class="notice"><span><strong>Run-out product</strong></span></div>
     }
+    @if (view.HasDraft && view.DraftSavedAt is { } savedAt)
+    {
+        <div class="notice"><span>Resumed Draft Allocation saved <time datetime="@savedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@savedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>.</span></div>
+    }
+    @if (view.NewOrdersSinceDraftCount > 0)
+    {
+        <div class="alert alert-warning" role="status">@view.NewOrdersSinceDraftCount new waiting @(view.NewOrdersSinceDraftCount == 1 ? "Order arrived" : "Orders arrived") since this draft was saved and @(view.NewOrdersSinceDraftCount == 1 ? "is" : "are") shown at the top.</div>
+    }
     <p id="allocation-live-header" role="status" aria-live="polite"><strong>@Model.LiveHeaderText</strong></p>
     <div id="allocation-over-warning" class="alert alert-warning" role="alert" hidden="@(!Model.IsOverAllocated)">
-        Over-allocated by <span id="allocation-over-amount">@Units.Describe(Math.Max(0m, Model.AllocatedTotal - Model.PoolAvailable), unit)</span>. Reduce allocations or include an incoming delivery pool.
+        Over-allocated by <span id="allocation-over-amount">@Units.Describe(Math.Max(0m, Model.AllocatedTotal - Model.PoolAvailable), unit)</span>. Release is blocked until the allocated total is brought within the available pool.
     </div>
     <dl class="summary">
         <dt>On Hand</dt>
@@ -100,6 +108,10 @@
                         data-outstanding="@Units.Format(order.Outstanding)"
                         data-sole-blocker="@(order.IsSoleBlocker ? "true" : "false")">
                         <a asp-page="./OrderDetails" asp-route-orderId="@order.OrderId"><strong>Order @order.OrderId — @order.Location, @order.Town (@order.Customer)</strong></a>
+                        @if (order.IsNewSinceDraft)
+                        {
+                            <div class="notice"><span><strong>New waiting Order</strong> — arrived since draft was saved</span></div>
+                        }
                         @if (order.IsSoleBlocker)
                         {
                             <div class="notice"><span><strong>Sole Blocker</strong> — this product is the only shortage holding this Order</span></div>
@@ -130,6 +142,8 @@
                         <div class="actions">
                             <button class="btn btn-secondary"
                                     type="submit"
+                                    data-release-button
+                                    disabled="@Model.IsOverAllocated"
                                     asp-page="./ReleaseAllocation"
                                     asp-page-handler="Preview"
                                     asp-route-productId="@view.ProductId"
@@ -140,9 +154,14 @@
             </ul>
         }
         <div class="actions">
-            <button class="btn btn-primary" type="submit" asp-page="./ReleaseAllocation" asp-page-handler="Preview" asp-route-productId="@view.ProductId">Review &amp; Release</button>
+            <button class="btn btn-primary" type="submit" data-release-button disabled="@Model.IsOverAllocated" asp-page="./ReleaseAllocation" asp-page-handler="Preview" asp-route-productId="@view.ProductId">Review &amp; Release</button>
+            <button class="btn btn-secondary" type="submit" asp-page-handler="SaveDraft">Save Draft</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="Recalculate">Recalculate</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="ProposedSplit">Reset to Proposed Split</button>
+            @if (view.HasDraft)
+            {
+                <button class="btn btn-secondary" type="submit" asp-page-handler="DiscardDraft">Discard Draft</button>
+            }
         </div>
     </section>
 </form>

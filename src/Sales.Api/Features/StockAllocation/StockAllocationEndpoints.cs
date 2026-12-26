@@ -21,6 +21,10 @@ internal static class StockAllocationEndpoints
     private sealed record ReleaseOutcome(
         bool Released, int? ReleaseId, decimal TotalReleased, ReleaseAllocationPreview? Preview);
 
+    private sealed record SaveDraftRequest(ReleaseAllocationEntry[]? Entries, int[]? IncludeIncomingIds);
+
+    private sealed record DiscardedAllocationDraft(Guid ProductId);
+
     public static IServiceCollection AddStockAllocationFeature(this IServiceCollection services)
     {
         services.AddScoped<StockAllocationStore>();
@@ -38,6 +42,8 @@ internal static class StockAllocationEndpoints
         headOffice.MapGet("/stock-allocation/products/{productId:guid}", GetAllocationViewAsync);
         headOffice.MapPost("/stock-allocation/products/{productId:guid}/releases/preview", PreviewReleaseAsync);
         headOffice.MapPost("/stock-allocation/products/{productId:guid}/releases", ConfirmReleaseAsync);
+        headOffice.MapPut("/stock-allocation/products/{productId:guid}/draft", SaveDraftAsync);
+        headOffice.MapDelete("/stock-allocation/products/{productId:guid}/draft", DiscardDraftAsync);
     }
 
     private static async Task<IResult> PreviewReleaseAsync(
@@ -96,9 +102,45 @@ internal static class StockAllocationEndpoints
     }
 
     private static async Task<IResult> GetAllocationViewAsync(
-        Guid productId, int[]? includeIncoming, StockAllocationStore store, CancellationToken cancellationToken) =>
-        await store.ReadAllocationViewAsync(productId, includeIncoming, cancellationToken) is { } view
+        Guid productId,
+        int[]? includeIncoming,
+        bool? ignoreDraft,
+        StockAllocationStore store,
+        CancellationToken cancellationToken) =>
+        await store.ReadAllocationViewAsync(productId, includeIncoming, ignoreDraft == true, cancellationToken) is { } view
             ? Results.Ok(view)
+            : Results.NotFound();
+
+    private static async Task<IResult> SaveDraftAsync(
+        Guid productId,
+        SaveDraftRequest request,
+        ClaimsPrincipal user,
+        StockAllocationStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Entries is { } entries &&
+            entries.Any(e => e.Quantity < 0m || e.Quantity > StockLimits.MaxOnHand || !Quantities.IsPrecise(e.Quantity)))
+            return Problem(nameof(SaveDraftRequest.Entries),
+                $"Each quantity must be between 0 and {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
+
+        SaveDraftResult result = await store.SaveDraftAsync(
+            productId,
+            user.FindFirstValue("sub")!,
+            request.Entries ?? [],
+            request.IncludeIncomingIds,
+            cancellationToken);
+        return result.Status switch
+        {
+            SaveDraftStatus.Saved => Results.Ok(result.Draft),
+            SaveDraftStatus.NotFound => Results.NotFound(),
+            _ => Problem(nameof(SaveDraftRequest.Entries), result.ErrorMessage ?? "Invalid draft quantities.")
+        };
+    }
+
+    private static async Task<IResult> DiscardDraftAsync(
+        Guid productId, StockAllocationStore store, CancellationToken cancellationToken) =>
+        await store.DiscardDraftAsync(productId, cancellationToken)
+            ? Results.Ok(new DiscardedAllocationDraft(productId))
             : Results.NotFound();
 
     private static async Task<IResult> ListShortProductsAsync(

@@ -16,6 +16,7 @@
     const poolRemainingEl = document.getElementById("pool-remaining");
 
     const incomingBoxes = [...form.querySelectorAll("input[data-incoming-qty]")];
+    const releaseButtons = [...form.querySelectorAll("[data-release-button]")];
     const rows = [...form.querySelectorAll("[data-order-row]")].map(el => ({
         el,
         outstanding: thousandths(el.dataset.outstanding),
@@ -86,6 +87,7 @@
             const over = !invalid && allocated > pool;
             overWarning.hidden = !over;
             if (over) overAmount.textContent = format(allocated - pool);
+            for (const btn of releaseButtons) btn.disabled = invalid || over;
         }
     }
 

@@ -31,6 +31,10 @@
                     {
                         <div class="notice"><span><strong>Run-out</strong></span></div>
                     }
+                    @if (item.HasDraft)
+                    {
+                        <div class="notice"><span><strong>Draft allocation saved</strong></span></div>
+                    }
                     <div><strong>@item.WaitingOrdersText</strong> · Oldest waiting since <time datetime="@item.OldestWaitingAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@item.OldestWaitingAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></div>
                     <div>@item.SummaryText</div>
                     @if (item.IncomingText is { } incoming)
@@ -38,7 +42,7 @@
                         <div>@incoming</div>
                     }
                     <div class="actions">
-                        <a class="btn btn-primary" asp-page="./AllocateProduct" asp-route-productId="@item.ProductId">Allocate</a>
+                        <a class="btn btn-primary" asp-page="./AllocateProduct" asp-route-productId="@item.ProductId">@(item.HasDraft ? "Resume allocation" : "Allocate")</a>
                         <a class="btn btn-secondary" asp-page="./ProductStock" asp-route-productId="@item.ProductId">Record stock</a>
                     </div>
                 </li>
