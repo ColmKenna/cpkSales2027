@@ -22,11 +22,39 @@ public sealed class HeadOfficeOrdersClient(HttpClient httpClient, ILogger<HeadOf
                 }),
             cancellationToken);
 
+    /// <summary>Lists held orders, oldest hold first, with the total count.</summary>
+    internal Task<ApiCallResult<HeldOrderQueueDto>> GetHeldOrdersAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<HeldOrderQueueDto>($"{HeadOfficeOrdersPath}/held", cancellationToken);
+
     /// <summary>Reads a submitted order for Head Office. A draft is not found.</summary>
     internal Task<ApiCallResult<HeadOfficeOrderDetailsDto>> GetHeadOfficeOrderAsync(
         int orderId, CancellationToken cancellationToken) =>
         _sender.GetAsync<HeadOfficeOrderDetailsDto>(
             string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}"), cancellationToken);
+
+    /// <summary>Holds a pending order before cut-off with an internal note.</summary>
+    internal Task<ApiCallResult<DecidedOrderDto>> HoldOrderAsync(
+        int orderId, int revision, string note, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<DecidedOrderDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}/hold"),
+            new { revision, note },
+            cancellationToken);
+
+    /// <summary>Releases a held order for immediate acceptance.</summary>
+    internal Task<ApiCallResult<ReleasedOrderDto>> ReleaseOrderAsync(
+        int orderId, int revision, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ReleasedOrderDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}/release"),
+            new { revision },
+            cancellationToken);
+
+    /// <summary>Rejects a pending or held order with a reason shown to reps and customers.</summary>
+    internal Task<ApiCallResult<DecidedOrderDto>> RejectOrderAsync(
+        int orderId, int revision, string reason, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<DecidedOrderDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{HeadOfficeOrdersPath}/{orderId}/rejection"),
+            new { revision, reason },
+            cancellationToken);
 
     /// <summary>
     ///     Records what the warehouse sent of an accepted order. Sending the same submission id again records nothing

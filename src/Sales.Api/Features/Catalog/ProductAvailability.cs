@@ -86,7 +86,9 @@ internal static class ProductAvailabilityQueries
                         .Where(line => line.ProductId == item.Id && line.Unit == item.Unit &&
                             line.Quantity > line.QuantityBeforeRunOut &&
                             db.LocationOrders.Any(order => order.Id == line.OrderId &&
-                                (order.State == LocationOrderState.Pending || order.State == LocationOrderState.Accepted)))
+                                (order.State == LocationOrderState.Pending ||
+                                 order.State == LocationOrderState.Held ||
+                                 order.State == LocationOrderState.Accepted)))
                         .Sum(line => line.Quantity - line.QuantityBeforeRunOut) -
                     db.Orders
                         .Where(order => order.CatalogItemId == item.Id && order.Unit == item.Unit &&

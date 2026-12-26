@@ -38,6 +38,10 @@ internal static class DraftOrderEndpoints
     private sealed record OverridePrice(
         decimal Price, string? Reason, LocationOrderState State = LocationOrderState.Draft);
 
+    // State is the one that the rep saw, as for a quantity.
+    private sealed record SetFlag(
+        bool IsFlagged, string? Note = null, LocationOrderState State = LocationOrderState.Draft);
+
     // Lines leaves out the free rewards of offers, which Offers says.
     private sealed record SubmitOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
 
@@ -54,6 +58,7 @@ internal static class DraftOrderEndpoints
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}/override", RemoveOverrideAsync);
         orders.MapPut("/{orderId:int}/lines/{productId:guid}/free", SetFreeLineAsync);
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}/free", RemoveFreeLineAsync);
+        orders.MapPut("/{orderId:int}/flag", SetFlagAsync);
         orders.MapPost("/{orderId:int}/submission", SubmitAsync);
         orders.MapPost("/{orderId:int}/cancellation", CancelAsync);
         orders.MapDelete("/{orderId:int}", DeleteAsync);
@@ -180,6 +185,23 @@ internal static class DraftOrderEndpoints
         LocationOrderState state = LocationOrderState.Draft) =>
         Describe(await store.RemoveFreeLineAsync(
             locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
+
+    private static async Task<IResult> SetFlagAsync(
+        int locationId,
+        int orderId,
+        SetFlag request,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken)
+    {
+        string? note = request.IsFlagged && !string.IsNullOrWhiteSpace(request.Note) ? request.Note.Trim() : null;
+        if (note?.Length > CallLimits.MaxOrderFlagNoteLength)
+            return Problem(
+                nameof(SetFlag.Note), $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
+
+        return Describe(await store.SetFlagAsync(
+            locationId, user.FindFirstValue("sub")!, orderId, request.IsFlagged, note, request.State, cancellationToken));
+    }
 
     private static async Task<IResult> SubmitAsync(
         int locationId,

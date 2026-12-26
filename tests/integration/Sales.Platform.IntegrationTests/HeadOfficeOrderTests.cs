@@ -29,7 +29,7 @@ public sealed class HeadOfficeOrderTests(StaffSite site) : IClassFixture<StaffSi
         string pending = await ReadAsync(headOffice, page);
         Assert.Contains("<h2>Pending</h2>", pending);
         Assert.Contains("<dt>Order cut-off</dt>", pending);
-        AssertReadOnly(pending);
+        AssertNoAcceptOrLineEdit(pending);
         using HttpClient browser = site.Browser(rep);
         string editPage = $"/rep/locations/{location}/orders/{order}";
         Assert.Contains("You can change or cancel it until the order cut-off on", await ReadAsync(browser, editPage));
@@ -118,6 +118,16 @@ public sealed class HeadOfficeOrderTests(StaffSite site) : IClassFixture<StaffSi
         Assert.DoesNotContain("<form", main);
         Assert.DoesNotContain("<button", main);
         Assert.DoesNotContain("<input", main);
+    }
+
+    // Pending orders may be held or rejected, never manually accepted or edited line by line.
+    private static void AssertNoAcceptOrLineEdit(string html)
+    {
+        string main = html[html.IndexOf("<main", StringComparison.Ordinal)..html.IndexOf("</main>", StringComparison.Ordinal)];
+        Assert.DoesNotContain("Accept Order", main);
+        Assert.DoesNotContain("Release Order", main);
+        Assert.DoesNotContain("Price Override", main);
+        Assert.DoesNotContain("Give free", main);
     }
 
     private async Task<int> StartAsync(StaffSite.Account rep, int location, Guid product)
