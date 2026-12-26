@@ -3,6 +3,9 @@
 @model Sales.Web.Pages.Staff.Rep.LeadsModel
 @{
     ViewData["Title"] = "My Leads";
+    string? shown = Model.Show is "scheduled" or "dead" ? Model.Show : null;
+    ViewData["Closing"] = Model.Closing;
+    ViewData["Show"] = shown;
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -50,21 +53,57 @@
         <button class="btn btn-primary" type="submit">Save Lead</button>
     </div>
 </form>
-<section class="card" id="active-leads">
-    <h2>Active (@Model.Active.Length)</h2>
-    @if (Model.Active.Length == 0)
-    {
-        <p>You have no Active Leads.</p>
-    }
-    else
-    {
-        <partial name="_Leads" model="Model.Active" />
-    }
-</section>
-@if (Model.Scheduled.Length > 0)
+<nav class="tabs" aria-label="Leads">
+    <a asp-page="./Leads" asp-route-show="" aria-current="@(shown is null ? "page" : null)">Active and Stale (@(Model.Active.Length + Model.Stale.Length))</a>
+    <a asp-page="./Leads" asp-route-show="scheduled" aria-current="@(shown == "scheduled" ? "page" : null)">Scheduled (@Model.Scheduled.Length)</a>
+    <a asp-page="./Leads" asp-route-show="dead" aria-current="@(shown == "dead" ? "page" : null)">Dead (@Model.Dead.Length)</a>
+</nav>
+@if (shown == "scheduled")
 {
     <section class="card" id="scheduled-leads">
         <h2>Scheduled (@Model.Scheduled.Length)</h2>
-        <partial name="_Leads" model="Model.Scheduled" />
+        @if (Model.Scheduled.Length == 0)
+        {
+            <p>You have no Scheduled Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Scheduled" />
+        }
+    </section>
+}
+else if (shown == "dead")
+{
+    <section class="card" id="dead-leads">
+        <h2>Dead (@Model.Dead.Length)</h2>
+        @if (Model.Dead.Length == 0)
+        {
+            <p>You have no Dead Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Dead" />
+        }
+    </section>
+}
+else
+{
+    @if (Model.Stale.Length > 0)
+    {
+        <section class="card" id="stale-leads">
+            <h2>Stale (@Model.Stale.Length)</h2>
+            <partial name="_Leads" model="Model.Stale" />
+        </section>
+    }
+    <section class="card" id="active-leads">
+        <h2>Active (@Model.Active.Length)</h2>
+        @if (Model.Active.Length == 0)
+        {
+            <p>You have no Active Leads.</p>
+        }
+        else
+        {
+            <partial name="_Leads" model="Model.Active" />
+        }
     </section>
 }

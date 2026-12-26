@@ -1262,15 +1262,22 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
                 .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
                 .Options);
-            return await new LeadStore(own, TimeProvider.System).CaptureAsync("colm", entry);
+            return await Leads(own).CaptureAsync("colm", entry);
         }));
 
         await using OrderingDbContext db = CreateContext();
-        LeadSummary lead = Assert.Single((await new LeadStore(db, TimeProvider.System).ListAsync("colm")).Leads);
+        LeadSummary lead = Assert.Single((await Leads(db).ListAsync("colm")).Leads);
         Assert.All(saved, one => Assert.Equal(lead, one));
 
         // Subject ids that differ only in letter case are different people.
-        Assert.Empty((await new LeadStore(db, TimeProvider.System).ListAsync("Colm")).Leads);
+        Assert.Empty((await Leads(db).ListAsync("Colm")).Leads);
+
+        Assert.True((await Leads(db).FollowUpAsync("colm", lead.Id)).IsSaved);
+        Assert.Null((await Leads(db).CloseAsync("Colm", lead.Id, "Not mine")).Lead);
+        Assert.Equal(LeadState.Dead, (await Leads(db).CloseAsync("colm", lead.Id, "Unit never opened")).Lead!.State);
+
+        static LeadStore Leads(OrderingDbContext db) =>
+            new(db, TimeProvider.System, Options.Create(new LeadOptions()));
     }
 
     [Fact]

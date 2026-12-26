@@ -632,6 +632,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             lead.Property(l => l.Description).HasMaxLength(LeadRules.MaxTextLength);
             lead.Property(l => l.Source).HasMaxLength(LeadRules.MaxTextLength);
             lead.Property(l => l.CapturedAtUtc).HasConversion(UtcDateTime);
+            lead.Property(l => l.FollowedUpAtUtc).HasConversion(UtcDateTime);
+            lead.Property(l => l.ClosedAtUtc).HasConversion(UtcDateTime);
+            lead.Property(l => l.ClosedReason).HasMaxLength(LeadRules.MaxTextLength);
         });
 
         modelBuilder.Entity<DespatchLine>(line =>
