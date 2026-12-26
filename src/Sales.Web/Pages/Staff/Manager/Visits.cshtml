@@ -2,10 +2,34 @@
 @model Sales.Web.Pages.Staff.Manager.VisitsModel
 @{
     ViewData["Title"] = "Visit planning overview";
+    TeamVisitOverviewDto team = Model.Team;
+    bool hasArea = team.Area.Length > 0;
+    string? everywhere = Model.Everywhere ? "true" : null;
+}
+@functions {
+    /// <summary>A count that leads to what it counts. Nothing leads nowhere.</summary>
+    private async Task WriteCount(TeamVisitCountsDto row, int count, string anchor, string what)
+    {
+        <td class="count">
+            @if (count == 0)
+            {
+                <text>0</text>
+            }
+            else
+            {
+                <a asp-page="./TeamVisits" asp-route-repId="@row.RepId" asp-route-regionId="@row.RegionId"
+                   asp-route-everywhere="@(Model.Everywhere ? "true" : null)" asp-fragment="@anchor">@count<span class="sr-only"> @what, @row.Title</span></a>
+            }
+        </td>
+    }
 }
 
 <p class="eyebrow">Sales manager</p>
 <h1>Visit planning overview</h1>
+<p>
+    <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere"><strong>@TransferAreasModel.CountLocations(team.Unassigned) unassigned</strong></a>
+    @(hasArea && !Model.Everywhere ? "in your area" : "everywhere")
+</p>
 @if (Model.Covers.NeedsArea)
 {
     <p>Other managers have asked reps to cover visits. <a asp-page="./MyArea">Choose your area</a> to see here when your
@@ -36,6 +60,69 @@
         </ul>
     </section>
 }
+<section class="card" id="team">
+    <h2 id="team-heading">Team visits</h2>
+    @if (hasArea)
+    {
+        <p>Your area: <strong>@string.Join("; ", team.Area.Select(area => area.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
+        <nav class="tabs" aria-label="Area">
+            <a asp-page="./Visits" asp-route-everywhere="" asp-fragment="team" aria-current="@(Model.Everywhere ? null : "page")">My area</a>
+            <a asp-page="./Visits" asp-route-everywhere="true" asp-fragment="team" aria-current="@(Model.Everywhere ? "page" : null)">Everywhere</a>
+        </nav>
+    }
+    else
+    {
+        <p>You have not chosen your area, so this counts the visits everywhere. <a asp-page="./MyArea">Choose your area</a></p>
+    }
+    <nav class="tabs" aria-label="Group by">
+        <a asp-page="./Visits" asp-route-by="Rep" asp-route-everywhere="@everywhere" asp-fragment="team" aria-current="@(Model.IsByRegion ? null : "page")">By rep</a>
+        <a asp-page="./Visits" asp-route-by="Region" asp-route-everywhere="@everywhere" asp-fragment="team" aria-current="@(Model.IsByRegion ? "page" : null)">By region</a>
+    </nav>
+    @if (team.Rows.Length == 0)
+    {
+        <p>@(hasArea && !Model.Everywhere ? "No rep has a Location in your area." : "No rep has a Location yet.")</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="team-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">@(Model.IsByRegion ? "Region" : "Rep")</th>
+                        <th scope="col" class="count">Overdue</th>
+                        <th scope="col" class="count">Missed</th>
+                        <th scope="col" class="count">Absence decisions</th>
+                        <th scope="col" class="count">Due soon</th>
+                        <th scope="col" class="count">Over days</th>
+                        <th scope="col" class="count">Handover pending</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (TeamVisitCountsDto row in team.Rows)
+                    {
+                        <tr>
+                            <th scope="row" class="cell-wrap">
+                                <a asp-page="./TeamVisits" asp-route-repId="@row.RepId" asp-route-regionId="@row.RegionId" asp-route-everywhere="@everywhere">@row.Title</a>
+                            </th>
+                            @{
+                                await WriteCount(row, row.Overdue, "overdue", "overdue");
+                                await WriteCount(row, row.Missed, "missed", "missed");
+                                await WriteCount(row, row.ToDecide, "decisions", "absence decisions");
+                                await WriteCount(row, row.DueSoon, "due-soon", "due soon");
+                                await WriteCount(row, row.OverDays, "over-days", "over days");
+                                await WriteCount(row, row.Handovers, "handovers", "handovers pending");
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p>
+            Missed counts the last @TeamVisitDetailsDto.MissedWeeks weeks. Due soon is within @VisitPlanRules.DueSoonDays days, and Over days are
+            the days until then with more planned than fits in the Working Day.
+        </p>
+    }
+</section>
 <section class="card">
     <h2>Territories</h2>
     <p>See which rep owns each Region, County, Town and Location, and assign them.</p>
@@ -43,10 +130,6 @@
         <a class="btn btn-primary" asp-page="./Territories">Manage territories</a>
         <a class="btn btn-secondary" asp-page="./UnassignedLocations">Find Locations without a rep</a>
     </div>
-</section>
-<section class="card">
-    <h2>Team visits</h2>
-    <p>Team schedules are not available yet.</p>
 </section>
 <section class="card">
     <h2>Planned absences</h2>

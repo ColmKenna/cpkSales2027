@@ -289,8 +289,8 @@ public sealed record PlannerDto(
         return visits.Length == 0
             ? null
             : new DayLoad(
-                visits.Sum(minutes => minutes ?? 0) + visits.Length * WorkingDay.TravelMinutes,
-                Math.Max(WorkingDay.Minutes - (MinutesOff(day) ?? 0), 0),
+                WorkingDayRules.AddUp(visits, WorkingDay.TravelMinutes),
+                WorkingDayRules.Shorten(WorkingDay.Minutes, MinutesOff(day)),
                 visits.Count(minutes => minutes is null));
     }
 

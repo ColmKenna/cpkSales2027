@@ -157,6 +157,25 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     white-space: nowrap;
 }
 
+/* The overview's counts. The headings wrap so that all of them fit beside the name. */
+.table .count {
+    position: relative;
+    text-align: right;
+    white-space: normal;
+}
+
+.table .count a {
+    display: inline-block;
+    min-width: 1.5rem;
+    padding-block: .25rem;
+    font-weight: 700;
+    overflow-wrap: normal;
+}
+
+.table-scroll + p {
+    margin-top: 1rem;
+}
+
 .impact {
     margin: 1rem 0;
     padding-left: 1.25rem;
