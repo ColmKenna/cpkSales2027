@@ -86,6 +86,40 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_WireFilterErrorAriaAttributes_When_FilterIsEmpty()
+    {
+        using HttpClient browser = HeadOffice();
+
+        string initial = await ReadAsync(browser, Build);
+        Assert.DoesNotContain(@"aria-invalid=""true""", initial);
+        Assert.DoesNotContain(@"role=""alert""", initial);
+        Match initialSearch = Regex.Match(initial, @"<input[^>]*name=""Search""[^>]*>");
+        Assert.True(initialSearch.Success);
+        Assert.Contains(@"aria-describedby=""filter-error""", initialSearch.Value);
+        Assert.DoesNotContain("autofocus", initialSearch.Value);
+
+        string invalid = await PostPageAsync(browser, $"{Build}?handler=Filter", initial, ("Name", "Empty"));
+        Assert.Contains("Choose a brand, supplier or category, or enter part of a name or code.", invalid);
+        Match errorSpan = Regex.Match(invalid, @"<span[^>]*id=""filter-error""[^>]*>");
+        Assert.True(errorSpan.Success);
+        Assert.Contains(@"role=""alert""", errorSpan.Value);
+
+        Match invalidSearch = Regex.Match(invalid, @"<input[^>]*name=""Search""[^>]*>");
+        Assert.True(invalidSearch.Success);
+        Assert.Contains(@"aria-describedby=""filter-error""", invalidSearch.Value);
+        Assert.Contains(@"aria-invalid=""true""", invalidSearch.Value);
+        Assert.Contains("autofocus", invalidSearch.Value);
+
+        string products = await ReadAsync(browser, "/head-office/products");
+        Assert.DoesNotContain(@"aria-invalid=""true""", products);
+        Assert.DoesNotContain(@"role=""alert""", products);
+        Match productsSearch = Regex.Match(products, @"<input[^>]*name=""Search""[^>]*>");
+        Assert.True(productsSearch.Success);
+        Assert.DoesNotContain("aria-describedby", productsSearch.Value);
+        Assert.DoesNotContain("autofocus", productsSearch.Value);
+    }
+
+    [Fact]
     public async Task Should_OfferOnlyWhatIsNotInTheRange_When_AddingProducts()
     {
         string key = NewKey();
