@@ -164,6 +164,73 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepTheRepsSequence_When_VisitsMoveIntoTodayLater()
+    {
+        Location rathdrum = await _db.Locations.SingleAsync(l => l.Id == _rathdrum, TestContext.Current.CancellationToken);
+        await AssignAsync(_rathdrum, Colm);
+        await AssignAsync(_arklow, Colm);
+        int second = await AddShopAsync("Daly's"), later = await AddShopAsync("Byrne's");
+        foreach (int location in new[] { _rathdrum, _arklow, second })
+            await AddVisitAsync(location, -2, 25, 0);
+        await AddVisitAsync(_rathdrum, -30, -3, 0);
+        await AddVisitAsync(later, -2, 25, 1);
+        Assert.Equal([_arklow, second, _rathdrum], await VisitsAsync());
+
+        // The rep starts in Rathdrum, and comes back to it at the end.
+        Assert.Equal(new SequencedVisit("Murphy's Rathdrum", 1, 3), await MoveAsync(_rathdrum, _arklow));
+        Assert.Equal([_rathdrum, _arklow, second], await VisitsAsync());
+        Assert.Equal(1, (await MoveAsync(_rathdrum, _arklow))!.Number);
+        Assert.Equal(3, (await MoveAsync(_arklow, null))!.Number);
+        Assert.Equal([_rathdrum, second, _arklow], await VisitsAsync());
+
+        // A visit that moves in joins the end of its town, also when it was in the sequence before.
+        await ScheduleAsync(later, 1, 0);
+        Assert.Equal([_rathdrum, second, later, _arklow], await VisitsAsync());
+        await ScheduleAsync(_rathdrum, 0, 1);
+        await ScheduleAsync(_rathdrum, 1, 0);
+        Assert.Equal([second, later, _rathdrum, _arklow], await VisitsAsync());
+
+        // Nothing changes when a visit is not in the day, or the day has passed or belongs to another rep.
+        await ScheduleAsync(later, 0, 1);
+        Assert.Null(await MoveAsync(later, second));
+        Assert.Null(await MoveAsync(_arklow, later));
+        Assert.Null(await MoveAsync(_arklow, second, Day(-1)));
+        Assert.Null(await MoveAsync(_arklow, second, repId: Aoife));
+        Assert.Equal([second, _rathdrum, _arklow], await VisitsAsync());
+
+        async Task<int> AddShopAsync(string name)
+        {
+            int id = (await new CustomerStore(_db).AddLocationAsync(rathdrum.CustomerId, name, rathdrum.TownId)).Location!.Id;
+            await AssignAsync(id, Colm);
+            return id;
+        }
+
+        async Task<IEnumerable<int>> VisitsAsync() =>
+            (await ReadAsync(Colm, Morning)).Visits.Select(visit => visit.LocationId);
+
+        async Task<SequencedVisit?> MoveAsync(int location, int? before, DateOnly? day = null, string repId = Colm)
+        {
+            await using OrderingDbContext db = _database.CreateContext();
+            return await Schedules(db).MoveInSequenceAsync(location, repId, day ?? Day(0), before);
+        }
+
+        async Task ScheduleAsync(int location, int from, int to)
+        {
+            await using OrderingDbContext db = _database.CreateContext();
+            Assert.Equal(
+                ScheduleVisitStatus.Saved,
+                (await Schedules(db).SetDayAsync(location, Colm, Day(from), Day(to), isLateConfirmed: true)).Status);
+        }
+
+        static VisitScheduleStore Schedules(OrderingDbContext db)
+        {
+            var clock = new FakeTimeProvider(Morning);
+            return new VisitScheduleStore(
+                db, new CoverageStore(db, new GeographyStore(db), new RepStore(db), clock), clock);
+        }
+    }
+
+    [Fact]
     public async Task Should_ShowTheEarlierCall_When_TodaysVisitWasMadeBefore()
     {
         await AssignAsync(_rathdrum, Colm);

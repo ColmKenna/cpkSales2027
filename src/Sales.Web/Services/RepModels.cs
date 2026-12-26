@@ -77,9 +77,34 @@ public sealed record TodaysVisitDto(
             $"at {at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
 }
 
-/// <param name="Visits">The visits that are scheduled for the day, by town and then by location.</param>
+/// <summary>Visits in the same town that the rep makes one after the other.</summary>
+/// <param name="FirstNumber">The place of the first one in the day, from 1.</param>
+public sealed record TownStop(TownDto Town, int FirstNumber, IReadOnlyList<TodaysVisitDto> Visits);
+
+/// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
 /// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
-public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities);
+public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities)
+{
+    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
+    public IEnumerable<TownStop> Towns
+    {
+        get
+        {
+            for (int first = 0, next; first < Visits.Length; first = next)
+            {
+                TownDto town = Visits[first].Town;
+                next = first + 1;
+                while (next < Visits.Length && Visits[next].Town.Id == town.Id)
+                    next++;
+                yield return new TownStop(town, first + 1, Visits[first..next]);
+            }
+        }
+    }
+}
+
+/// <summary>A visit that the rep has just given another place in today's sequence.</summary>
+/// <param name="Number">Its place, from 1.</param>
+public sealed record SequencedVisitDto(string Location, int Number, int Count);
 
 /// <summary>A location of the rep's own with a visit that is overdue or due soon.</summary>
 /// <param name="Due">The one with the first deadline.</param>

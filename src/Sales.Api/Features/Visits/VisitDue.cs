@@ -54,10 +54,16 @@ internal sealed class VisitDue
     public DateOnly? ScheduledOn { get; set; }
 
     /// <summary>
-    ///     When the visit last got a day. Those in the same town are made in this order, so a visit that moves joins the
-    ///     end. Null when it never had one, or got it before this was kept.
+    ///     When the visit last got a day. Those in the same town are made in this order unless the rep chose another, so a
+    ///     visit that moves joins the end. Null when it never had one, or got it before this was kept.
     /// </summary>
     public DateTimeOffset? ScheduledAtUtc { get; set; }
+
+    /// <summary>
+    ///     Where the visit comes in the rep's own sequence for <see cref="ScheduledOn" />, or null when they have not
+    ///     chosen one since it got that day. It means nothing without a day. See <see cref="VisitSequence" />.
+    /// </summary>
+    public int? SequenceNumber { get; set; }
 
     /// <summary>
     ///     How long the rep expects this visit to take, or null for the location's Visit Duration. It stays when the visit
@@ -134,6 +140,11 @@ internal static class VisitDueQueries
             due.State == VisitDueState.Open && due.EndsOn < today,
             due.State == VisitDueState.Open && due.LeftWithId != readerId ? due.LeftWith!.Name : null,
             due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null));
+
+    /// <summary>The visits that a rep planned for today, those that were made included.</summary>
+    public static IQueryable<VisitDue> VisitsToday(this OrderingDbContext db, string repId, DateOnly today) =>
+        db.VisitsOf(repId, today).Where(due => due.ScheduledOn == today &&
+            (due.State == VisitDueState.Open || due.State == VisitDueState.Done));
 
     /// <summary>
     ///     The visits that a location was still waiting for on a day, overdue ones included.
