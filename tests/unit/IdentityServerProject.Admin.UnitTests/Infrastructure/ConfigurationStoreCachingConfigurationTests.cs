@@ -36,6 +36,9 @@ public class ConfigurationStoreCachingConfigurationTests
         Assert.Equal(
             IdentityServerCachingOptions.DefaultSecurityStampExpirationSeconds,
             caching.GetProperty("SecurityStampExpirationSeconds").GetInt32());
+        Assert.Equal(
+            IdentityServerCachingOptions.DefaultCurrentRolesExpirationSeconds,
+            caching.GetProperty("CurrentRolesExpirationSeconds").GetInt32());
 
         Assert.Equal(
             duendeDefaults.ClientStoreExpiration,
@@ -57,7 +60,8 @@ public class ConfigurationStoreCachingConfigurationTests
                 ["IdentityServer:Caching:ClientStoreExpirationSeconds"] = "120",
                 ["IdentityServer:Caching:ResourceStoreExpirationSeconds"] = "240",
                 ["IdentityServer:Caching:CorsExpirationSeconds"] = "360",
-                ["IdentityServer:Caching:SecurityStampExpirationSeconds"] = "30"
+                ["IdentityServer:Caching:SecurityStampExpirationSeconds"] = "30",
+                ["IdentityServer:Caching:CurrentRolesExpirationSeconds"] = "45"
             })
             .Build();
 
@@ -69,6 +73,7 @@ public class ConfigurationStoreCachingConfigurationTests
         Assert.Equal(240, options.ResourceStoreExpirationSeconds);
         Assert.Equal(360, options.CorsExpirationSeconds);
         Assert.Equal(30, options.SecurityStampExpirationSeconds);
+        Assert.Equal(45, options.CurrentRolesExpirationSeconds);
         Assert.True(options.IsValid);
     }
 
@@ -85,28 +90,34 @@ public class ConfigurationStoreCachingConfigurationTests
         Assert.Equal(IdentityServerCachingOptions.DefaultResourceStoreExpirationSeconds, options.ResourceStoreExpirationSeconds);
         Assert.Equal(IdentityServerCachingOptions.DefaultCorsExpirationSeconds, options.CorsExpirationSeconds);
         Assert.Equal(IdentityServerCachingOptions.DefaultSecurityStampExpirationSeconds, options.SecurityStampExpirationSeconds);
+        Assert.Equal(IdentityServerCachingOptions.DefaultCurrentRolesExpirationSeconds, options.CurrentRolesExpirationSeconds);
+        Assert.Equal(60, options.CurrentRolesExpirationSeconds);
         Assert.True(options.IsValid);
     }
 
     [Theory]
-    [InlineData(0, 900, 900, 60)]
-    [InlineData(-1, 900, 900, 60)]
-    [InlineData(900, 0, 900, 60)]
-    [InlineData(900, 900, 0, 60)]
-    [InlineData(900, 900, 900, 0)]
-    [InlineData(900, 900, 900, -5)]
+    [InlineData(0, 900, 900, 60, 60)]
+    [InlineData(-1, 900, 900, 60, 60)]
+    [InlineData(900, 0, 900, 60, 60)]
+    [InlineData(900, 900, 0, 60, 60)]
+    [InlineData(900, 900, 900, 0, 60)]
+    [InlineData(900, 900, 900, -5, 60)]
+    [InlineData(900, 900, 900, 60, 0)]
+    [InlineData(900, 900, 900, 60, -5)]
     public void NonPositiveExpirations_FailValidation(
         int clientSeconds,
         int resourceSeconds,
         int corsSeconds,
-        int securityStampSeconds)
+        int securityStampSeconds,
+        int currentRolesSeconds)
     {
         var options = new IdentityServerCachingOptions
         {
             ClientStoreExpirationSeconds = clientSeconds,
             ResourceStoreExpirationSeconds = resourceSeconds,
             CorsExpirationSeconds = corsSeconds,
-            SecurityStampExpirationSeconds = securityStampSeconds
+            SecurityStampExpirationSeconds = securityStampSeconds,
+            CurrentRolesExpirationSeconds = currentRolesSeconds
         };
 
         Assert.False(options.IsValid);

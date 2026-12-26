@@ -4,6 +4,7 @@ using Duende.IdentityServer.EntityFramework.Options;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
 using IdentityServerProject.Data;
+using IdentityServerProject.Security;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -83,10 +84,11 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         builder.ConfigureTestServices(services =>
         {
             services.RemoveDbContext<ApplicationDbContext>();
-            services.AddScoped(_ => new ApplicationDbContext(
+            services.AddScoped(sp => new ApplicationDbContext(
                 SqlOptions<ApplicationDbContext>(IdentityConnectionString)
                     .AddInterceptors(IdentityCommands)
-                    .Options));
+                    .Options,
+                sp.GetRequiredService<ICurrentRolesCacheInvalidator>()));
             services.RemoveTokenCleanupHost();
             services.RemoveAll<IBackChannelLogoutService>();
             services.AddSingleton<IBackChannelLogoutService>(BackChannelLogout);
