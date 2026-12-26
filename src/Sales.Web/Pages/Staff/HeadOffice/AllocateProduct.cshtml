@@ -14,6 +14,10 @@
 </nav>
 <h1>Allocate: @view.Name</h1>
 <p>@view.Sku · Unit: @unit · <a asp-page="./ProductStock" asp-route-productId="@view.ProductId">Record stock</a> · <a asp-page="./ProductDetails" asp-route-productId="@view.ProductId">Product details</a></p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 <section class="card" id="allocation-summary">
     <h2>Allocation summary</h2>
     @if (view.IsRunOut)
@@ -123,12 +127,21 @@
                             <div id="alloc-status-@order.OrderId" class="source" data-row-status>@rowStatus</div>
                             <span id="alloc-err-@order.OrderId" class="field-validation-error">@rowError</span>
                         </div>
+                        <div class="actions">
+                            <button class="btn btn-secondary"
+                                    type="submit"
+                                    asp-page="./ReleaseAllocation"
+                                    asp-page-handler="Preview"
+                                    asp-route-productId="@view.ProductId"
+                                    asp-route-singleOrderId="@order.OrderId">Release this Order</button>
+                        </div>
                     </li>
                 }
             </ul>
         }
         <div class="actions">
-            <button class="btn btn-primary" type="submit" asp-page-handler="Recalculate">Recalculate</button>
+            <button class="btn btn-primary" type="submit" asp-page="./ReleaseAllocation" asp-page-handler="Preview" asp-route-productId="@view.ProductId">Review &amp; Release</button>
+            <button class="btn btn-secondary" type="submit" asp-page-handler="Recalculate">Recalculate</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="ProposedSplit">Reset to Proposed Split</button>
         </div>
     </section>
