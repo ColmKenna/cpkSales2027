@@ -16,14 +16,14 @@ public class UsersIndexPageModelTests
 
     private static ListResult<UserListItem> MakeResult(int pageNumber = 1, int pageSize = 10) => new()
     {
-        Items = new[]
-        {
+        Items =
+        [
             new UserListItem
             {
                 Id = UserId.Create("u1"), UserName = "admin@example.com", Email = "admin@example.com",
                 FullName = "Sys Admin", IsLockedOut = false, LockoutEnd = null
             }
-        },
+        ],
         TotalCount = 1,
         PageNumber = pageNumber,
         PageSize = pageSize
@@ -115,7 +115,7 @@ public class UsersIndexPageModelTests
         mock.Setup(s => s.UnlockUserAsync(UserId.Create("u1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UserUnlockResult(
                 UserUnlockStatus.Failed,
-                new[] { "The lockout state could not be updated." }));
+                ["The lockout state could not be updated."]));
 
         var model = new IndexModel(mock.Object, TestOptions.AdminConsole);
 

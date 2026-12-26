@@ -59,7 +59,7 @@ public class IdentityResourceListServiceTests : IClassFixture<AdminWebFactory>
         string tag = $"idres-test-filter-{Guid.NewGuid():N}";
         IdentityResource r1 = MakeIdentityResource(tag, "alpha");
         IdentityResource r2 = MakeIdentityResource(tag, "beta");
-        await SeedAsync(new[] { r1, r2 });
+        await SeedAsync([r1, r2]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -88,7 +88,7 @@ public class IdentityResourceListServiceTests : IClassFixture<AdminWebFactory>
             }
         };
 
-        await SeedAsync(new[] { r1 }, new[] { client });
+        await SeedAsync([r1], [client]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -106,7 +106,7 @@ public class IdentityResourceListServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = $"idres-test-delete-{Guid.NewGuid():N}";
         IdentityResource resource = MakeIdentityResource(tag, "custom");
-        await SeedAsync(new[] { resource });
+        await SeedAsync([resource]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -132,7 +132,7 @@ public class IdentityResourceListServiceTests : IClassFixture<AdminWebFactory>
             }
         };
 
-        await SeedAsync(new[] { resource }, new[] { client });
+        await SeedAsync([resource], [client]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -189,7 +189,7 @@ public class IdentityResourceListServiceTests : IClassFixture<AdminWebFactory>
         midStringOnly.Name = $"other-{tag}-suffix";
         midStringOnly.DisplayName = $"Other {tag} Suffix";
 
-        await SeedAsync(new[] { nameMatch, displayMatch, midStringOnly });
+        await SeedAsync([nameMatch, displayMatch, midStringOnly]);
 
         await _factory.RunInScopeAsync(async sp =>
         {

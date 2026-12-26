@@ -116,7 +116,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpResponseMessage response = await client.GetAsync($"/Admin/Apis/Editor?name={name}&tab=scopes");
         IDocument document = await GetDocumentAsync(response);
 
-        Assert.Equal(new[] { "Basics", "Secrets", "Scopes", "Claims" },
+        Assert.Equal(["Basics", "Secrets", "Scopes", "Claims"],
             document.QuerySelectorAll("#api-resource-editor-tabs > ck-tab")
                 .Select(tab => tab.GetAttribute("label")));
 

@@ -1181,7 +1181,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.NotNull(details);
             Assert.Equal(2, details!.PersistedGrantCount);
-            Assert.Equal(new[] { roleA, roleB }, details.AssignedRoles);
+            Assert.Equal([roleA, roleB], details.AssignedRoles);
             Assert.Equal(2, details.Claims.Count);
             Assert.True(identityCapture.ReadCount <= 2,
                 $"Expected at most 2 IdentityDb reads, got {identityCapture.ReadCount}.");

@@ -25,6 +25,10 @@ dotnet_style_coalesce_expression = true:warning
 # Prefer pattern matching over old 'is' checks with casts
 csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
 
+# Prefer collection expressions (C# 12+)
+dotnet_style_prefer_collection_expression = true:warning
+dotnet_diagnostic.IDE0300.severity = warning
+
 # ==========================================
 # 3. Expression-Bodied Members (=>)
 # ==========================================

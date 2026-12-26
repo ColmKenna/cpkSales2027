@@ -72,7 +72,7 @@ public sealed class ScopeUsageServiceTests : IAsyncLifetime
         var service = new ScopeUsageService(db);
 
         ScopeUsageCounts counts = await service.GetClientReferenceCountsAsync(
-            ScopeSet.FromStrings(new[] { sharedScope, singleScope, unusedScope }));
+            ScopeSet.FromStrings([sharedScope, singleScope, unusedScope]));
 
         Assert.Equal(3, counts[ScopeName.Create(sharedScope)]);
         Assert.Equal(1, counts[ScopeName.Create(singleScope)]);
@@ -96,7 +96,7 @@ public sealed class ScopeUsageServiceTests : IAsyncLifetime
 
         _executedSql.Clear();
         ScopeUsageCounts counts = await service.GetClientReferenceCountsAsync(
-            ScopeSet.FromStrings(new[] { scope }));
+            ScopeSet.FromStrings([scope]));
 
         Assert.Equal(1, counts[ScopeName.Create(scope)]);
         string sql = Assert.Single(_executedSql);

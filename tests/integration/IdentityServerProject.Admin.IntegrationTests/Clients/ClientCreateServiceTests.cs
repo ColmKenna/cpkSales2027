@@ -36,8 +36,8 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
             ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
             if (!await db.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
             {
-                db.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                db.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
+                db.IdentityResources.Add(new IdentityResource("openid", ["sub"]).ToEntity());
+                db.IdentityResources.Add(new IdentityResource("profile", ["name"]).ToEntity());
                 await db.SaveChangesAsync();
             }
         });
@@ -295,22 +295,21 @@ public class ClientCreateServiceTests : IClassFixture<AdminWebFactory>
             Assert.Equal(1234, clone.AccessTokenLifetime);
             Assert.Equal("authorization_code", Assert.Single(clone.AllowedGrantTypes).GrantType);
             Assert.Equal(
-                new[] { "https://source.example/signin", "https://source.example/signin-secondary" },
+                ["https://source.example/signin", "https://source.example/signin-secondary"],
                 clone.RedirectUris.Select(uri => uri.RedirectUri).Order());
             Assert.Equal(
-                new[] { "https://source.example/signout", "https://source.example/signout-secondary" },
+                ["https://source.example/signout", "https://source.example/signout-secondary"],
                 clone.PostLogoutRedirectUris.Select(uri => uri.PostLogoutRedirectUri).Order());
             Assert.Equal(
-                new[] { "https://source-secondary.example", "https://source.example" },
+                ["https://source-secondary.example", "https://source.example"],
                 clone.AllowedCorsOrigins.Select(origin => origin.Origin).Order());
-            Assert.Equal(new[] { "openid", "profile" },
+            Assert.Equal(["openid", "profile"],
                 clone.AllowedScopes.Select(scope => scope.Scope).Order());
             Assert.Equal(
-                new[]
-                {
+                [
                     new KeyValuePair<string, string>("source-property", "source-value"),
                     new KeyValuePair<string, string>("source-property-secondary", "source-value-secondary")
-                },
+                ],
                 clone.Properties
                     .OrderBy(property => property.Key)
                     .Select(property => new KeyValuePair<string, string>(property.Key, property.Value)));

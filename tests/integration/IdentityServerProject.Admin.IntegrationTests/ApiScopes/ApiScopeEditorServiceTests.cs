@@ -59,7 +59,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
             Assert.Equal(name, editor.Name);
             Assert.Equal("Display", editor.DisplayName);
             Assert.Equal("Desc", editor.Description);
-            Assert.Equal(new[] { "email" }, editor.Claims);
+            Assert.Equal(["email"], editor.Claims);
         });
     }
 

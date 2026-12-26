@@ -203,7 +203,7 @@ public class DiagnosticsServiceTests(ITestOutputHelper output)
             GetValidationKeysHandler = async ct =>
             {
                 await release.Task.WaitAsync(ct);
-                return new[] { new SecurityKeyInfo { Key = signingCredentials.Key, SigningAlgorithm = signingCredentials.Algorithm } };
+                return [new SecurityKeyInfo { Key = signingCredentials.Key, SigningAlgorithm = signingCredentials.Algorithm }];
             }
         };
 
@@ -486,7 +486,7 @@ public class DiagnosticsServiceTests(ITestOutputHelper output)
         var identityStore = new Mock<IIdentityDiagnosticsStore>();
         identityStore.Setup(s => s.CanConnectAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         identityStore.Setup(s => s.GetDistinctUserClaimTypesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { "dept", "ROLE", "AspNet.Identity.SecurityStamp" });
+            .ReturnsAsync(["dept", "ROLE", "AspNet.Identity.SecurityStamp"]);
         identityStore.Setup(s => s.CountClaimHoldersAsync(
                 It.Is<IReadOnlyCollection<string>>(types =>
                     types.Count == 2 && types.Contains("ROLE") && types.Contains("AspNet.Identity.SecurityStamp")),
@@ -542,7 +542,7 @@ public class DiagnosticsServiceTests(ITestOutputHelper output)
         var identityStore = new Mock<IIdentityDiagnosticsStore>();
         identityStore.Setup(s => s.CanConnectAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         identityStore.Setup(s => s.GetDistinctUserClaimTypesAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { "dept", "ROLE" });
+            .ReturnsAsync(["dept", "ROLE"]);
         identityStore.Setup(s => s.GetClaimHoldersAsync(
                 It.Is<IReadOnlyCollection<string>>(types => types.Count == 1 && types.Contains("ROLE")),
                 IIdentityDiagnosticsStore.DefaultMaxClaimHolders,

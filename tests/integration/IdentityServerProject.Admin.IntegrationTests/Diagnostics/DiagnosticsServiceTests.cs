@@ -150,7 +150,7 @@ public class DiagnosticsServiceTests : IClassFixture<AdminWebFactory>
 
             IIndex? compositeIndex = entityType.GetIndexes().SingleOrDefault(i =>
                 i.Properties.Select(p => p.Name).SequenceEqual(
-                    new[] { nameof(IdentityUserClaim<string>.ClaimType), nameof(IdentityUserClaim<string>.UserId) }));
+                    [nameof(IdentityUserClaim<string>.ClaimType), nameof(IdentityUserClaim<string>.UserId)]));
             Assert.NotNull(compositeIndex);
             Assert.Equal("IX_AspNetUserClaims_ClaimType_UserId", compositeIndex!.GetDatabaseName());
 

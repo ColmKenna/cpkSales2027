@@ -140,7 +140,7 @@ public class IdentityResourceEditorServiceTests : IClassFixture<AdminWebFactory>
             Assert.True(editor.Required);
             Assert.True(editor.Emphasize);
             Assert.False(editor.ShowInDiscoveryDocument);
-            Assert.Equal(new[] { "email", "name" }, editor.UserClaims.Order());
+            Assert.Equal(["email", "name"], editor.UserClaims.Order());
         });
     }
 
@@ -349,13 +349,13 @@ public class IdentityResourceEditorServiceTests : IClassFixture<AdminWebFactory>
         {
             IIdentityResourceEditorService service = sp.GetRequiredService<IIdentityResourceEditorService>();
 
-            IdentityResourceEditOutcome[] outcomes = new[]
-            {
+            IdentityResourceEditOutcome[] outcomes =
+            [
                 (await service.UpdateBasicsAsync(new UpdateIdentityResourceBasicsCommand(
                     ScopeName.Create(name), "x", "x", true, false, false, true))).Outcome,
                 (await service.AddClaimAsync(ScopeName.Create(name), ClaimType.Create("phone_number"))).Outcome,
                 (await service.RemoveClaimAsync(ScopeName.Create(name), ClaimType.Create("email"))).Outcome
-            };
+            ];
 
             Assert.All(outcomes, o => Assert.Equal(IdentityResourceEditOutcome.Protected, o));
         });

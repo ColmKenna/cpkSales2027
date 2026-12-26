@@ -23,7 +23,7 @@ public sealed class ValidationErrorDictionaryTests
         Assert.True(errors.HasErrors);
         Assert.Single(errors);
         Assert.True(errors.ContainsKey("ClientId"));
-        Assert.Equal(new[] { "Client ID is required." }, errors["ClientId"]);
+        Assert.Equal(["Client ID is required."], errors["ClientId"]);
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public sealed class ValidationErrorDictionaryTests
             .AddError("Password", "Password requires a special character.");
 
         Assert.Single(errors);
-        Assert.Equal(new[] { "Password is too short.", "Password requires a special character." }, errors["Password"]);
+        Assert.Equal(["Password is too short.", "Password requires a special character."], errors["Password"]);
     }
 
     [Fact]
@@ -43,7 +43,7 @@ public sealed class ValidationErrorDictionaryTests
     {
         var errors = new ValidationErrorDictionary();
 
-        errors.AddErrors("Email", new[] { "Email is required.", "Email is invalid." });
+        errors.AddErrors("Email", ["Email is required.", "Email is invalid."]);
 
         Assert.Single(errors);
         Assert.Equal(2, errors["Email"].Length);
@@ -57,7 +57,7 @@ public sealed class ValidationErrorDictionaryTests
         errors.AddError(null!, "General validation error.");
 
         Assert.True(errors.ContainsKey(string.Empty));
-        Assert.Equal(new[] { "General validation error." }, errors[string.Empty]);
+        Assert.Equal(["General validation error."], errors[string.Empty]);
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public sealed class ValidationErrorDictionaryTests
         bool found = errors.TryGetValue("Scope", out string[] messages);
 
         Assert.True(found);
-        Assert.Equal(new[] { "Invalid scope" }, messages);
+        Assert.Equal(["Invalid scope"], messages);
     }
 
     [Fact]

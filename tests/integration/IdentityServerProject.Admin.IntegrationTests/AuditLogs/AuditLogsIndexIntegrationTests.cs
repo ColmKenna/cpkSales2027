@@ -75,7 +75,7 @@ public class AuditLogsIndexIntegrationTests(AdminWebFactory fixture) : IClassFix
 
         IAuditLogListService service = MockService(new ListResult<AuditLogListItem>
         {
-            Items = new[] { item1, item2 },
+            Items = [item1, item2],
             TotalCount = 2,
             PageNumber = 1,
             PageSize = 10

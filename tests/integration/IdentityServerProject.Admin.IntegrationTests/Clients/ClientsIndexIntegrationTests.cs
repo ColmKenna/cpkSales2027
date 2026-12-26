@@ -73,7 +73,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
         IDocument document = await GetDocumentAsync(response);
 
         var headers = document.QuerySelectorAll("ck-responsive-col-head").Select(h => h.TextContent.Trim()).ToList();
-        Assert.Equal(new[] { "Name", "Client ID", "Type", "Status", "Actions" }, headers);
+        Assert.Equal(["Name", "Client ID", "Type", "Status", "Actions"], headers);
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     {
         var result = new ListResult<ClientListItem>
         {
-            Items = new[] { MakeItem("alpha"), MakeItem("beta") },
+            Items = [MakeItem("alpha"), MakeItem("beta")],
             TotalCount = 2,
             PageNumber = 1,
             PageSize = 10
@@ -105,7 +105,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     {
         var result = new ListResult<ClientListItem>
         {
-            Items = new[] { MakeItem("on") },
+            Items = [MakeItem("on")],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -126,7 +126,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     {
         var result = new ListResult<ClientListItem>
         {
-            Items = new[] { MakeItem("off", false) },
+            Items = [MakeItem("off", false)],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -162,8 +162,8 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
     {
         var result = new ListResult<ClientListItem>
         {
-            Items = new[]
-            {
+            Items =
+            [
                 new ClientListItem
                 {
                     ClientId = "blank-name-client",
@@ -171,7 +171,7 @@ public class ClientsIndexIntegrationTests(AdminPageFactory<IClientListService> f
                     ClientType = "Machine to Machine",
                     Enabled = true
                 }
-            },
+            ],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10

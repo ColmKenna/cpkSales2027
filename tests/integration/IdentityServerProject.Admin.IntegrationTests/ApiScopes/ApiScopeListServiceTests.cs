@@ -66,7 +66,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnOnlyMatchingScope_When_GetApiScopesFilteringByName()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[] { MakeApiScope(tag, "alpha"), MakeApiScope(tag, "beta") });
+        await SeedAsync([MakeApiScope(tag, "alpha"), MakeApiScope(tag, "beta")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -84,7 +84,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnOnlyMatchingScope_When_GetApiScopesFilteringByDisplayName()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[] { MakeApiScope(tag, "gamma"), MakeApiScope(tag, "delta") });
+        await SeedAsync([MakeApiScope(tag, "gamma"), MakeApiScope(tag, "delta")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -102,7 +102,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnMatch_When_GetApiScopesWithFilterIsCaseInsensitive()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[] { MakeApiScope(tag, "epsilon") });
+        await SeedAsync([MakeApiScope(tag, "epsilon")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -123,7 +123,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnScopesOrderedByName_When_GetApiScopesWithNoFilter(string? filter)
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[] { MakeApiScope(tag, "zeta"), MakeApiScope(tag, "alpha2") });
+        await SeedAsync([MakeApiScope(tag, "zeta"), MakeApiScope(tag, "alpha2")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -141,11 +141,11 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnCorrectPageAndTotalCount_When_GetApiScopesWithPagination()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[]
-        {
+        await SeedAsync(
+        [
             MakeApiScope(tag, "1"), MakeApiScope(tag, "2"), MakeApiScope(tag, "3"),
             MakeApiScope(tag, "4"), MakeApiScope(tag, "5")
-        });
+        ]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -164,7 +164,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_MapEnabledFalse_When_GetApiScopesWithScopeDisabled()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[] { MakeApiScope(tag, "off", false) });
+        await SeedAsync([MakeApiScope(tag, "off", false)]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -198,7 +198,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReportZeroClientReferenceCount_When_GetApiScopesWithScopeUnreferenced()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(new[] { MakeApiScope(tag, "unused") });
+        await SeedAsync([MakeApiScope(tag, "unused")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -217,12 +217,11 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string scopeName = $"{tag}-scope-shared";
         await SeedAsync(
-            new[] { MakeApiScope(tag, "shared") },
-            new[]
-            {
+            [MakeApiScope(tag, "shared")],
+            [
                 MakeClient(tag, "a", scopeName),
                 MakeClient(tag, "b", scopeName)
-            });
+            ]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -240,7 +239,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string scopeName = $"{tag}-scope-deleteme";
-        await SeedAsync(new[] { MakeApiScope(tag, "deleteme") });
+        await SeedAsync([MakeApiScope(tag, "deleteme")]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -265,8 +264,8 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string scopeName = $"{tag}-scope-inuse";
         await SeedAsync(
-            new[] { MakeApiScope(tag, "inuse") },
-            new[] { MakeClient(tag, "holder", scopeName) });
+            [MakeApiScope(tag, "inuse")],
+            [MakeClient(tag, "holder", scopeName)]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -314,7 +313,7 @@ public class ApiScopeListServiceTests : IClassFixture<AdminWebFactory>
         midStringOnly.Name = $"other-{tag}-suffix";
         midStringOnly.DisplayName = $"Other {tag} Suffix";
 
-        await SeedAsync(new[] { nameMatch, displayMatch, midStringOnly });
+        await SeedAsync([nameMatch, displayMatch, midStringOnly]);
 
         await _factory.RunInScopeAsync(async sp =>
         {
