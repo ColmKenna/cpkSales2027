@@ -68,6 +68,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<AbsenceVisit> AbsenceVisits => Set<AbsenceVisit>();
     public DbSet<VisitDue> VisitDues => Set<VisitDue>();
     public DbSet<VisitCampaign> VisitCampaigns => Set<VisitCampaign>();
+    public DbSet<CampaignOutcome> CampaignOutcomes => Set<CampaignOutcome>();
+    public DbSet<CallOutcome> CallOutcomes => Set<CallOutcome>();
     public DbSet<DueReasonType> DueReasonTypes => Set<DueReasonType>();
     public DbSet<TerritoryAssignment> TerritoryAssignments => Set<TerritoryAssignment>();
     public DbSet<AssignmentBatch> AssignmentBatches => Set<AssignmentBatch>();
@@ -284,6 +286,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(due.Property(d => d.LeftWithId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.InheritedFromId).HasMaxLength(Order.MaxSubjectIdLength));
             UseCaseSensitiveCollation(due.Property(d => d.SettledById).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(due.Property(d => d.CancelledById).HasMaxLength(Order.MaxSubjectIdLength));
+            due.Property(d => d.CancelledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.ScheduledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.SettledAtUtc).HasConversion(UtcDateTime);
             due.Property(d => d.MissedReason).HasMaxLength(CycleEndRules.MaxReasonLength);
@@ -312,7 +316,6 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<CampaignOutcome>(outcome =>
         {
-            outcome.ToTable("CampaignOutcomes");
             outcome.HasIndex(o => new { o.CampaignId, o.Position }).IsUnique();
             outcome.Property(o => o.Name).HasMaxLength(CampaignRules.MaxOutcomeLength);
         });
@@ -425,6 +428,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             call.Property(c => c.PitchNotes).HasMaxLength(CallLimits.MaxPitchNotesLength);
             call.HasMany(c => c.StockLines).WithOne().HasForeignKey(l => l.CallId).OnDelete(DeleteBehavior.Cascade);
             call.HasMany(c => c.CompetitorNotes).WithOne().HasForeignKey(n => n.CallId).OnDelete(DeleteBehavior.Cascade);
+            call.HasMany(c => c.Outcomes).WithOne().HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CallOutcome>(outcome =>
+        {
+            outcome.HasKey(o => new { o.CallId, o.VisitDueId });
+            outcome.HasOne<VisitDue>().WithMany().HasForeignKey(o => o.VisitDueId).OnDelete(DeleteBehavior.Restrict);
+            outcome.HasOne(o => o.Outcome).WithMany().HasForeignKey(o => o.OutcomeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CompetitorNote>(note =>

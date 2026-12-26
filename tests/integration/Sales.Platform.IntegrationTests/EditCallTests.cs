@@ -108,7 +108,7 @@ public sealed class EditCallTests(StaffSite site) : IClassFixture<StaffSite>
         using (HttpResponseMessage moved = await reader.GetAsync($"{page}/edit"))
             Assert.Equal(page, moved.Headers.Location?.OriginalString);
         string endpoint = $"/api/v1/staff{page}";
-        object correction = new { revision = 0, channel = "InPerson", pitchNotes = "Theirs", stock = Array.Empty<object>(), competitorNotes = Array.Empty<object>() };
+        object correction = new { revision = 0, channel = "InPerson", pitchNotes = "Theirs", stock = Array.Empty<object>(), competitorNotes = Array.Empty<object>(), outcomeIds = Array.Empty<int>() };
         using HttpClient others = site.Api(other);
         await AssertStatusAsync(HttpStatusCode.NotFound, others.PutAsJsonAsync(endpoint, correction));
         using HttpClient manager = site.Api(site.CreateAccount(["Sales Manager", "Head Office User"]));
@@ -155,7 +155,7 @@ public sealed class EditCallTests(StaffSite site) : IClassFixture<StaffSite>
         Task AssertInvalidAsync(string channel, string? pitchNotes, Stock[]? stock) =>
             AssertStatusAsync(HttpStatusCode.BadRequest, SendAsync(channel, pitchNotes, stock, 0));
         Task<HttpResponseMessage> SendAsync(string channel, string? pitchNotes, Stock[]? stock, int revision) =>
-            api.PutAsJsonAsync($"/api/v1/staff{page}", new { revision, channel, pitchNotes, stock, competitorNotes = Array.Empty<object>() });
+            api.PutAsJsonAsync($"/api/v1/staff{page}", new { revision, channel, pitchNotes, stock, competitorNotes = Array.Empty<object>(), outcomeIds = Array.Empty<int>() });
     }
 
     private sealed record Stock(Guid ProductId, int? Count, bool IsLow);

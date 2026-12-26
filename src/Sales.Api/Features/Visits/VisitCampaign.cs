@@ -59,8 +59,8 @@ internal sealed class VisitCampaign
     /// <summary>The first day in Ireland of the Due Window that the visits were created with.</summary>
     public required DateOnly StartsOn { get; init; }
 
-    /// <summary>The last day of that window.</summary>
-    public required DateOnly EndsOn { get; init; }
+    /// <summary>The last day of that window, or a later one when a manager extended it.</summary>
+    public required DateOnly EndsOn { get; set; }
 
     /// <summary>The Due Reason: why the deadline matters. Null when the manager gave none.</summary>
     public required string? Reason { get; init; }
@@ -88,6 +88,18 @@ internal sealed class CampaignOutcome
 
     /// <summary>Whether the visit is done with this result. Otherwise it stays due.</summary>
     public required bool CompletesVisit { get; init; }
+}
+
+/// <summary>What a rep recorded on a call about the visit of a campaign. The visit can be open still.</summary>
+internal sealed class CallOutcome
+{
+    public int CallId { get; init; }
+    public required int VisitDueId { get; init; }
+
+    /// <summary>One of the campaign's.</summary>
+    public required int OutcomeId { get; set; }
+
+    public CampaignOutcome Outcome { get; init; } = null!;
 }
 
 /// <summary>A Due Reason Type to choose, or to show with a reason.</summary>

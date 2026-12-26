@@ -69,18 +69,45 @@ internal enum CreateCampaignStatus
 /// <param name="Id">The campaign, when it was created now or by an earlier copy of the same request.</param>
 internal sealed record CreateCampaignResult(CreateCampaignStatus Status, int? Id = null);
 
-/// <param name="Visits">How many visits it was created with.</param>
-internal sealed record CampaignListItem(int Id, string Name, DateOnly StartsOn, DateOnly EndsOn, int Visits);
+/// <summary>How far a campaign is.</summary>
+/// <param name="Visits">How many visits it asks for, without those that were cancelled.</param>
+/// <param name="Overdue">How many are still open after their last day.</param>
+internal sealed record CampaignProgress(int Visits, int Done, int Overdue, int Missed, int Cancelled);
+
+/// <param name="EndsOn">When its visits are due. One can have a later deadline because its rep is off.</param>
+internal sealed record CampaignListItem(
+    int Id, string Name, DateOnly StartsOn, DateOnly EndsOn, CampaignProgress Progress);
 
 /// <summary>One page of campaigns, latest first. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record CampaignPage(IReadOnlyList<CampaignListItem> Items, int? Next);
 
-internal sealed record CampaignOutcomeSummary(string Name, bool CompletesVisit);
+internal sealed record CampaignOutcomeSummary(int Id, string Name, bool CompletesVisit);
 
-/// <param name="RepName">Who makes the visit, or null when nobody does.</param>
-internal sealed record CampaignVisit(CustomerSummary Customer, LocationSummary Location, string? RepName);
+/// <param name="RepId">
+///     Who makes the visit, or null when nobody does. For one that is done, who made it, and for one that was missed, who
+///     said so.
+/// </param>
+/// <param name="ScheduledOn">The day that the rep plans to make it on, or null when it is not open or has none.</param>
+/// <param name="OutcomeId">The latest outcome that a rep recorded for it, or null.</param>
+/// <param name="MissedReason">Why it was missed, when the rep said so.</param>
+/// <param name="IsCancelledByManager">Whether a manager cancelled it. Otherwise it was the location that closed.</param>
+internal sealed record CampaignVisit(
+    int Id,
+    CustomerSummary Customer,
+    LocationSummary Location,
+    string? RepId,
+    string? RepName,
+    DateOnly EndsOn,
+    VisitDueState State,
+    bool IsOverdue,
+    DateOnly? ScheduledOn,
+    int? OutcomeId,
+    string? MissedReason,
+    bool IsCancelledByManager);
 
+/// <param name="Today">The day in Ireland that this was read on.</param>
 internal sealed record CampaignDetails(
+    DateOnly Today,
     CampaignListItem Campaign,
     CampaignSummary About,
     IReadOnlyList<CampaignOutcomeSummary> Outcomes,
@@ -231,28 +258,42 @@ internal sealed class CampaignStore(
         return new CampaignPage(rows, next);
     }
 
-    /// <summary>Reads a campaign with who makes each of its visits now. Null when it does not exist.</summary>
+    /// <summary>Reads a campaign with the state of each of its visits and whose it is. Null when it does not exist.</summary>
     public async Task<CampaignDetails?> FindAsync(int id, CancellationToken cancellationToken = default)
     {
         if (await Summarize(db.VisitCampaigns.AsNoTracking().Where(campaign => campaign.Id == id))
                 .SingleOrDefaultAsync(cancellationToken) is not { } item)
             return null;
 
-        IQueryable<VisitCover> covers = db.CoversThatCount(_calendar.Today);
+        DateOnly today = _calendar.Today;
+        IQueryable<VisitCover> covers = db.CoversThatCount(today);
         IQueryable<LocationOwner> owners = db.OwnersNow();
-        var makers = await db.VisitDues.AsNoTracking()
+        var visits = await db.VisitDues.AsNoTracking()
             .Where(due => due.CampaignId == id)
             .Select(due => new
             {
-                due.LocationId,
+                Due = due,
+                OutcomeId = db.CallOutcomes.Where(outcome => outcome.VisitDueId == due.Id)
+                    .OrderByDescending(outcome => outcome.CallId)
+                    .Select(outcome => (int?)outcome.OutcomeId)
+                    .FirstOrDefault(),
+                CallRepId = db.Calls.Where(call => call.Id == due.CallId).Select(call => call.RepId).FirstOrDefault(),
 
                 // As VisitCovers.VisitsOf says.
-                RepId = covers.Where(cover => cover.VisitDueId == due.Id).Select(cover => cover.RepId).FirstOrDefault() ??
+                MakerId = covers.Where(cover => cover.VisitDueId == due.Id).Select(cover => cover.RepId).FirstOrDefault() ??
                     due.RoutedToId ?? due.LeftWithId ??
                     owners.Where(owner => owner.Location.Id == due.LocationId).Select(owner => owner.RepId).FirstOrDefault()
             })
-            .ToDictionaryAsync(visit => visit.LocationId, visit => visit.RepId, cancellationToken);
-        string[] repIds = [.. makers.Values.OfType<string>().Distinct()];
+            .ToDictionaryAsync(
+                visit => visit.Due.LocationId,
+                visit => (visit.Due, visit.OutcomeId, RepId: visit.Due.State switch
+                {
+                    VisitDueState.Done => visit.CallRepId ?? visit.MakerId,
+                    VisitDueState.Missed => visit.Due.SettledById ?? visit.MakerId,
+                    _ => visit.MakerId
+                }),
+                cancellationToken);
+        string[] repIds = [.. visits.Values.Select(visit => visit.RepId).OfType<string>().Distinct()];
         Dictionary<string, string> names = await db.Reps.AsNoTracking()
             .Where(rep => repIds.Contains(rep.Id))
             .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, StringComparer.Ordinal, cancellationToken);
@@ -262,20 +303,48 @@ internal sealed class CampaignStore(
             .ToBatchLocations()
             .ToListAsync(cancellationToken);
         return new CampaignDetails(
+            today,
             item,
             await db.CampaignSummaries().SingleAsync(campaign => campaign.Id == id, cancellationToken),
             await db.VisitCampaigns.Where(campaign => campaign.Id == id)
                 .SelectMany(campaign => campaign.Outcomes)
                 .OrderBy(outcome => outcome.Position)
-                .Select(outcome => new CampaignOutcomeSummary(outcome.Name, outcome.CompletesVisit))
+                .Select(outcome => new CampaignOutcomeSummary(outcome.Id, outcome.Name, outcome.CompletesVisit))
                 .ToListAsync(cancellationToken),
-            locations.ConvertAll(row => new CampaignVisit(
-                row.Customer, row.Location, makers[row.Location.Id] is { } repId ? names[repId] : null)));
+            locations.ConvertAll(row =>
+            {
+                (VisitDue due, int? outcomeId, string? repId) = visits[row.Location.Id];
+                return new CampaignVisit(
+                    due.Id,
+                    row.Customer,
+                    row.Location,
+                    repId,
+                    repId is null ? null : names[repId],
+                    due.EndsOn,
+                    due.State,
+                    due.State == VisitDueState.Open && due.EndsOn < today,
+                    due.State == VisitDueState.Open && due.ScheduledOn >= today ? due.ScheduledOn : null,
+                    outcomeId,
+                    due.MissedReason,
+                    due.CancelledById is not null);
+            }));
     }
 
-    private static IQueryable<CampaignListItem> Summarize(IQueryable<VisitCampaign> campaigns) =>
-        campaigns.Select(campaign => new CampaignListItem(
-            campaign.Id, campaign.Name, campaign.StartsOn, campaign.EndsOn, campaign.Visits.Count));
+    private IQueryable<CampaignListItem> Summarize(IQueryable<VisitCampaign> campaigns)
+    {
+        DateOnly today = _calendar.Today;
+        return campaigns.Select(campaign => new CampaignListItem(
+            campaign.Id,
+            campaign.Name,
+            campaign.StartsOn,
+            campaign.EndsOn,
+            new CampaignProgress(
+                campaign.Visits.Count(due => due.State != VisitDueState.Cancelled),
+                campaign.Visits.Count(due => due.State == VisitDueState.Done),
+                campaign.Visits.Count(due => due.State == VisitDueState.Open && due.EndsOn < today),
+                campaign.Visits.Count(due => due.State == VisitDueState.Missed),
+                campaign.Visits.Count(due => due.State == VisitDueState.Cancelled))));
+    }
 
     /// <summary>
     ///     Reads locations with who can make a campaign's visit there. A specialist whose scope has a brand is only for

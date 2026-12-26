@@ -59,7 +59,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         string address = confirmed.Headers.Location!.ToString();
         string details = await ReadAsync(browser, address);
         Assert.Contains("Created 2 visits. The reps can see them now.", details);
-        Assert.Contains("Accepted: completes the visit", Text(details));
+        Assert.Contains("Accepted Completes the visit 0", Text(details));
         Assert.Contains($@"href=""{address}""", await ReadAsync(browser, ListPage));
 
         // Sending the same form twice leads to the same campaign.
@@ -172,6 +172,186 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
     }
 
     [Fact]
+    public async Task Should_ShowHowFarItIsAndChangeIt_When_TheManagerFollowsACampaign()
+    {
+        Area area = await AddAreaAsync();
+        StaffSite.Account aoife = await AddSpecialistAsync(area, "Aoife");
+        using HttpClient browser = Manager(), specialist = site.Browser(aoife);
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm), (area.Unassigned, aoife)]);
+        using (HttpClient colm = site.Api(area.Colm))
+            await AssertStatusAsync(HttpStatusCode.OK, colm.PostAsJsonAsync(
+                $"/api/v1/staff/rep/locations/{area.Owned}/calls",
+                new
+                {
+                    submissionId = Guid.NewGuid(), channel = "InPerson",
+                    outcomeIds = new[] { await OutcomeAsync(area.Owned, "Accepted") }
+                }));
+        int open = await VisitIdAsync(area.Unassigned), done = await VisitIdAsync(area.Owned);
+
+        string page = await ReadAsync(browser, address);
+        string text = Text(page);
+        Assert.Contains("1 of 2 done · 1 to do", text);
+        Assert.Contains("Accepted Completes the visit 1", text);
+        Assert.Contains("Closed The visit stays due 0", text);
+        Assert.Contains("No outcome yet 1", text);
+        Assert.Contains("Aoife : 0 of 1 done · 1 to do", text);
+        Assert.Contains("Colm : 1 of 1 done", text);
+        Assert.Contains("Outcome: Accepted", text);
+        Assert.Contains($@"name=""VisitIds"" value=""{open}""", page);
+        Assert.DoesNotContain($@"name=""VisitIds"" value=""{done}""", page);
+        Assert.Contains("1 of 2 done", await ReadAsync(browser, ListPage));
+
+        // A later due date.
+        string longer = Iso(Today.AddDays(20));
+        Assert.Contains("must be later than the one now", await PostPageAsync(
+            browser, $"{address}?handler=PreviewExtend", page, ("EndsOn", Iso(Today.AddDays(10)))));
+        Assert.Contains("Enter the new due date.", await PostPageAsync(
+            browser, $"{address}?handler=PreviewExtend", page, ("EndsOn", "soon")));
+        string extend = await PostPageAsync(browser, $"{address}?handler=PreviewExtend", page, ("EndsOn", longer));
+        Assert.Contains("1 open visit gets until then", Text(extend));
+        Assert.Equal(Today.AddDays(10), await DueByAsync());
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{address}?handler=Extend", extend, ("seen", Iso(Today.AddDays(10))), ("EndsOn", longer)));
+        Assert.Equal(Today.AddDays(20), await DueByAsync());
+        Assert.Contains("Extended the due date to", await ReadAsync(browser, address));
+        Assert.Contains("this campaign has changed", await PostPageAsync(
+            browser, $"{address}?handler=Extend", page, ("seen", Iso(Today.AddDays(10))), ("EndsOn", Iso(Today.AddDays(30)))));
+
+        // Cancelling a visit.
+        Assert.Contains("Tick at least one visit.", await PostPageAsync(browser, $"{address}?handler=PreviewCancel", page));
+        Assert.Contains("there is nothing to cancel", await PostPageAsync(
+            browser, $"{address}?handler=PreviewCancel", page, ("VisitIds", $"{done}")));
+        string cancel = await PostPageAsync(browser, $"{address}?handler=PreviewCancel", page, ("VisitIds", $"{open}"));
+        Assert.Contains("Cancel 1 visit?", cancel);
+        Assert.Contains("Autumn range launch", await ReadAsync(specialist, "/rep/planner"));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{address}?handler=Cancel", cancel, ("VisitIds", $"{open}"), ("VisitIds", $"{done}")));
+        string after = await ReadAsync(browser, address);
+        Assert.Contains("Cancelled 1 visit. The reps don't have to make it any more. 1 visit left unchanged", after);
+        Assert.Contains("1 of 1 done · 1 cancelled", Text(after));
+        Assert.Contains("Cancelled by a manager", after);
+        Assert.DoesNotContain("Extend the due date</h3>", after);
+        Assert.DoesNotContain("Autumn range launch", await ReadAsync(specialist, "/rep/planner"));
+
+        Task<int> VisitIdAsync(int shop) => WithDbAsync(db =>
+            db.VisitDues.Where(due => due.LocationId == shop).Select(due => due.Id).SingleAsync());
+
+        Task<DateOnly> DueByAsync() => WithDbAsync(db =>
+            db.VisitDues.Where(due => due.Id == open).Select(due => due.EndsOn).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Should_AskForTheOutcome_When_TheRepRecordsACall()
+    {
+        Area area = await AddAreaAsync();
+        using HttpClient browser = Manager(), rep = site.Browser(area.Colm), api = site.Api(area.Colm);
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm)]);
+        int campaign = int.Parse(address.Split('/')[^1], CultureInfo.InvariantCulture);
+        int accepted = await OutcomeAsync(area.Owned, "Accepted"), closed = await OutcomeAsync(area.Owned, "Closed");
+        string location = $"/rep/locations/{area.Owned}", page = $"{location}/calls/new", field = $"Outcomes[{campaign}]";
+        string form = await ReadAsync(rep, page);
+        Assert.Contains(@"What was the outcome of ""Autumn range launch""?", form);
+        Assert.Contains("Range launch: New sun care", form);
+        Assert.Contains($@"name=""{field}"" value="""" checked", form);
+        Assert.Contains("Accepted Completes the visit", Text(form));
+        Assert.Contains("Closed The visit stays due", Text(form));
+
+        // Without an outcome the summary says what that means, and with one it is enough to save.
+        string[] ids = [$"{Guid.NewGuid()}", $"{Guid.NewGuid()}"];
+        Assert.Contains("A campaign outcome is enough too.", await PostPageAsync(rep, page, form, Call(ids[0], "InPerson", "")));
+        Assert.Contains("Autumn range launch: No outcome The visit stays due", Text(await PostPageAsync(
+            rep, page, form, [.. Call(ids[0], "InPerson", ""), ("PitchNotes", "Pitched")])));
+        string summary = await PostPageAsync(rep, page, form, Call(ids[0], "InPerson", $"{closed}"));
+        Assert.Contains("Autumn range launch: Closed The visit stays due", Text(summary));
+        Assert.Contains($@"name=""{field}"" value=""{closed}""", summary);
+        string changing = await PostPageAsync(rep, $"{page}?handler=Edit", summary, Call(ids[0], "InPerson", $"{closed}"));
+        Assert.Contains($@"name=""{field}"" value=""{closed}"" checked", changing);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            rep, page, summary, [.. Call(ids[0], "InPerson", $"{closed}"), ("confirmed", "true")]));
+        Assert.Contains("0 of 1 done", await ReadAsync(browser, address));
+        Assert.Contains("Outcome: Closed", Text(await ReadAsync(browser, address)));
+
+        // The rep corrects it, which completes the visit while another form is still open.
+        string saved = $"{location}/calls/{await WithDbAsync(db => db.Calls.Where(call => call.LocationId == area.Owned).Select(call => call.Id).SingleAsync())}";
+        Assert.Contains("Closed", await ReadAsync(rep, saved));
+        Assert.Contains("This Call did not complete the visit.", await ReadAsync(rep, saved));
+        string edit = await ReadAsync(rep, $"{saved}/edit");
+        Assert.Contains($@"name=""{field}"" value=""{closed}"" checked", edit);
+        Assert.Contains("A saved Call cannot be deleted", await PostPageAsync(
+            rep, $"{saved}/edit", edit, ("Revision", "0"), ("Channel", "InPerson"), (field, "")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            rep, $"{saved}/edit", edit, ("Revision", "0"), ("Channel", "InPerson"), (field, $"{accepted}")));
+        Assert.Contains("This Call completed the visit.", await ReadAsync(rep, saved));
+        Assert.Contains("It stays done, whatever you choose here.", await ReadAsync(rep, $"{saved}/edit"));
+        Assert.Contains("1 of 1 done", await ReadAsync(browser, address));
+
+        string refused = await PostPageAsync(
+            rep, page, summary, [.. Call(ids[1], "InPerson", $"{accepted}"), ("confirmed", "true"), ("PitchNotes", "Pitched")]);
+        Assert.Contains(@"The visit for ""Autumn range launch"" was made or cancelled since", refused);
+        Assert.DoesNotContain(field, refused);
+        Assert.Contains("Pitched</textarea>", refused);
+        Assert.DoesNotContain("What was the outcome of", await ReadAsync(rep, page));
+
+        // The API holds to the same rules.
+        string calls = $"/api/v1/staff{location}/calls";
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, api.PostAsJsonAsync(
+            calls, new { submissionId = Guid.NewGuid(), channel = "Phone", outcomeIds = new[] { accepted } }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+            calls, new { submissionId = Guid.NewGuid(), channel = "Phone", outcomeIds = new[] { accepted, accepted } }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"/api/v1/staff{saved}", new
+        {
+            revision = 1, channel = "InPerson", pitchNotes = (string?)null, stock = Array.Empty<object>(),
+            competitorNotes = Array.Empty<object>()
+        }));
+        using HttpClient other = site.Api(AddRep("Aoife"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, other.GetAsync($"/api/v1/staff{location}/campaigns"));
+
+        (string, string)[] Call(string id, string channel, string outcome) =>
+            [("SubmissionId", id), ("Channel", channel), (field, outcome)];
+    }
+
+    [Fact]
+    public async Task Should_ReadEveryTick_When_AllVisitsOfAFullCampaignAreTicked()
+    {
+        Area area = await AddAreaAsync();
+        using HttpClient browser = Manager();
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm)]);
+
+        // None of these is the campaign's, which the page can only say once it has read them all.
+        string html = await PostPageAsync(
+            browser, $"{address}?handler=PreviewCancel", await ReadAsync(browser, address),
+            [.. Enumerable.Range(1_000_000, CampaignRules.MaxLocations).Select(id => ("VisitIds", $"{id}"))]);
+
+        Assert.Contains("there is nothing to cancel", html);
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheChange_When_ItIsNotAManagersOrIsUnusable()
+    {
+        Area area = await AddAreaAsync();
+        StaffSite.Account fiona = site.CreateAccount([StaffRoles.Manager]);
+        using HttpClient browser = Manager(), api = site.Api(fiona), rep = site.Api(area.Colm);
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm)]);
+        string campaign = $"{Endpoint}/{address.Split('/')[^1]}", unknown = $"{Endpoint}/999999";
+        var valid = new { seen = Today.AddDays(10), endsOn = Today.AddDays(12) };
+
+        await AssertStatusAsync(HttpStatusCode.Forbidden, rep.PutAsJsonAsync($"{campaign}/deadline", valid));
+        await AssertStatusAsync(
+            HttpStatusCode.Forbidden, rep.PostAsJsonAsync($"{campaign}/cancelled-visits", new { visitIds = new[] { 1 } }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PutAsJsonAsync($"{unknown}/deadline", valid));
+        await AssertStatusAsync(
+            HttpStatusCode.NotFound, api.PostAsJsonAsync($"{unknown}/cancelled-visits", new { visitIds = new[] { 1 } }));
+        foreach (object unusable in new object[]
+                     { new { valid.endsOn }, new { valid.seen }, new { valid.seen, endsOn = Today.AddDays(400) } })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"{campaign}/deadline", unusable));
+        await AssertStatusAsync(
+            HttpStatusCode.Conflict, api.PutAsJsonAsync($"{campaign}/deadline", valid with { seen = Today.AddDays(9) }));
+        foreach (object unusable in new object[] { new { }, new { visitIds = Array.Empty<int>() } })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{campaign}/cancelled-visits", unusable));
+        Assert.Equal(1, await CountVisitsAsync(area));
+    }
+
+    [Fact]
     public async Task Should_RefuseTheRequest_When_ItIsNotAManagersOrIsUnusable()
     {
         Area area = await AddAreaAsync();
@@ -216,6 +396,21 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         Assert.Equal(0, await CountVisitsAsync(area));
     }
 
+    /// <summary>Creates a campaign for visits by specialists or owners, and returns the address of its page.</summary>
+    private static async Task<string> CreateAsync(
+        HttpClient browser, Area area, (int Shop, StaffSite.Account Rep)[] visits)
+    {
+        string form = await ReadAsync(browser, Address(area));
+        string preview = await PreviewAsync(browser, form, area,
+        [
+            .. visits.Select(visit => ("LocationIds", $"{visit.Shop}")),
+            .. visits.Select(visit => ($"RepIds[{visit.Shop}]", visit.Rep.Subject))
+        ]);
+        using HttpResponseMessage created = await PostAsync(browser, Page, preview, Hidden(preview));
+        Assert.Equal(HttpStatusCode.Redirect, created.StatusCode);
+        return created.Headers.Location!.ToString();
+    }
+
     private HttpClient Manager() => site.Browser(site.CreateAccount([StaffRoles.Manager]));
 
     private StaffSite.Account AddRep(string name)
@@ -258,6 +453,12 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
             .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
             .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
     ];
+
+    private Task<int> OutcomeAsync(int shop, string name) => WithDbAsync(db => db.CampaignOutcomes
+        .Where(outcome => outcome.Name == name &&
+            db.VisitDues.Any(due => due.LocationId == shop && due.CampaignId == outcome.CampaignId))
+        .Select(outcome => outcome.Id)
+        .SingleAsync());
 
     private Task<int> CountVisitsAsync(Area area) => WithDbAsync(db =>
         db.VisitDues.CountAsync(due => due.LocationId == area.Owned || due.LocationId == area.Unassigned));

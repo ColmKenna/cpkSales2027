@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226024932_CoverLocationHistoryQueries")]
-partial class _20261226024932_CoverLocationHistoryQueries
+[Migration("20261226025405_AddCampaignChanges")]
+partial class _20261226025405_AddCampaignChanges
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1609,14 +1609,12 @@ partial class _20261226024932_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1873,6 +1871,8 @@ partial class _20261226024932_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1880,10 +1880,6 @@ partial class _20261226024932_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -2251,6 +2247,14 @@ partial class _20261226024932_CoverLocationHistoryQueries
                 b.Property<int?>("CampaignId")
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("CancelledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CancelledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<DateOnly>("EndsOn")
                     .HasColumnType("date");
 
@@ -2282,6 +2286,9 @@ partial class _20261226024932_CoverLocationHistoryQueries
                 b.Property<string>("MissedReason")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("OutcomeId")
+                    .HasColumnType("int");
 
                 b.Property<string>("RoutedToId")
                     .HasMaxLength(200)
@@ -2318,6 +2325,8 @@ partial class _20261226024932_CoverLocationHistoryQueries
                 b.HasIndex("InheritedFromId");
 
                 b.HasIndex("LeftWithId");
+
+                b.HasIndex("OutcomeId");
 
                 b.HasIndex("RoutedToId");
 
@@ -3419,6 +3428,11 @@ partial class _20261226024932_CoverLocationHistoryQueries
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "RoutedTo")
                     .WithMany()
                     .HasForeignKey("RoutedToId")
@@ -3427,6 +3441,8 @@ partial class _20261226024932_CoverLocationHistoryQueries
                 b.Navigation("InheritedFrom");
 
                 b.Navigation("LeftWith");
+
+                b.Navigation("Outcome");
 
                 b.Navigation("RoutedTo");
             });

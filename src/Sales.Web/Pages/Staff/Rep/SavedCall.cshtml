@@ -106,6 +106,24 @@
         </ul>
     }
 </section>
+@if (call.Outcomes.Length > 0)
+{
+    <section class="card">
+        <h2>Campaign outcomes</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOutcomeDto outcome in call.Outcomes)
+            {
+                <li>
+                    <div>
+                        <partial name="_Campaign" model="outcome.Campaign" />
+                        <div class="source">@outcome.EffectText</div>
+                    </div>
+                    <strong>@outcome.Name</strong>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>Order</h2>
     @if (call.Orders.Length == 0)

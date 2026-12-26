@@ -1250,6 +1250,20 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     color: #6b3fa0;
 }
 
+/* What a rep records for a campaign on a Call, one outcome to a line. */
+.outcome-choice {
+    flex-direction: column;
+    gap: 0;
+}
+
+.outcome-choice .about {
+    margin-bottom: .5rem;
+}
+
+.outcome-choice small {
+    display: block;
+}
+
 /* The locations of a new campaign, with who visits each at the end of its line. */
 .campaign-locations .choices + .choices {
     margin-top: 1.5rem;
@@ -1285,6 +1299,49 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 .who-visits select {
     flex: 0 1 20rem;
     min-width: 0;
+}
+
+/* How far a campaign is, and its visits by rep. */
+.campaign-done {
+    margin-bottom: .5rem;
+}
+
+#progress progress {
+    width: 100%;
+    max-width: 30rem;
+    height: 1rem;
+    accent-color: var(--accent);
+}
+
+.campaign-rep > summary {
+    display: list-item;
+    min-height: 2.75rem;
+    align-content: center;
+    color: var(--accent);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.campaign-rep ~ .actions {
+    margin-top: 1rem;
+}
+
+.campaign-rep a {
+    color: var(--accent);
+}
+
+.campaign-rep label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+}
+
+.campaign-rep input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
 }
 
 .outcome-list li {

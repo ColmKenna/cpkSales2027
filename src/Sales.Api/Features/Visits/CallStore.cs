@@ -46,7 +46,24 @@ internal sealed record CallSubmission(
 
     /// <summary>What products on the order are ordered instead of. Each replacement is on the order.</summary>
     public IReadOnlyList<ReplacedProduct> Replaced { get; init; } = [];
+
+    /// <summary>The outcomes of campaigns, one for each campaign at most.</summary>
+    public IReadOnlyList<int> OutcomeIds { get; init; } = [];
 }
+
+/// <summary>A campaign that a call to a location can have an outcome for.</summary>
+/// <param name="EndsOn">The last day on which its visit there is on time.</param>
+/// <param name="IsOverdue">Whether that has passed.</param>
+/// <param name="RoutedTo">Who makes the visit instead of the location's owner, or null when that is the owner or the reader.</param>
+/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't have an outcome for it any more.</param>
+/// <param name="Outcomes">The Outcome List.</param>
+internal sealed record CallCampaign(
+    CampaignSummary Campaign,
+    DateOnly EndsOn,
+    bool IsOverdue,
+    string? RoutedTo,
+    bool IsWaiting,
+    IReadOnlyList<CampaignOutcomeSummary> Outcomes);
 
 internal enum SaveCallStatus
 {
@@ -68,7 +85,13 @@ internal enum SaveCallStatus
     ///     A product or a category does not exist, or the rep may not see it now, or a product on the order is not on
     ///     sale now.
     /// </summary>
-    ProductUnavailable
+    ProductUnavailable,
+
+    /// <summary>
+    ///     An outcome is not for a visit that the location waits for now. The visit was made, missed or cancelled since,
+    ///     or another outcome is for the same campaign.
+    /// </summary>
+    CampaignChanged
 }
 
 internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallId = null);
@@ -83,7 +106,8 @@ internal sealed class CallStore(
     ///     Records a call at an open location that is assigned to the rep now, with a draft of what it ordered. Submitting the same call again returns the first
     ///     one, even if the location was closed, or it or a product was taken from the rep, since. A product's unit, minimum or
     ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
-    ///     no longer fits cannot be submitted. A visit completes every visit that the location is waiting for.
+    ///     no longer fits cannot be submitted. A visit completes every recurring visit that the location is waiting for,
+    ///     and those of campaigns with an outcome that does so.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
@@ -129,7 +153,29 @@ internal sealed class CallStore(
         // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
         return await db.InSerializableTransactionAsync(async cancellation =>
         {
-            Call call = NewCall();
+            DateOnly today = _calendar.Today;
+            var outcomes = submission.OutcomeIds.Count == 0
+                ? []
+                : await db.CampaignVisitsOn(locationId, today)
+                    .Join(
+                        db.CampaignOutcomes.Where(outcome => submission.OutcomeIds.Contains(outcome.Id)),
+                        due => due.CampaignId,
+                        outcome => outcome.CampaignId,
+                        (due, outcome) => new { VisitDueId = due.Id, OutcomeId = outcome.Id, outcome.CompletesVisit })
+                    .ToListAsync(cancellation);
+
+            // The first copy of this submission can have completed the visit just now.
+            if (outcomes.Count != submission.OutcomeIds.Count ||
+                outcomes.DistinctBy(outcome => outcome.VisitDueId).Count() != outcomes.Count)
+                return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
+                    new SaveCallResult(SaveCallStatus.CampaignChanged);
+
+            Call call = NewCall([
+                .. outcomes.Select(outcome => new CallOutcome
+                {
+                    VisitDueId = outcome.VisitDueId, OutcomeId = outcome.OutcomeId
+                })
+            ]);
             SaveCallResult? other = null;
             if (!await db.TryInsertAsync(
                     call,
@@ -140,17 +186,19 @@ internal sealed class CallStore(
 
             // A phone call is not a visit, so the location still waits for one.
             if (call.Channel == CallChannel.InPerson)
-                await db.VisitDuesMadeOn(locationId, _calendar.Today)
-                    .ExecuteUpdateAsync(
-                        due => due.SetProperty(d => d.State, VisitDueState.Done)
-                            .SetProperty(d => d.CallId, call.Id)
-                            .SetProperty(d => d.MissedReason, (string?)null),
-                        cancellation);
+            {
+                await db.VisitDuesMadeOn(locationId, today).CompleteAsync(call.Id, cancellation);
+                int[] completed =
+                    [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.VisitDueId)];
+                if (completed.Length > 0)
+                    await db.VisitDues.Where(due => completed.Contains(due.Id)).CompleteAsync(call.Id, cancellation);
+            }
+
             return new SaveCallResult(SaveCallStatus.Saved, call.Id);
         }, cancellationToken);
 
         // A transaction that starts again needs a new one, because the first has the ids of rows that are gone.
-        Call NewCall()
+        Call NewCall(CallOutcome[] outcomes)
         {
             LocationOrder[] orders = submission.Order.Count == 0
                 ? []
@@ -209,9 +257,44 @@ internal sealed class CallStore(
                         CategoryId = note.CategoryId
                     })
                 ],
+                Outcomes = outcomes,
                 Orders = orders
             };
         }
+    }
+
+    /// <summary>
+    ///     Lists the campaigns that a call to a location today can have an outcome for, first deadline first. Anyone who
+    ///     visits can record it, also when the visit was routed to somebody else. Returns null when the location is not
+    ///     assigned to the rep now.
+    /// </summary>
+    /// <param name="chosenIds">Outcomes that the rep has chosen. Their campaigns are listed even if the visit is not waiting.</param>
+    public async Task<IReadOnlyList<CallCampaign>?> ReadCampaignsAsync(
+        int locationId, string repId, IReadOnlyCollection<int> chosenIds, CancellationToken cancellationToken = default)
+    {
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
+            return null;
+
+        DateOnly today = _calendar.Today;
+        IQueryable<VisitDue> waiting = db.CampaignVisitsOn(locationId, today);
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        return await db.VisitDues.AsNoTracking()
+            .Where(due => waiting.Any(visit => visit.Id == due.Id) ||
+                (due.LocationId == locationId && db.CampaignOutcomes.Any(outcome =>
+                    outcome.CampaignId == due.CampaignId && chosenIds.Contains(outcome.Id))))
+            .OrderBy(due => due.EndsOn)
+            .ThenBy(due => due.Id)
+            .Select(due => new CallCampaign(
+                campaigns.First(campaign => campaign.Id == due.CampaignId),
+                due.EndsOn,
+                due.EndsOn < today,
+                due.RoutedToId != repId ? due.RoutedTo!.Name : null,
+                waiting.Any(visit => visit.Id == due.Id),
+                db.CampaignOutcomes.Where(outcome => outcome.CampaignId == due.CampaignId)
+                    .OrderBy(outcome => outcome.Position)
+                    .Select(outcome => new CampaignOutcomeSummary(outcome.Id, outcome.Name, outcome.CompletesVisit))
+                    .ToList()))
+            .ToListAsync(cancellationToken);
     }
 
     private async Task<bool> CanSeeCategoriesAsync(
@@ -232,6 +315,7 @@ internal sealed class CallStore(
         Call? call = await db.Calls.AsNoTracking()
             .Include(c => c.StockLines)
             .Include(c => c.CompetitorNotes).ThenInclude(note => note.Products)
+            .Include(c => c.Outcomes)
             .Include(c => c.Orders).ThenInclude(order => order.Lines)
             .AsSplitQuery()
             .SingleOrDefaultAsync(
@@ -248,6 +332,7 @@ internal sealed class CallStore(
             call.CompetitorNotes.Count == submission.CompetitorNotes.Count &&
             call.CompetitorNotes.OrderBy(note => note.Number).Zip(submission.CompetitorNotes)
                 .All(pair => pair.Second.IsSavedAs(pair.First)) &&
+            call.Outcomes.Select(outcome => outcome.OutcomeId).ToHashSet().SetEquals(submission.OutcomeIds) &&
             call.Orders.SelectMany(order => order.Lines)
                 .Where(line => !line.IsReward)
                 .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))
