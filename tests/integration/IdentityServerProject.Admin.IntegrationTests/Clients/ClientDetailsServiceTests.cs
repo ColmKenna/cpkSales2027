@@ -1,6 +1,5 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
-using Duende.IdentityServer.EntityFramework.Mappers;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.Clients;
 using IdentityServerProject.Services.Validation;
@@ -50,15 +49,6 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         };
     }
 
-    private async Task SeedAsync(params Client[] clients)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            foreach (Client client in clients) configDb.Clients.Add(client.ToEntity());
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     [Fact]
     public async Task Should_ReturnNull_When_GetClientDetailsWithNonExistentClient()
@@ -76,7 +66,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnMappedDetails_When_GetClientDetailsWithExistingClient()
     {
         string clientId = "coop.market.razor." + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Co-op Market Razor Client"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Co-op Market Razor Client"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -118,7 +108,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_UpdateNameAndDescription_When_UpdateClientBasicsWithExistingClient()
     {
         string clientId = "basics-client-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Original Name", "Original Description"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Original Name", "Original Description"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -152,7 +142,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_BeBlocked_When_DeleteClientWithEnabledClient()
     {
         string clientId = "delete-enabled-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Enabled Client", enabled: true));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Enabled Client", enabled: true));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -173,7 +163,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_BeBlocked_When_DeleteClientWithDisabledLessThan90Days()
     {
         string clientId = "delete-recent-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Recently Disabled Client", enabled: true));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Recently Disabled Client", enabled: true));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -202,7 +192,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_Succeed_When_DeleteClientWithDisabledAtLeast90Days()
     {
         string clientId = "delete-eligible-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Long Disabled Client", enabled: false));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Long Disabled Client", enabled: false));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -250,7 +240,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ClearDisabledAtTracking_When_ToggleClientStatusWithDisableThenEnable()
     {
         string clientId = "toggle-disabledat-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Toggle Tracking Client", enabled: true));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Toggle Tracking Client", enabled: true));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -284,7 +274,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             [ClientDeletePolicy.DisabledAtPropertyKey] = DateTime.UtcNow.AddDays(-91).ToString("O"),
             ["custom:unrelated"] = "should-not-transfer"
         };
-        await SeedAsync(model);
+        await _factory.SeedClientsAsync(model);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 
@@ -336,7 +326,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnBasicsInSingleReadCommand_When_GetClientBasicsWithExistingClient()
     {
         string clientId = "projected-basics-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "Basics Client", "Basics description"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Basics Client", "Basics description"));
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 
@@ -365,7 +355,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_FallBackToClientId_When_GetClientBasicsWithBlankClientName()
     {
         string clientId = "basics-blank-name-" + Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(clientId, "   ", "Fallback description"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "   ", "Fallback description"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -400,7 +390,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             .ToList();
         model.Properties = Enumerable.Range(0, 10)
             .ToDictionary(i => $"custom:prop{i}", i => $"value-{i}");
-        await SeedAsync(model);
+        await _factory.SeedClientsAsync(model);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 
@@ -467,7 +457,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
             .ToDictionary(i => $"custom:prop{i}", i => $"value-{i}");
         model.Properties[ClientDeletePolicy.DisabledAtPropertyKey] =
             DateTime.UtcNow.AddDays(-91).ToString("O");
-        await SeedAsync(model);
+        await _factory.SeedClientsAsync(model);
 
         int entityId = 0;
         await _factory.RunInScopeAsync(async sp =>
@@ -543,7 +533,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         model.AllowedCorsOrigins = new List<string> { "https://localhost:5001" };
         model.Properties = new Dictionary<string, string> { ["custom:tag"] = "keep-me" };
         model.ClientSecrets.Add(new Secret("second_hashed_secret"));
-        await SeedAsync(model);
+        await _factory.SeedClientsAsync(model);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 
@@ -602,7 +592,7 @@ public class ClientDetailsServiceTests : IClassFixture<AdminWebFactory>
         Client model = MakeClient(clientId, "Original Invalid Name", "Original Invalid Description",
             requireClientSecret: true);
         model.ClientSecrets = new List<Secret>();
-        await SeedAsync(model);
+        await _factory.SeedClientsAsync(model);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 

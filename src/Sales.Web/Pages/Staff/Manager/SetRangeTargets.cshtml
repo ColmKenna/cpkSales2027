@@ -31,6 +31,7 @@
 <nav class="tabs" aria-label="Target type">
     <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Rep targets</a>
     <a asp-page="./SetRangeTargets" asp-route-rangeId="@selected?.Id" asp-route-period="@period.Code" asp-route-everywhere="@everywhere" aria-current="page">Range targets</a>
+    <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Location targets</a>
 </nav>
 @if (Model.StatusMessage is not null)
 {

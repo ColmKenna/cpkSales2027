@@ -2,12 +2,15 @@
 @model IReadOnlyList<RequestedPermission>
 
 @* Goes inside the form that has the Allow button. The page receives the choice as "scopes". *@
-<fieldset class="requested-permissions">
+@{
+    bool hasScopeError = ViewData.ModelState["scopes"]?.Errors.Count > 0;
+}
+<fieldset class="requested-permissions" aria-describedby="@(hasScopeError ? "auth-error" : null)">
     <legend>Choose what it can use:</legend>
     @foreach (RequestedPermission permission in Model)
     {
         <label class="requested-permission">
-            <input type="checkbox" name="scopes" value="@permission.Scope" checked="@permission.IsSelected" disabled="@permission.IsRequired"/>
+            <input type="checkbox" name="scopes" value="@permission.Scope" checked="@permission.IsSelected" disabled="@permission.IsRequired" asp-validation-error-id="auth-error"/>
             <span>
                 @if (permission.IsEmphasized)
                 {

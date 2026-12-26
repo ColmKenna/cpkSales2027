@@ -15,6 +15,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string ReasonTypesPath = "/api/v1/staff/manager/due-reason-types";
     private const string RepTargetsPath = "/api/v1/staff/manager/targets/reps";
     private const string RepRangeTargetsPath = "/api/v1/staff/manager/targets/ranges";
+    private const string LocationTargetsPath = "/api/v1/staff/manager/targets/locations";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -108,6 +109,48 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.PostJsonAsync<CarriedForwardRepTargetsDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepRangeTargetsPath}/{rangeId}/carry-forward"),
             new { period, repIds, everywhere },
+            cancellationToken);
+
+    /// <summary>Lists open non-prospect Locations with their own target or Chain Roll-up for a period.</summary>
+    internal Task<ApiCallResult<LocationTargetPageDto>> GetLocationTargetsAsync(
+        string? period, string? search, bool everywhere, bool onlyTargeted, int? after, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationTargetPageDto>(
+            QueryHelpers.AddQueryString(LocationTargetsPath, new Dictionary<string, string?>
+            {
+                ["period"] = string.IsNullOrWhiteSpace(period) ? null : period,
+                ["search"] = string.IsNullOrWhiteSpace(search) ? null : search.Trim(),
+                ["everywhere"] = everywhere ? "true" : null,
+                ["onlyTargeted"] = onlyTargeted ? "true" : null,
+                ["after"] = after?.ToString(CultureInfo.InvariantCulture)
+            }),
+            cancellationToken);
+
+    /// <summary>Reads one non-prospect Location's targets and, if it is a Master Location, its branches and Chain Roll-up.</summary>
+    internal Task<ApiCallResult<LocationTargetDetailsDto>> GetLocationTargetDetailsAsync(
+        int locationId, string? period, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationTargetDetailsDto>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{LocationTargetsPath}/{locationId}"),
+                new Dictionary<string, string?>
+                {
+                    ["period"] = string.IsNullOrWhiteSpace(period) ? null : period
+                }),
+            cancellationToken);
+
+    /// <summary>Saves Location Targets for a Location and/or its open branches. Blank clears any existing target.</summary>
+    internal Task<ApiCallResult<SavedLocationTargetsDto>> SaveLocationTargetsAsync(
+        int locationId, string period, IReadOnlyList<SaveLocationTargetRowDto> targets, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedLocationTargetsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{LocationTargetsPath}/{locationId}"),
+            new { period, targets },
+            cancellationToken);
+
+    /// <summary>Carries forward the previous period's targets for a Location or Master chain.</summary>
+    internal Task<ApiCallResult<CarriedForwardRepTargetsDto>> CarryForwardLocationTargetsAsync(
+        int locationId, string period, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<CarriedForwardRepTargetsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{LocationTargetsPath}/{locationId}/carry-forward"),
+            new { period },
             cancellationToken);
 
     /// <summary>Reads which of the manager's reps cover for another team, because another manager decided so.</summary>

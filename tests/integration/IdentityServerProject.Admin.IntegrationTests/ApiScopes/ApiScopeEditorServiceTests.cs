@@ -24,15 +24,6 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedApiScopeAsync(ApiScope scope)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.ApiScopes.Add(scope);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     // ---------- GetForEditAsync ----------
 
@@ -41,7 +32,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(new ApiScope
+        await _factory.SeedApiScopesAsync(new ApiScope
         {
             Name = name,
             DisplayName = "Display",
@@ -83,7 +74,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(new ApiScope { Name = name, DisplayName = "Old", Description = "Old desc" });
+        await _factory.SeedApiScopesAsync(new ApiScope { Name = name, DisplayName = "Old", Description = "Old desc" });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -131,7 +122,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(new ApiScope { Name = name });
+        await _factory.SeedApiScopesAsync(new ApiScope { Name = name });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -156,7 +147,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(new ApiScope
+        await _factory.SeedApiScopesAsync(new ApiScope
             { Name = name, UserClaims = new List<ApiScopeClaim> { new() { Type = "email" } } });
 
         await _factory.RunInScopeAsync(async sp =>
@@ -198,7 +189,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(new ApiScope
+        await _factory.SeedApiScopesAsync(new ApiScope
             { Name = name, UserClaims = new List<ApiScopeClaim> { new() { Type = "email" } } });
 
         await _factory.RunInScopeAsync(async sp =>
@@ -224,7 +215,7 @@ public class ApiScopeEditorServiceTests : IClassFixture<AdminWebFactory>
     {
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(new ApiScope { Name = name });
+        await _factory.SeedApiScopesAsync(new ApiScope { Name = name });
 
         await _factory.RunInScopeAsync(async sp =>
         {

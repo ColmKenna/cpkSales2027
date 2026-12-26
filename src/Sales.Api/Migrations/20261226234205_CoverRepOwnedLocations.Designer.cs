@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226225953_CoverRepOwnedLocations")]
-partial class _20261226225953_CoverRepOwnedLocations
+[Migration("20261226234205_CoverRepOwnedLocations")]
+partial class _20261226234205_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2007,6 +2007,53 @@ partial class _20261226225953_CoverRepOwnedLocations
                 b.ToTable("ProductStocks", t =>
                     {
                         t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
+                    });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodKind")
+                    .HasColumnType("int");
+
+                b.Property<int>("Year")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodNumber")
+                    .HasColumnType("int");
+
+                b.Property<decimal?>("UnitsTarget")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal?>("ValueTarget")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("LocationId", "PeriodKind", "Year", "PeriodNumber");
+
+                b.HasIndex("PeriodKind", "Year", "PeriodNumber");
+
+                b.ToTable("LocationTargets", t =>
+                    {
+                        t.HasCheckConstraint("CK_LocationTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_LocationTargets_Period", "(PeriodKind = 1 AND PeriodNumber >= 1 AND PeriodNumber <= 4) OR (PeriodKind = 2 AND PeriodNumber >= 1 AND PeriodNumber <= 12)");
+
+                        t.HasCheckConstraint("CK_LocationTargets_Positive", "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
+
+                        t.HasCheckConstraint("CK_LocationTargets_Year", "Year >= 2000 AND Year <= 2100");
                     });
             });
 
@@ -4175,6 +4222,17 @@ partial class _20261226225953_CoverRepOwnedLocations
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
