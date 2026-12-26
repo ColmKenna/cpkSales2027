@@ -1,11 +1,47 @@
 @model LeadDto[]
+@{
+    var closing = ((int Id, string? Reason, string Problem)?)ViewData["Closing"];
+}
 <ul class="visits" role="list">
     @foreach (LeadDto lead in Model)
     {
-        <li>
+        string? problem = closing?.Id == lead.Id ? closing.Value.Problem : null;
+        <li id="lead-@lead.Id">
             <strong>@lead.Description</strong>
             <div>@lead.Source</div>
-            <div>@(lead.ActionableText is { } actionable ? $"{actionable} · " : null)Added @VisitDueDto.Format(lead.CapturedOn)</div>
+            <div>@lead.DatesText</div>
+            @if (lead.StaleText is { } stale)
+            {
+                <div><strong>@stale</strong></div>
+            }
+            @if (lead.IsDead)
+            {
+                <div><strong>Closed @VisitDueDto.Format(lead.ClosedOn!.Value):</strong> @lead.ClosedReason</div>
+            }
+            else
+            {
+                @if (!lead.IsScheduled)
+                {
+                    <form method="post" class="actions" asp-page="./Leads" asp-page-handler="FollowUp">
+                        <input type="hidden" name="id" value="@lead.Id" />
+                        <button class="btn btn-secondary" type="submit" aria-label="Followed up today: @lead.Description">Followed up today</button>
+                    </form>
+                }
+                <details class="revert" open="@(problem is not null)">
+                    <summary aria-label="Archive @lead.Description">Archive</summary>
+                    <form method="post" asp-page="./Leads" asp-page-handler="Close" asp-route-show="@ViewData["Show"]">
+                        <input type="hidden" name="id" value="@lead.Id" />
+                        <div class="field">
+                            <label for="reason-@lead.Id">Reason</label>
+                            <input id="reason-@lead.Id" name="reason" value="@(problem is null ? null : closing!.Value.Reason)" required autocomplete="off" maxlength="@LeadRules.MaxTextLength"
+                                   aria-describedby="reason-@(lead.Id)-hint reason-@(lead.Id)-error" aria-invalid="@(problem is null ? null : "true")" />
+                            <small id="reason-@(lead.Id)-hint">Such as "Unit never opened". The Lead becomes Dead, and you can't undo this.</small>
+                            <span id="reason-@(lead.Id)-error" class="field-validation-error">@problem</span>
+                        </div>
+                        <button class="btn btn-secondary" type="submit" aria-label="Mark as Dead: @lead.Description">Mark as Dead</button>
+                    </form>
+                </details>
+            }
         </li>
     }
 </ul>

@@ -1,15 +1,22 @@
 using System.Text.Json.Serialization;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Prospecting;
 
-/// <summary>Whether a rep can follow up a lead now.</summary>
+/// <summary>Where a rep is with a lead.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<LeadState>))]
 internal enum LeadState
 {
     Active = 1,
 
     /// <summary>It waits for its <see cref="Lead.ActionableFrom" />.</summary>
-    Scheduled
+    Scheduled,
+
+    /// <summary>It could be followed up, but nothing has happened for the <see cref="LeadOptions.StaleAfterWeeks" />.</summary>
+    Stale,
+
+    /// <summary>The rep closed it with a reason.</summary>
+    Dead
 }
 
 /// <summary>A tip about a business that nobody has visited yet. It is not a location.</summary>
@@ -40,6 +47,35 @@ internal sealed class Lead
 
     public required DateTimeOffset CapturedAtUtc { get; init; }
 
-    /// <summary>Follows from the day, so a scheduled lead becomes active by itself.</summary>
-    public LeadState StateOn(DateOnly today) => ActionableFrom > today ? LeadState.Scheduled : LeadState.Active;
+    /// <summary>When the rep last said that they followed it up, or null when they never did.</summary>
+    public DateTimeOffset? FollowedUpAtUtc { get; init; }
+
+    /// <summary>When the rep closed it, which made it dead, or null while it is open.</summary>
+    public DateTimeOffset? ClosedAtUtc { get; init; }
+
+    /// <summary>Why the rep closed it, such as "Unit never opened". Null while it is open.</summary>
+    public string? ClosedReason { get; init; }
+
+    /// <summary>
+    ///     The day in Ireland on which the lead was captured or last followed up. A day on which it became actionable
+    ///     counts too, so that a lead isn't stale as soon as its day comes.
+    /// </summary>
+    public DateOnly LastActivityOn
+    {
+        get
+        {
+            DateOnly day = BusinessCalendar.DayOf(FollowedUpAtUtc ?? CapturedAtUtc);
+            return ActionableFrom > day ? ActionableFrom.Value : day;
+        }
+    }
+
+    /// <summary>Follows from the days, so a lead becomes active and stale by itself.</summary>
+    public LeadState StateOn(DateOnly today, int staleAfterWeeks) =>
+        ClosedAtUtc is not null ? LeadState.Dead
+        : ActionableFrom > today ? LeadState.Scheduled
+        : WeeksQuietOn(today) >= staleAfterWeeks ? LeadState.Stale
+        : LeadState.Active;
+
+    /// <summary>How many whole weeks nothing has happened for.</summary>
+    public int WeeksQuietOn(DateOnly today) => (today.DayNumber - LastActivityOn.DayNumber) / 7;
 }

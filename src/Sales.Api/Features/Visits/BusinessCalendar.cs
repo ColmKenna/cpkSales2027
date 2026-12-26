@@ -5,7 +5,10 @@ internal sealed class BusinessCalendar(TimeProvider timeProvider)
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
 
-    public DateOnly Today => DateOnly.FromDateTime(ToLocal(timeProvider.GetUtcNow()).DateTime);
+    public DateOnly Today => DayOf(timeProvider.GetUtcNow());
+
+    /// <summary>The day that it was for the reps at a moment.</summary>
+    public static DateOnly DayOf(DateTimeOffset moment) => DateOnly.FromDateTime(ToLocal(moment).DateTime);
 
     /// <summary>The first moment of a day. A day lasts 23 or 25 hours when the clocks change.</summary>
     public static DateTimeOffset StartOf(DateOnly day) => At(day, TimeOnly.MinValue);

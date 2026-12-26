@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226090238_CoverLocationHistoryQueries")]
-partial class _20261226090238_CoverLocationHistoryQueries
+[Migration("20261226093152_CoverLocationHistoryQueries")]
+partial class _20261226093152_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1534,10 +1534,20 @@ partial class _20261226090238_CoverLocationHistoryQueries
                 b.Property<DateTime>("CapturedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<DateTime?>("ClosedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ClosedReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
                 b.Property<string>("Description")
                     .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTime?>("FollowedUpAtUtc")
+                    .HasColumnType("datetime2");
 
                 b.Property<string>("RepId")
                     .IsRequired()

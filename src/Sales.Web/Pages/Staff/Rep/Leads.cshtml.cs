@@ -4,7 +4,7 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
 
-/// <summary>Captures leads for the signed-in rep and lists the ones that they have.</summary>
+/// <summary>Captures leads for the signed-in rep, and lists, follows up and closes the ones that they have.</summary>
 public sealed class LeadsModel(RepClient api) : StaffDataPageModel
 {
     /// <summary>Stays the same however often the form is sent, so that the lead is saved once.</summary>
@@ -14,17 +14,29 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     [BindProperty] public string? Source { get; set; }
     [BindProperty] public DateOnly? ActionableFrom { get; set; }
 
+    /// <summary>"scheduled" or "dead" for those leads. Anything else lists the active and stale ones.</summary>
+    [BindProperty(SupportsGet = true)] public string? Show { get; set; }
+
     [TempData] public string? StatusMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
 
     public DateOnly Today { get; private set; }
 
+    /// <summary>The lead that the rep tried to close without a usable reason, and what they entered.</summary>
+    public (int Id, string? Reason, string Problem)? Closing { get; private set; }
+
+    /// <summary>Those that nothing has happened with for too long, longest first.</summary>
+    public LeadDto[] Stale { get; private set; } = [];
+
     /// <summary>Those that the rep can follow up now, newest first.</summary>
     public LeadDto[] Active { get; private set; } = [];
 
     /// <summary>Those that wait for a day, first day first.</summary>
     public LeadDto[] Scheduled { get; private set; } = [];
+
+    /// <summary>Those that the rep closed, last closed first.</summary>
+    public LeadDto[] Dead { get; private set; } = [];
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -65,7 +77,47 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
         StatusMessage = saved.IsScheduled
             ? $"Saved as a Scheduled Lead: {saved.Description}. It becomes Active on {VisitDueDto.Format(saved.ActionableFrom!.Value)}."
             : $"Saved as an Active Lead: {saved.Description}.";
+        return RedirectToPage(new { show = saved.IsScheduled ? "scheduled" : null });
+    }
+
+    public async Task<IActionResult> OnPostFollowUpAsync(int id, CancellationToken cancellationToken)
+    {
+        ApiCallResult<LeadDto> result = await ReadAccessAsync(api.FollowUpLeadAsync(id, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+            return await ShowAgainAsync("That Lead can't be followed up now. It is Scheduled or Dead.", cancellationToken);
+        if (result.Value is not { } lead)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Followed up today: {lead.Description}.";
         return RedirectToPage();
+    }
+
+    public async Task<IActionResult> OnPostCloseAsync(int id, string? reason, CancellationToken cancellationToken)
+    {
+        string? problem = string.IsNullOrWhiteSpace(reason) ? "Enter why you are closing this Lead."
+            : reason.Trim().Length > LeadRules.MaxTextLength ? $"Use at most {LeadRules.MaxTextLength} characters."
+            : null;
+        if (problem is not null)
+        {
+            Closing = (id, reason, problem);
+            return await ShowAgainAsync(null, cancellationToken);
+        }
+
+        ApiCallResult<LeadDto> result = await ReadAccessAsync(api.CloseLeadAsync(id, reason!, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+            return await ShowAgainAsync("You closed that Lead before. It is under Dead.", cancellationToken);
+        if (result.Value is not { } lead)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Marked as Dead: {lead.Description}.";
+        return RedirectToPage(new { show = Show });
+    }
+
+    private async Task<IActionResult> ShowAgainAsync(string? error, CancellationToken cancellationToken)
+    {
+        SubmissionId = Guid.NewGuid();
+        ErrorMessage = error;
+        return await LoadAsync(cancellationToken) ?? Page();
     }
 
     private void CheckText(string field, string? text, string missing)
@@ -84,8 +136,10 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Today = mine.Today;
-        Active = [.. mine.Leads.Where(lead => !lead.IsScheduled)];
+        Stale = [.. mine.Leads.Where(lead => lead.IsStale).OrderByDescending(lead => lead.WeeksQuiet)];
+        Active = [.. mine.Leads.Where(lead => lead is { IsStale: false, IsScheduled: false, IsDead: false })];
         Scheduled = [.. mine.Leads.Where(lead => lead.IsScheduled).OrderBy(lead => lead.ActionableFrom)];
+        Dead = [.. mine.Leads.Where(lead => lead.IsDead).OrderByDescending(lead => lead.ClosedOn)];
         return null;
     }
 }

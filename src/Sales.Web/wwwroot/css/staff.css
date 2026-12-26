@@ -1343,6 +1343,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-left-color: var(--accent);
 }
 
+/* My Leads. */
+.visits > [id^="lead-"] > .actions {
+    margin-top: .5rem;
+}
+
 /* Rep home. */
 #today h3, #upcoming h3 {
     margin-top: 1.25rem;
