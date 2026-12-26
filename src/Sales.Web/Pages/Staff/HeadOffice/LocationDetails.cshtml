@@ -19,6 +19,10 @@
 </nav>
 <h1>@location.Name</h1>
 <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
+@if (Model.Details.Address is { } address)
+{
+    <p class="typed">Address: @address</p>
+}
 @if (Model.PermanentClosure.ClosedAt is { } closedAt)
 {
     if (Model.ClosureProblem is not null)

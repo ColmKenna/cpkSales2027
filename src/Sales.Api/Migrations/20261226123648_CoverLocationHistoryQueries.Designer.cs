@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226114506_CoverLocationHistoryQueries")]
-partial class _20261226114506_CoverLocationHistoryQueries
+[Migration("20261226123648_CoverLocationHistoryQueries")]
+partial class _20261226123648_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -874,6 +874,9 @@ partial class _20261226114506_CoverLocationHistoryQueries
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<bool>("IsProspect")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -888,7 +891,8 @@ partial class _20261226114506_CoverLocationHistoryQueries
                 b.HasKey("Id");
 
                 var index = b.HasIndex("NormalizedName")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("IsProspect = 0");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
@@ -1637,6 +1641,12 @@ partial class _20261226114506_CoverLocationHistoryQueries
                 b.Property<DateTime?>("ClosedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<DateTime?>("ConvertedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int?>("ConvertedByOrderId")
+                    .HasColumnType("int");
+
                 b.Property<string>("CoveredById")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
@@ -1652,6 +1662,9 @@ partial class _20261226114506_CoverLocationHistoryQueries
                     .HasColumnType("float");
 
                 b.Property<int?>("LeadId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("LocationId")
                     .HasColumnType("int");
 
                 b.Property<int?>("LocationTypeId")
@@ -1696,6 +1709,8 @@ partial class _20261226114506_CoverLocationHistoryQueries
 
                 b.HasKey("Id");
 
+                b.HasIndex("ConvertedByOrderId");
+
                 b.HasIndex("CoveredById");
 
                 b.HasIndex("DuplicateOfId");
@@ -1703,6 +1718,10 @@ partial class _20261226114506_CoverLocationHistoryQueries
                 b.HasIndex("LeadId")
                     .IsUnique()
                     .HasFilter("[LeadId] IS NOT NULL");
+
+                b.HasIndex("LocationId")
+                    .IsUnique()
+                    .HasFilter("[LocationId] IS NOT NULL");
 
                 b.HasIndex("LocationTypeId");
 
@@ -3631,6 +3650,11 @@ partial class _20261226114506_CoverLocationHistoryQueries
 
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
             {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany()
+                    .HasForeignKey("ConvertedByOrderId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveredBy")
                     .WithMany()
                     .HasForeignKey("CoveredById")
@@ -3644,6 +3668,11 @@ partial class _20261226114506_CoverLocationHistoryQueries
                 b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
                     .WithOne("Prospect")
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LocationId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.LocationType", "LocationType")
@@ -3665,6 +3694,8 @@ partial class _20261226114506_CoverLocationHistoryQueries
                 b.Navigation("CoveredBy");
 
                 b.Navigation("DuplicateOf");
+
+                b.Navigation("Location");
 
                 b.Navigation("LocationType");
 

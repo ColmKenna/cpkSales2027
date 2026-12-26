@@ -62,9 +62,19 @@ public sealed record ProspectVisitDto(
 
 /// <summary>A Prospect as Head Office compares it.</summary>
 /// <param name="Visits">What its rep wrote, and what was written about those merged into it.</param>
+/// <param name="OpenOrders">How many Orders were submitted for it and not cancelled.</param>
+/// <param name="HasRecords">Whether it has Calls or Orders, which move with a decision.</param>
 public sealed record ComparedProspectDto(
     int Id, string Name, TownDto Town, string? RepName, string? Address, string? MainContact, string? LocationType,
-    ProspectVisitDto[] Visits);
+    ProspectVisitDto[] Visits, int OpenOrders, bool HasRecords)
+{
+    public string OrdersText => OpenOrders switch
+    {
+        0 => "None",
+        1 => "1 submitted Order",
+        _ => $"{OpenOrders} submitted Orders"
+    };
+}
 
 /// <summary>A Location that the Prospect is likely to be.</summary>
 /// <param name="OwnerId">The rep who has it, or null when nobody does.</param>
@@ -80,6 +90,9 @@ public sealed record ProspectMatchDto(int MatchId, ComparedProspectDto Prospect)
 public sealed record DuplicateReviewDto(
     ComparedProspectDto Prospect, LocationMatchDto[] Locations, ProspectMatchDto[] Prospects, ProspectOutcomeDto? Outcome)
 {
+    /// <summary>The day on which an accepted Order made it a customer, or null. It can only be decided to be new then.</summary>
+    public DateOnly? CustomerSince { get; init; }
+
     public bool IsWaiting => Locations.Length + Prospects.Length > 0;
 
     /// <summary>The rep who saved the Prospect.</summary>

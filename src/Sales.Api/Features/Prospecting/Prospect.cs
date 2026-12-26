@@ -15,8 +15,8 @@ internal enum ProspectDetail
 }
 
 /// <summary>
-///     A business that a rep visited and that is not a customer. It is kept apart from the customers'
-///     <see cref="Location" />s, so that nothing that counts or lists those has to leave it out.
+///     A business that a rep visited and that is not a customer. It gets a <see cref="Directory.Location" /> when the
+///     rep first records a call or takes an order there, and becomes a customer when an order there is accepted.
 /// </summary>
 internal sealed class Prospect
 {
@@ -83,6 +83,17 @@ internal sealed class Prospect
     /// <summary>Goes up each time that the address, main contact or location type changes.</summary>
     public int Revision { get; set; }
 
+    /// <summary>Where calls and orders are recorded, or null while there were none. A closed prospect keeps the one it had.</summary>
+    public int? LocationId { get; set; }
+
+    public Location? Location { get; set; }
+
+    /// <summary>When it became a customer, or null. The order below has a value once this has.</summary>
+    public DateTimeOffset? ConvertedAtUtc { get; private set; }
+
+    /// <summary>The accepted order that made it a customer.</summary>
+    public int? ConvertedByOrderId { get; private set; }
+
     /// <summary>
     ///     How Head Office closed it as a duplicate. Null while the rep can go on with it, also when they decided that it
     ///     is <see cref="DuplicateOutcome.New" />.
@@ -109,6 +120,8 @@ internal sealed class Prospect
     /// <param name="coveredById">Who has the location, when it stays with them.</param>
     public void CloseAsLocation(DuplicateOutcome outcome, int locationId, string? coveredById, DateTimeOffset now) =>
         (Outcome, DuplicateOfId, CoveredById, ClosedAtUtc) = (outcome, locationId, coveredById, now);
+
+    public void Convert(int orderId, DateTimeOffset now) => (ConvertedByOrderId, ConvertedAtUtc) = (orderId, now);
 
     public void MergeInto(Prospect kept, DateTimeOffset now) =>
         (Outcome, MergedIntoId, ClosedAtUtc) = (DuplicateOutcome.Merged, kept.Id, now);

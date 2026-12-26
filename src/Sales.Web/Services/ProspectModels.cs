@@ -16,6 +16,9 @@ public sealed record RepProspectDto(
     int Id, string Name, TownDto Town, string? Susceptibility, DateOnly SavedOn, string[] ToComplete,
     ProspectOutcomeDto? Outcome, bool HasMerged)
 {
+    /// <summary>The day on which an accepted order made it a customer, or null.</summary>
+    public DateOnly? CustomerSince { get; init; }
+
     public string ToCompleteText => ProspectProgressDto.Describe(ToComplete);
 }
 
@@ -54,10 +57,25 @@ public sealed record ProspectRecordDto(
     /// <summary>How Head Office closed it as a duplicate. The rep can only read it then.</summary>
     public ProspectOutcomeDto? Outcome { get; init; }
 
+    /// <summary>The day on which an accepted order made it a customer, or null. The rep can then only add what is missing.</summary>
+    public DateOnly? CustomerSince { get; init; }
+
+    /// <summary>Where its Calls and Orders are, or null while there were none.</summary>
+    public int? LocationId { get; init; }
+
     /// <summary>What was written about the Prospects that were merged into it.</summary>
     public ProspectVisitDto[] Merged { get; init; } = [];
 
     public string ToCompleteText => ProspectProgressDto.Describe(ToComplete);
+}
+
+/// <summary>The Location at which the rep records Calls and takes Orders for a prospect.</summary>
+public sealed record ProspectLocationDto(int LocationId);
+
+/// <summary>What the pages say about an Order that would make a prospect a customer.</summary>
+internal static class ProspectOrders
+{
+    public const string Annotation = "Prospect — accepting converts to customer";
 }
 
 public sealed record ProspectPositionDto(PositionDto Position, double AccuracyMetres)

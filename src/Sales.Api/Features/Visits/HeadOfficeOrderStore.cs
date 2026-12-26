@@ -13,7 +13,17 @@ internal sealed record HeadOfficeOrder(
     string Town,
     string RepName,
     DateTimeOffset SubmittedAt,
-    DespatchProgress Despatched);
+    DespatchProgress Despatched)
+{
+    /// <summary>Whether the location is a prospect's, which accepting the order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+}
+
+/// <summary>What a rep wrote down about a location before it was a customer's. Locations have no address of their own.</summary>
+/// <param name="CustomerSince">The day in Ireland on which it became a customer, or null while it is a prospect.</param>
+/// <param name="IsFirstOrder">Whether accepting this order made it one.</param>
+internal sealed record OrderProspect(
+    string? Address, string? MainContact, string? LocationType, DateOnly? CustomerSince, bool IsFirstOrder);
 
 /// <summary>One page of orders. Next is the id of the last order shown, or null on the last page.</summary>
 internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items, int? Next);
@@ -50,7 +60,11 @@ internal sealed record HeadOfficeOrderDetails(
     DespatchWindow? DespatchWindow,
     IReadOnlyList<SavedOrderLine> Lines,
     IReadOnlyList<NotSuppliedOrderLine> NotSupplied,
-    IReadOnlyList<SavedOffer> Offers);
+    IReadOnlyList<SavedOffer> Offers)
+{
+    /// <summary>Null for a location that never was a prospect's.</summary>
+    public OrderProspect? Prospect { get; init; }
+}
 
 /// <summary>
 ///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
@@ -94,7 +108,8 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 Town = order.Location.Town.Name,
                 RepName = order.Rep.Name,
                 order.SubmittedAtUtc,
-                order.Despatched
+                order.Despatched,
+                order.Location.Customer.IsProspect
             })
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
@@ -106,7 +121,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 row.Town,
                 row.RepName,
                 BusinessCalendar.ToLocal(row.SubmittedAtUtc!.Value),
-                row.Despatched)),
+                row.Despatched) { IsProspect = row.IsProspect }),
             next);
     }
 
@@ -135,6 +150,12 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 o.CapturedAtUtc,
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
+                Prospect = db.Prospects.Where(p => p.LocationId == o.LocationId)
+                    .Select(p => new
+                    {
+                        p.Address, p.MainContact, LocationType = p.LocationType!.Name, p.ConvertedAtUtc, p.ConvertedByOrderId
+                    })
+                    .FirstOrDefault(),
                 Lines = o.Lines
                     .Select(line => new
                     {
@@ -202,7 +223,17 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .ThenBy(line => line.IsFree)
                     .ThenBy(line => line.IsReward)
             ],
-            SavedOffer.FromAll(offers, maySee: _ => true, [.. order.Lines.Select(line => line.Ordered)]));
+            SavedOffer.FromAll(offers, maySee: _ => true, [.. order.Lines.Select(line => line.Ordered)]))
+        {
+            Prospect = order.Prospect is { } prospect
+                ? new OrderProspect(
+                    prospect.Address,
+                    prospect.MainContact,
+                    prospect.LocationType,
+                    prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
+                    prospect.ConvertedByOrderId == orderId)
+                : null
+        };
     }
 
     private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()

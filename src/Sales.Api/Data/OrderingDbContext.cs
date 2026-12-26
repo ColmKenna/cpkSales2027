@@ -140,7 +140,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             customer.Property(c => c.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
             UseCaseSensitiveCollation(
                 customer.Property(c => c.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
-            customer.HasIndex(c => c.NormalizedName).IsUnique().IncludeProperties(c => c.Name);
+            customer.HasIndex(c => c.NormalizedName).IsUnique().HasFilter("IsProspect = 0").IncludeProperties(c => c.Name);
         });
 
         modelBuilder.Entity<Location>(location =>
@@ -653,6 +653,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             prospect.Property(p => p.Address).HasMaxLength(ProspectRules.MaxAddressLength);
             prospect.Property(p => p.MainContact).HasMaxLength(CustomerDirectory.MaxNameLength);
             prospect.HasOne(p => p.LocationType).WithMany().HasForeignKey(p => p.LocationTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            prospect.HasOne(p => p.Location).WithOne().HasForeignKey<Prospect>(p => p.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            prospect.Property(p => p.ConvertedAtUtc).HasConversion(UtcDateTime);
+            prospect.HasOne<LocationOrder>().WithMany().HasForeignKey(p => p.ConvertedByOrderId)
                 .OnDelete(DeleteBehavior.Restrict);
             prospect.Property(p => p.ClosedAtUtc).HasConversion(UtcDateTime);
             prospect.HasOne(p => p.DuplicateOf).WithMany().HasForeignKey(p => p.DuplicateOfId)

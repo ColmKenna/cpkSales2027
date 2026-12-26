@@ -141,6 +141,9 @@ internal sealed record DraftOrder(
     DateTimeOffset CutOffAt,
     IReadOnlyList<RepBrand> SpecialistBrands)
 {
+    /// <summary>Whether the location is a prospect's, which accepting the order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+
     /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
     public OrderingMaster? OrderedBy { get; init; }
 
@@ -393,6 +396,7 @@ internal sealed class DraftOrderStore(
             BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow())),
             await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
         {
+            IsProspect = await db.Locations.AnyAsync(l => l.Id == locationId && l.Customer.IsProspect, cancellationToken),
             OrderedBy = orderedBy,
             DiscountPercent = discountPercent,
             FreePerMonth = allowances.FreePerMonth,
