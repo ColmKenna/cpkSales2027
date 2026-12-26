@@ -14,6 +14,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string CampaignsPath = "/api/v1/staff/manager/campaigns";
     private const string ReasonTypesPath = "/api/v1/staff/manager/due-reason-types";
     private const string RepTargetsPath = "/api/v1/staff/manager/targets/reps";
+    private const string RepRangeTargetsPath = "/api/v1/staff/manager/targets/ranges";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -80,6 +81,34 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         string period, IReadOnlyList<string> repIds, bool everywhere, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<CarriedForwardRepTargetsDto>(
             $"{RepTargetsPath}/carry-forward", new { period, repIds, everywhere }, cancellationToken);
+
+    /// <summary>Reads rep targets for a ProductRange and period, with prior-period values for carry-forward.</summary>
+    internal Task<ApiCallResult<RepRangeTargetSheetDto>> GetRepRangeTargetsAsync(
+        int? rangeId, string? period, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepRangeTargetSheetDto>(
+            QueryHelpers.AddQueryString(RepRangeTargetsPath, new Dictionary<string, string?>
+            {
+                ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
+                ["period"] = string.IsNullOrWhiteSpace(period) ? null : period,
+                ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
+
+    /// <summary>Saves value and/or unit targets for a ProductRange and period. Blank clears any existing target.</summary>
+    internal Task<ApiCallResult<SavedRepRangeTargetsDto>> SaveRepRangeTargetsAsync(
+        int rangeId, string period, IReadOnlyList<SaveRepTargetRowDto> targets, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedRepRangeTargetsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepRangeTargetsPath}/{rangeId}"),
+            new { period, targets },
+            cancellationToken);
+
+    /// <summary>Carries forward the previous period's targets for a ProductRange.</summary>
+    internal Task<ApiCallResult<CarriedForwardRepTargetsDto>> CarryForwardRepRangeTargetsAsync(
+        int rangeId, string period, IReadOnlyList<string> repIds, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<CarriedForwardRepTargetsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepRangeTargetsPath}/{rangeId}/carry-forward"),
+            new { period, repIds, everywhere },
+            cancellationToken);
 
     /// <summary>Reads which of the manager's reps cover for another team, because another manager decided so.</summary>
     internal Task<ApiCallResult<TeamCoversDto>> GetTeamCoversAsync(CancellationToken cancellationToken) =>
