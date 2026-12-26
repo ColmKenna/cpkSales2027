@@ -6,6 +6,10 @@
 
 <p class="eyebrow">Head Office</p>
 <h1>Worklist</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 <section class="card" id="range-proposals">
     <h2>Range Proposals (@Model.Proposals.Count)</h2>
     @if (Model.Proposals.Items.Length == 0)
@@ -14,12 +18,12 @@
     }
     else
     {
-        <p>Reps agreed these Range changes with the buyer of a chain. Nothing changes for the chain until Head Office confirms them, which isn't possible on this site yet.</p>
+        <p>Reps agreed these Range changes with the buyer of a chain. Nothing changes for the chain until Head Office confirms them. Open a proposal to decide it.</p>
         <ul class="listed" role="list">
             @foreach (WaitingRangeProposalDto proposal in Model.Proposals.Items)
             {
                 <li>
-                    <a asp-page="./LocationDetails" asp-route-customerId="@proposal.Customer.Id" asp-route-locationId="@proposal.Location.Id"><strong>@proposal.Customer.Name: @proposal.Location.FullName</strong></a>
+                    <a asp-page="./DecideRangeProposal" asp-route-proposalId="@proposal.Id"><strong>@proposal.Customer.Name: @proposal.Location.FullName</strong></a>
                     @if (proposal.Assign.Length > 0)
                     {
                         <span>Add: @proposal.AssignText</span>
@@ -37,6 +41,60 @@
             <p>The oldest @Model.Proposals.Items.Length are shown.</p>
         }
     }
+</section>
+<section class="card" id="duplicates">
+    <h2>Duplicate Review (@Model.Duplicates.Count)</h2>
+    @if (Model.Duplicates.Items.Length == 0)
+    {
+        <p>No Prospects are waiting for a decision.</p>
+    }
+    else
+    {
+        <p>These Prospects look like a customer or a Prospect that we have already. Open one to compare them and decide.</p>
+        <ul class="listed" role="list">
+            @foreach (WaitingDuplicateDto duplicate in Model.Duplicates.Items)
+            {
+                <li>
+                    <a asp-page="./DecideDuplicate" asp-route-prospectId="@duplicate.ProspectId"><strong>@duplicate.Name, @duplicate.Town.Name, @duplicate.Town.County</strong></a>
+                    @foreach (WaitingMatchDto match in duplicate.Matches)
+                    {
+                        <span>@match.Text</span>
+                    }
+                    <span>@duplicate.SavedText</span>
+                </li>
+            }
+        </ul>
+        @if (Model.Duplicates.Count > Model.Duplicates.Items.Length)
+        {
+            <p>The oldest @Model.Duplicates.Items.Length are shown.</p>
+        }
+    }
+</section>
+<section class="card" id="held-orders">
+    <h2>Held Orders (@Model.HeldOrders.Count)</h2>
+    @if (Model.HeldOrders.Count == 0)
+    {
+        <p>No Orders are currently on hold.</p>
+    }
+    else
+    {
+        <p>These Orders will not accept at the order cut-off until Head Office releases or rejects them.</p>
+        <ul class="listed" role="list">
+            @foreach (HeadOfficeOrderDto held in Model.HeldOrders.Items.Take(5))
+            {
+                <li>
+                    <a asp-page="./OrderDetails" asp-route-orderId="@held.Id"><strong>Order @held.Id — @held.Location, @held.Town (@held.Customer)</strong></a>
+                    @if (held.HoldNote is { } note)
+                    {
+                        <span>@note</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./HeldOrders">Work Held Orders</a>
+    </div>
 </section>
 <section class="card">
     <h2>Orders</h2>

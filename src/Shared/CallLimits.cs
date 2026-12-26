@@ -20,6 +20,9 @@ internal static class CallLimits
     /// <summary>How many Ranges a rep can ask Head Office to assign or remove on one Call.</summary>
     public const int MaxRangeChanges = 50;
 
+    /// <summary>For why Head Office rejected one of those changes.</summary>
+    public const int MaxRejectionReasonLength = 200;
+
     /// <summary>The most of one product that an Order can ask for. It catches typing mistakes.</summary>
     public const int MaxOrderQuantity = 99_999;
 
@@ -31,6 +34,12 @@ internal static class CallLimits
 
     /// <summary>For why a rep lowered the price of a line.</summary>
     public const int MaxOverrideReasonLength = 200;
+
+    /// <summary>For an optional note when a rep flags an Order for Head Office.</summary>
+    public const int MaxOrderFlagNoteLength = 200;
+
+    /// <summary>For Head Office's internal note when holding a Pending Order.</summary>
+    public const int MaxHoldNoteLength = 200;
 
     /// <summary>The most that a manager can let a rep give free of charge in a month. It catches typing mistakes.</summary>
     public const int MaxFreePerMonth = 99_999;

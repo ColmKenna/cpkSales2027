@@ -324,39 +324,52 @@ internal sealed class CoverageStore(
         await reps.SaveAsync(rep, cancellationToken);
 
         // Nobody can add a location or assign a rep between measuring the assignment and saving it.
-        return await db.InSerializableTransactionAsync(async cancellation =>
-        {
-            TerritoryAssignment? current = await db.TerritoryAssignments
-                .Where(a => a.EndedAtUtc == null).Where(IsFor(place))
-                .SingleOrDefaultAsync(cancellation);
-            if (current?.RepId == rep.Id)
-                return AssignStatus.Assigned;
+        return await db.InSerializableTransactionAsync(
+            cancellation => AssignInTransactionAsync(place, rep.Id, assignedById, expected, cancellation),
+            cancellationToken);
+    }
 
-            if (await PreviewAsync(place, rep.Id, cancellation) is not { } impact)
-                return AssignStatus.PlaceNotFound;
-            if (!impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count)).ToHashSet().SetEquals(expected))
-                return AssignStatus.ImpactChanged;
-
-            DateTimeOffset now = timeProvider.GetUtcNow();
-            if (current is not null)
-                current.EndedAtUtc = now;
-            db.TerritoryAssignments.Add(new TerritoryAssignment
-            {
-                RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
-                CountyId = place.Level == CoverageLevel.County ? place.Id : null,
-                TownId = place.Level == CoverageLevel.Town ? place.Id : null,
-                LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
-                RepId = rep.Id,
-                AssignedById = assignedById,
-                AssignedAtUtc = now
-            });
-            await db.SaveNewOwnersAsync(
-                db.Locations.Where(IsLocationWithin(place)),
-                new BusinessCalendar(timeProvider).Today,
-                leaveAt: null,
-                cancellation);
+    /// <summary>
+    ///     Does what <see cref="AssignAsync" /> does as part of a larger change. The caller has a serializable transaction,
+    ///     and the rep is known already.
+    /// </summary>
+    public async Task<AssignStatus> AssignInTransactionAsync(
+        PlaceKey place,
+        string repId,
+        string assignedById,
+        IReadOnlyCollection<ExpectedMove> expected,
+        CancellationToken cancellationToken)
+    {
+        TerritoryAssignment? current = await db.TerritoryAssignments
+            .Where(a => a.EndedAtUtc == null).Where(IsFor(place))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (current?.RepId == repId)
             return AssignStatus.Assigned;
-        }, cancellationToken);
+
+        if (await PreviewAsync(place, repId, cancellationToken) is not { } impact)
+            return AssignStatus.PlaceNotFound;
+        if (!impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count)).ToHashSet().SetEquals(expected))
+            return AssignStatus.ImpactChanged;
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        if (current is not null)
+            current.EndedAtUtc = now;
+        db.TerritoryAssignments.Add(new TerritoryAssignment
+        {
+            RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
+            CountyId = place.Level == CoverageLevel.County ? place.Id : null,
+            TownId = place.Level == CoverageLevel.Town ? place.Id : null,
+            LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
+            RepId = repId,
+            AssignedById = assignedById,
+            AssignedAtUtc = now
+        });
+        await db.SaveNewOwnersAsync(
+            db.Locations.Where(IsLocationWithin(place)),
+            new BusinessCalendar(timeProvider).Today,
+            leaveAt: null,
+            cancellationToken);
+        return AssignStatus.Assigned;
     }
 
     private async Task<TerritoryPage> CoverAsync(

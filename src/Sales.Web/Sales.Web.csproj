@@ -24,12 +24,14 @@
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
         <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
+        <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
         <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\OidcClientAuthenticationExtensions.cs" Link="Shared\OidcClientAuthenticationExtensions.cs" />
         <Compile Include="..\Shared\OneOffRules.cs" Link="Shared\OneOffRules.cs" />
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceTierRules.cs" Link="Shared\PriceTierRules.cs" />
         <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />
+        <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />

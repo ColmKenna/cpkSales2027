@@ -3,19 +3,30 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Where Head Office starts: the Range Proposals that wait for a decision, and the way to everything else.</summary>
-public sealed class WorklistModel(HeadOfficeRangeClient api) : StaffDataPageModel
+/// <summary>Where Head Office starts: what waits for a decision, and the way to everything else.</summary>
+public sealed class WorklistModel(
+    HeadOfficeRangeClient ranges,
+    HeadOfficeDuplicateClient duplicates,
+    HeadOfficeOrdersClient orders) : StaffDataPageModel
 {
     public WaitingRangeProposalsDto Proposals { get; private set; } = null!;
+    public WaitingDuplicatesDto Duplicates { get; private set; } = null!;
+    public HeldOrderQueueDto HeldOrders { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<WaitingRangeProposalsDto> result = await ReadAccessAsync(
-            api.GetWaitingProposalsAsync(cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
+        Task<ApiCallResult<WaitingRangeProposalsDto>> proposals = ranges.GetWaitingProposalsAsync(cancellationToken);
+        Task<ApiCallResult<HeldOrderQueueDto>> held = orders.GetHeldOrdersAsync(cancellationToken);
+        ApiCallResult<WaitingDuplicatesDto> prospects = await ReadAccessAsync(duplicates.GetWaitingAsync(cancellationToken));
+        ApiCallResult<WaitingRangeProposalsDto> result = await ReadAccessAsync(proposals);
+        ApiCallResult<HeldOrderQueueDto> heldResult = await ReadAccessAsync(held);
+        if (result.Value is null || prospects.Value is null || heldResult.Value is null)
+            return StaffAccessFilter.Failure(
+                result.Value is null ? result.StatusCode
+                : prospects.Value is null ? prospects.StatusCode
+                : heldResult.StatusCode);
 
-        Proposals = result.Value;
+        (Proposals, Duplicates, HeldOrders) = (result.Value, prospects.Value, heldResult.Value);
         return Page();
     }
 }

@@ -20,10 +20,12 @@ internal static class ProductImpactQueries
     public const int RecentDays = 30;
     public const int MaxProducts = 500;
 
-    /// <summary>The orders that are not accepted yet: drafts and pending ones.</summary>
+    /// <summary>The orders that are not accepted yet: drafts, pending and held ones.</summary>
     public static IQueryable<LocationOrder> OpenOrders(this OrderingDbContext db) =>
         db.LocationOrders.Where(order =>
-            order.State == LocationOrderState.Draft || order.State == LocationOrderState.Pending);
+            order.State == LocationOrderState.Draft ||
+            order.State == LocationOrderState.Pending ||
+            order.State == LocationOrderState.Held);
 
     /// <summary>Lists the products, starting with those that the most locations stock. A very long list is cut.</summary>
     public static async Task<IReadOnlyList<UnavailableProduct>> ReadProductImpactAsync(

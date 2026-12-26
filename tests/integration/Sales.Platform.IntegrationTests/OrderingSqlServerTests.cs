@@ -20,6 +20,7 @@ using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -1251,6 +1252,185 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SaveOneLead_When_TheSameRequestsRace()
+    {
+        await MigrateAsync();
+        var entry = new LeadEntry(Guid.NewGuid(), "New chemist, Main Street Arklow", "Seen from the car", null);
+
+        LeadSummary?[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await Leads(own).CaptureAsync("colm", entry);
+        }));
+
+        await using OrderingDbContext db = CreateContext();
+        LeadSummary lead = Assert.Single((await Leads(db).ListAsync("colm")).Leads);
+        Assert.All(saved, one => Assert.Equal(lead, one));
+
+        // Subject ids that differ only in letter case are different people.
+        Assert.Empty((await Leads(db).ListAsync("Colm")).Leads);
+
+        Assert.True((await Leads(db).FollowUpAsync("colm", lead.Id)).IsSaved);
+        Assert.Null((await Leads(db).CloseAsync("Colm", lead.Id, "Not mine")).Lead);
+        Assert.Equal(LeadState.Dead, (await Leads(db).CloseAsync("colm", lead.Id, "Unit never opened")).Lead!.State);
+
+        static LeadStore Leads(OrderingDbContext db) =>
+            new(db, TimeProvider.System, Options.Create(new LeadOptions()));
+    }
+
+    [Fact]
+    public async Task Should_SaveOneProspectOrCloseTheLead_When_TheRequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        LeadSummary lead = await CaptureAsync(), contested = await CaptureAsync();
+        Assert.Equal(arklow, Assert.Single((await Prospects(db).StartAsync("colm", lead.Id))!.Towns.Items).Id);
+
+        var entry = new ProspectEntry(
+            Guid.NewGuid(), lead.Id, "Main Street Pharmacy", arklow, Susceptibility.High, null, null)
+        {
+            Position = new PositionReading(new GeoPosition(52.79413333333333, -6.164912345678901), 12.345678)
+        };
+        CreateProspectResult[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CreateAsync("colm", entry);
+        }));
+        Assert.All(saved, one => Assert.Equal((CreateProspectStatus.Created, saved[0].Prospect), (one.Status, one.Prospect)));
+        Assert.Equal(1, await db.Prospects.CountAsync());
+
+        // Without a lead nothing but the submission id keeps the copies apart, and two reps can save one shop at once.
+        ProspectEntry walkIn = entry with { SubmissionId = Guid.NewGuid(), LeadId = null, Name = "Harbour Chemist" };
+        CreateProspectResult[] both = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CreateAsync(i % 2 == 0 ? "colm" : "aoife", walkIn);
+        }));
+        Assert.All(both, one => Assert.Equal(CreateProspectStatus.Created, one.Status));
+        Assert.Equal(3, await db.Prospects.CountAsync());
+        DuplicateMatch match = await db.DuplicateMatches.SingleAsync();
+        Assert.Equal(
+            both.Select(one => one.Prospect!.Id).Distinct().Order(), [match.EarlierProspectId!.Value, match.ProspectId]);
+
+        // Copies of one change to the susceptibility add it once, and of two different completions one is saved.
+        int walkedIn = both[0].Prospect!.Id;
+        ProspectRating?[] ratings = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).RateAsync("colm", walkedIn, Susceptibility.Low, "Owner changed");
+        }));
+        Assert.All(ratings, rating => Assert.Equal(Susceptibility.Low, rating!.Susceptibility));
+        CompleteProspectResult[] completions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CompleteAsync("colm", walkedIn, 0, new ProspectDetails($"{i % 2} Main Street", null, null));
+        }));
+        Assert.Equal(3, completions.Count(completion => completion.Status == CompleteProspectStatus.Saved));
+        Assert.Equal(3, completions.Count(completion => completion.Status == CompleteProspectStatus.DetailsChanged));
+        ProspectRecord completed = (await Prospects(db).FindAsync("colm", walkedIn))!;
+        Assert.Equal((1, 2), (completed.Revision, completed.Ratings.Count));
+
+        // Only one of these decisions is saved.
+        DuplicateReview review = (await Duplicates(db).FindAsync(match.ProspectId))!;
+        Assert.Equal(match.Id, Assert.Single(review.Prospects).MatchId);
+        Assert.Equal(1, (await Duplicates(db).ListWaitingAsync()).Count);
+        DecideDuplicateStatus[] decisions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Duplicates(own).DecideAsync(match.ProspectId, "office", new DuplicateDecision(
+                DuplicateOutcome.Merged, [match.Id], match.Id, null, i % 2 == 0 ? match.ProspectId : match.EarlierProspectId));
+        }));
+        Assert.Equal(3, decisions.Count(decision => decision == DecideDuplicateStatus.Decided));
+        Assert.Equal(3, decisions.Count(decision => decision == DecideDuplicateStatus.Changed));
+        Assert.Equal(1, await db.Prospects.CountAsync(p => p.MergedIntoId != null && p.Outcome == DuplicateOutcome.Merged));
+        Assert.Equal(0, (await Duplicates(db).ListWaitingAsync()).Count);
+
+        // Handing a location over and deciding that the prospect is new exclude each other too.
+        var customers = new CustomerStore(db);
+        int location = (await customers.AddLocationAsync(
+            (await customers.AddAsync("Kavanagh"))!.Id, "Kavanagh Pharmacy", arklow)).Location!.Id;
+        await new RepStore(db).SaveAsync(new StaffMember("colm", "Colm", null));
+        int lapsed = (await Prospects(db).CreateAsync(
+            "colm", walkIn with { SubmissionId = Guid.NewGuid(), Name = "Kavanagh Chemist" })).Prospect!.Id;
+        LocationMatch account = Assert.Single((await Duplicates(db).FindAsync(lapsed))!.Locations);
+        Assert.Equal(new OrderingPattern(null, null), account.Orders);
+        decisions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Duplicates(own).DecideAsync(lapsed, "office", i % 2 == 0
+                ? new DuplicateDecision(DuplicateOutcome.HandedOver, [account.MatchId], account.MatchId)
+                : new DuplicateDecision(DuplicateOutcome.New, [account.MatchId]));
+        }));
+        Assert.Equal(3, decisions.Count(decision => decision == DecideDuplicateStatus.Decided));
+        bool isHandedOver = await db.OwnersNow().AnyAsync(owner => owner.Location.Id == location && owner.RepId == "colm");
+        Assert.Equal(isHandedOver, (await Prospects(db).FindAsync("colm", lapsed))!.Outcome?.Location?.Id == location);
+
+        // A prospect gets one location, and becomes a customer once, however many ask.
+        int toOrder = saved[0].Prospect!.Id;
+        OpenProspectLocationResult[] opened = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new ProspectLocationStore(
+                own, new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System), new RepStore(own))
+                .OpenAsync(new StaffMember("colm", "Colm", null), toOrder);
+        }));
+        Assert.All(opened, one => Assert.Equal(OpenProspectLocationStatus.Opened, one.Status));
+        int ordered = Assert.Single(opened.Select(one => one.LocationId).Distinct())!.Value;
+        db.LocationOrders.Add(new LocationOrder
+        {
+            LocationId = ordered, RepId = "colm", State = LocationOrderState.Accepted,
+            CapturedAtUtc = DateTimeOffset.UtcNow, SubmittedAtUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+        int[] converted = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await own.ConvertProspectsAsync(DateTimeOffset.UtcNow, CancellationToken.None);
+        }));
+        Assert.Equal(1, converted.Sum());
+        Assert.False(await db.Locations.Where(l => l.Id == ordered).Select(l => l.Customer.IsProspect).SingleAsync());
+
+        // Only one of these can have the lead: two different prospects, or closing it.
+        bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return i % 2 == 0
+                ? (await Leads(own).CloseAsync("colm", contested.Id, $"Reason {i}")).IsSaved
+                : (await Prospects(own).CreateAsync(
+                    "colm", entry with { SubmissionId = Guid.NewGuid(), LeadId = contested.Id })).Prospect is not null;
+        }));
+        Assert.Single(won, isWinner => isWinner);
+        LeadSummary after = (await Leads(db).FindAsync("colm", contested.Id))!;
+        Assert.Equal(after.Prospect is null, after.State == LeadState.Dead);
+
+        async Task<LeadSummary> CaptureAsync() => (await Leads(db).CaptureAsync(
+            "colm", new LeadEntry(Guid.NewGuid(), "New chemist, Main Street Arklow", "Seen from the car", null)))!;
+
+        OrderingDbContext CreateRetryingContext() => new(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+            .Options);
+
+        static LeadStore Leads(OrderingDbContext db) =>
+            new(db, TimeProvider.System, Options.Create(new LeadOptions()));
+
+        static DuplicateStore Duplicates(OrderingDbContext db) => new(
+            db,
+            TimeProvider.System,
+            new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System),
+            Prospects(db));
+
+        static ProspectStore Prospects(OrderingDbContext db) =>
+            new(
+                db, TimeProvider.System, Leads(db), new GeographyStore(db), new RepProductStore(db, TimeProvider.System));
+    }
+
+    [Fact]
     public async Task Should_KeepOneAreaAndPageByTown_When_AManagerSavesTheirAreaTwiceAtOnce()
     {
         await MigrateAsync();
@@ -2214,7 +2394,76 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Should_KeepOneProposal_When_CallsProposeTheSameRangeAtOnce()
+    public async Task Should_KeepOneMultiBranchOrder_When_ItIsStartedAndChangedAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
+        int arklow = (await customers.AddLocationAsync(customer, "Arklow", town)).Location!.Id;
+        int bray = (await customers.AddLocationAsync(customer, "Bray", town)).Location!.Id;
+        await db.Locations.Where(l => l.Id != master)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        StaffMember colm = new("colm", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System)
+            .AssignAsync(new PlaceKey(CoverageLevel.Location, master), colm, "manager", [new ExpectedMove(null, 1)]));
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid balm = (await catalog.TryAddAsync("BALM-1", "Balm", 12m)).Item!.Id;
+        Guid oil = (await catalog.TryAddAsync("OIL-1", "Oil", 12m)).Item!.Id;
+
+        await AssertDoneAsync(Enumerable.Repeat<Func<MultiBranchOrderStore, Task<MultiBranchStatus>>>(
+            store => store.SetBranchesAsync(master, colm.Id, [arklow, bray]), 3));
+        await AssertDoneAsync(new[] { balm, oil, balm }.Select(product => new Func<MultiBranchOrderStore, Task<MultiBranchStatus>>(store =>
+            store.SetLineAsync(master, colm.Id, product, 24m, UnitOfMeasure.Each, [new BranchQuantity(bray, 12m)]))));
+
+        OpenMultiBranchOrder order = (await StoreOn(db).ReadAsync(master, colm.Id)).Order!;
+        Assert.Equal([arklow, bray], order.ChosenIds);
+        Assert.Equal([balm, oil], order.Lines.Select(line => line.ProductId));
+        Assert.All(order.Lines, line => Assert.Equal(new BranchQuantity(bray, 12m), Assert.Single(line.Adjustments)));
+        Assert.Equal(1, await db.MultiBranchOrders.CountAsync());
+
+        // Copies of the request that saves the split make one draft for each branch between them.
+        var reviewed = new ReviewedSplit(order.Id!.Value, order.Revision, order.ChosenIds);
+        Assert.All(
+            await Task.WhenAll(Enumerable.Range(0, 3).Select(async _ =>
+            {
+                await using OrderingDbContext own = CreateContext();
+                return await StoreOn(own).SplitAsync(master, colm.Id, reviewed);
+            })),
+            result => Assert.Equal((MultiBranchStatus.Done, 2), result));
+        Assert.Equal(
+            [arklow, bray], await db.LocationOrders.OrderBy(o => o.LocationId).Select(o => o.LocationId).ToListAsync());
+        Assert.False(await db.MultiBranchOrders.AnyAsync());
+        Assert.False(await db.Set<MultiBranchOrderAdjustment>().AnyAsync());
+
+        async Task AssertDoneAsync(IEnumerable<Func<MultiBranchOrderStore, Task<MultiBranchStatus>>> changes) =>
+            Assert.All(
+                await Task.WhenAll(changes.Select(async change =>
+                {
+                    await using OrderingDbContext own = CreateContext();
+                    return await change(StoreOn(own));
+                })),
+                status => Assert.Equal(MultiBranchStatus.Done, status));
+
+        static MultiBranchOrderStore StoreOn(OrderingDbContext context)
+        {
+            var calendar = new BusinessCalendar(TimeProvider.System);
+            var products = new RepProductStore(context, TimeProvider.System);
+            var coverage = new CoverageStore(
+                context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+            return new MultiBranchOrderStore(
+                context, coverage, new ChainStore(context, coverage, products, calendar), products, calendar,
+                TimeProvider.System);
+        }
+    }
+
+    [Fact]
+    public async Task Should_KeepOneProposalAndOneDecision_When_SeveralAreMadeAtOnce()
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
@@ -2273,7 +2522,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int call = Assert.Single(await db.Calls.Select(c => c.Id).ToListAsync());
 
         // Every page that shows the proposal reads it from SQL Server.
-        WaitingRangeProposals waiting = await new RangeProposalStore(db).ListWaitingAsync();
+        WaitingRangeProposals waiting = await new RangeProposalStore(db, TimeProvider.System).ListWaitingAsync();
         Assert.Equal(1, waiting.Count);
         WaitingRangeProposal proposal = Assert.Single(waiting.Items);
         Assert.Equal(("Christmas", "Everyday"), (Assert.Single(proposal.Assign).Name, Assert.Single(proposal.Remove).Name));
@@ -2285,6 +2534,43 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, products).CorrectAsync(
             master, colm.Id, call, new CallCorrection(0, CallChannel.InPerson, null, []) { RangeIds = [christmas] }));
         Assert.Equal(1, await db.Set<ProposedRangeChange>().CountAsync());
+
+        // Two people confirm it, with two copies each, while the rep corrects the call again.
+        RangeDecision[] confirm = [new(christmas, true, null)];
+        Task<DecideProposalStatus>[] confirming =
+            [.. Enumerable.Range(0, 4).Select(i => DecideAsync($"office-{i % 2}", confirm))];
+        Task<DecideProposalStatus> rejecting = DecideAsync("office-2", [new(christmas, false, "Too late")]);
+        Task<CorrectCallStatus> correcting = CorrectAsync();
+        DecideProposalStatus[] confirmed = await Task.WhenAll(confirming);
+        Assert.Single(confirmed.Append(await rejecting).Distinct(), DecideProposalStatus.Decided);
+        Assert.Contains(await correcting, new[] { CorrectCallStatus.Corrected, CorrectCallStatus.Changed });
+        bool isConfirmed = await rejecting == DecideProposalStatus.Changed;
+        Assert.All(confirmed, status => Assert.Equal(
+            isConfirmed ? DecideProposalStatus.Decided : DecideProposalStatus.Changed, status));
+        RangeProposalDetails decided = (await new RangeProposalStore(db, TimeProvider.System).FindAsync(proposal.Id))!;
+        Assert.Equal(isConfirmed ? RangeProposalStatus.Confirmed : RangeProposalStatus.Rejected, decided.Status);
+        Assert.Equal(
+            isConfirmed ? ["Everyday", "Christmas"] : ["Everyday"], decided.AgreedRanges.Select(range => range.Name));
+
+        // The order pad of the branch has the decision at once. The product is listed in the older range only.
+        RepProductMatches pad = await products.SearchAsync(
+            colm.Id, "gift", excludeUnavailable: true, locationId: branch, separateAgreed: true);
+        Assert.Equal(decided.AgreedRanges.Select(range => range.Name), pad.Agreed.Select(range => range.Name));
+        Assert.Equal(product, Assert.Single(pad.Agreed.SelectMany(range => range.Items)).Id);
+        Assert.Empty(pad.Items);
+
+        async Task<DecideProposalStatus> DecideAsync(string user, RangeDecision[] decisions)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new RangeProposalStore(own, TimeProvider.System).DecideAsync(proposal.Id, user, decisions);
+        }
+
+        async Task<CorrectCallStatus> CorrectAsync()
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new CallCorrectionStore(own, new RepProductStore(own, TimeProvider.System)).CorrectAsync(
+                master, colm.Id, call, new CallCorrection(1, CallChannel.InPerson, "Notes", []) { RangeIds = [christmas] });
+        }
 
         static CallStore CallsOn(OrderingDbContext context) =>
             new(context, CoverageOn(context), new RepProductStore(context, TimeProvider.System), TimeProvider.System);
@@ -2982,12 +3268,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         await using OrderingDbContext db = CreateContext();
         await db.Database.MigrateAsync("AddPromotions");
-        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
+        var product = Guid.NewGuid();
         await db.Database.ExecuteSqlAsync(
             $"""
+             INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice, Unit, MinimumQuantity, QuantityStep, HasLeftRange, MarkedAs)
+             VALUES ({product}, 'SPF-30', 'SPF30', 10, 0, 1, 1, 0, 0);
              INSERT INTO Promotions (Name, NormalizedName, TriggerProductId, TriggerQuantity, TriggerUnit, RewardProductId,
                  RewardQuantity, RewardUnit, RewardPrice, CreatedAtUtc)
-             VALUES ('Summer', 'SUMMER', {product}, 10, 0, {product}, 2, 0, 0, '2026-07-01T23:30:00')
+             VALUES ('Summer', 'SUMMER', {product}, 10, 0, {product}, 2, 0, 0, '2026-07-01T23:30:00');
              """);
 
         await db.Database.MigrateAsync();

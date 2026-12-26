@@ -6,6 +6,9 @@
     LocationDto location = Model.Hub.Location;
     string callName = Model.FollowUpOf is null ? "Call" : "follow-up Call";
     ViewData["Title"] = $"{(Model.IsReview ? "Check" : "Record")} a {callName} at {location.Name}";
+    string? saveAndOrder = Model.Hub.OrderableChain is { } orderable
+        ? $"Save Call, then {orderable.OrderAction.ToLowerInvariant()}"
+        : null;
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -209,8 +212,13 @@ else if (location.IsClosed)
         {
             <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
         }
+        <input type="hidden" name="confirmed" value="true" />
         <div class="actions">
-            <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
+            <button class="btn btn-primary" type="submit">Save Call</button>
+            @if (saveAndOrder is not null)
+            {
+                <button class="btn btn-secondary" type="submit" name="thenBranches" value="true">@saveAndOrder</button>
+            }
             <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
                     asp-route-locationId="@location.Id">Change</button>
         </div>
@@ -297,6 +305,10 @@ else
                 <span class="in-person-only">Stock Check</span>
                 <span class="phone-only">Stock mentioned</span>
             </h2>
+            @if (Model.Hub.Chain is not null)
+            {
+                <p>Only what @location.Name has itself, not its branches.</p>
+            }
             <div class="in-person-only">
                 @if (Model.LastCheckedAt is { } checkedAt)
                 {
@@ -467,6 +479,10 @@ else
             <section class="card stock" id="draft-order">
                 <h2>Draft Order</h2>
                 <p>It is saved with the Call. Clearing Low or removing a product from the list above does not change it.</p>
+                @if (Model.Hub.Chain is not null)
+                {
+                    <p>It is for @location.Name itself, not for its branches.</p>
+                }
                 <ul class="products" role="list">
                     @for (int i = 0; i < Model.Order.Count; i++)
                     {
@@ -565,8 +581,15 @@ else
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
         }
-        <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
-        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
+        <p class="in-person-only">You check a summary before an in-person Call is saved.@(saveAndOrder is null ? null : " From there you can also go on to an order for the branches.")</p>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
+            @if (saveAndOrder is not null)
+            {
+                <button class="btn btn-secondary phone-only" type="submit" name="thenBranches" value="true"
+                        disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">@saveAndOrder</button>
+            }
+        </div>
     </form>
     <script src="~/js/low-stock.js" asp-append-version="true" defer></script>
 }

@@ -20,6 +20,8 @@ internal static class CurrentRoles
             .Select(user => new
             {
                 user.Id,
+                user.FullName,
+                user.Email,
                 user.EmailConfirmed,
                 user.LockoutEnd,
                 Roles = (from membership in db.UserRoles
@@ -32,6 +34,6 @@ internal static class CurrentRoles
         if (account is null || account.Id != subject || !account.EmailConfirmed || account.LockoutEnd > clock.GetUtcNow())
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-        return Results.Ok(new { sub = account.Id, account.Roles });
+        return Results.Ok(new { sub = account.Id, name = account.FullName, email = account.Email, account.Roles });
     }
 }

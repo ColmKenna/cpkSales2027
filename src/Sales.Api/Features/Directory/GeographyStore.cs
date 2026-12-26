@@ -10,7 +10,8 @@ internal sealed record TownSummary(int Id, string Name, string County, string Re
 
 /// <summary>A town with the ids of what it is in, and its position if Head Office has set one.</summary>
 /// <param name="CanDelete">
-///     Whether nothing depends on the town. A town that a rep has ever been assigned to is kept for the history.
+///     Whether nothing depends on the town. A town that a rep has ever been assigned to is kept for the history, and
+///     one with a prospect for the prospect.
 /// </param>
 internal sealed record TownDetails(
     TownSummary Town,
@@ -99,9 +100,23 @@ internal sealed class GeographyStore(OrderingDbContext db)
     public async Task<TownMatches> FindTownsAsync(string startsWith, CancellationToken cancellationToken = default)
     {
         string prefix = NameRules.Normalize(startsWith);
+        return await MatchAsync(db.Towns.Where(t => t.NormalizedName.StartsWith(prefix)), cancellationToken);
+    }
+
+    /// <summary>
+    ///     Finds the towns, in any county, that a text ends with the name of, such as "New chemist, Main Street Arklow".
+    /// </summary>
+    public Task<TownMatches> FindTownsEndingAsync(string text, CancellationToken cancellationToken = default)
+    {
+        string normalized = NameRules.Normalize(text).TrimEnd('.', ' ');
+        return MatchAsync(db.Towns.Where(t => normalized.EndsWith(" " + t.NormalizedName)), cancellationToken);
+    }
+
+    private static async Task<TownMatches> MatchAsync(IQueryable<Town> matching, CancellationToken cancellationToken)
+    {
         const int limit = CursorPagination.DefaultPageLimit;
-        List<TownSummary> towns = await db.Towns.AsNoTracking()
-            .Where(t => !t.IsArchived && t.NormalizedName.StartsWith(prefix))
+        List<TownSummary> towns = await matching.AsNoTracking()
+            .Where(t => !t.IsArchived)
             .OrderBy(t => t.NormalizedName)
             .ThenBy(t => t.County.NormalizedName)
             .ThenBy(t => t.Id)
@@ -125,7 +140,8 @@ internal sealed class GeographyStore(OrderingDbContext db)
                 t.County.Region,
                 LocationCount = db.Locations.Count(l => l.TownId == t.Id),
                 IsInHistory = db.TerritoryAssignments.Any(a => a.TownId == t.Id) ||
-                    db.SpecialistScopeGroups.Any(group => group.TownId == t.Id)
+                    db.SpecialistScopeGroups.Any(group => group.TownId == t.Id),
+                HasProspects = db.Prospects.Any(p => p.TownId == t.Id)
             })
             .SingleOrDefaultAsync(cancellationToken);
         return found is null
@@ -137,7 +153,7 @@ internal sealed class GeographyStore(OrderingDbContext db)
                 found.Town.Position,
                 found.Town.IsArchived,
                 found.LocationCount,
-                CanDelete: found is { LocationCount: 0, IsInHistory: false });
+                CanDelete: found is { LocationCount: 0, IsInHistory: false, HasProspects: false });
     }
 
     /// <summary>

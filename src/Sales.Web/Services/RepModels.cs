@@ -10,11 +10,20 @@ public sealed record RecordedOrderDto(int Id, string State, string Despatched)
 
     public bool IsSubmitted => State != "Draft";
 
+    /// <summary>The name of the Master Location that ordered it for this branch, or null when the location did.</summary>
+    public string? OrderedBy { get; init; }
+
+    /// <summary>
+    ///     Whether the rep can change it as a draft wherever it is for, because they work at the Master Location that
+    ///     ordered it.
+    /// </summary>
+    public bool CanDraftForChain { get; init; }
+
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
     /// <param name="canDraft">Whether the location is the rep's now, and open. A draft elsewhere can only be deleted.</param>
     public string? DescribeAction(bool canDraft) => State switch
     {
-        "Draft" => canDraft ? "Continue" : "Delete",
+        "Draft" => canDraft || CanDraftForChain ? "Continue" : "Delete",
         "Pending" => "Edit",
         _ => null
     };
@@ -214,15 +223,26 @@ public sealed record RepHomeDto(
 /// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 public sealed record RepLocationMatchDto(
     int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
-    bool IsFinishing);
+    bool IsFinishing)
+{
+    /// <summary>Whether it is no customer's yet.</summary>
+    public bool IsProspect { get; init; }
+}
+
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+/// <param name="RangeReview">One of <see cref="RangeProposalStatuses" />, or null when the call proposed no Range changes.</param>
 public sealed record LocationActivityDto(
-    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders)
+    DateTimeOffset At, string? RepName, int? CallId, string? Channel, bool IsFollowUp, RecordedOrderDto[] Orders,
+    string? RangeReview)
 {
     /// <summary>What the call is called on the page, or null when there was none.</summary>
     public string? CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp);
+
+    /// <summary>Such as "Range Review: Partly Confirmed", or null when the call proposed no Range changes.</summary>
+    public string? RangeReviewText =>
+        RangeReview is null ? null : $"Range Review: {RangeProposalStatuses.Describe(RangeReview)}";
 }
 
 /// <param name="IsActive">False when they need a replacement.</param>
@@ -319,8 +339,24 @@ public sealed record RepLocationDto(
     ChainDto? Chain,
     LocationActivityDto[] Recent)
 {
+    /// <summary>Whether it is no customer's yet. The first accepted order changes that.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>The prospect that the signed-in rep saved and that this is the Location of, or null.</summary>
+    public int? ProspectId { get; init; }
+
     /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
     public bool CanRecord => IsAssigned && !Location.IsClosed;
+
+    /// <summary>
+    ///     Its chain when the rep can order for the branches there. A chain without an open branch is ordered for like any
+    ///     other Location.
+    /// </summary>
+    public ChainDto? OrderableChain => CanRecord && Chain is { Branches.Length: > 0 } ? Chain : null;
+
+    /// <summary>Whether the rep took Orders for it at its Master Location.</summary>
+    public bool HasChainOrders => Recent.Any(activity =>
+        activity.RepName is null && Array.Exists(activity.Orders, order => order.OrderedBy is not null));
 }
 
 /// <summary>The price of one unit on a line with at least this quantity.</summary>
@@ -423,7 +459,17 @@ public sealed record RepProductDto(
     public string? Notice => AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy);
 }
 
-public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore);
+public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore)
+{
+    /// <summary>
+    ///     What matches in each Agreed Range of a branch, the oldest first. A product is listed once, so what is here is
+    ///     not in Items. Empty when it was not asked for, or when the location has none.
+    /// </summary>
+    public AgreedProductsDto[] Agreed { get; init; } = [];
+}
+
+/// <summary>The first products that match a search in an Agreed Range, without those that an older one has.</summary>
+public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, bool HasMore);
 public sealed record RepCategoryDto(int Id, string[] Path);
 public sealed record RepRangeDto(int Id, string Name);
 
@@ -637,6 +683,24 @@ public sealed record DraftOrderDto(
 {
     public bool IsPending => State == "Pending";
 
+    /// <summary>Whether the Location is a prospect's, which accepting the Order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>Whether the rep flagged this Order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this Order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
+    /// <summary>When Head Office rejected this Order, or null.</summary>
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Reason shown when Head Office rejects the Order. HoldNote is never sent to reps.</summary>
+    public string? RejectionReason { get; init; }
+
+    /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
+    public OrderingMasterDto? OrderedBy { get; init; }
+
     /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
     public decimal DiscountPercent { get; init; }
 
@@ -658,6 +722,9 @@ public sealed record DraftOrderDto(
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
+
+/// <param name="CanOpen">Whether the rep may work there now.</param>
+public sealed record OrderingMasterDto(int Id, string Name, string Town, bool CanOpen);
 
 /// <summary>An order as a page showed it. The change is refused if the order has been submitted or closed since.</summary>
 internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
@@ -834,6 +901,7 @@ public sealed record SavedNotSuppliedDto(DateTimeOffset? ToldAt, DateTimeOffset?
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the location did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
 /// <param name="NotSupplied">Null when the order lost nothing at its cut-off.</param>
 public sealed record SavedOrderRecordDto(
@@ -846,11 +914,27 @@ public sealed record SavedOrderRecordDto(
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
     string? RepName,
+    string? OrderedBy,
     OrderCallDto? Call,
     SavedNotSuppliedDto? NotSupplied,
     SavedOrderLineDto[] Lines,
     OrderOfferDto[] Offers)
 {
+    /// <summary>Whether the Location is a prospect's, which accepting an Order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>Whether the rep flagged this Order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this Order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
+    /// <summary>When Head Office rejected this Order, or null.</summary>
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Reason shown when Head Office rejects the Order. HoldNote is never sent to reps.</summary>
+    public string? RejectionReason { get; init; }
+
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
 
@@ -863,6 +947,8 @@ public sealed record SavedOrderRecordDto(
     public string? StateText => (State, Despatched) switch
     {
         ("Pending", _) => "Submitted, and waiting for the order cut-off.",
+        ("Held", _) => "On hold — we'll be in touch",
+        ("Rejected", _) => "Rejected by Head Office. Nothing on this Order will be supplied.",
         (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
         (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
         ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",

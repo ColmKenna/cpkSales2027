@@ -1,0 +1,99 @@
+@page "/head-office/range-proposals/{proposalId:int}"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.DecideRangeProposalModel
+@{
+    RangeProposalDetailsDto proposal = Model.Proposal;
+    ViewData["Title"] = $"Range Proposal for {proposal.Customer.Name}";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Range Proposal</span>
+</nav>
+<h1>Range Proposal</h1>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>Chain</h2>
+    <dl class="summary">
+        <dt>Master Location</dt>
+        <dd><a asp-page="./LocationDetails" asp-route-customerId="@proposal.Customer.Id" asp-route-locationId="@proposal.Location.Id">@proposal.Customer.Name: @proposal.Location.FullName</a>, with @proposal.BranchesText</dd>
+        <dt>Proposed</dt>
+        <dd>@WaitingRangeProposalDto.Format(proposal.ProposedAt) by @proposal.RepName</dd>
+        <dt>Status</dt>
+        <dd>@proposal.StatusText@(proposal.DecidedAt is { } decidedAt ? $" on {WaitingRangeProposalDto.Format(decidedAt)}" : null)</dd>
+        <dt>Agreed Ranges now</dt>
+        <dd>@(proposal.AgreedRanges.Length == 0 ? "None" : ProposedRangeDto.Describe(proposal.AgreedRanges))</dd>
+    </dl>
+</section>
+@if (proposal.IsWaiting)
+{
+    <form method="post" class="card range-decisions" asp-route-proposalId="@proposal.Id">
+        <h2>Decide each Range</h2>
+        <p>The rep agreed these changes with the chain's buyer. What you confirm applies to the whole chain at once. A decision can't be changed here afterwards, but the rep can propose the Range again.</p>
+        <ul class="products" role="list">
+            @for (int i = 0; i < proposal.Changes.Length; i++)
+            {
+                RangeProposalChangeDto change = proposal.Changes[i];
+                DecideRangeProposalModel.Choice choice = Model.Choices[i];
+                string decision = DecideRangeProposalModel.DecisionField(i);
+                string reason = DecideRangeProposalModel.ReasonField(i);
+                <li>
+                    <div>
+                        <strong>@change.Text</strong>
+                        @if (!change.CanConfirm)
+                        {
+                            <div class="source">It was archived after the rep proposed it, so it can't be added. Reject it, or make the <a asp-page="./RangeDetails" asp-route-rangeId="@change.Range.Id">Range</a> active again first.</div>
+                        }
+                    </div>
+                    <input type="hidden" name="Choices[@i].RangeId" value="@change.Range.Id" />
+                    <fieldset class="choices" aria-describedby="decision-error-@i">
+                        <legend class="sr-only">@change.Text</legend>
+                        @if (change.CanConfirm)
+                        {
+                            <label><input type="radio" name="@decision" value="@DecideRangeProposalModel.Confirm" checked="@(choice.Decision == DecideRangeProposalModel.Confirm)" /> Confirm</label>
+                        }
+                        <label><input type="radio" name="@decision" value="@DecideRangeProposalModel.Reject" checked="@(choice.Decision == DecideRangeProposalModel.Reject)" /> Reject</label>
+                        <span id="decision-error-@i" asp-validation-for="Choices[i].Decision"></span>
+                    </fieldset>
+                    <div class="field reject-only">
+                        <label for="reason-@i">Reason for rejecting it<span class="sr-only">: @change.Text</span></label>
+                        <input id="reason-@i" name="@reason" value="@choice.Reason" maxlength="@CallLimits.MaxRejectionReasonLength" autocomplete="off"
+                               aria-describedby="reason-hint-@i reason-error-@i" aria-invalid="@InvalidField(reason)" />
+                        <span class="source" id="reason-hint-@i">The rep sees this on the Call.</span>
+                        <span id="reason-error-@i" asp-validation-for="Choices[i].Reason"></span>
+                    </div>
+                </li>
+            }
+        </ul>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Save decision</button>
+            <a class="btn btn-secondary" asp-page="./Worklist">Cancel</a>
+        </div>
+    </form>
+}
+else
+{
+    <section class="card">
+        <h2>What was decided</h2>
+        <ul class="products" role="list">
+            @foreach (RangeProposalChangeDto change in proposal.Changes)
+            {
+                <li>
+                    <div>
+                        <div>@change.Text</div>
+                        @if (change.RejectionReason is not null)
+                        {
+                            <div class="source">Reason: @change.RejectionReason</div>
+                        }
+                    </div>
+                    <strong>@change.DecisionText</strong>
+                </li>
+            }
+        </ul>
+    </section>
+}

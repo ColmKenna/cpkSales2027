@@ -8,7 +8,14 @@ using Sales.Api.Features.Pricing;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>What identifies a product on a saved call or order.</summary>
-internal sealed record SavedProduct(string Sku, string Name);
+internal sealed record SavedProduct(string Sku, string Name)
+{
+    /// <summary>Sorts what has a product by its name. Products that the reader may not see have none, so they come last.</summary>
+    public static IEnumerable<T> InNameOrder<T>(IEnumerable<T> lines, Func<T, SavedProduct?> product) =>
+        lines.OrderBy(line => product(line) is null)
+            .ThenBy(line => product(line)?.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(line => product(line)?.Sku, StringComparer.Ordinal);
+}
 
 /// <summary>
 ///     A product on a saved call. Product is null when the reader may not see it. Unit is what the count is in.
@@ -17,8 +24,9 @@ internal sealed record SavedStockLine(
     Guid ProductId, SavedProduct? Product, decimal? Count, UnitOfMeasure Unit, bool IsLow);
 
 /// <summary>
-///     A competitor note on a saved call. Products has a null for each one that the reader may not see. CategoryPath
-///     is from the top of the tree down, and null when Link is not a category or the reader may not see it.
+///     A competitor note on a saved call, or a note about what a prospect sells. Products has a null for each one that
+///     the reader may not see. CategoryPath is from the top of the tree down, and null when Link is not a category or
+///     the reader may not see it.
 /// </summary>
 internal sealed record SavedCompetitorNote(
     int Number,
@@ -27,6 +35,10 @@ internal sealed record SavedCompetitorNote(
     IReadOnlyList<SavedProduct?> Products,
     IReadOnlyList<string>? CategoryPath);
 
+/// <summary>A note as it is stored, before it is decided what the reader may see of its link.</summary>
+internal sealed record LinkedNote(
+    int Number, string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId);
+
 /// <summary>What a rep recorded on a call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on this call. A correction keeps it that way.</param>
 /// <param name="Choices">The campaign's Outcome List, which a correction can choose from.</param>
@@ -34,12 +46,21 @@ internal sealed record SavedOutcome(
     CampaignSummary Campaign, int OutcomeId, bool CompletedVisit, IReadOnlyList<CampaignOutcomeSummary> Choices);
 
 /// <summary>What a rep asked Head Office on a call to change about the ranges of a chain.</summary>
-/// <param name="IsWaiting">Whether Head Office has still to decide it. Until then the rep can take changes off.</param>
+/// <param name="Status">What Head Office decided. While it is only proposed, the rep can take changes off.</param>
+/// <param name="DecidedAt">When they decided it, in the reps' local time, or null.</param>
 /// <param name="Changes">The ranges to assign first, each group by name.</param>
-internal sealed record SavedRangeReview(bool IsWaiting, IReadOnlyList<SavedRangeChange> Changes);
+internal sealed record SavedRangeReview(
+    RangeProposalStatus Status, DateTimeOffset? DecidedAt, IReadOnlyList<SavedRangeChange> Changes);
 
 /// <param name="Name">Null when the reader may not see the range.</param>
-internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind);
+internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind)
+{
+    /// <summary>Whether Head Office confirmed it or rejected it, or null while they have not decided.</summary>
+    public bool? IsConfirmed { get; init; }
+
+    /// <summary>Why they rejected it. Null too when the reader may not see the range, because it can be named there.</summary>
+    public string? RejectionReason { get; init; }
+}
 
 /// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
@@ -209,8 +230,8 @@ internal sealed record SavedNotSupplied(
 internal sealed record OrderCall(int Id, CallChannel Channel);
 
 /// <summary>
-///     A submitted order and its state now. RepName is who took it, or null when the reader did. Call is null when
-///     it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. NotSupplied is
+///     A submitted order and its state now. RepName is who took it, or null when the reader did. OrderedBy is the
+///     Master Location that ordered it for this branch, or null when the location did. Call is null when it was taken without one. CutOffAt is when a pending order is accepted, and null for any other. NotSupplied is
 ///     null when the order lost nothing at its cut-off. The times are in the reps' local time.
 /// </summary>
 internal sealed record SavedOrderRecord(
@@ -223,10 +244,27 @@ internal sealed record SavedOrderRecord(
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
     string? RepName,
+    string? OrderedBy,
     OrderCall? Call,
     SavedNotSupplied? NotSupplied,
     IReadOnlyList<SavedOrderLine> Lines,
-    IReadOnlyList<SavedOffer> Offers);
+    IReadOnlyList<SavedOffer> Offers)
+{
+    /// <summary>Whether the location is a prospect's, which accepting an order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
+    /// <summary>When Head Office rejected this order, or null.</summary>
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Reason shown to reps and customers when the order is rejected. HoldNote is never exposed here.</summary>
+    public string? RejectionReason { get; init; }
+}
 
 /// <summary>
 ///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
@@ -253,14 +291,12 @@ internal sealed class SavedRecordStore(
                 c.FollowUpOfId,
                 c.OneOffVisitId,
                 Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList(),
-                Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new
-                {
+                Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
                     note.Number,
                     note.Text,
                     note.Link,
-                    ProductIds = note.Products.Select(product => product.ProductId).ToList(),
-                    note.CategoryId
-                }).ToList()
+                    note.Products.Select(product => product.ProductId).ToList(),
+                    note.CategoryId)).ToList()
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
@@ -301,11 +337,7 @@ internal sealed class SavedRecordStore(
                 c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
         ];
         Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
-            repId,
-            [.. call.Stock.Select(line => line.ProductId).Union(call.Notes.SelectMany(note => note.ProductIds))],
-            cancellationToken);
-        IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await products.ReadCategoryPathsAsync(
-            repId, [.. call.Notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+            repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
 
         // What the rep found out comes before what nobody checked.
         return new SavedCallRecord(
@@ -318,20 +350,13 @@ internal sealed class SavedRecordStore(
             call.RepId == repId ? null : call.RepName,
             call.PitchNotes,
             [
-                .. InNameOrder(
+                .. SavedProduct.InNameOrder(
                         call.Stock.Select(line => new SavedStockLine(
                             line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.Unit, line.IsLow)),
                         line => line.Product)
                     .OrderBy(line => line is { Count: null, IsLow: false })
             ],
-            [
-                .. call.Notes.Select(note => new SavedCompetitorNote(
-                    note.Number,
-                    note.Text,
-                    note.Link,
-                    [.. InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
-                    note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
-            ],
+            await products.DescribeNotesAsync(repId, call.Notes, cancellationToken),
             outcomes,
             call.OneOffVisitId is { } oneOffId
                 ? await db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
@@ -351,19 +376,30 @@ internal sealed class SavedRecordStore(
             .Where(p => p.CallId == callId)
             .Select(p => new
             {
-                IsWaiting = p.DecidedAtUtc == null,
-                Changes = p.Changes.Select(change => new SavedRangeChange(
+                p.DecidedAtUtc,
+                Changes = p.Changes.Select(change => new
+                {
                     change.RangeId,
-                    nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
-                    change.Kind)).ToList()
+                    Name = nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
+                    change.Kind,
+                    change.IsConfirmed,
+                    change.RejectionReason
+                }).ToList()
             })
             .SingleOrDefaultAsync(cancellationToken);
         return proposal is null
             ? null
             : new SavedRangeReview(
-                proposal.IsWaiting,
+                RangeProposal.StatusOf([.. proposal.Changes.Select(change => change.IsConfirmed)]),
+                proposal.DecidedAtUtc is { } decidedAt ? BusinessCalendar.ToLocal(decidedAt) : null,
                 [
-                    .. proposal.Changes.OrderBy(change => change.Kind)
+                    .. proposal.Changes
+                        .Select(change => new SavedRangeChange(change.RangeId, change.Name, change.Kind)
+                        {
+                            IsConfirmed = change.IsConfirmed,
+                            RejectionReason = change.Name is null ? null : change.RejectionReason
+                        })
+                        .OrderBy(change => change.Kind)
                         .ThenBy(change => change.Name is null)
                         .ThenBy(change => change.Name, StringComparer.OrdinalIgnoreCase)
                 ]);
@@ -386,6 +422,12 @@ internal sealed class SavedRecordStore(
                 o.AcceptedAtUtc,
                 o.RepId,
                 RepName = o.Rep.Name,
+                o.Location.Customer.IsProspect,
+                o.IsFlagged,
+                o.FlagNote,
+                o.RejectedAtUtc,
+                o.RejectionReason,
+                OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
                 {
@@ -435,7 +477,7 @@ internal sealed class SavedRecordStore(
                 order.NotSupplied[0].ToldAtUtc is { } told ? BusinessCalendar.ToLocal(told) : null,
                 settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
                 [
-                    .. InNameOrder(
+                    .. SavedProduct.InNameOrder(
                         order.NotSupplied.OrderBy(line => line.IsFree).ThenBy(line => line.IsReward).Select(line => new RepNotSuppliedLine(
                             line.ProductId,
                             visible.GetValueOrDefault(line.ProductId),
@@ -459,15 +501,23 @@ internal sealed class SavedRecordStore(
                 ? BusinessCalendar.ToLocal(cutOff.NextAfter(pendingSince))
                 : null,
             order.RepId == repId ? null : order.RepName,
+            order.OrderedBy,
             order.Call,
             notSupplied,
             [
-                .. InNameOrder(
+                .. SavedProduct.InNameOrder(
                     order.Lines.OrderBy(line => line.DespatchOrder).Select(line => SavedOrderLine.From(
                         line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
             ],
-            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines));
+            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines))
+        {
+            IsProspect = order.IsProspect,
+            IsFlagged = order.IsFlagged,
+            FlagNote = order.FlagNote,
+            RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
+            RejectionReason = order.RejectionReason
+        };
     }
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
@@ -484,10 +534,4 @@ internal sealed class SavedRecordStore(
         string repId, Guid[] productIds, CancellationToken cancellationToken) =>
         (await products.ReadAsync(repId, productIds, cancellationToken))
         .ToDictionary(product => product.Id, product => new SavedProduct(product.Sku, product.Name));
-
-    // Products that the reader may not see have no name to sort by, so they come last.
-    private static IEnumerable<T> InNameOrder<T>(IEnumerable<T> lines, Func<T, SavedProduct?> product) =>
-        lines.OrderBy(line => product(line) is null)
-            .ThenBy(line => product(line)?.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(line => product(line)?.Sku, StringComparer.Ordinal);
 }

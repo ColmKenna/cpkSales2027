@@ -12,6 +12,7 @@ internal static class RepHomeEndpoints
         services.AddOptions<OrderCutOffOptions>().BindConfiguration(OrderCutOffOptions.SectionName).ValidateOnStart();
         services.AddSingleton<OrderCutOff>();
         services.AddScoped<OrderAcceptanceStore>();
+        services.AddScoped<OrderHoldStore>();
         services.AddHostedService<OrderAcceptanceService>();
         services.AddScoped<HeadOfficeOrderStore>();
         services.AddScoped<DespatchStore>();
@@ -29,6 +30,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<OneOffStore>();
         services.AddScoped<DueReasonTypeStore>();
         services.AddScoped<ChainStore>();
+        services.AddScoped<MultiBranchOrderStore>();
         services.AddScoped<RangeProposalStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();

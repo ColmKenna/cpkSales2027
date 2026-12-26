@@ -65,25 +65,7 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
             DateTimeOffset now = timeProvider.GetUtcNow();
             if (isClosed && closure is null)
             {
-                db.PermanentClosures.Add(
-                    new PermanentClosure { LocationId = locationId, ClosedById = userId, ClosedAtUtc = now });
-
-                // A draft that a rep is submitting right now has passed its checks already. The new revision makes it
-                // start again, and then it finds the location closed.
-                await db.LocationOrders
-                    .Where(order => order.LocationId == locationId && order.State == LocationOrderState.Draft)
-                    .ExecuteUpdateAsync(
-                        order => order.SetProperty(o => o.Revision, o => o.Revision + 1), cancellation);
-
-                // A recurring visit whose period has not begun was never due, so nothing is left of it.
-                DateOnly today = _calendar.Today;
-                await db.VisitDues
-                    .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open &&
-                        !due.IsOneOff && due.StartsOn > today)
-                    .ExecuteDeleteAsync(cancellation);
-                await db.VisitDues.Where(due => due.LocationId == locationId && due.State == VisitDueState.Open)
-                    .ExecuteUpdateAsync(
-                        due => due.SetProperty(d => d.State, VisitDueState.Cancelled), cancellation);
+                await db.CloseForGoodAsync(locationId, userId, now, cancellation);
             }
             else if (!isClosed && closure is not null)
             {
@@ -93,4 +75,35 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
             await db.SaveChangesAsync(cancellation);
             return await FindAsync(customerId, locationId, cancellation);
         }, cancellationToken);
+}
+
+internal static class ClosingForGood
+{
+    /// <summary>
+    ///     Closes an open location for good and cancels the visits that it is waiting for, as part of a serializable
+    ///     transaction. Saving the closure is left to the caller.
+    /// </summary>
+    public static async Task CloseForGoodAsync(
+        this OrderingDbContext db, int locationId, string userId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        db.PermanentClosures.Add(
+            new PermanentClosure { LocationId = locationId, ClosedById = userId, ClosedAtUtc = now });
+
+        // A draft that a rep is submitting right now has passed its checks already. The new revision makes it
+        // start again, and then it finds the location closed.
+        await db.LocationOrders
+            .Where(order => order.LocationId == locationId && order.State == LocationOrderState.Draft)
+            .ExecuteUpdateAsync(
+                order => order.SetProperty(o => o.Revision, o => o.Revision + 1), cancellationToken);
+
+        // A recurring visit whose period has not begun was never due, so nothing is left of it.
+        DateOnly today = BusinessCalendar.DayOf(now);
+        await db.VisitDues
+            .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open &&
+                !due.IsOneOff && due.StartsOn > today)
+            .ExecuteDeleteAsync(cancellationToken);
+        await db.VisitDues.Where(due => due.LocationId == locationId && due.State == VisitDueState.Open)
+            .ExecuteUpdateAsync(
+                due => due.SetProperty(d => d.State, VisitDueState.Cancelled), cancellationToken);
+    }
 }

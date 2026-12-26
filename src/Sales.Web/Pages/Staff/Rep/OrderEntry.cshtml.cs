@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
@@ -53,6 +54,12 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>Null until the first product starts the order.</summary>
     [BindProperty(SupportsGet = true)] public int? OrderId { get; set; }
 
+    /// <summary>
+    ///     The Master Location that ordered it, when the rep can go back there to the Orders for its other branches. The page
+    ///     sends it along, because an order that is gone can no longer say.
+    /// </summary>
+    [BindProperty] public int? MasterId { get; set; }
+
     [BindProperty(SupportsGet = true)] public string? Tab { get; set; }
     [BindProperty(SupportsGet = true)] public string? Search { get; set; }
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
@@ -104,6 +111,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public string? OverrideReason { get; set; }
 
+    [BindProperty] public bool IsFlagged { get; set; }
+
+    [BindProperty] public string? FlagNote { get; set; }
+
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
     /// <summary>The offers that applied on the page that the rep submitted.</summary>
@@ -125,6 +136,17 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     ///     products, so that the rep learns why. Those that are coming back are always listed.
     /// </summary>
     public RepProductMatchesDto? Found { get; private set; }
+
+    /// <summary>Whether the order pad lists only the products that match what the rep chose or typed.</summary>
+    internal bool IsNarrowed =>
+        !string.IsNullOrWhiteSpace(Search) || CategoryId is not null || RangeId is not null || BrandId is not null;
+
+    /// <summary>
+    ///     The Agreed Ranges to list above the other products. While the rep narrows the order pad, those without a match
+    ///     are left out.
+    /// </summary>
+    internal AgreedProductsDto[] AgreedSections =>
+        [.. (Found?.Agreed ?? []).Where(range => !IsNarrowed || range.Items.Length > 0)];
 
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
@@ -299,6 +321,37 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             : ShowAgain(result.Value, productId);
     }
 
+    public async Task<IActionResult> OnPostFlagAsync(CancellationToken cancellationToken)
+    {
+        if (OrderId is not { } orderId)
+            return BadRequest();
+
+        string? note = IsFlagged && !string.IsNullOrWhiteSpace(FlagNote) ? FlagNote.Trim() : null;
+        if (note?.Length > CallLimits.MaxOrderFlagNoteLength)
+        {
+            ModelState.AddModelError(nameof(FlagNote),
+                $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
+            return await ShowAsync(cancellationToken);
+        }
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
+            api.SetOrderFlagAsync(new SeenOrder(LocationId, orderId, WasPending), IsFlagged, note, cancellationToken));
+        if (result.Value is not null)
+        {
+            StatusMessage = IsFlagged ? "Flagged this Order for Head Office." : "Removed the Head Office flag.";
+            return RedirectToPage("./OrderEntry", AtTab(ReviewTab));
+        }
+
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(nameof(FlagNote),
+                $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
+            return await ShowAsync(cancellationToken);
+        }
+
+        return await ShowFailureAsync(result.StatusCode, "The flag was not saved.", cancellationToken);
+    }
+
     /// <summary>Submits the order as the rep reviewed it. Submitting it twice is safe.</summary>
     public async Task<IActionResult> OnPostSubmitAsync(CancellationToken cancellationToken)
     {
@@ -325,7 +378,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (result.Value is not null)
         {
             StatusMessage = $"Order {orderId} submitted. It is Pending until the next order cut-off, and you can edit or cancel it until then.";
-            return RedirectToPage("./LocationHub", new { LocationId });
+            return GoBack();
         }
 
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
@@ -577,8 +630,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     private RedirectToPageResult Leave(string message)
     {
         StatusMessage = message;
-        return RedirectToPage("./LocationHub", new { LocationId });
+        return GoBack();
     }
+
+    private RedirectToPageResult GoBack() => RedirectToPage("./LocationHub", new { LocationId = MasterId ?? LocationId });
 
     // The rep comes back to the product that they changed, or to the offers when the change took any away.
     private RedirectToPageResult ShowAgain(ChangedOrderDto changed, Guid productId, bool isFree = false)
@@ -644,7 +699,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken));
         if (order.StatusCode == HttpStatusCode.Conflict && OrderId is { } closedId)
         {
-            ProblemMessage = $"You can no longer change Order {closedId}, because it was accepted or cancelled.";
+            ProblemMessage = $"You can no longer change Order {closedId}, because it is on hold, accepted, rejected or cancelled.";
             return RedirectToPage("./SavedOrder", new { LocationId, orderId = closedId });
         }
 
@@ -657,6 +712,12 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (order.Value is null)
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
+        MasterId = Order.OrderedBy is { CanOpen: true } master ? master.Id : null;
+        if (ModelState.GetFieldValidationState(nameof(FlagNote)) != ModelValidationState.Invalid)
+        {
+            IsFlagged = Order.IsFlagged;
+            FlagNote = Order.FlagNote;
+        }
 
         // The rep may have stopped being a Specialist for the brand since the page opened.
         if (!Order.SpecialistBrands.Any(brand => brand.Id == BrandId))
@@ -684,7 +745,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 Pages,
                 cancellationToken,
                 excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-                brandId: BrandId);
+                brandId: BrandId,
+                separateAgreed: true);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)
@@ -751,6 +813,6 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         RepProductDto? FindShown(Guid id) =>
             FindLine(id)?.Product ??
             Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == id)?.Product ??
-            Array.Find(Found?.Items ?? [], item => item.Id == id);
+            Array.Find([.. (Found?.Agreed ?? []).SelectMany(range => range.Items), .. Found?.Items ?? []], item => item.Id == id);
     }
 }

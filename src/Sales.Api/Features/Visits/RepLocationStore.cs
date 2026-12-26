@@ -11,7 +11,11 @@ namespace Sales.Api.Features.Visits;
 /// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 internal sealed record RepLocationMatch(
     int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
-    bool IsFinishing);
+    bool IsFinishing)
+{
+    /// <summary>Whether it is no customer's yet.</summary>
+    public bool IsProspect { get; init; }
+}
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -26,7 +30,11 @@ internal sealed record LocationActivity(
     int? CallId,
     CallChannel? Channel,
     bool IsFollowUp,
-    IReadOnlyList<RecordedOrder> Orders);
+    IReadOnlyList<RecordedOrder> Orders)
+{
+    /// <summary>What Head Office decided about the range changes that the call proposed, or null when it proposed none.</summary>
+    public RangeProposalStatus? RangeReview { get; init; }
+}
 
 /// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
 internal sealed record RepMainContact(string Name, bool IsActive);
@@ -64,7 +72,14 @@ internal sealed record RepLocation(
     DateTimeOffset? ClosedAt,
     IReadOnlyList<VisitDueSummary> VisitsDue,
     Chain? Chain,
-    IReadOnlyList<LocationActivity> Recent);
+    IReadOnlyList<LocationActivity> Recent)
+{
+    /// <summary>Whether it is no customer's yet. The first accepted order changes that.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>The prospect that the reader saved and that this is the location of, or null. It stays after it became a customer.</summary>
+    public int? ProspectId { get; init; }
+}
 
 /// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
 internal sealed class RepLocationStore(
@@ -88,7 +103,9 @@ internal sealed class RepLocationStore(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
         IQueryable<Location> owned = coverage.OwnedBy(repId);
-        IQueryable<Location> assigned = coverage.AssignedTo(repId);
+        // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
+        IQueryable<Location> assigned = coverage.AssignedTo(repId)
+            .Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
         IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
         IQueryable<VisitCover> covers = db.CoversNow(calendar.Today).Where(cover => cover.RepId == repId);
         IQueryable<VisitDue> left = db.LeftVisits(repId, calendar.Today);
@@ -113,7 +130,7 @@ internal sealed class RepLocationStore(
                 l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
                 !owned.Any(own => own.Id == l.Id) && matches.Any(match => match.LocationId == l.Id),
                 covers.Where(cover => cover.LocationId == l.Id).Select(cover => cover.AbsentRepName).FirstOrDefault(),
-                left.Any(due => due.LocationId == l.Id)))
+                left.Any(due => due.LocationId == l.Id)) { IsProspect = l.Customer.IsProspect })
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -194,7 +211,13 @@ internal sealed class RepLocationStore(
                 closedAt,
                 visitsDue,
                 chain,
-                recent))
+                recent)
+            {
+                IsProspect = l.Customer.IsProspect,
+                ProspectId = db.Prospects.Where(p => p.LocationId == l.Id && p.RepId == repId)
+                    .Select(p => (int?)p.Id)
+                    .FirstOrDefault()
+            })
             .SingleOrDefaultAsync(cancellationToken);
     }
 
@@ -228,6 +251,14 @@ internal sealed class RepLocationStore(
             .ThenBy(order => order.Id)
             .Select(order => new { order.CallId, Order = new RecordedOrder(order.Id, order.State, order.Despatched) })
             .ToListAsync(cancellationToken);
+        var reviews = await db.RangeProposals.AsNoTracking()
+            .Where(proposal => callIds.Contains(proposal.CallId))
+            .Select(proposal => new
+            {
+                proposal.CallId, Confirmed = proposal.Changes.Select(change => change.IsConfirmed).ToList()
+            })
+            .ToDictionaryAsync(proposal => proposal.CallId, proposal => proposal.Confirmed, cancellationToken);
+        IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
         var onTheirOwn = await orders
             .Where(order => order.CallId == null)
             .OrderByDescending(order => order.CapturedAtUtc)
@@ -239,6 +270,8 @@ internal sealed class RepLocationStore(
                 order.CapturedAtUtc,
                 order.State,
                 order.Despatched,
+                OrderedBy = order.OrderedBy!.Name,
+                CanDraftForChain = order.OrderedById != null && draftable.Any(o => o.Id == order.Id),
                 order.RepId,
                 RepName = order.Rep.Name
             })
@@ -254,14 +287,24 @@ internal sealed class RepLocationStore(
                     call.Id,
                     call.Channel,
                     call.IsFollowUp,
-                    [.. ordersByCall[call.Id]]))
+                    [.. ordersByCall[call.Id]])
+                {
+                    RangeReview = reviews.TryGetValue(call.Id, out List<bool?>? confirmed)
+                        ? RangeProposal.StatusOf(confirmed)
+                        : null
+                })
                 .Concat(onTheirOwn.Select(order => new LocationActivity(
                     BusinessCalendar.ToLocal(order.CapturedAtUtc),
                     order.RepId == repId ? null : order.RepName,
                     null,
                     null,
                     false,
-                    [new RecordedOrder(order.Id, order.State, order.Despatched)])))
+                    [
+                        new RecordedOrder(order.Id, order.State, order.Despatched)
+                        {
+                            OrderedBy = order.OrderedBy, CanDraftForChain = order.CanDraftForChain
+                        }
+                    ])))
                 .OrderByDescending(activity => activity.At)
                 .Take(RecentLimit)
         ];

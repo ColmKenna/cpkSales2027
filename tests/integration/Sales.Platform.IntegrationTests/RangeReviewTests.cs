@@ -62,7 +62,7 @@ public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Its Range changes wait for Head Office.", after);
         Assert.Contains("Add: Flow Christmas, Flow summer", after);
         string worklist = await ReadAsync(office, Worklist);
-        Assert.Contains("Range Proposals (1)", worklist);
+        Assert.Matches(@"Range Proposals \([1-9]", worklist);
         Assert.True(worklist.IndexOf("Range Proposals", StringComparison.Ordinal) < worklist.IndexOf("<h2>Orders", StringComparison.Ordinal));
         Assert.Contains("Add: Flow Christmas, Flow summer", worklist);
         Assert.Contains("Remove: Flow everyday", worklist);
@@ -95,6 +95,123 @@ public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
         }
 
         Assert.DoesNotContain("Flow summer", await ReadAsync(office, Worklist));
+    }
+
+    [Fact]
+    public async Task Should_ShowTheRepEachDecision_When_HeadOfficeDecidesTheProposal()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        using HttpClient office = site.Browser(site.CreateAccount(["Head Office User"]));
+        (int everyday, int christmas, int summer) = await AddChainAsync(master, "Decided");
+        int proposal = await ProposeAsync(rep, master, everyday, christmas, summer);
+        string page = $"/head-office/range-proposals/{proposal}";
+        Assert.Contains($@"href=""{page}""", await ReadAsync(office, Worklist));
+
+        string form = await ReadAsync(office, page);
+        Assert.Contains("Add Decided Christmas", form);
+        Assert.Contains("Remove Decided everyday", form);
+        Assert.Contains("with 1 branch", form);
+        Assert.DoesNotContain("checked", form);
+        (string, string)[] ranges =
+        [
+            ("Choices[0].RangeId", $"{christmas}"), ("Choices[1].RangeId", $"{summer}"), ("Choices[2].RangeId", $"{everyday}"),
+            ("Choices[0].Decision", "Confirm"), ("Choices[2].Decision", "Reject")
+        ];
+        string incomplete = await PostPageAsync(office, page, form, ranges);
+        Assert.Contains("Nothing is decided yet.", incomplete);
+        Assert.Contains("Choose Confirm or Reject", incomplete);
+        Assert.Contains("Enter a reason, which the rep will see", incomplete);
+
+        // A Range that is archived before the decision can't be added any more.
+        await SetArchivedAsync(summer, true);
+        (string, string)[] complete =
+            [.. ranges, ("Choices[1].Decision", "Confirm"), ("Choices[2].Reason", " Contracted until year end ")];
+        string archived = await PostPageAsync(office, page, form, complete);
+        Assert.Contains("Your decision was not saved", archived);
+        Assert.Contains("It was archived after the rep proposed it", archived);
+        Assert.Contains(@"value=""Contracted until year end""", archived);
+        await SetArchivedAsync(summer, false);
+
+        for (int i = 0; i < 2; i++)
+        {
+            using HttpResponseMessage saved = await PostAsync(office, page, form, complete);
+            Assert.Equal(Worklist, saved.Headers.Location?.OriginalString);
+        }
+
+        string worklist = await ReadAsync(office, Worklist);
+        Assert.Contains("Partly Confirmed: the Range Proposal for", worklist);
+        Assert.DoesNotContain($@"href=""{page}""", worklist);
+        string late = await PostPageAsync(office, page, form, [.. ranges, ("Choices[1].Decision", "Confirm"), ("Choices[2].Reason", "Late")]);
+        Assert.Contains("Your decision was not saved", late);
+        Assert.Contains("Reason: Contracted until year end", late);
+        Assert.DoesNotContain("Save decision", late);
+
+        string hub = $"/rep/locations/{master}";
+        string after = await ReadAsync(browser, hub);
+        Assert.Contains("Range Review: Partly Confirmed", after);
+        Assert.DoesNotContain("Waiting for Head Office", after);
+        Assert.Matches("(?s)id=\"agreed-ranges\".*Decided everyday.*Decided Christmas.*Decided summer", after);
+        string call = await ReadAsync(browser, $"{hub}/calls/{await ReadCallIdAsync(master)}");
+        Assert.Contains("<strong>Partly Confirmed</strong> by Head Office on", call);
+        Assert.Contains("Add: Confirmed", call);
+        Assert.Contains("Remove: Rejected", call);
+        Assert.Contains("Reason: Contracted until year end", call);
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheDecision_When_ItIsInvalidOrFromAnotherRole()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        (int everyday, int christmas, int summer) = await AddChainAsync(master, "Guarded");
+        int proposal = await ProposeAsync(rep, master, everyday, christmas, summer);
+        using HttpClient office = site.Api(site.CreateAccount(["Head Office User"]));
+        using HttpClient reps = site.Api(rep);
+        object confirmed = new { rangeId = christmas, isConfirmed = true };
+        object?[]?[] invalid =
+        [
+            null,
+            [],
+            [null],
+            [confirmed, confirmed],
+            [new { rangeId = christmas }],
+            [new { rangeId = christmas, isConfirmed = false }],
+            [new { rangeId = christmas, isConfirmed = false, rejectionReason = " " }],
+            [new { rangeId = christmas, isConfirmed = false, rejectionReason = new string('a', CallLimits.MaxRejectionReasonLength + 1) }]
+        ];
+        foreach (object?[]? decisions in invalid)
+            await AssertStatusAsync(HttpStatusCode.BadRequest, DecideAsync(office, proposal, decisions));
+        await AssertStatusAsync(HttpStatusCode.Conflict, DecideAsync(office, proposal, [confirmed]));
+        await AssertStatusAsync(HttpStatusCode.NotFound, DecideAsync(office, int.MaxValue, [confirmed]));
+        await AssertStatusAsync(HttpStatusCode.NotFound, office.GetAsync(PathOf(int.MaxValue)));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, DecideAsync(reps, proposal, [confirmed]));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, reps.GetAsync(PathOf(proposal)));
+
+        static string PathOf(int id) => $"/api/v1/staff/head-office/range-proposals/{id}";
+        static Task<HttpResponseMessage> DecideAsync(HttpClient client, int id, object?[]? decisions) =>
+            client.PostAsJsonAsync($"{PathOf(id)}/decision", new { decisions });
+    }
+
+    /// <summary>Proposes to remove the first range and to add the others. Returns the proposal's id.</summary>
+    private async Task<int> ProposeAsync(StaffSite.Account rep, int master, int remove, params int[] add)
+    {
+        using HttpClient api = site.Api(rep);
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync($"/api/v1/staff/rep/locations/{master}/calls", new
+        {
+            submissionId = Guid.NewGuid(),
+            channel = "InPerson",
+            rangeChanges = add.Select(id => new { rangeId = id, kind = "Assign" }).Append(new { rangeId = remove, kind = "Remove" })
+        }));
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().RangeProposals
+            .Where(proposal => proposal.Call.LocationId == master).Select(proposal => proposal.Id).SingleAsync();
+    }
+
+    private async Task SetArchivedAsync(int range, bool isArchived)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().ProductRanges.Where(r => r.Id == range)
+            .ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, isArchived));
     }
 
     [Fact]
