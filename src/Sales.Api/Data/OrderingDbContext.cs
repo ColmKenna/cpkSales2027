@@ -501,6 +501,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             // Finds the orders that are due at the cut-off, and lists each state for Head Office.
             order.HasIndex(o => new { o.State, o.SubmittedAtUtc });
             order.Property(o => o.Revision).IsConcurrencyToken();
+            order.Property(o => o.FlagNote).HasMaxLength(CallLimits.MaxOrderFlagNoteLength);
             order.HasIndex(o => new { o.RepId, o.SubmissionId }).IsUnique().HasFilter("SubmissionId IS NOT NULL");
             order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
             order.HasMany(o => o.Offers).WithOne().HasForeignKey(offer => offer.OrderId).OnDelete(DeleteBehavior.Cascade);

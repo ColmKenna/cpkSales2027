@@ -35,6 +35,9 @@ internal static class CallLimits
     /// <summary>For why a rep lowered the price of a line.</summary>
     public const int MaxOverrideReasonLength = 200;
 
+    /// <summary>For an optional note when a rep flags an Order for Head Office.</summary>
+    public const int MaxOrderFlagNoteLength = 200;
+
     /// <summary>The most that a manager can let a rep give free of charge in a month. It catches typing mistakes.</summary>
     public const int MaxFreePerMonth = 99_999;
 

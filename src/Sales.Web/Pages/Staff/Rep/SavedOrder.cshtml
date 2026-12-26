@@ -48,6 +48,11 @@
             <dt>Ordered by</dt>
             <dd>@master, for this branch</dd>
         }
+        @if (order.IsFlagged)
+        {
+            <dt>Flagged for Head Office</dt>
+            <dd>@(order.FlagNote ?? "Yes")</dd>
+        }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @(order.RepName ?? "you")</dd>
         @if (order.SubmittedAt is { } submittedAt)

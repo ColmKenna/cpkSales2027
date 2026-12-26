@@ -686,6 +686,12 @@ public sealed record DraftOrderDto(
     /// <summary>Whether the Location is a prospect's, which accepting the Order makes a customer's.</summary>
     public bool IsProspect { get; init; }
 
+    /// <summary>Whether the rep flagged this Order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this Order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
     /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
     public OrderingMasterDto? OrderedBy { get; init; }
 
@@ -910,6 +916,12 @@ public sealed record SavedOrderRecordDto(
 {
     /// <summary>Whether the Location is a prospect's, which accepting an Order makes a customer's.</summary>
     public bool IsProspect { get; init; }
+
+    /// <summary>Whether the rep flagged this Order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this Order for Head Office.</summary>
+    public string? FlagNote { get; init; }
 
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";

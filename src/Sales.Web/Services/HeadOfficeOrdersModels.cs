@@ -55,6 +55,22 @@ public sealed record WatchedOrderProductDto(Guid ProductId, string Sku, string N
         : $"Watched product: {Name} — {Note}";
 }
 
+/// <summary>A product on a pending order that is currently unavailable and will be removed at the cut-off.</summary>
+public sealed record UnavailableOrderProductDto(Guid ProductId, string Sku, string Name, string Reason)
+{
+    public string Annotation => Reason == "Retired"
+        ? $"Unavailable line: {Name} is retired and will be removed at the order cut-off"
+        : $"Unavailable line: {Name} is no longer in an active Range and will be removed at the order cut-off";
+}
+
+/// <summary>A run-out product on an order whose total ordered quantity exceeds what Head Office set for run-out.</summary>
+public sealed record OversoldOrderProductDto(
+    Guid ProductId, string Sku, string Name, decimal OversoldBy, string Unit)
+{
+    public string Annotation =>
+        $"Oversold: {Name} is oversold by {Units.Describe(OversoldBy, Unit)} across Run-out Orders";
+}
+
 /// <param name="Revision">Goes up with every change. A despatch says which one it is for.</param>
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
@@ -83,8 +99,67 @@ public sealed record HeadOfficeOrderDetailsDto(
     /// <summary>Null for a Location that never was a prospect's.</summary>
     public OrderProspectDto? Prospect { get; init; }
 
+    /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
+    /// <summary>Whether this non-prospect location has no prior accepted orders.</summary>
+    public bool IsNewLocation { get; init; }
+
     /// <summary>Products on this order that Head Office currently watches, deduplicated by product.</summary>
     public WatchedOrderProductDto[] WatchedProducts { get; init; } = [];
+
+    /// <summary>Products on a pending order that are unavailable and will be removed at cut-off.</summary>
+    public UnavailableOrderProductDto[] UnavailableLines { get; init; } = [];
+
+    /// <summary>Run-out products on this order whose total ordered quantity exceeds the run-out quantity.</summary>
+    public OversoldOrderProductDto[] OversoldProducts { get; init; } = [];
+
+    /// <summary>Plain-sentence operational annotations shown read-only on Head Office Order Detail (H-02).</summary>
+    public string[] Annotations
+    {
+        get
+        {
+            List<string> notes = [];
+            if (IsProspect && State == "Pending")
+                notes.Add(ProspectOrders.Annotation);
+            else if (Prospect is { IsFirstOrder: true })
+                notes.Add("First Order: accepting it made this Prospect a customer.");
+
+            if (IsFlagged)
+                notes.Add(FlagNote is null
+                    ? $"Flagged by {RepName} for Head Office attention"
+                    : $"Flagged by {RepName}: {FlagNote}");
+
+            foreach (WatchedOrderProductDto watched in WatchedProducts)
+                notes.Add(watched.Annotation);
+
+            if (IsNewLocation)
+                notes.Add("New Location: no prior Accepted Orders for this Location");
+
+            foreach (UnavailableOrderProductDto unavailable in UnavailableLines)
+                notes.Add(unavailable.Annotation);
+
+            foreach (NotSuppliedLineDto removed in NotSupplied)
+            {
+                string name = removed.Product?.Name ?? "Unavailable product";
+                string why = removed.Reason switch
+                {
+                    "Retired" => "retired",
+                    "OnlyRewardLeft" => "nothing else on the Order could be supplied",
+                    _ => "no longer in an active Range"
+                };
+                notes.Add($"Unavailable line removed at cut-off: {name} ({why})");
+            }
+
+            foreach (OversoldOrderProductDto oversold in OversoldProducts)
+                notes.Add(oversold.Annotation);
+
+            return [.. notes];
+        }
+    }
 
     public bool IsProspect => Prospect is { CustomerSince: null };
 
