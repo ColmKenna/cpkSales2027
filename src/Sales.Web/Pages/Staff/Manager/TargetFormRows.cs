@@ -14,8 +14,24 @@ public static class TargetFormRows
         public string? Units { get; set; }
     }
 
+    public sealed class LocationTargetInputRow
+    {
+        public int LocationId { get; set; }
+        public bool IsBranch { get; set; }
+        public string? Value { get; set; }
+        public string? Units { get; set; }
+    }
+
     public readonly record struct RunningTotals(
         decimal ValueTotal, int RepsWithValue, decimal UnitsTotal, int RepsWithUnits);
+
+    public readonly record struct ChainRunningTotals(
+        decimal ChainValueTotal,
+        decimal ChainUnitsTotal,
+        int BranchesWithValue,
+        int BranchesWithUnits,
+        decimal BranchesValueTotal,
+        decimal BranchesUnitsTotal);
 
     public static List<TargetInputRow> FromReps(RepTargetRowDto[] reps) =>
     [
@@ -26,6 +42,98 @@ public static class TargetFormRows
             Units = rep.UnitsTarget is { } units ? Units.Format(units) : string.Empty
         })
     ];
+
+    public static List<LocationTargetInputRow> FromLocationDetails(LocationTargetDetailsDto details)
+    {
+        List<LocationTargetInputRow> rows =
+        [
+            new LocationTargetInputRow
+            {
+                LocationId = details.LocationId,
+                IsBranch = false,
+                Value = details.OwnValueTarget is { } ov ? FormatMoneyInput(ov) : string.Empty,
+                Units = details.OwnUnitsTarget is { } ou ? Units.Format(ou) : string.Empty
+            }
+        ];
+
+        foreach (LocationTargetBranchRowDto branch in details.Branches)
+        {
+            rows.Add(new LocationTargetInputRow
+            {
+                LocationId = branch.LocationId,
+                IsBranch = true,
+                Value = branch.ValueTarget is { } bv ? FormatMoneyInput(bv) : string.Empty,
+                Units = branch.UnitsTarget is { } bu ? Units.Format(bu) : string.Empty
+            });
+        }
+
+        return rows;
+    }
+
+    public static (List<SaveLocationTargetRowDto> Payload, string? ProblemMessage) ValidateAndBuildLocationPayload(
+        IReadOnlyList<LocationTargetInputRow> rows, ModelStateDictionary modelState)
+    {
+        List<SaveLocationTargetRowDto> payload = new(rows.Count);
+        HashSet<int> seen = [];
+        string? problem = null;
+
+        for (int i = 0; i < rows.Count; i++)
+        {
+            LocationTargetInputRow row = rows[i];
+            if (row.LocationId <= 0 || !seen.Add(row.LocationId))
+            {
+                problem = "The Location list was invalid. Reload the page and try again.";
+                modelState.AddModelError(string.Empty, problem);
+                break;
+            }
+
+            (decimal? valueTarget, decimal? unitsTarget) =
+                ValidateRowAmounts($"Rows[{i}]", row.Value, row.Units, modelState);
+            payload.Add(new SaveLocationTargetRowDto(row.LocationId, valueTarget, unitsTarget));
+        }
+
+        return (payload, problem);
+    }
+
+    public static ChainRunningTotals ComputeChainTotals(IReadOnlyList<LocationTargetInputRow> rows)
+    {
+        decimal chainValue = 0m;
+        decimal chainUnits = 0m;
+        int branchesWithValue = 0;
+        int branchesWithUnits = 0;
+        decimal branchesValue = 0m;
+        decimal branchesUnits = 0m;
+
+        foreach (LocationTargetInputRow row in rows)
+        {
+            if (!string.IsNullOrWhiteSpace(row.Value) &&
+                TryParseValue(row.Value, out decimal v) &&
+                TargetRules.IsValidValueTarget(v))
+            {
+                chainValue += v;
+                if (row.IsBranch)
+                {
+                    branchesValue += v;
+                    branchesWithValue++;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(row.Units) &&
+                Units.Read(row.Units) is { } u &&
+                TargetRules.IsValidUnitsTarget(u))
+            {
+                chainUnits += u;
+                if (row.IsBranch)
+                {
+                    branchesUnits += u;
+                    branchesWithUnits++;
+                }
+            }
+        }
+
+        return new ChainRunningTotals(
+            chainValue, chainUnits, branchesWithValue, branchesWithUnits, branchesValue, branchesUnits);
+    }
 
     public static (List<SaveRepTargetRowDto> Payload, string? ProblemMessage) ValidateAndBuildPayload(
         IReadOnlyList<TargetInputRow> rows, ModelStateDictionary modelState)
@@ -44,32 +152,40 @@ public static class TargetFormRows
                 break;
             }
 
-            decimal? valueTarget = null;
-            if (!string.IsNullOrWhiteSpace(row.Value))
-            {
-                if (!TryParseValue(row.Value, out decimal parsedValue) || !TargetRules.IsValidValueTarget(parsedValue))
-                    modelState.AddModelError(
-                        $"Rows[{i}].Value",
-                        $"Enter an amount above zero and up to {TargetRules.MaxValueTarget:N2}, with at most 2 decimal places, or leave blank.");
-                else
-                    valueTarget = parsedValue;
-            }
-
-            decimal? unitsTarget = null;
-            if (!string.IsNullOrWhiteSpace(row.Units))
-            {
-                if (Units.Read(row.Units) is not { } parsedUnits || !TargetRules.IsValidUnitsTarget(parsedUnits))
-                    modelState.AddModelError(
-                        $"Rows[{i}].Units",
-                        $"Enter a quantity above zero and up to {Units.Format(TargetRules.MaxUnitsTarget)}, with at most {Quantities.MaxDecimals} decimal places, or leave blank.");
-                else
-                    unitsTarget = parsedUnits;
-            }
-
+            (decimal? valueTarget, decimal? unitsTarget) =
+                ValidateRowAmounts($"Rows[{i}]", row.Value, row.Units, modelState);
             payload.Add(new SaveRepTargetRowDto(row.RepId, valueTarget, unitsTarget));
         }
 
         return (payload, problem);
+    }
+
+    private static (decimal? ValueTarget, decimal? UnitsTarget) ValidateRowAmounts(
+        string prefix, string? valueText, string? unitsText, ModelStateDictionary modelState)
+    {
+        decimal? valueTarget = null;
+        if (!string.IsNullOrWhiteSpace(valueText))
+        {
+            if (!TryParseValue(valueText, out decimal parsedValue) || !TargetRules.IsValidValueTarget(parsedValue))
+                modelState.AddModelError(
+                    $"{prefix}.Value",
+                    $"Enter an amount above zero and up to {TargetRules.MaxValueTarget:N2}, with at most 2 decimal places, or leave blank.");
+            else
+                valueTarget = parsedValue;
+        }
+
+        decimal? unitsTarget = null;
+        if (!string.IsNullOrWhiteSpace(unitsText))
+        {
+            if (Units.Read(unitsText) is not { } parsedUnits || !TargetRules.IsValidUnitsTarget(parsedUnits))
+                modelState.AddModelError(
+                    $"{prefix}.Units",
+                    $"Enter a quantity above zero and up to {Units.Format(TargetRules.MaxUnitsTarget)}, with at most {Quantities.MaxDecimals} decimal places, or leave blank.");
+            else
+                unitsTarget = parsedUnits;
+        }
+
+        return (valueTarget, unitsTarget);
     }
 
     public static RunningTotals ComputeTotals(IReadOnlyList<TargetInputRow> rows)
