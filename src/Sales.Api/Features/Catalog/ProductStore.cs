@@ -33,7 +33,11 @@ internal sealed record ProductRecord(
     RunOutDetails? RunOut,
     ExpectedBackDetails? ExpectedBack,
     IReadOnlyList<BasePriceEntry> Prices,
-    IReadOnlyList<ScheduledPrice> ScheduledPrices);
+    IReadOnlyList<ScheduledPrice> ScheduledPrices)
+{
+    public bool IsWatched { get; init; }
+    public string? WatchedNote { get; init; }
+}
 
 internal enum ChangeBasePriceStatus
 {
@@ -116,6 +120,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 item.RunOutQuantity,
                 item.RunOutSinceUtc,
                 item.ExpectedBack,
+                item.IsWatched,
+                item.WatchedNote,
                 RunOutRemaining = item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                     : null
@@ -154,7 +160,11 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 .. prices.Where(price => price.IsScheduled).Reverse().Select(price => new ScheduledPrice(
                     price.Price,
                     DateOnly.FromDateTime(BusinessCalendar.ToLocal(price.EffectiveFromUtc!.Value).DateTime)))
-            ]);
+            ])
+        {
+            IsWatched = product.IsWatched,
+            WatchedNote = product.WatchedNote
+        };
     }
 
     /// <summary>
@@ -429,5 +439,22 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         return await db.CatalogItems.AnyAsync(item => item.Id == productId, cancellationToken)
             ? SetRestrictionGroupStatus.GroupNotAvailable
             : SetRestrictionGroupStatus.ProductNotFound;
+    }
+
+    /// <summary>
+    ///     Marks or unmarks a product as watched by Head Office. An optional note is trimmed and kept only while
+    ///     the product is watched. Returns false when the product does not exist.
+    /// </summary>
+    public async Task<bool> SetWatchedAsync(
+        Guid productId, bool isWatched, string? note, CancellationToken cancellationToken = default)
+    {
+        string? cleaned = isWatched && !string.IsNullOrWhiteSpace(note) ? note.Trim() : null;
+        return await db.CatalogItems
+            .Where(item => item.Id == productId)
+            .ExecuteUpdateAsync(
+                item => item
+                    .SetProperty(i => i.IsWatched, isWatched)
+                    .SetProperty(i => i.WatchedNote, cleaned),
+                cancellationToken) > 0;
     }
 }

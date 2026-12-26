@@ -843,6 +843,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             item.HasOne(i => i.Supplier).WithMany().HasForeignKey(i => i.SupplierId).OnDelete(DeleteBehavior.Restrict);
             item.HasOne(i => i.PrimaryBrand).WithMany().HasForeignKey(i => i.PrimaryBrandId)
                 .OnDelete(DeleteBehavior.Restrict);
+            item.Property(i => i.WatchedNote).HasMaxLength(CatalogLimits.MaxWatchedNoteLength);
         });
 
         modelBuilder.Entity<BasePrice>(price =>

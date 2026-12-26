@@ -39,6 +39,9 @@ internal sealed record NotSuppliedOrderLine(
     public bool IsReward { get; init; }
 }
 
+/// <summary>A product on an order that Head Office currently watches.</summary>
+internal sealed record WatchedOrderProduct(Guid ProductId, string Sku, string Name, string? Note);
+
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
 ///     is for. The times are in the reps' local time. CutOffAt is when a pending order is accepted, and null for any
@@ -64,6 +67,9 @@ internal sealed record HeadOfficeOrderDetails(
 {
     /// <summary>Null for a location that never was a prospect's.</summary>
     public OrderProspect? Prospect { get; init; }
+
+    /// <summary>Products on this order that Head Office currently watches, deduplicated by product.</summary>
+    public IReadOnlyList<WatchedOrderProduct> WatchedProducts { get; init; } = [];
 }
 
 /// <summary>
@@ -168,7 +174,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                             line.PriceBeforeOverride,
                             line.OverrideReason) { IsReward = line.IsReward },
                         line.Product.Sku,
-                        line.Product.Name
+                        line.Product.Name,
+                        line.Product.IsWatched,
+                        line.Product.WatchedNote
                     })
                     .ToList(),
                 NotSupplied = o.NotSuppliedLines
@@ -232,7 +240,17 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     prospect.LocationType,
                     prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
                     prospect.ConvertedByOrderId == orderId)
-                : null
+                : null,
+            WatchedProducts =
+            [
+                .. order.Lines
+                    .Where(line => line.IsWatched)
+                    .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(line => line.Sku, StringComparer.Ordinal)
+                    .DistinctBy(line => line.Ordered.ProductId)
+                    .Select(line => new WatchedOrderProduct(
+                        line.Ordered.ProductId, line.Sku, line.Name, line.WatchedNote))
+            ]
         };
     }
 

@@ -45,6 +45,9 @@ public sealed class ProductDetailsModel(
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
 
+    /// <summary>Optional Head Office note when marking the product as Watched.</summary>
+    [BindProperty] public string? WatchedNote { get; set; }
+
     /// <summary>Active, Discontinuing, RunOut or TemporarilyUnavailable.</summary>
     [BindProperty] public string? MarkedAs { get; set; }
 
@@ -326,6 +329,49 @@ public sealed class ProductDetailsModel(
         return RedirectToPage(new { ProductId });
     }
 
+    public async Task<IActionResult> OnPostWatchAsync(CancellationToken cancellationToken)
+    {
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        string? note = string.IsNullOrWhiteSpace(WatchedNote) ? null : WatchedNote.Trim();
+        if (note?.Length > CatalogLimits.MaxWatchedNoteLength)
+        {
+            ModelState.AddModelError(nameof(WatchedNote),
+                $"Enter a note of up to {CatalogLimits.MaxWatchedNoteLength} characters.");
+            return await ShowPageAsync(cancellationToken);
+        }
+
+        ApiCallResult<WatchedProductDto> result = await ReadAccessAsync(
+            Catalog.SetWatchedAsync(ProductId, isWatched: true, note, cancellationToken));
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(nameof(WatchedNote),
+                $"Enter a note of up to {CatalogLimits.MaxWatchedNoteLength} characters.");
+            return await ShowPageAsync(cancellationToken);
+        }
+
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = note is null
+            ? "The product is marked as Watched."
+            : "The product is marked as Watched, with your note.";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostUnwatchAsync(CancellationToken cancellationToken)
+    {
+        // This form sends no price, so the page must not ask for one.
+        ModelState.Clear();
+        ApiCallResult<WatchedProductDto> result = await ReadAccessAsync(
+            Catalog.SetWatchedAsync(ProductId, isWatched: false, note: null, cancellationToken));
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = "The product is no longer Watched.";
+        return RedirectToPage(new { ProductId });
+    }
+
     public async Task<IActionResult> OnPostAddToRangeAsync(CancellationToken cancellationToken)
     {
         if (ModelState.GetFieldValidationState(nameof(RangeId)) == ModelValidationState.Invalid)
@@ -419,6 +465,8 @@ public sealed class ProductDetailsModel(
 
         Product = result.Value;
         RestrictionGroupId = Product.RestrictionGroupId;
+        if (ModelState.GetFieldValidationState(nameof(WatchedNote)) != ModelValidationState.Invalid)
+            WatchedNote = Product.WatchedNote;
 
         // What was typed stays only when it has to be corrected.
         if (ModelState.GetFieldValidationState(nameof(RunOutQuantity)) != ModelValidationState.Invalid &&

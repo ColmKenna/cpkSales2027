@@ -66,6 +66,12 @@ internal sealed class CatalogItem
 
     public Brand? PrimaryBrand { get; init; }
 
+    /// <summary>Whether Head Office wants orders containing this product flagged on Order Detail.</summary>
+    public bool IsWatched { get; set; }
+
+    /// <summary>Optional note shown to Head Office beside the Watched annotation. Null when not watched.</summary>
+    public string? WatchedNote { get; set; }
+
     /// <summary>Creates an item whose price history starts with the price it is added with.</summary>
     public static CatalogItem Create(
         Guid id,
