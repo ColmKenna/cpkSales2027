@@ -13,6 +13,21 @@ public sealed class HeadOfficeStockAllocationClient(
     internal Task<ApiCallResult<ShortProductQueueDto>> GetShortProductsAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<ShortProductQueueDto>($"{BasePath}/short-products", cancellationToken);
 
+    internal Task<ApiCallResult<AllocationViewDto>> GetAllocationViewAsync(
+        Guid productId, IReadOnlyCollection<int>? includeIncomingIds, CancellationToken cancellationToken)
+    {
+        string path = $"{BasePath}/products/{productId}";
+        if (includeIncomingIds is { Count: > 0 })
+        {
+            string query = string.Join("&", includeIncomingIds
+                .Distinct()
+                .Select(id => string.Create(CultureInfo.InvariantCulture, $"includeIncoming={id}")));
+            path = $"{path}?{query}";
+        }
+
+        return _sender.GetAsync<AllocationViewDto>(path, cancellationToken);
+    }
+
     internal Task<ApiCallResult<ProductStockStateDto>> GetProductStockAsync(
         Guid productId, CancellationToken cancellationToken) =>
         _sender.GetAsync<ProductStockStateDto>(StockPath(productId), cancellationToken);
