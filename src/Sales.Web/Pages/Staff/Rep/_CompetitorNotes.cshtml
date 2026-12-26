@@ -66,10 +66,11 @@
                         }
                     </ul>
                 }
-                <span asp-validation-for="CompetitorNotes[i].ProductIds"></span>
+                <span id="note-products-error-@i" asp-validation-for="CompetitorNotes[i].ProductIds"></span>
                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="PickProducts"
                         asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-fragment="note-@i"
-                        aria-label="Add products to note @(i + 1)">Add products</button>
+                        aria-label="Add products to note @(i + 1)"
+                        aria-describedby="note-products-error-@i">Add products</button>
             }
             else if (note.Link == CompetitorNoteLink.Category)
             {
