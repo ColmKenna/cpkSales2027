@@ -5,6 +5,18 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.StockAllocation;
 
+internal sealed record IncomingDelivery(
+    int Id, decimal Quantity, UnitOfMeasure Unit, DateOnly ExpectedOn, string? Note, DateTimeOffset RecordedAt);
+
+internal enum AddIncomingStatus
+{
+    Saved,
+    NotFound,
+    NotWhole
+}
+
+internal sealed record AddIncomingResult(AddIncomingStatus Status, IncomingDelivery? Delivery = null);
+
 internal sealed record ProductStockState(
     Guid ProductId,
     string Sku,
@@ -12,7 +24,13 @@ internal sealed record ProductStockState(
     UnitOfMeasure Unit,
     decimal? OnHand,
     DateTimeOffset? UpdatedAt,
-    int Revision);
+    int Revision)
+{
+    public decimal TotalOutstanding { get; init; }
+    public int WaitingOrderCount { get; init; }
+    public bool IsRunOut { get; init; }
+    public IReadOnlyList<IncomingDelivery> Incoming { get; init; } = [];
+}
 
 internal sealed record StockShortfallProduct(
     Guid ProductId,
@@ -34,7 +52,11 @@ internal sealed record ShortProductSummary(
     decimal ShortBy,
     int WaitingOrderCount,
     DateTimeOffset OldestWaitingAt,
-    bool IsRunOut);
+    bool IsRunOut)
+{
+    public decimal IncomingTotal { get; init; }
+    public DateOnly? NextIncomingOn { get; init; }
+}
 
 internal sealed record OrderLineDemand(
     Guid ProductId,
@@ -69,7 +91,7 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
     {
         var item = await db.CatalogItems.AsNoTracking()
             .Where(i => i.Id == productId)
-            .Select(i => new { i.Id, i.Sku, i.Name, i.Unit })
+            .Select(i => new { i.Id, i.Sku, i.Name, i.Unit, i.MarkedAs })
             .SingleOrDefaultAsync(cancellationToken);
         if (item is null)
             return null;
@@ -78,6 +100,16 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             .Where(s => s.ProductId == productId)
             .Select(s => new { s.OnHand, s.UpdatedAtUtc, s.Revision })
             .SingleOrDefaultAsync(cancellationToken);
+        var incomingRows = await db.IncomingStocks.AsNoTracking()
+            .Where(i => i.ProductId == productId && i.RemovedAtUtc == null)
+            .OrderBy(i => i.ExpectedOn)
+            .ThenBy(i => i.Id)
+            .Select(i => new { i.Id, i.Quantity, i.ExpectedOn, i.Note, i.RecordedAtUtc })
+            .ToListAsync(cancellationToken);
+        Dictionary<Guid, OutstandingSummary> outstanding = await ReadAcceptedOutstandingAsync(
+            db, new Dictionary<Guid, UnitOfMeasure> { [productId] = item.Unit }, cancellationToken);
+        outstanding.TryGetValue(productId, out OutstandingSummary? summary);
+
         return new ProductStockState(
             item.Id,
             item.Sku,
@@ -85,7 +117,17 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             item.Unit,
             stock?.OnHand,
             stock is null ? null : BusinessCalendar.ToLocal(stock.UpdatedAtUtc),
-            stock?.Revision ?? 0);
+            stock?.Revision ?? 0)
+        {
+            TotalOutstanding = summary?.Total ?? 0m,
+            WaitingOrderCount = summary?.OrderCount ?? 0,
+            IsRunOut = item.MarkedAs == ProductAvailability.RunOut,
+            Incoming =
+            [
+                .. incomingRows.Select(i => new IncomingDelivery(
+                    i.Id, i.Quantity, item.Unit, i.ExpectedOn, i.Note, BusinessCalendar.ToLocal(i.RecordedAtUtc)))
+            ]
+        };
     }
 
     public async Task<SetOnHandResult> SetOnHandAsync(
@@ -125,9 +167,60 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
 
         await db.SaveChangesAsync(cancellationToken);
         return new SetOnHandResult(
-            SetOnHandStatus.Saved,
-            new ProductStockState(
-                item.Id, item.Sku, item.Name, item.Unit, stock.OnHand, BusinessCalendar.ToLocal(now), stock.Revision));
+            SetOnHandStatus.Saved, await FindStockAsync(productId, cancellationToken));
+    }
+
+    public async Task<AddIncomingResult> AddIncomingAsync(
+        Guid productId,
+        decimal quantity,
+        DateOnly expectedOn,
+        string? note,
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        var item = await db.CatalogItems.AsNoTracking()
+            .Where(i => i.Id == productId)
+            .Select(i => new { i.Id, i.Unit })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+            return new AddIncomingResult(AddIncomingStatus.NotFound);
+
+        if (item.Unit == UnitOfMeasure.Each && !decimal.IsInteger(quantity))
+            return new AddIncomingResult(AddIncomingStatus.NotWhole);
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        string? cleanedNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        var delivery = new IncomingStock
+        {
+            ProductId = productId,
+            Quantity = quantity,
+            ExpectedOn = expectedOn,
+            Note = cleanedNote,
+            RecordedAtUtc = now,
+            RecordedById = userId
+        };
+        db.IncomingStocks.Add(delivery);
+        await db.SaveChangesAsync(cancellationToken);
+
+        return new AddIncomingResult(
+            AddIncomingStatus.Saved,
+            new IncomingDelivery(
+                delivery.Id, delivery.Quantity, item.Unit, delivery.ExpectedOn, delivery.Note, BusinessCalendar.ToLocal(now)));
+    }
+
+    public async Task<bool> RemoveIncomingAsync(
+        Guid productId, int incomingId, CancellationToken cancellationToken = default)
+    {
+        IncomingStock? delivery = await db.IncomingStocks
+            .SingleOrDefaultAsync(
+                i => i.Id == incomingId && i.ProductId == productId && i.RemovedAtUtc == null,
+                cancellationToken);
+        if (delivery is null)
+            return false;
+
+        delivery.RemovedAtUtc = timeProvider.GetUtcNow();
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     /// <summary>
@@ -212,9 +305,34 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                 candidate.MarkedAs == ProductAvailability.RunOut));
         }
 
+        if (shortProducts.Count == 0)
+            return [];
+
+        Guid[] shortIds = [.. shortProducts.Select(p => p.ProductId)];
+        var incomingRows = await db.IncomingStocks.AsNoTracking()
+            .Where(i => shortIds.Contains(i.ProductId) && i.RemovedAtUtc == null)
+            .Select(i => new { i.ProductId, i.Quantity, i.ExpectedOn })
+            .ToListAsync(cancellationToken);
+        Dictionary<Guid, (decimal Total, DateOnly NextOn)> incomingByProduct = [];
+        foreach (var row in incomingRows)
+        {
+            if (incomingByProduct.TryGetValue(row.ProductId, out var current))
+            {
+                DateOnly nextOn = row.ExpectedOn < current.NextOn ? row.ExpectedOn : current.NextOn;
+                incomingByProduct[row.ProductId] = (current.Total + row.Quantity, nextOn);
+            }
+            else
+            {
+                incomingByProduct[row.ProductId] = (row.Quantity, row.ExpectedOn);
+            }
+        }
+
         return
         [
             .. shortProducts
+                .Select(p => incomingByProduct.TryGetValue(p.ProductId, out var incoming)
+                    ? p with { IncomingTotal = incoming.Total, NextIncomingOn = incoming.NextOn }
+                    : p)
                 .OrderByDescending(p => p.WaitingOrderCount)
                 .ThenBy(p => p.OldestWaitingAt)
                 .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)

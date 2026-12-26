@@ -30,6 +30,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
     public DbSet<CatalogItem> CatalogItems => Set<CatalogItem>();
     public DbSet<ProductStock> ProductStocks => Set<ProductStock>();
+    public DbSet<IncomingStock> IncomingStocks => Set<IncomingStock>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
@@ -866,6 +867,19 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(stock.Property(s => s.UpdatedById).HasMaxLength(Order.MaxSubjectIdLength));
             stock.Property(s => s.Revision).IsConcurrencyToken();
             stock.ToTable(table => table.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0"));
+        });
+
+        modelBuilder.Entity<IncomingStock>(incoming =>
+        {
+            incoming.HasOne(i => i.Product).WithMany().HasForeignKey(i => i.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            incoming.Property(i => i.Quantity).HasPrecision(12, Quantities.MaxDecimals);
+            incoming.Property(i => i.Note).HasMaxLength(StockLimits.MaxIncomingNoteLength);
+            incoming.Property(i => i.RecordedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(incoming.Property(i => i.RecordedById).HasMaxLength(Order.MaxSubjectIdLength));
+            incoming.Property(i => i.RemovedAtUtc).HasConversion(UtcDateTime);
+            incoming.HasIndex(i => new { i.ProductId, i.ExpectedOn }).HasFilter("RemovedAtUtc IS NULL");
+            incoming.ToTable(table => table.HasCheckConstraint("CK_IncomingStocks_Positive", "Quantity > 0"));
         });
 
         modelBuilder.Entity<BasePrice>(price =>
