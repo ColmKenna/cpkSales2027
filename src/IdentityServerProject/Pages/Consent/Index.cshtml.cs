@@ -41,6 +41,7 @@ public sealed class IndexModel(
         {
             ShowRequest(returnUrl, request, permissions);
             ErrorMessage = "Choose at least one permission, or deny the request.";
+            ModelState.AddModelError("scopes", ErrorMessage);
             return Page();
         }
 
