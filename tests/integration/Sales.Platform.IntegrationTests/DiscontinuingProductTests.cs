@@ -32,7 +32,7 @@ public sealed class DiscontinuingProductTests(StaffSite site) : IClassFixture<St
         string pad = await ReadAsync(browser, $"{orders}?search={key}");
         Assert.Equal(1, CountNotices(pad));
         Assert.Contains($"Add to order: {key}-1", pad);
-        Assert.Contains($"<strong>{Notice}</strong>", await ReadAsync(browser, $"{orders}?search={key}&productId={products[0]}"));
+        Assert.Contains($"<span>{Notice}</span>", await ReadAsync(browser, $"{orders}?search={key}&productId={products[0]}"));
         Assert.DoesNotContain(Notice, await ReadAsync(browser, $"{orders}?search={key}-2&productId={products[1]}"));
         string order = await RedirectAsync(PostAsync(
             browser, $"{orders}?handler=Set&productId={products[0]}", pad,
@@ -103,7 +103,7 @@ public sealed class DiscontinuingProductTests(StaffSite site) : IClassFixture<St
         Assert.DoesNotContain("<strong>Discontinuing</strong>", await ReadAsync(headOffice, page));
     }
 
-    private static int CountNotices(string html) => html.Split($@"class=""notice"">{Notice}<").Length - 1;
+    private static int CountNotices(string html) => html.Split($"<span>{Notice}</span>").Length - 1;
 
     private static Task<HttpResponseMessage> MarkAsync(HttpClient api, Guid product, string? markedAs) =>
         api.PutAsJsonAsync($"/api/v1/staff/head-office/products/{product}/availability", new { markedAs });

@@ -8,7 +8,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Takes a product out of a Range, for the Remove buttons on the Range's page and on the product's. A product that
 ///     stays on sale through another Range is removed at once. Otherwise this page warns first.
 /// </summary>
-public sealed class RemoveFromRangeModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RemoveFromRangeModel(
+    HeadOfficeRangeClient ranges, HeadOfficeCatalogClient catalog) : StaffDataPageModel
 {
     [FromRoute] public int RangeId { get; set; }
 
@@ -42,7 +43,7 @@ public sealed class RemoveFromRangeModel(SalesAuthorizedApiClient api) : StaffDa
             return BadRequest();
 
         ApiCallResult<RemovedFromRangeDto> result = await ReadAccessAsync(
-            api.RemoveFromRangeAsync(RangeId, ProductId, confirmed, cancellationToken));
+            ranges.RemoveFromRangeAsync(RangeId, ProductId, confirmed, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
             return await ShowAsync(cancellationToken);
         if (result.Value is not { } removed)
@@ -53,7 +54,7 @@ public sealed class RemoveFromRangeModel(SalesAuthorizedApiClient api) : StaffDa
         if (!FromProduct)
         {
             ApiCallResult<ProductDetailsDto> product = await ReadAccessAsync(
-                api.GetProductAsync(ProductId, cancellationToken));
+                catalog.GetProductAsync(ProductId, cancellationToken));
             name = product.Value?.Item.Name ?? name;
         }
 
@@ -72,7 +73,7 @@ public sealed class RemoveFromRangeModel(SalesAuthorizedApiClient api) : StaffDa
             return BadRequest();
 
         ApiCallResult<ProductDetailsDto> result = await ReadAccessAsync(
-            api.GetProductAsync(ProductId, cancellationToken));
+            catalog.GetProductAsync(ProductId, cancellationToken));
         if (result.Value is not { } product)
             return StaffAccessFilter.Failure(result.StatusCode);
         if (Array.Find(product.Ranges, range => range.Id == RangeId) is not { } range)

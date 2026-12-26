@@ -3,7 +3,7 @@
     const dialog = document.getElementById("popover");
     dialog.removeAttribute("open");
     dialog.showModal();
-    dialog.querySelector("input:not([type=hidden])").select();
+    dialog.querySelector("input:not([type=hidden])")?.select();
 
     // Escape does what the button that closes the popover does, so that the page behind is shown without it.
     dialog.addEventListener("cancel", event => {

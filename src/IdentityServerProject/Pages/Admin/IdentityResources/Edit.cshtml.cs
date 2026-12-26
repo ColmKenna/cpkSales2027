@@ -80,15 +80,7 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
         if (string.IsNullOrWhiteSpace(Name))
             return NotFound();
 
-        IdentityResourceEditorModel? editor =
-            await _editorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
-        if (editor is null)
-            return NotFound();
-
-        Editor = editor;
-        Input = CreateInputModel(editor);
-
-        return Page();
+        return await RedisplayAsync(Name, cancellationToken);
     }
 
     public async Task<IActionResult> OnPostSaveAsync(CancellationToken cancellationToken)
@@ -97,14 +89,7 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
             return NotFound();
 
         if (!ModelState.IsValid)
-        {
-            IdentityResourceEditorModel? editor =
-                await _editorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
-            if (editor is null)
-                return NotFound();
-            Editor = editor;
-            return Page();
-        }
+            return await TryLoadEditorAsync(Name, cancellationToken) ? Page() : NotFound();
 
         IdentityResourceEditResult result = await _editorService.UpdateBasicsAsync(
             new UpdateIdentityResourceBasicsCommand(
@@ -126,16 +111,7 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
             return NotFound();
 
         if (!ModelState.TryValidateClaimType(Claim.ClaimType, out ClaimType claimType))
-        {
-            IdentityResourceEditorModel? editor =
-                await _editorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
-            if (editor is null)
-                return NotFound();
-
-            Editor = editor;
-            Input = CreateInputModel(editor);
-            return Page();
-        }
+            return await RedisplayAsync(Name, cancellationToken);
 
         IdentityResourceEditResult result = await _editorService.AddClaimAsync(ScopeName.Create(Name),
             claimType, cancellationToken);
@@ -165,13 +141,10 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
 
             case IdentityResourceEditOutcome.Protected:
             case IdentityResourceEditOutcome.InvalidClaimType:
-                IdentityResourceEditorModel? editor =
-                    await _editorService.GetForEditAsync(ScopeName.Create(name), cancellationToken);
-                if (editor is null)
+                if (!await TryLoadEditorAsync(name, cancellationToken))
                     return NotFound();
 
-                Editor = editor;
-                Input = CreateInputModel(editor);
+                Input = CreateInputModel(Editor);
                 string errorKey = result.Outcome == IdentityResourceEditOutcome.InvalidClaimType
                     ? ModelStateExtensions.FieldKey(nameof(Claim), nameof(Claim.ClaimType))
                     : string.Empty;
@@ -181,6 +154,26 @@ public sealed class EditModel(IIdentityResourceEditorService editorService) : Pa
             default:
                 return NotFound();
         }
+    }
+
+    private async Task<bool> TryLoadEditorAsync(string name, CancellationToken cancellationToken)
+    {
+        IdentityResourceEditorModel? editor =
+            await _editorService.GetForEditAsync(ScopeName.Create(name), cancellationToken);
+        if (editor is null)
+            return false;
+
+        Editor = editor;
+        return true;
+    }
+
+    private async Task<IActionResult> RedisplayAsync(string name, CancellationToken cancellationToken)
+    {
+        if (!await TryLoadEditorAsync(name, cancellationToken))
+            return NotFound();
+
+        Input = CreateInputModel(Editor);
+        return Page();
     }
 
     private static ResourceEditInputModel CreateInputModel(IdentityResourceEditorModel editor) => new()

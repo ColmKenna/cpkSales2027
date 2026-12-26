@@ -10,36 +10,25 @@ using Microsoft.Extensions.Logging;
 
 namespace IdentityServerProject.Services.SecretReveals;
 
-public sealed class SecretRevealService : ISecretRevealService
+public sealed class SecretRevealService(
+    ISecretRevealStore store,
+    IDataProtectionProvider dataProtectionProvider,
+    IHttpContextAccessor httpContextAccessor,
+    TimeProvider timeProvider,
+    IAuditWriter auditWriter,
+    ILogger<SecretRevealService> logger) : ISecretRevealService
 {
     internal const string ProtectorPurpose = "IdentityServerProject.Admin.SecretReveal.v1";
     private const int CleanupBatchSize = 100;
     private const int HandleByteLength = 32;
     private const int HandleGenerationAttempts = 3;
     internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
-    private readonly CategoryAuditHelper _audit;
-    private readonly IHttpContextAccessor _httpContextAccessor;
-    private readonly ILogger<SecretRevealService> _logger;
-    private readonly IDataProtector _protector;
-
-    private readonly ISecretRevealStore _store;
-    private readonly TimeProvider _timeProvider;
-
-    public SecretRevealService(
-        ISecretRevealStore store,
-        IDataProtectionProvider dataProtectionProvider,
-        IHttpContextAccessor httpContextAccessor,
-        TimeProvider timeProvider,
-        IAuditWriter auditWriter,
-        ILogger<SecretRevealService> logger)
-    {
-        _store = store;
-        _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
-        _httpContextAccessor = httpContextAccessor;
-        _timeProvider = timeProvider;
-        _audit = new CategoryAuditHelper(auditWriter, AuditCategory.SecretReveal);
-        _logger = logger;
-    }
+    private readonly ISecretRevealStore _store = store;
+    private readonly IDataProtector _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+    private readonly IHttpContextAccessor _httpContextAccessor = httpContextAccessor;
+    private readonly TimeProvider _timeProvider = timeProvider;
+    private readonly CategoryAuditHelper _audit = new(auditWriter, AuditCategory.SecretReveal);
+    private readonly ILogger<SecretRevealService> _logger = logger;
 
     public async Task<SecretRevealTicket> IssueAsync(
         SecretRevealTarget target,

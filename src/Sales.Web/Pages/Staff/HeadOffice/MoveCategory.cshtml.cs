@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Moves a category with everything beneath it, in two steps: choosing a destination opens this page with what
 ///     would move, and only confirming it changes anything.
 /// </summary>
-public sealed class MoveCategoryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class MoveCategoryModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 
@@ -68,17 +68,24 @@ public sealed class MoveCategoryModel(SalesAuthorizedApiClient api) : StaffDataP
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryMoveDto> move = await ReadAccessAsync(
-            api.PreviewCategoryMoveAsync(CategoryId, ParentId, cancellationToken));
+        Task<ApiCallResult<CategoryMoveDto>> moveTask =
+            api.PreviewCategoryMoveAsync(CategoryId, ParentId, cancellationToken);
+        Task<ApiCallResult<CategoryMatchesDto>>? matchesTask = string.IsNullOrWhiteSpace(Search)
+            ? null
+            : api.SearchCategoriesAsync(Search, cancellationToken);
+
+        if (matchesTask is not null)
+            await Task.WhenAll(moveTask, matchesTask);
+
+        ApiCallResult<CategoryMoveDto> move = RecordAccess(await moveTask);
         if (move.Value is null)
             return StaffAccessFilter.Failure(move.StatusCode);
 
         Move = move.Value;
-        if (string.IsNullOrWhiteSpace(Search))
+        if (matchesTask is null)
             return Page();
 
-        ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken));
+        ApiCallResult<CategoryMatchesDto> matches = RecordAccess(await matchesTask);
         if (matches.Value is null)
             return StaffAccessFilter.Failure(matches.StatusCode);
 

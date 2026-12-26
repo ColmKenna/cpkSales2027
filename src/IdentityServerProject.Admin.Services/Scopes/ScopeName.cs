@@ -26,8 +26,6 @@ public readonly record struct ScopeName(string Value) : IComparable<ScopeName>, 
 
     public static implicit operator string(ScopeName scope) => scope.Value;
 
-    public static explicit operator ScopeName(string? value) => Create(value);
-
     public bool Equals(ScopeName other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

@@ -1,0 +1,286 @@
+@page "/manager/targets/locations/{locationId:int}"
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Manager.LocationTargetDetailsModel
+@{
+    LocationTargetDetailsDto details = Model.Details;
+    TargetPeriodInfoDto period = details.Period;
+    ChainRollUpSummaryDto? chain = details.Chain;
+    string? everywhere = Model.Everywhere ? "true" : null;
+    string currencySymbol = CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol;
+    Dictionary<int, int> rowIndexes = [];
+    for (int i = 0; i < Model.Rows.Count; i++)
+        rowIndexes[Model.Rows[i].LocationId] = i;
+
+    string? InvalidField(string key) =>
+        ViewData.ModelState.GetFieldValidationState(key) == ModelValidationState.Invalid ? "true" : null;
+
+    ViewData["Title"] = $"{details.Name} targets — {period.Title}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Set targets</a>
+    <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Location targets</a>
+    <span aria-current="page">@details.Name</span>
+</nav>
+<h1>@details.Name</h1>
+<p>
+    @details.CustomerName · @details.Town, @details.County
+    @(details.OwnerRepName is { } owner ? $" · Primary Rep: {owner}" : " · Unassigned")
+</p>
+@if (details.MasterLocation is { } master)
+{
+    <div class="notice">
+        <span>
+            Branch of <a asp-page="./LocationTargetDetails" asp-route-locationId="@master.Id" asp-route-period="@period.Code" asp-route-everywhere="@everywhere"><strong>@master.Name</strong> (@master.Town)</a> — view Chain Roll-up.
+        </span>
+    </div>
+}
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ProblemMessage</div>
+}
+
+<section class="card" id="target-period">
+    <h2>@period.Title</h2>
+    <p>@period.RangeText</p>
+    <nav class="tabs" aria-label="Period length">
+        <a asp-page="./LocationTargetDetails"
+           asp-route-locationId="@details.LocationId"
+           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
+           asp-route-everywhere="@everywhere"
+           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
+        <a asp-page="./LocationTargetDetails"
+           asp-route-locationId="@details.LocationId"
+           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
+           asp-route-everywhere="@everywhere"
+           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
+    </nav>
+    <div class="actions">
+        @if (period.PreviousCode is { } prevCode)
+        {
+            <a class="btn btn-secondary"
+               asp-page="./LocationTargetDetails"
+               asp-route-locationId="@details.LocationId"
+               asp-route-period="@prevCode"
+               asp-route-everywhere="@everywhere">Previous: @period.PreviousTitle</a>
+        }
+        @if (period.NextCode is { } nextCode)
+        {
+            <a class="btn btn-secondary"
+               asp-page="./LocationTargetDetails"
+               asp-route-locationId="@details.LocationId"
+               asp-route-period="@nextCode"
+               asp-route-everywhere="@everywhere">Next: @period.NextTitle</a>
+        }
+    </div>
+</section>
+
+@if (chain is not null)
+{
+    <section class="card" id="running-totals" aria-live="polite">
+        <h2>Chain Roll-up</h2>
+        <p>Automatic Chain Roll-up of @details.Name's open branches. Unrelated Locations of @details.CustomerName are never included.</p>
+        <dl class="summary">
+            <dt>Chain Roll-up value</dt>
+            <dd id="running-value-total">@Model.ChainTotals.ChainValueTotal.ToString("C")</dd>
+            <dt>Branches with value target</dt>
+            <dd id="chain-branches-value-count">@Model.ChainTotals.BranchesWithValue of @chain.OpenBranchCount</dd>
+            <dt>Chain Roll-up units</dt>
+            <dd id="running-units-total">@Units.Format(Model.ChainTotals.ChainUnitsTotal)</dd>
+            <dt>Branches with units target</dt>
+            <dd id="chain-branches-units-count">@Model.ChainTotals.BranchesWithUnits of @chain.OpenBranchCount</dd>
+        </dl>
+        @if (chain.ClosedBranchCount > 0)
+        {
+            <p>@chain.ClosedBranchCount permanently closed @(chain.ClosedBranchCount == 1 ? "branch is" : "branches are") excluded.</p>
+        }
+    </section>
+}
+
+@if (!details.IsClosed && period.PreviousTitle is { } priorTitle)
+{
+    <section class="card" id="carry-forward">
+        <h2>Carry forward from @priorTitle</h2>
+        @if (details.CanCarryForward)
+        {
+            <details open="@Model.ConfirmCarryForward">
+                <summary>Copy @priorTitle targets into @period.Title</summary>
+                <ul class="impact">
+                    <li>Copies <strong>@details.PriorTargetCount @(details.PriorTargetCount == 1 ? "target" : "targets")</strong> from @priorTitle into @period.Title.</li>
+                    <li>Blank Locations in @priorTitle remain blank in @period.Title.</li>
+                    @if (details.ExistingTargetCount > 0)
+                    {
+                        <li>Replaces <strong>@details.ExistingTargetCount existing @(details.ExistingTargetCount == 1 ? "target" : "targets")</strong> already saved in @period.Title.</li>
+                    }
+                </ul>
+                <form method="post" asp-page="./LocationTargetDetails" asp-page-handler="CarryForward" asp-route-locationId="@details.LocationId">
+                    <input type="hidden" name="Period" value="@period.Code" />
+                    <input type="hidden" name="Everywhere" value="@(Model.Everywhere ? "true" : "false")" />
+                    <div class="actions">
+                        <button class="btn btn-secondary" type="submit">Confirm carry forward from @priorTitle</button>
+                    </div>
+                </form>
+            </details>
+        }
+        else
+        {
+            <p>No targets were set in @priorTitle to carry forward.</p>
+        }
+    </section>
+}
+
+@if (details.IsClosed)
+{
+    <section class="card">
+        <div class="notice"><span>This Location is closed for good, so its targets are read-only.</span></div>
+    </section>
+}
+else
+{
+    <form method="post"
+          id="rep-targets-form"
+          asp-page="./LocationTargetDetails"
+          asp-route-locationId="@details.LocationId"
+          data-rep-count="@(details.Branches.Length + 1)"
+          data-branch-count="@(chain is null ? null : details.Branches.Length)"
+          data-currency-symbol="@currencySymbol"
+          data-currency-decimals="@CultureInfo.CurrentCulture.NumberFormat.CurrencyDecimalDigits">
+        <input type="hidden" name="Period" value="@period.Code" />
+        <input type="hidden" name="Everywhere" value="@(Model.Everywhere ? "true" : "false")" />
+
+        @{
+            int ownIndex = 0;
+            bool hasOwnTarget = details.OwnValueTarget is not null || details.OwnUnitsTarget is not null;
+            string ownValueText = rowIndexes.TryGetValue(details.LocationId, out int ownPostedIdx)
+                ? Model.Rows[ownPostedIdx].Value ?? string.Empty
+                : details.OwnValueTarget is { } ov ? TargetFormRows.FormatMoneyInput(ov) : string.Empty;
+            string ownUnitsText = rowIndexes.TryGetValue(details.LocationId, out int ownPostedUnitsIdx)
+                ? Model.Rows[ownPostedUnitsIdx].Units ?? string.Empty
+                : details.OwnUnitsTarget is { } ou ? Units.Format(ou) : string.Empty;
+            int ownErrIdx = rowIndexes.TryGetValue(details.LocationId, out int oei) ? oei : 0;
+            string ownValueKey = $"Rows[{ownErrIdx}].Value";
+            string ownUnitsKey = $"Rows[{ownErrIdx}].Units";
+        }
+
+        @if (chain is null)
+        {
+            <section class="card" id="location-own-target">
+                <h2>Target for @details.Name</h2>
+                <p>Leave both fields blank for no target — blank never means zero.</p>
+                <input type="hidden" name="Rows[@ownIndex].LocationId" value="@details.LocationId" />
+                <input type="hidden" name="Rows[@ownIndex].IsBranch" value="false" />
+                <div class="source">@(hasOwnTarget ? "Target set" : "No target")</div>
+                @if (details.PriorOwnSummaryText is { } priorOwn && period.PreviousTitle is not null)
+                {
+                    <div class="source">@period.PreviousTitle: @priorOwn</div>
+                }
+                <div class="form-row">
+                    <div class="field">
+                        <label for="value-own">Value target (@currencySymbol)</label>
+                        <input id="value-own" name="Rows[@ownIndex].Value" value="@ownValueText" type="text" inputmode="decimal" autocomplete="off"
+                               data-value-input aria-describedby="value-own-error" aria-invalid="@InvalidField(ownValueKey)" />
+                        <span id="value-own-error">@Html.ValidationMessage(ownValueKey)</span>
+                    </div>
+                    <div class="field">
+                        <label for="units-own">Units target</label>
+                        <input id="units-own" name="Rows[@ownIndex].Units" value="@ownUnitsText" type="text" inputmode="decimal" autocomplete="off"
+                               data-units-input aria-describedby="units-own-error" aria-invalid="@InvalidField(ownUnitsKey)" />
+                        <span id="units-own-error">@Html.ValidationMessage(ownUnitsKey)</span>
+                    </div>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Save Location target</button>
+                </div>
+            </section>
+        }
+        else
+        {
+            <section class="card" id="branch-targets">
+                <h2>Branches (@details.Branches.Length)</h2>
+                <p>Leave a branch blank when it has no target — blank never means zero.</p>
+                @if (details.Branches.Length == 0)
+                {
+                    <p>This Master Location has no open branches.</p>
+                }
+                else
+                {
+                    <ul class="products" role="list">
+                        @for (int b = 0; b < details.Branches.Length; b++)
+                        {
+                            LocationTargetBranchRowDto branch = details.Branches[b];
+                            int formIdx = b + 1;
+                            bool branchHasTarget = branch.ValueTarget is not null || branch.UnitsTarget is not null;
+                            string bvText = rowIndexes.TryGetValue(branch.LocationId, out int bpIdx)
+                                ? Model.Rows[bpIdx].Value ?? string.Empty
+                                : branch.ValueTarget is { } bv ? TargetFormRows.FormatMoneyInput(bv) : string.Empty;
+                            string buText = rowIndexes.TryGetValue(branch.LocationId, out int bpuIdx)
+                                ? Model.Rows[bpuIdx].Units ?? string.Empty
+                                : branch.UnitsTarget is { } bu ? Units.Format(bu) : string.Empty;
+                            int errIdx = rowIndexes.TryGetValue(branch.LocationId, out int bei) ? bei : formIdx;
+                            string bvKey = $"Rows[{errIdx}].Value";
+                            string buKey = $"Rows[{errIdx}].Units";
+                            <li>
+                                <div class="tier-product">
+                                    <strong>@branch.Name</strong>
+                                    <div class="source">@branch.Town, @branch.County@(branch.OwnerRepName is { } br ? $" · {br}" : " · Unassigned")</div>
+                                    <div class="source">@(branchHasTarget ? "Target set" : "No target")</div>
+                                    @if (branch.PriorSummaryText is { } priorBranch && period.PreviousTitle is not null)
+                                    {
+                                        <div class="source">@period.PreviousTitle: @priorBranch</div>
+                                    }
+                                </div>
+                                <div class="form-row">
+                                    <input type="hidden" name="Rows[@formIdx].LocationId" value="@branch.LocationId" />
+                                    <input type="hidden" name="Rows[@formIdx].IsBranch" value="true" />
+                                    <div class="field">
+                                        <label for="value-@formIdx">Value target (@currencySymbol)<span class="sr-only"> for @branch.Name</span></label>
+                                        <input id="value-@formIdx" name="Rows[@formIdx].Value" value="@bvText" type="text" inputmode="decimal" autocomplete="off"
+                                               data-value-input data-branch-input aria-describedby="value-error-@formIdx" aria-invalid="@InvalidField(bvKey)" />
+                                        <span id="value-error-@formIdx">@Html.ValidationMessage(bvKey)</span>
+                                    </div>
+                                    <div class="field">
+                                        <label for="units-@formIdx">Units target<span class="sr-only"> for @branch.Name</span></label>
+                                        <input id="units-@formIdx" name="Rows[@formIdx].Units" value="@buText" type="text" inputmode="decimal" autocomplete="off"
+                                               data-units-input data-branch-input aria-describedby="units-error-@formIdx" aria-invalid="@InvalidField(buKey)" />
+                                        <span id="units-error-@formIdx">@Html.ValidationMessage(buKey)</span>
+                                    </div>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <details open="@hasOwnTarget">
+                    <summary>Own shop target (only when this Master Location also trades as a shop)</summary>
+                    <input type="hidden" name="Rows[@ownIndex].LocationId" value="@details.LocationId" />
+                    <input type="hidden" name="Rows[@ownIndex].IsBranch" value="false" />
+                    <div class="form-row">
+                        <div class="field">
+                            <label for="value-own">Value target (@currencySymbol)</label>
+                            <input id="value-own" name="Rows[@ownIndex].Value" value="@ownValueText" type="text" inputmode="decimal" autocomplete="off"
+                                   data-value-input aria-describedby="value-own-error" aria-invalid="@InvalidField(ownValueKey)" />
+                            <span id="value-own-error">@Html.ValidationMessage(ownValueKey)</span>
+                        </div>
+                        <div class="field">
+                            <label for="units-own">Units target</label>
+                            <input id="units-own" name="Rows[@ownIndex].Units" value="@ownUnitsText" type="text" inputmode="decimal" autocomplete="off"
+                                   data-units-input aria-describedby="units-own-error" aria-invalid="@InvalidField(ownUnitsKey)" />
+                            <span id="units-own-error">@Html.ValidationMessage(ownUnitsKey)</span>
+                        </div>
+                    </div>
+                </details>
+
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Save chain targets</button>
+                </div>
+            </section>
+            <script src="~/js/targets.js" asp-append-version="true" defer></script>
+        }
+    </form>
+}

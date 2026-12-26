@@ -1450,10 +1450,6 @@ ck-responsive-col.actions-cell {
     border-top: 1px solid var(--border);
 }
 
-.form-control-sm {
-    max-width: 250px;
-}
-
 .form-control-xs {
     max-width: 200px;
 }
@@ -1465,8 +1461,7 @@ ck-responsive-col.actions-cell {
 /* <fieldset> used only to group and name related controls. The UA border, padding
    and margin would read as a second panel nested inside the form's own .panel, so
    they are cleared; min-width:0 stops the fieldset refusing to shrink in a flex or
-   grid parent, which is a UA quirk specific to this element. Distinct from
-   .editor-fieldset, which is a deliberately bordered box. */
+   grid parent, which is a UA quirk specific to this element. */
 .fieldset-plain {
     border: 0;
     padding: 0;
@@ -2319,10 +2314,6 @@ button.badge-reserved:focus-visible {
     gap: 24px;
 }
 
-.form-option-row-spaced {
-    margin-bottom: 16px;
-}
-
 .checkbox-options {
     display: flex;
     flex-wrap: wrap;
@@ -2624,13 +2615,6 @@ button.badge-reserved:focus-visible {
 .claim-row > * {
     min-width: 0;
     overflow-wrap: anywhere;
-}
-
-.editor-fieldset {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px 20px;
-    margin-bottom: 20px;
 }
 
 .user-username {

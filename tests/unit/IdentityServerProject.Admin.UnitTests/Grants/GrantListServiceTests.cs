@@ -7,6 +7,7 @@ using IdentityServerProject.Services.Grants;
 using IdentityServerProject.Services.Users;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 
 namespace IdentityServerProject.Admin.UnitTests.Grants;
@@ -48,7 +49,7 @@ public sealed class GrantListServiceTests : IDisposable
             _grantDbContext,
             _configDbContext,
             Mock.Of<IAuditWriter>(),
-            new FixedTimeProvider(FixedUtcNow));
+            new FakeTimeProvider(new DateTimeOffset(FixedUtcNow, TimeSpan.Zero)));
     }
 
     public void Dispose()
@@ -175,12 +176,5 @@ public sealed class GrantListServiceTests : IDisposable
         Assert.Equal("unregistered-client", item.ClientName);
         Assert.False(item.IsExpired);
         Assert.Equal("Never", item.ExpirationFormatted);
-    }
-
-    private sealed class FixedTimeProvider(DateTime utcNow) : TimeProvider
-    {
-        private readonly DateTimeOffset _utcNow = new(utcNow, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow() => _utcNow;
     }
 }

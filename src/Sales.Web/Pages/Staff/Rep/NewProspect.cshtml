@@ -1,0 +1,157 @@
+@page "/rep/prospects/new/{leadId:int?}"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.NewProspectModel
+@{
+    ViewData["Title"] = "New Prospect";
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    @if (Model.Lead is null)
+    {
+        <a asp-page="./Prospects">My Prospects</a>
+    }
+    else
+    {
+        <a asp-page="./Leads">My Leads</a>
+    }
+    <span aria-current="page">New Prospect</span>
+</nav>
+<h1>New Prospect</h1>
+@if (Model.Lead is { IsActionable: false } lead)
+{
+    <div class="alert alert-error" role="alert">
+        This Lead can't become a Prospect now, because it is @lead.State.
+        <a asp-page="./Leads" asp-route-show="@lead.State.ToLowerInvariant()">See your @lead.State Leads</a>
+    </div>
+}
+else
+{
+    @if (Model.ErrorMessage is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+    }
+    @* Without its page, the form would send Save to the handler of the button that was used last. *@
+    <form method="post" class="call-form" asp-page="./NewProspect" asp-all-route-data="Model.FormRoute">
+        @* Enter in a text box uses the first button, which must not save the Prospect or remove a note. While the
+           popover is open, it searches for what the rep typed there. *@
+        @if (Model.Picker is { } searching)
+        {
+            <button type="submit" hidden formnovalidate asp-page-handler="PickProducts" asp-all-route-data="Model.FormRoute"
+                    asp-route-note="@searching.Note" asp-fragment="note-@searching.Note"></button>
+        }
+        <button type="submit" hidden formnovalidate asp-page-handler="Edit" asp-all-route-data="Model.FormRoute"></button>
+        <input type="hidden" asp-for="SubmissionId" />
+        <section class="card">
+            @if (Model.Lead is { } from)
+            {
+                <p><strong>From your Lead:</strong> @from.Description. @from.Source</p>
+            }
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="Name">Name</label>
+                    <input asp-for="Name" required autocomplete="off" maxlength="@CustomerDirectory.MaxNameLength"
+                           aria-describedby="name-hint name-error" aria-invalid="@Invalid(nameof(Model.Name))" />
+                    <small id="name-hint">@(Model.Lead is null ? "The name over the door." : "It starts as what your Lead said. Change it to the name over the door.")</small>
+                    <span id="name-error" asp-validation-for="Name"></span>
+                </div>
+            </div>
+            <div class="form-row" id="town">
+                <div class="field">
+                    <label asp-for="Town">Start of the town's name</label>
+                    <input asp-for="Town" autocomplete="off" maxlength="@GeographyLevel.MaxNameLength" aria-describedby="town-search-error"
+                           aria-invalid="@Invalid(nameof(Model.Town))" />
+                    <span id="town-search-error" asp-validation-for="Town"></span>
+                </div>
+                <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit"
+                        asp-all-route-data="Model.FormRoute" asp-fragment="town">Find town</button>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="TownId">Town</label>
+                    <select asp-for="TownId" required aria-describedby="town-hint town-error" aria-invalid="@Invalid(nameof(Model.TownId))">
+                        @if (Model.Towns.Items.Length != 1)
+                        {
+                            <option value="">@(Model.Towns.Items.Length == 0 ? "Find the town first" : $"Choose from {Model.Towns.Items.Length} towns")</option>
+                        }
+                        @foreach (TownDto town in Model.Towns.Items)
+                        {
+                            <option value="@town.Id">@town.Name, @town.County, @town.Region</option>
+                        }
+                    </select>
+                    <small id="town-hint" role="status">@Model.TownHint</small>
+                    <span id="town-error" asp-validation-for="TownId"></span>
+                </div>
+            </div>
+        </section>
+        <section class="card">
+            <fieldset class="choices" aria-describedby="susceptibility-error">
+                <legend>Susceptibility: how open are they to buying from us?</legend>
+                @foreach (string level in NewProspectModel.Levels)
+                {
+                    <label><input type="radio" asp-for="Susceptibility" id="susceptibility-@level.ToLowerInvariant()" value="@level" required /> @level</label>
+                }
+                <span id="susceptibility-error" asp-validation-for="Susceptibility"></span>
+            </fieldset>
+            <div class="field">
+                <label asp-for="SusceptibilityNotes">Why (optional)</label>
+                <textarea asp-for="SusceptibilityNotes" rows="2" maxlength="@ProspectRules.MaxSusceptibilityNotesLength"
+                          aria-describedby="why-error" aria-invalid="@Invalid(nameof(Model.SusceptibilityNotes))"></textarea>
+                <span id="why-error" asp-validation-for="SusceptibilityNotes"></span>
+            </div>
+        </section>
+        <partial name="_CompetitorNotes" model="Model" />
+        <section class="card">
+            <div class="field">
+                <label asp-for="Notes">Notes (optional)</label>
+                <textarea asp-for="Notes" rows="5" maxlength="@ProspectRules.MaxNotesLength"
+                          aria-describedby="notes-error" aria-invalid="@Invalid(nameof(Model.Notes))"></textarea>
+                <span id="notes-error" asp-validation-for="Notes"></span>
+            </div>
+        </section>
+        <section class="card" id="prospect-position" data-max-accuracy="@PositionRules.MaxAccuracyMetres">
+            <h2>Position (optional)</h2>
+            <input type="hidden" asp-for="Latitude" />
+            <input type="hidden" asp-for="Longitude" />
+            <input type="hidden" asp-for="Accuracy" />
+            <p id="position-progress" role="status">@Model.PositionText</p>
+            <div class="actions">
+                <button class="btn btn-secondary" type="button" id="read-position" autocomplete="off" hidden>Use my position</button>
+                <button class="btn btn-secondary" type="button" id="remove-position" autocomplete="off" hidden>Remove position</button>
+            </div>
+        </section>
+        @if (Model.Picker is { } picker)
+        {
+            <dialog open class="popover" id="popover" aria-labelledby="note-products-title">
+                <partial name="_NoteProducts" model="Model" />
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="Edit" id="popover-close"
+                            asp-all-route-data="Model.FormRoute" asp-fragment="note-@picker.Note">Done</button>
+                </div>
+            </dialog>
+            <script src="~/js/popover.js" asp-append-version="true" defer></script>
+        }
+        <p>
+            You can add the address, contact details and location type after the visit.
+            @if (Model.Lead is not null)
+            {
+                <text>Saving the Prospect marks the Lead as Converted.</text>
+            }
+        </p>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Save Prospect</button>
+            @if (Model.Lead is null)
+            {
+                <a class="btn btn-secondary" asp-page="./Prospects">Back to My Prospects</a>
+            }
+            else
+            {
+                <a class="btn btn-secondary" asp-page="./Leads">Back to My Leads</a>
+            }
+        </div>
+    </form>
+    <script src="~/js/read-position.js" asp-append-version="true" defer></script>
+    <script src="~/js/prospect-position.js" asp-append-version="true" defer></script>
+}

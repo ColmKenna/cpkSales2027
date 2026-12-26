@@ -138,6 +138,52 @@ public class ApiScopeEditorPageModelTests
             s => s.UpdateBasicsAsync(It.IsAny<UpdateApiScopeBasicsCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task Should_ReturnNotFound_When_OnPostSaveInvalidModelStateAndScopeNotFound()
+    {
+        var mock = new Mock<IApiScopeEditorService>();
+        mock.Setup(s => s.GetForEditAsync(ScopeName.Create("missing"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(default(ApiScopeEditorModel));
+
+        var model = new EditModel(mock.Object)
+        {
+            Name = "missing",
+            Input = new ResourceEditInputModel { DisplayName = "Unsaved edit" }
+        };
+        model.ModelState.AddModelError("Input.DisplayName", "Too long");
+
+        IActionResult result = await model.OnPostSaveAsync(CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        mock.Verify(
+            s => s.UpdateBasicsAsync(It.IsAny<UpdateApiScopeBasicsCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task Should_PreserveInput_When_OnPostSaveInvalidModelStateReloadsEditor()
+    {
+        ApiScopeEditorModel editor = MakeEditor();
+        var mock = new Mock<IApiScopeEditorService>();
+        mock.Setup(s => s.GetForEditAsync(ScopeName.Create("sales.scope"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(editor);
+
+        string unsavedDisplayName = new('x', 500);
+        var model = new EditModel(mock.Object)
+        {
+            Name = "sales.scope",
+            Input = new ResourceEditInputModel { DisplayName = unsavedDisplayName, Description = "Unsaved description" }
+        };
+        model.ModelState.AddModelError("Input.DisplayName", "Too long");
+
+        IActionResult result = await model.OnPostSaveAsync(CancellationToken.None);
+
+        Assert.IsType<PageResult>(result);
+        Assert.Same(editor, model.Editor);
+        Assert.Equal(unsavedDisplayName, model.Input.DisplayName);
+        Assert.Equal("Unsaved description", model.Input.Description);
+    }
+
     // ---------- OnPostAddClaimAsync ----------
 
     [Fact]

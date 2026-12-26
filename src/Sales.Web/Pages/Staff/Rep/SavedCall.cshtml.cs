@@ -4,7 +4,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>A call as it was saved or last corrected. The rep who recorded it can open it, and so can the location's rep now.</summary>
-public sealed class SavedCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class SavedCallModel(RepClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
     [BindProperty(SupportsGet = true)] public int CallId { get; set; }

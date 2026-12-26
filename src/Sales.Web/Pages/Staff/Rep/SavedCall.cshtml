@@ -41,14 +41,14 @@
         <dt>Pitch notes</dt>
         <dd class="typed">@(call.PitchNotes ?? "None")</dd>
     </dl>
-    @if (call.CanEdit || call.IsAssigned)
+    @if (call.CanEdit || call.CanRecord)
     {
         <p class="actions">
             @if (call.CanEdit)
             {
                 <a class="btn btn-secondary" asp-page="./EditCall" asp-route-locationId="@location.Id" asp-route-callId="@call.Id">Edit Call</a>
             }
-            @if (call.IsAssigned)
+            @if (call.CanRecord)
             {
                 <a class="btn btn-secondary" asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-followUpOf="@call.Id">Record follow-up Call</a>
             }
@@ -64,6 +64,35 @@
         {
             <p><partial name="_LinkedCall" model="new LinkedCallRow(location.Id, followUp)" /></p>
         }
+    </section>
+}
+@if (call.RangeReview is { } review)
+{
+    <section class="card">
+        <h2>Range Review</h2>
+        @if (review.IsWaiting)
+        {
+            <p>Waiting for Head Office. Nothing changes for the chain until they confirm it.</p>
+        }
+        else
+        {
+            <p><strong>@review.StatusText</strong> by Head Office on @WaitingRangeProposalDto.Format(review.DecidedAt!.Value)</p>
+        }
+        <ul class="products" role="list">
+            @foreach (SavedRangeChangeDto change in review.Changes)
+            {
+                <li>
+                    <div>
+                        <div>@change.NameText</div>
+                        @if (change.RejectionReason is not null)
+                        {
+                            <div class="source">Reason: @change.RejectionReason</div>
+                        }
+                    </div>
+                    <strong>@change.OutcomeText</strong>
+                </li>
+            }
+        </ul>
     </section>
 }
 <section class="card">
@@ -106,6 +135,31 @@
         </ul>
     }
 </section>
+@if (call.OneOff is not null)
+{
+    <section class="card">
+        <h2>What this Call was for</h2>
+        <partial name="_OneOff" model="call.OneOff" />
+    </section>
+}
+@if (call.Outcomes.Length > 0)
+{
+    <section class="card">
+        <h2>Campaign outcomes</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOutcomeDto outcome in call.Outcomes)
+            {
+                <li>
+                    <div>
+                        <partial name="_Campaign" model="outcome.Campaign" />
+                        <div class="source">@outcome.EffectText</div>
+                    </div>
+                    <strong>@outcome.Name</strong>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>Order</h2>
     @if (call.Orders.Length == 0)
@@ -115,6 +169,6 @@
     @foreach (RecordedOrderDto order in call.Orders)
     {
         <partial name="_RecordedOrder"
-                 model="new RecordedOrderRow(location.Id, order, call.RepName is null ? order.DescribeAction(call.IsAssigned) : null)" />
+                 model="new RecordedOrderRow(location.Id, order, call.RepName is null ? order.DescribeAction(call.CanRecord) : null)" />
     }
 </section>

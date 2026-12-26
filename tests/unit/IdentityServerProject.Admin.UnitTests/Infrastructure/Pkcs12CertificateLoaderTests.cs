@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using IdentityServerProject.Configuration;
+using IdentityServerProject.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 
 namespace IdentityServerProject.Admin.UnitTests.Infrastructure;
@@ -14,22 +15,14 @@ public sealed class CertificateFixture : IDisposable
     {
         CertificatePath = Path.Combine(
             Path.GetTempPath(), $"identityserver-loader-tests-{Guid.NewGuid():N}.pfx");
-        File.WriteAllBytes(CertificatePath, CreateSelfSignedPkcs12(Password));
+        File.WriteAllBytes(
+            CertificatePath,
+            TestCertificateHelper.CreateSelfSignedPkcs12(Password, "CN=identityserver-loader-tests"));
     }
 
     public void Dispose()
     {
         if (File.Exists(CertificatePath)) File.Delete(CertificatePath);
-    }
-
-    private static byte[] CreateSelfSignedPkcs12(string password)
-    {
-        using RSA key = RSA.Create(2048);
-        var request = new CertificateRequest(
-            "CN=identityserver-loader-tests", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using X509Certificate2 certificate = request.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
-        return certificate.Export(X509ContentType.Pkcs12, password);
     }
 }
 

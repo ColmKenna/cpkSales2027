@@ -1,0 +1,70 @@
+@page "/head-office/location-profiles/{profileId:int}/thresholds/{productId:guid}"
+@model Sales.Web.Pages.Staff.HeadOffice.LocationProfileThresholdModel
+@{
+    LocationProfileDto profile = Model.Details.Profile;
+    ProductThresholdDto current = Model.Details.Threshold;
+    CatalogItemDto product = current.Product;
+    string unit = product.Measure.Unit;
+    bool isRefused = !ViewData.ModelState.IsValid;
+    ViewData["Title"] = $"Low Stock Threshold for {product.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./LocationProfiles">Location Profiles</a>
+    <a asp-page="./LocationProfileDetails" asp-route-profileId="@profile.Id">@profile.Name</a>
+    <span aria-current="page">Low Stock Threshold</span>
+</nav>
+<h1>Low Stock Threshold for @product.Name</h1>
+@if (Model.Impact is { } impact)
+{
+    bool isRemoving = Model.ToConfirm is null;
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">@(isRemoving ? "Remove this threshold?" : "Save this threshold?")</h2>
+        <ul class="impact">
+            <li>Low Stock Threshold: @(isRemoving ? "none" : Units.Describe(Model.ToConfirm!.Value, unit)), now @(current.Threshold is null ? "not set" : current.ThresholdText)</li>
+        </ul>
+        <form method="post" asp-page-handler="@(isRemoving ? "Remove" : null)" asp-route-profileId="@profile.Id"
+              asp-route-productId="@product.Id">
+            <partial name="_LocationImpact" model="impact" />
+            <input type="hidden" name="Threshold" value="@(isRemoving ? null : Units.Format(Model.ToConfirm!.Value))" />
+            <input type="hidden" name="Unit" value="@unit" />
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">@(isRemoving ? "Remove threshold" : "Save threshold")</button>
+                <a class="btn btn-secondary" asp-page="./LocationProfileDetails" asp-route-profileId="@profile.Id">Change nothing</a>
+            </div>
+        </form>
+    </section>
+}
+else
+{
+    <section class="card">
+        <h2>For @profile.Name</h2>
+        <p>A count at or below this is low at the Locations with this Location Profile.</p>
+        @if (current.IsOutOfUse)
+        {
+            <div class="alert alert-warning">The threshold was @current.ThresholdText. It is not in use, because the
+                product's unit has changed since. Enter it again in the unit shown now, or remove it.</div>
+        }
+        <form method="post" class="form-row" asp-page-handler="" asp-route-profileId="@profile.Id"
+              asp-route-productId="@product.Id">
+            <input type="hidden" name="Unit" value="@unit" />
+            <div class="field">
+                <label for="threshold">Low Stock Threshold@(Units.LabelSuffix(unit))</label>
+                <input id="threshold" name="Threshold" value="@Model.Threshold" type="text"
+                       inputmode="@Units.InputMode(unit)" required autocomplete="off" aria-describedby="threshold-error"
+                       aria-invalid="@(isRefused ? "true" : null)" />
+                <span id="threshold-error" asp-validation-for="Threshold"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Save threshold</button>
+        </form>
+        @if (current.Threshold is not null)
+        {
+            <form method="post" class="actions" asp-page-handler="Remove" asp-route-profileId="@profile.Id"
+                  asp-route-productId="@product.Id">
+                <input type="hidden" name="Unit" value="@unit" />
+                <button class="btn btn-secondary" type="submit">Remove threshold</button>
+            </form>
+        }
+    </section>
+}

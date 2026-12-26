@@ -1,0 +1,165 @@
+@page "/manager/targets/locations"
+@model Sales.Web.Pages.Staff.Manager.SetLocationTargetsModel
+@{
+    LocationTargetPageDto data = Model.TargetPage;
+    TargetPeriodInfoDto period = data.Period;
+    bool hasArea = data.Area.Length > 0;
+    string? everywhere = data.Everywhere ? "true" : null;
+    string? onlyTargeted = data.OnlyTargeted ? "true" : null;
+    ViewData["Title"] = $"Location targets — {period.Title}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Set targets</a>
+    <span aria-current="page">Location targets</span>
+</nav>
+<h1>Set targets</h1>
+<p>Set Location Targets per period. Master Locations automatically show the Chain Roll-up of their branches — never a roll-up across unrelated Locations of the same Customer.</p>
+<nav class="tabs" aria-label="Target type">
+    <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Rep targets</a>
+    <a asp-page="./SetRangeTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Range targets</a>
+    <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere" aria-current="page">Location targets</a>
+</nav>
+
+<section class="card" id="target-period">
+    <h2>@period.Title</h2>
+    <p>@period.RangeText</p>
+    <nav class="tabs" aria-label="Period length">
+        <a asp-page="./SetLocationTargets"
+           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
+           asp-route-search="@data.Search"
+           asp-route-everywhere="@everywhere"
+           asp-route-onlyTargeted="@onlyTargeted"
+           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
+        <a asp-page="./SetLocationTargets"
+           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
+           asp-route-search="@data.Search"
+           asp-route-everywhere="@everywhere"
+           asp-route-onlyTargeted="@onlyTargeted"
+           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
+    </nav>
+    <div class="actions">
+        @if (period.PreviousCode is { } prevCode)
+        {
+            <a class="btn btn-secondary"
+               asp-page="./SetLocationTargets"
+               asp-route-period="@prevCode"
+               asp-route-search="@data.Search"
+               asp-route-everywhere="@everywhere"
+               asp-route-onlyTargeted="@onlyTargeted">Previous: @period.PreviousTitle</a>
+        }
+        @if (period.NextCode is { } nextCode)
+        {
+            <a class="btn btn-secondary"
+               asp-page="./SetLocationTargets"
+               asp-route-period="@nextCode"
+               asp-route-search="@data.Search"
+               asp-route-everywhere="@everywhere"
+               asp-route-onlyTargeted="@onlyTargeted">Next: @period.NextTitle</a>
+        }
+    </div>
+    @if (hasArea)
+    {
+        <p>Your area: <strong>@string.Join("; ", data.Area.Select(area => area.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
+        <nav class="tabs" aria-label="Area">
+            <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-search="@data.Search" asp-route-onlyTargeted="@onlyTargeted" asp-route-everywhere="" aria-current="@(data.Everywhere ? null : "page")">My area</a>
+            <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-search="@data.Search" asp-route-onlyTargeted="@onlyTargeted" asp-route-everywhere="true" aria-current="@(data.Everywhere ? "page" : null)">Everywhere</a>
+        </nav>
+    }
+    else
+    {
+        <p>You have not chosen your area, so all customer Locations are shown. <a asp-page="./MyArea">Choose your area</a></p>
+    }
+</section>
+
+<section class="card" id="location-filters">
+    <h2>Find a Location</h2>
+    <form method="get" class="form-row" asp-page="./SetLocationTargets">
+        <input type="hidden" name="period" value="@period.Code" />
+        @if (data.Everywhere)
+        {
+            <input type="hidden" name="everywhere" value="true" />
+        }
+        @if (data.OnlyTargeted)
+        {
+            <input type="hidden" name="onlyTargeted" value="true" />
+        }
+        <div class="field">
+            <label for="search">Search Location, town, or Customer</label>
+            <input id="search" name="search" type="search" value="@data.Search" autocomplete="off" />
+        </div>
+        <button class="btn btn-primary" type="submit">Search</button>
+    </form>
+    <nav class="tabs" aria-label="Filter locations">
+        <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-search="@data.Search" asp-route-everywhere="@everywhere" asp-route-onlyTargeted="" aria-current="@(data.OnlyTargeted ? null : "page")">All Locations</a>
+        <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-search="@data.Search" asp-route-everywhere="@everywhere" asp-route-onlyTargeted="true" aria-current="@(data.OnlyTargeted ? "page" : null)">With targets (@data.TargetedLocationCount)</a>
+    </nav>
+</section>
+
+<section class="card" id="location-results">
+    <h2>Locations</h2>
+    @if (data.Items.Length == 0)
+    {
+        <p>No customer Locations match this filter.</p>
+    }
+    else
+    {
+        <ul class="places" role="list">
+            @foreach (LocationTargetListItemDto item in data.Items)
+            {
+                List<string> summaryParts = [];
+                if (item.IsMaster)
+                {
+                    if (item.ChainValueRollUp is { } cv) summaryParts.Add($"{cv:C}");
+                    if (item.ChainUnitsRollUp is { } cu) summaryParts.Add($"{Units.Format(cu)} units");
+                }
+                else
+                {
+                    if (item.OwnValueTarget is { } ov) summaryParts.Add($"{ov:C}");
+                    if (item.OwnUnitsTarget is { } ou) summaryParts.Add($"{Units.Format(ou)} units");
+                }
+
+                string targetSummary = item.IsMaster
+                    ? summaryParts.Count > 0 ? $"Chain Roll-up: {string.Join(" · ", summaryParts)}" : "No chain targets set"
+                    : summaryParts.Count > 0 ? string.Join(" · ", summaryParts) : "No target";
+
+                <li>
+                    <div>
+                        <span>
+                            <a asp-page="./LocationTargetDetails"
+                               asp-route-locationId="@item.LocationId"
+                               asp-route-period="@period.Code"
+                               asp-route-everywhere="@everywhere">@item.LocationName</a>
+                            <div class="source">
+                                @item.CustomerName · @item.Town, @item.County
+                                @(item.OwnerRepName is { } rep ? $" · {rep}" : " · Unassigned")
+                            </div>
+                            @if (item.IsMaster)
+                            {
+                                <div class="source">Master Location · @item.TargetedBranchCount of @item.OpenBranchCount @(item.OpenBranchCount == 1 ? "branch" : "branches") targeted</div>
+                            }
+                            else if (item.MasterLocationName is { } masterName)
+                            {
+                                <div class="source">Branch of @masterName</div>
+                            }
+                        </span>
+                        <span><strong>@targetSummary</strong></span>
+                    </div>
+                </li>
+            }
+        </ul>
+        @if (data.NextLocationId is { } next)
+        {
+            <nav class="pagination" aria-label="Pagination">
+                <a class="btn btn-secondary"
+                   asp-page="./SetLocationTargets"
+                   asp-route-period="@period.Code"
+                   asp-route-search="@data.Search"
+                   asp-route-everywhere="@everywhere"
+                   asp-route-onlyTargeted="@onlyTargeted"
+                   asp-route-after="@next">Next page</a>
+            </nav>
+        }
+    }
+</section>

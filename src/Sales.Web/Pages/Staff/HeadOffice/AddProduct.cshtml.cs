@@ -6,7 +6,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Adds a product with only the details it needs to go on sale, in the category it is opened from.</summary>
-public sealed class AddProductModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class AddProductModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 

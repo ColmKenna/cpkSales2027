@@ -25,8 +25,6 @@ public readonly record struct ClientId(string Value) : IComparable<ClientId>, IE
 
     public static implicit operator string(ClientId id) => id.Value;
 
-    public static explicit operator ClientId(string? value) => Create(value);
-
     public bool Equals(ClientId other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

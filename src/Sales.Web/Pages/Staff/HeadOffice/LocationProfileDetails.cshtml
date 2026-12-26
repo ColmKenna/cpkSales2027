@@ -1,0 +1,160 @@
+@page "/head-office/location-profiles/{profileId:int}"
+@model Sales.Web.Pages.Staff.HeadOffice.LocationProfileDetailsModel
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@{
+    LocationProfileDto profile = Model.Details.Profile;
+    ViewData["Title"] = profile.Name;
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./LocationProfiles">Location Profiles</a>
+    <span aria-current="page">@profile.Name</span>
+</nav>
+<h1>@profile.Name</h1>
+<p>@(profile.LocationCount == 0
+        ? "No Location has this Location Profile yet, so changing its defaults affects nobody."
+        : $"{profile.LocationsText} {(profile.LocationCount == 1 ? "has" : "have")} this Location Profile. You see how many a change affects before it is saved.")
+    A Location with several profiles gets the most demanding default of each kind: the most frequent visits, the longest
+    duration and the highest threshold.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ToConfirm is { } visits && Model.Impact is { } impact)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Save these visit defaults?</h2>
+        <ul class="impact">
+            <li>Visit Frequency: @Change(profile.FrequencyText, LocationProfileDto.DescribeFrequency(visits.EveryWeeks))</li>
+            <li>Visit Duration: @Change(profile.DurationText, LocationProfileDto.DescribeDuration(visits.Minutes))</li>
+        </ul>
+        <form method="post" asp-page-handler="Visits" asp-route-profileId="@profile.Id">
+            <partial name="_LocationImpact" model="impact" />
+            <input type="hidden" name="EveryWeeks" value="@visits.EveryWeeks" />
+            <input type="hidden" name="Minutes" value="@visits.Minutes" />
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Save visit defaults</button>
+                <a class="btn btn-secondary" asp-page="./LocationProfileDetails" asp-route-profileId="@profile.Id">Keep the current ones</a>
+            </div>
+        </form>
+    </section>
+}
+else
+{
+    <section class="card">
+        <h2>Visit defaults</h2>
+        <form method="post" class="form-row" asp-page-handler="Visits" asp-route-profileId="@profile.Id">
+            <div class="field">
+                <label for="every-weeks">Visit Frequency: weeks between visits</label>
+                <input id="every-weeks" name="EveryWeeks" value="@Model.EveryWeeks" type="text" inputmode="numeric"
+                       autocomplete="off" aria-describedby="every-weeks-error" aria-invalid="@InvalidField("EveryWeeks")" />
+                <span id="every-weeks-error" asp-validation-for="EveryWeeks"></span>
+            </div>
+            <div class="field">
+                <label for="minutes">Visit Duration: minutes</label>
+                <input id="minutes" name="Minutes" value="@Model.Minutes" type="text" inputmode="numeric"
+                       autocomplete="off" aria-describedby="minutes-error" aria-invalid="@InvalidField("Minutes")" />
+                <span id="minutes-error" asp-validation-for="Minutes"></span>
+            </div>
+            <button class="btn btn-primary" type="submit">Save visit defaults</button>
+        </form>
+        <p>Leave a box empty for no default.</p>
+    </section>
+}
+<section class="card" id="thresholds">
+    <h2 id="thresholds-heading">Low Stock Thresholds</h2>
+    <p>A count at or below a product's threshold is low at these Locations.</p>
+    <form method="get" role="search" class="form-row">
+        <div class="field">
+            <label for="find">Product name or code</label>
+            <input id="find" name="find" value="@Model.Find" type="search" required
+                   maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+        </div>
+        <button class="btn btn-secondary" type="submit">Find a product</button>
+    </form>
+    @if (Model.Found is { } found)
+    {
+        <p role="status">@(found.Matching == 0 ? $"No products match '{Model.Find}'"
+            : found.Matching > found.Items.Length ? $"Showing the first {found.Items.Length} of {found.Matching} products. Type more to narrow them down."
+            : ProductCount.Describe(found.Matching))</p>
+        <ul class="products" role="list">
+            @foreach (ProductMatchDto match in found.Items)
+            {
+                <li>
+                    <div>
+                        <strong>@match.Item.Name</strong> @match.Item.Sku
+                        @if (match.Availability != AvailabilityNames.Active)
+                        {
+                            <div class="source">@match.AvailabilityText</div>
+                        }
+                    </div>
+                    <a class="btn btn-secondary" asp-page="./LocationProfileThreshold" asp-route-profileId="@profile.Id"
+                       asp-route-productId="@match.Item.Id">Set threshold<span class="sr-only">: @match.Item.Name</span></a>
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.Details.Thresholds.Length > 0)
+    {
+        <div class="table-scroll" role="region" aria-labelledby="thresholds-heading" tabindex="0">
+            <table class="table">
+                <caption class="sr-only">Products with a Low Stock Threshold</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Code</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Low Stock Threshold</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (ProductThresholdDto threshold in Model.Details.Thresholds)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./ProductDetails" asp-route-productId="@threshold.Product.Id">@threshold.Product.Sku</a></td>
+                            <td class="cell-wrap">@threshold.Product.Name</td>
+                            <td class="cell-wrap">@threshold.ThresholdText@(threshold.IsOutOfUse ? ". Not in use: the product's unit has changed, so set it again" : "")</td>
+                            <td class="cell-action"><a asp-page="./LocationProfileThreshold" asp-route-profileId="@profile.Id"
+                                   asp-route-productId="@threshold.Product.Id">Change<span class="sr-only">: @threshold.Product.Name</span></a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    else if (Model.After is null)
+    {
+        <p>No thresholds yet. Find a product to set one.</p>
+    }
+    @if (Model.After is not null || Model.Details.Next is not null)
+    {
+        <nav class="pagination" aria-label="Threshold pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./LocationProfileDetails" asp-route-profileId="@profile.Id">First page</a>
+            }
+            @if (Model.Details.Next is not null)
+            {
+                <a asp-page="./LocationProfileDetails" asp-route-profileId="@profile.Id" asp-route-after="@Model.Details.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>
+<section class="card">
+    <h2>Rename this Location Profile</h2>
+    <form method="post" class="form-row" asp-page-handler="Rename" asp-route-profileId="@profile.Id">
+        <div class="field">
+            <label asp-for="NewName">Location Profile name</label>
+            <input asp-for="NewName" required maxlength="@LocationProfileRules.MaxNameLength"
+                   aria-describedby="new-name-error" aria-invalid="@InvalidField("NewName")" />
+            <span id="new-name-error" asp-validation-for="NewName"></span>
+        </div>
+        <button class="btn btn-secondary" type="submit">Rename</button>
+    </form>
+</section>
+@functions {
+    private static string Change(string from, string to) => from == to ? $"{to}, as now" : $"{to}, now {char.ToLowerInvariant(from[0])}{from[1..]}";
+}

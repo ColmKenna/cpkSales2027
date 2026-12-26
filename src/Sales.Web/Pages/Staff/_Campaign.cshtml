@@ -1,0 +1,11 @@
+@model CampaignDto?
+@if (Model is { } campaign)
+{
+    <div class="campaign">
+        <partial name="_ReasonIcon" model="campaign.ReasonType" />
+        <span>Campaign: <strong>@campaign.Name</strong>@if (campaign.ReasonText is { } reason)
+        {
+            <br />@reason
+        }</span>
+    </div>
+}

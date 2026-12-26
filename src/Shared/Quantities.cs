@@ -29,6 +29,10 @@ internal static class Quantities
     public static bool IsRunOut(decimal quantity, bool isWhole) =>
         quantity is > 0m and <= MaxRunOut && IsCount(quantity, isWhole);
 
+    /// <summary>Whether a quantity break can start at this quantity. It need not follow the product's step.</summary>
+    public static bool IsBreak(decimal quantity, bool isWhole) =>
+        quantity is > 0m and <= CallLimits.MaxOrderQuantity && IsCount(quantity, isWhole);
+
     /// <summary>What a quantity costs, in whole cents, so that the lines of an order add up to its total.</summary>
     public static decimal Cost(decimal quantity, decimal unitPrice) =>
         decimal.Round(quantity * unitPrice, 2, MidpointRounding.AwayFromZero);

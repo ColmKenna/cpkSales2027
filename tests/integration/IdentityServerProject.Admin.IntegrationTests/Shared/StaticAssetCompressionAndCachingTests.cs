@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -75,7 +74,7 @@ public sealed class StaticAssetCompressionAndCachingTests(AdminWebFactory fixtur
         Assert.True(
             compressedBytes.Length < rawBytes.Length,
             $"Expected Brotli size ({compressedBytes.Length} B) to be smaller than raw ({rawBytes.Length} B) for {assetPath}.");
-        Assert.Equal(rawBytes, DecompressBrotli(compressedBytes));
+        Assert.Equal(rawBytes, CompressionTestHelpers.DecompressBrotli(compressedBytes));
     }
 
     [Theory]
@@ -104,7 +103,7 @@ public sealed class StaticAssetCompressionAndCachingTests(AdminWebFactory fixtur
         Assert.True(
             compressedBytes.Length < rawBytes.Length,
             $"Expected Gzip size ({compressedBytes.Length} B) to be smaller than raw ({rawBytes.Length} B) for {assetPath}.");
-        Assert.Equal(rawBytes, DecompressGzip(compressedBytes));
+        Assert.Equal(rawBytes, CompressionTestHelpers.DecompressGzip(compressedBytes));
     }
 
     [Fact]
@@ -212,23 +211,5 @@ public sealed class StaticAssetCompressionAndCachingTests(AdminWebFactory fixtur
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         Assert.Empty(response.Content.Headers.ContentEncoding);
-    }
-
-    private static byte[] DecompressBrotli(byte[] compressed)
-    {
-        using MemoryStream input = new(compressed);
-        using BrotliStream brotli = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        brotli.CopyTo(output);
-        return output.ToArray();
-    }
-
-    private static byte[] DecompressGzip(byte[] compressed)
-    {
-        using MemoryStream input = new(compressed);
-        using GZipStream gzip = new(input, CompressionMode.Decompress);
-        using MemoryStream output = new();
-        gzip.CopyTo(output);
-        return output.ToArray();
     }
 }

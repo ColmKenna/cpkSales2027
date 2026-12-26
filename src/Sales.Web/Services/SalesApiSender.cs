@@ -77,6 +77,48 @@ internal sealed class SalesApiSender(HttpClient httpClient, ILogger logger)
             fallbackValue: null,
             cancellationToken);
 
+    public Task<ApiCallResult<T>> GetAsync<T>(string path, CancellationToken cancellationToken)
+        where T : class =>
+        SendForValueAsync<T>(new HttpRequestMessage(HttpMethod.Get, path), cancellationToken);
+
+    public Task<ApiCallResult<T>> GetAfterAsync<T>(string path, string? after, CancellationToken cancellationToken)
+        where T : class =>
+        SendForValueAsync<T>(new HttpRequestMessage(HttpMethod.Get, AppendAfter(path, after)), cancellationToken);
+
+    public Task<ApiCallResult<T>> PostAsync<T>(string path, CancellationToken cancellationToken)
+        where T : class =>
+        SendForValueAsync<T>(new HttpRequestMessage(HttpMethod.Post, path), cancellationToken);
+
+    public Task<ApiCallResult<T>> PostJsonAsync<T>(
+        string path,
+        object body,
+        CancellationToken cancellationToken,
+        Func<HttpStatusCode, string>? describeFailure = null,
+        string emptyResponseMessage = "Sales.Api returned an empty response.")
+        where T : class =>
+        SendForValueAsync<T>(
+            new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) },
+            cancellationToken,
+            describeFailure,
+            emptyResponseMessage);
+
+    public Task<ApiCallResult<T>> PutAsync<T>(string path, CancellationToken cancellationToken)
+        where T : class =>
+        SendForValueAsync<T>(new HttpRequestMessage(HttpMethod.Put, path), cancellationToken);
+
+    public Task<ApiCallResult<T>> PutJsonAsync<T>(string path, object body, CancellationToken cancellationToken)
+        where T : class =>
+        SendForValueAsync<T>(
+            new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body) },
+            cancellationToken);
+
+    public Task<ApiCallResult<T>> DeleteAsync<T>(string path, CancellationToken cancellationToken)
+        where T : class =>
+        SendForValueAsync<T>(new HttpRequestMessage(HttpMethod.Delete, path), cancellationToken);
+
+    private static string AppendAfter(string path, string? after) =>
+        after is null ? path : QueryHelpers.AddQueryString(path, "after", after);
+
     /// <summary>
     ///     The one place that sends a request to Sales.Api and turns refusals, outages and timeouts into a
     ///     failed result. The caller's own cancellation is still thrown.

@@ -1,0 +1,40 @@
+@model UnassignedLocationsModel
+@{
+    // How many locations go to the rep, and what the rep is chosen for.
+    int count = (int)ViewData["Count"]!;
+    string label = (string)ViewData["Label"]!;
+    string? invalid = Model.ErrorMessage is null ? null : "true";
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert" id="assign-error">@Model.ErrorMessage</div>
+}
+@if (Model.Reps.Length == 0)
+{
+    <p>There are no reps yet. An administrator gives people the @StaffRoles.Rep role.</p>
+}
+else
+{
+    <form method="post" asp-page="./UnassignedLocations" asp-route-everywhere="@(Model.Everywhere ? "true" : null)"
+          asp-route-after="@Model.After" asp-route-assign="@Model.Assigning" asp-fragment="assign">
+        <input type="hidden" name="Count" value="@count" />
+        <div class="form-row">
+            <div class="field">
+                <label for="rep">@label</label>
+                <select id="rep" name="RepId" required aria-invalid="@invalid"
+                        aria-describedby="@(invalid is null ? null : "assign-error")">
+                    <option value="">Choose a rep</option>
+                    @foreach (RepDto rep in Model.Reps)
+                    {
+                        <option value="@rep.Id" selected="@(rep.Id == Model.RepId)">@rep.Label</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">@(count == 1 ? "Assign 1 Location" : $"Assign {count} Locations")</button>
+            <a class="btn btn-secondary" asp-page="./UnassignedLocations"
+               asp-route-everywhere="@(Model.Everywhere ? "true" : null)" asp-route-after="@Model.After" asp-route-assign="">Cancel</a>
+        </div>
+    </form>
+}

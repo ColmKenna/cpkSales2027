@@ -14,7 +14,11 @@
 </nav>
 <h1>Remove @product from @range?</h1>
 <section class="card">
-    @if (Model.StaysOnSaleIn.Length > 0)
+    @if (Model.Product.IsRetired)
+    {
+        <p>@product is retired, so it is Unavailable already and stays so.</p>
+    }
+    else if (Model.StaysOnSaleIn.Length > 0)
     {
         <p>@product stays on sale, because it is also in @string.Join(", ", Model.StaysOnSaleIn).</p>
     }
@@ -26,7 +30,7 @@
         </div>
         <ul class="impact">
             <li>Reps and customers can't order it any more</li>
-            <li>Orders that already have it, Drafts too, keep it</li>
+            <li>Draft and Pending Orders that already have it lose it at the order cut-off, unless it is back on sale by then</li>
             <li>Reps can still count it in a Stock Check</li>
             <li>To put it back on sale, add it to an active Range on its own page</li>
         </ul>
@@ -34,7 +38,7 @@
     <form method="post" class="actions" asp-page="./RemoveFromRange" asp-route-rangeId="@Model.RangeId"
           asp-route-productId="@Model.ProductId" asp-route-fromProduct="@(Model.FromProduct ? "true" : "false")">
         <input type="hidden" name="confirmed" value="true" />
-        <button class="btn btn-primary" type="submit">@(Model.StaysOnSaleIn.Length > 0 ? "Remove from Range" : "Remove and make Unavailable")</button>
+        <button class="btn btn-primary" type="submit">@(Model.Product.IsRetired || Model.StaysOnSaleIn.Length > 0 ? "Remove from Range" : "Remove and make Unavailable")</button>
         <a class="btn btn-secondary" href="@Model.BackUrl">Keep it in @range</a>
     </form>
 </section>

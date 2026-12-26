@@ -70,6 +70,33 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
     [GeneratedRegex(@"(?<![-\w])order\s*:|(row|column)-reverse")]
     private static partial Regex VisualReordering();
 
+    [Fact]
+    public async Task Should_AllowPlacesMetadataSpansToShrinkAndWrap_When_StylingNarrowViewports()
+    {
+        using HttpClient browser = site.Browser();
+
+        string css = await browser.GetStringAsync("/css/staff.css");
+
+        Assert.DoesNotMatch(UnguardedPlacesSpanSiblingNoShrink(), css);
+        Assert.Matches(NonSpanPlacesSiblingNoShrink(), css);
+
+        Match narrowRule = NarrowViewportPlacesSiblingRule().Match(css);
+        Assert.True(narrowRule.Success, "Expected @media (max-width: 46rem) to style .places div > span + *.");
+        string declarations = narrowRule.Groups["declarations"].Value;
+        Assert.Matches(@"flex-shrink\s*:\s*1\b", declarations);
+        Assert.Matches(@"min-width\s*:\s*0\b", declarations);
+        Assert.Matches(@"max-width\s*:\s*100%", declarations);
+    }
+
+    [GeneratedRegex(@"\.places\s+div\s*>\s*span\s*\+\s*\*\s*\{[^}]*flex-shrink\s*:\s*0")]
+    private static partial Regex UnguardedPlacesSpanSiblingNoShrink();
+
+    [GeneratedRegex(@"\.places\s+div\s*>\s*span\s*\+\s*:not\(span\)\s*\{[^}]*flex-shrink\s*:\s*0")]
+    private static partial Regex NonSpanPlacesSiblingNoShrink();
+
+    [GeneratedRegex(@"@media\s*\(\s*max-width\s*:\s*46rem\s*\)\s*\{[\s\S]*?\.places\s+div\s*>\s*span\s*\+\s*\*[^\{]*\{(?<declarations>[^}]*)\}")]
+    private static partial Regex NarrowViewportPlacesSiblingRule();
+
     [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
     private static partial Regex NextPageLink();
 
@@ -234,7 +261,7 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
         Assert.Contains("Towns in Wicklow", towns);
         string saved = await AddPlaceAsync(browser, towns, " Rathdrum ");
         Assert.Contains("Added Rathdrum.", saved);
-        Assert.Contains("<span>Rathdrum</span>", saved);
+        Assert.Contains(">Rathdrum <span>", saved);
         using HttpResponseMessage duplicate = await PostPlaceAsync(browser, saved, "RATHDRUM");
         Assert.Contains("already exists here", await duplicate.Content.ReadAsStringAsync());
 

@@ -24,14 +24,6 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
         return mock.Object;
     }
 
-    private static ListResult<ApiResourceListItem> EmptyResult(int pageNumber = 1, int pageSize = 10) => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = pageNumber,
-        PageSize = pageSize
-    };
-
     private static ApiResourceListItem MakeItem(string suffix, bool enabled = true, int scopeCount = 0) => new()
     {
         Name = $"api-{suffix}",
@@ -45,7 +37,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     [Fact]
     public async Task Should_RenderAdminLayoutSidebarWithApisNavItemActive_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiResourceListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Apis");
         IDocument document = await GetDocumentAsync(response);
@@ -59,7 +51,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     [Fact]
     public async Task Should_RenderPageTitleAndSubtitle_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiResourceListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Apis");
         IDocument document = await GetDocumentAsync(response);
@@ -75,7 +67,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     [Fact]
     public async Task Should_RenderTableColumnHeaders_When_Get()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiResourceListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Apis");
         IDocument document = await GetDocumentAsync(response);
@@ -155,7 +147,7 @@ public class ApisIndexIntegrationTests(AdminPageFactory<IApiResourceListService>
     [Fact]
     public async Task Should_RenderEmptyStateMessage_When_GetWithNoApisExist()
     {
-        using HttpClient client = CreateClient(MockService(EmptyResult()));
+        using HttpClient client = CreateClient(MockService(ListResultTestHelpers.EmptyListResult<ApiResourceListItem>()));
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/Apis");
         IDocument document = await GetDocumentAsync(response);

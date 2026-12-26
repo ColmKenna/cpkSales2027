@@ -1,0 +1,97 @@
+@page "/manager/visits/details"
+@model Sales.Web.Pages.Staff.Manager.TeamVisitsModel
+@{
+    TeamVisitDetailsDto details = Model.Details;
+    ViewData["Title"] = $"Visits: {details.Title}";
+    string? everywhere = Model.Everywhere ? "true" : null;
+    string? RepOf(TeamVisitDto visit) => Model.ShowsRep ? visit.RepName ?? TeamVisitDetailsDto.NoRep : null;
+    TeamVisitList[] lists =
+    [
+        new("overdue", "Overdue", null,
+        [
+            .. details.Overdue.Select(item => new TeamVisitItem(item.Visit,
+            [
+                RepOf(item.Visit),
+                $"Overdue since {VisitDueDto.Format(item.Visit.EndsOn)} · {item.Visit.DayText}",
+                item.IsKept ? "The rep still means to make it" : null
+            ]))
+        ]),
+        new("missed", "Missed", $"Marked as missed in the last {TeamVisitDetailsDto.MissedWeeks} weeks.",
+        [
+            .. details.Missed.Select(item => new TeamVisitItem(item.Visit,
+            [
+                RepOf(item.Visit),
+                $"Was due by {VisitDueDto.Format(item.Visit.EndsOn)} · Marked on {VisitDueDto.Format(item.MarkedOn)}",
+                item.Reason is null ? "No reason given" : $"Reason: {item.Reason}"
+            ]))
+        ]),
+        new("decisions", "Absence decisions", "The rep is off, and nobody has decided yet what happens to these.",
+        [
+            .. details.ToDecide.Select(item => new TeamVisitItem(
+                item.Visit, [RepOf(item.Visit), $"Due by {VisitDueDto.Format(item.Visit.EndsOn)}"], item.AbsenceId))
+        ]),
+        new("due-soon", "Due soon", $"Due within {VisitPlanRules.DueSoonDays} days.",
+        [
+            .. details.DueSoon.Select(visit => new TeamVisitItem(
+                visit, [RepOf(visit), $"By {VisitDueDto.Format(visit.EndsOn)} · {visit.DayText}"]))
+        ])
+    ];
+    var handovers = new TeamVisitList("handovers", "Handover pending",
+        "These Locations changed rep, but the visit was left with the rep who had it.",
+        [
+            .. details.Handovers.Select(item => new TeamVisitItem(item.Visit,
+            [
+                $"{item.Visit.RepName} finishes this visit. {RepHandoverDto.DescribeOwner(item.OwnerName)}",
+                $"Due by {VisitDueDto.Format(item.Visit.EndsOn)} · {item.Visit.DayText}"
+            ]))
+        ]);
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits" asp-route-everywhere="@everywhere">Overview</a>
+    <span aria-current="page">@details.Title</span>
+</nav>
+<h1>@(details.Name is null ? "Visits without a rep" : $"Visits: {details.Name}")</h1>
+@if (details.Name is null)
+{
+    <p>These Locations have no rep. <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere">Assign Locations without a rep</a></p>
+}
+@if (Model.RepId is not null)
+{
+    <p><a asp-page="./RepCoverage" asp-route-repId="@Model.RepId">See what @details.Title covers</a></p>
+}
+@if (details.IsEmpty)
+{
+    <section class="card">
+        <p>Nothing needs attention, and no visit is due within @VisitPlanRules.DueSoonDays days.</p>
+    </section>
+}
+@foreach (TeamVisitList list in lists)
+{
+    <partial name="_TeamVisitList" model="list" />
+}
+@if (details.OverDays.Length > 0)
+{
+    <section class="card" id="over-days">
+        <h2>Over days (@details.OverDays.Length)</h2>
+        <p>More is planned than fits in the Working Day. The rep chooses the days in their planner.</p>
+        <ul class="visits" role="list">
+            @foreach (OverDayDto day in details.OverDays)
+            {
+                <li>
+                    <strong>@VisitDueDto.Format(day.Day)</strong>
+                    @if (Model.ShowsRep)
+                    {
+                        <div>@day.RepName</div>
+                    }
+                    <div>@day.Load.Text</div>
+                    @if (day.WithoutDuration > 0)
+                    {
+                        <div>@(day.WithoutDuration == 1 ? "1 visit has no duration" : $"{day.WithoutDuration} visits have no duration") and may make it longer</div>
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}
+<partial name="_TeamVisitList" model="handovers" />

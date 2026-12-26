@@ -57,10 +57,7 @@ internal static class CustomerEndpoints
         return result.Status switch
         {
             AddLocationStatus.CustomerNotFound => Results.NotFound(),
-            AddLocationStatus.TownNotFound => Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.TownId)] = ["Choose a town."]
-            }),
+            AddLocationStatus.TownNotFound => ValidationProblems.SingleField(nameof(request.TownId), "Choose a town."),
             AddLocationStatus.DuplicateName => Results.Conflict(),
             _ => Results.Created((string?)null, result.Location)
         };

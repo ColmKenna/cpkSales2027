@@ -7,6 +7,13 @@ internal static class GeographyEndpoints
 {
     private sealed record CreatePlace(string? Name, int? RegionId, int? CountyId);
 
+    /// <param name="Position">Null for a town whose position is not known.</param>
+    private sealed record SetTownPosition(PositionInDegrees? Position);
+
+    private sealed record SetTownArchived(bool IsArchived);
+
+    private sealed record PositionInDegrees(double? Latitude, double? Longitude);
+
     public static IServiceCollection AddGeographyFeature(this IServiceCollection services)
     {
         services.AddScoped<GeographyStore>();
@@ -18,6 +25,10 @@ internal static class GeographyEndpoints
         RouteGroupBuilder geography = headOffice.MapGroup("/geography");
         geography.MapGet("/", ListAsync);
         geography.MapGet("/towns", FindTownsAsync);
+        geography.MapGet("/towns/{townId:int}", FindTownAsync);
+        geography.MapPut("/towns/{townId:int}/position", SetTownPositionAsync);
+        geography.MapPut("/towns/{townId:int}/archived", SetTownArchivedAsync);
+        geography.MapDelete("/towns/{townId:int}", DeleteTownAsync);
         geography.MapPost("/{level}", CreateAsync);
     }
 
@@ -35,6 +46,45 @@ internal static class GeographyEndpoints
         string? startsWith, GeographyStore store, CancellationToken cancellationToken) =>
         NameRules.Validate(startsWith, GeographyLevel.MaxNameLength, out string prefix) ??
         Results.Ok(await store.FindTownsAsync(prefix, cancellationToken));
+
+    private static async Task<IResult> FindTownAsync(
+        int townId, GeographyStore store, CancellationToken cancellationToken) =>
+        await store.FindTownAsync(townId, cancellationToken) is { } town ? Results.Ok(town) : Results.NotFound();
+
+    private static async Task<IResult> SetTownPositionAsync(
+        int townId, SetTownPosition request, GeographyStore store, CancellationToken cancellationToken)
+    {
+        GeoPosition? position = null;
+        if (request.Position is { } sent)
+        {
+            if (sent is not { Latitude: { } latitude, Longitude: { } longitude } ||
+                !PositionRules.IsPosition(latitude, longitude))
+                return Results.BadRequest();
+            position = new GeoPosition(latitude, longitude);
+        }
+
+        return await store.SetTownPositionAsync(townId, position, cancellationToken) is { } town
+            ? Results.Ok(town)
+            : Results.NotFound();
+    }
+
+    private static async Task<IResult> SetTownArchivedAsync(
+        int townId, SetTownArchived request, GeographyStore store, CancellationToken cancellationToken) =>
+        await store.SetTownArchivedAsync(townId, request.IsArchived, cancellationToken) is { } town
+            ? Results.Ok(town)
+            : Results.NotFound();
+
+    private static async Task<IResult> DeleteTownAsync(
+        int townId, GeographyStore store, CancellationToken cancellationToken)
+    {
+        DeleteTownResult result = await store.DeleteTownAsync(townId, cancellationToken);
+        return result.Status switch
+        {
+            DeleteTownStatus.NotFound => Results.NotFound(),
+            DeleteTownStatus.InUse => Results.Conflict(),
+            _ => Results.Ok(result.Town)
+        };
+    }
 
     private static async Task<IResult> CreateAsync(
         string level, CreatePlace request, GeographyStore store, CancellationToken cancellationToken)

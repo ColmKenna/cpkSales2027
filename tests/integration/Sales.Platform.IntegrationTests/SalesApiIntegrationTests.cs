@@ -487,7 +487,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
         adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
         using HttpClient publicClient = factory.CreateClient();
 
-        List<CatalogItemSummary> allItems = [];
+        List<PublicCatalogItem> allItems = [];
         for (int i = 0; i < totalItems - 3; i++)
         {
             using HttpResponseMessage resp = await adminClient.PostAsJsonAsync(
@@ -505,7 +505,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
                 : $"/api/v1/catalog/items?limit=200&cursor={Uri.EscapeDataString(cursor)}";
             using HttpResponseMessage resp = await publicClient.GetAsync(url);
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-            allItems.AddRange((await resp.Content.ReadFromJsonAsync<List<CatalogItemSummary>>())!);
+            allItems.AddRange((await resp.Content.ReadFromJsonAsync<List<PublicCatalogItem>>())!);
             cursor = resp.Headers.TryGetValues(CatalogEndpoints.NextCursorHeaderName, out IEnumerable<string>? values)
                 ? values.FirstOrDefault()
                 : null;
@@ -524,7 +524,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
         var baselineSw = Stopwatch.StartNew();
         for (int i = 0; i < iterations; i++)
         {
-            CatalogItemSummary[] sorted = allItems.OrderBy(x => x.Sku, StringComparer.OrdinalIgnoreCase).ToArray();
+            PublicCatalogItem[] sorted = allItems.OrderBy(x => x.Sku, StringComparer.OrdinalIgnoreCase).ToArray();
             _ = JsonSerializer.SerializeToUtf8Bytes(sorted, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         }
         baselineSw.Stop();

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
@@ -120,13 +121,13 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_KeepEveryAssignmentInTheHistory_When_RepsChange()
     {
-        var clock = new ManualClock();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero));
         CoverageStore store = StoreOn(_db, clock);
-        DateTimeOffset start = clock.Now;
+        DateTimeOffset start = clock.GetUtcNow();
         Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(_wicklow, Colm, "manager-1", []));
-        clock.Now = start.AddDays(1);
+        clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(_wicklow, Aoife, "manager-2", []));
-        clock.Now = start.AddDays(2);
+        clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(_wicklow, Aoife, "manager-3", []));
 
         var history = await _db.TerritoryAssignments.AsNoTracking().OrderBy(a => a.Id)
@@ -139,6 +140,38 @@ public sealed class CoverageStoreTests : IAsyncLifetime
                 new { CountyId = (int?)_wicklow.Id, RepId = Aoife.Id, AssignedById = "manager-2", AssignedAtUtc = start.AddDays(1), EndedAtUtc = (DateTimeOffset?)null }
             ],
             history);
+    }
+
+    [Fact]
+    public async Task Should_ShowEveryAssignmentAndItsEffect_When_ReadingALocationsCoverage()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
+        _store = StoreOn(_db, clock);
+        DateTimeOffset start = clock.GetUtcNow();
+        PlaceKey[] shops = await AddLocationsAsync(_rathdrum, 2);
+        Assert.Empty((await _store.FindLocationCoverageAsync(shops[0].Id))!.History.Assignments);
+
+        PlaceKey[] places = [_wicklow, _rathdrum, _leinster, _arklow, shops[1], _rathdrum];
+        StaffMember[] reps = [Colm, Aoife, Brian, Brian, Colm, Brian];
+        foreach ((PlaceKey place, StaffMember rep) in places.Zip(reps))
+        {
+            await AssignAsync(place, rep);
+            clock.Advance(TimeSpan.FromDays(1));
+        }
+
+        LocationCoverage coverage = (await _store.FindLocationCoverageAsync(shops[0].Id))!;
+
+        // Neither Arklow nor the other shop is part of it, and Leinster came after more specific assignments.
+        Assert.Equal("Brian via Rathdrum", Describe(coverage.Path[^1].Owner));
+        Assert.Equal(
+            [
+                new(Brian.Id, "Brian", CoverageLevel.Town, "Rathdrum", start.AddDays(5), null, AssignmentEffect.OwnerNow),
+                new(Brian.Id, "Brian", CoverageLevel.Region, "Leinster", start.AddDays(2), null, AssignmentEffect.NeverOwner),
+                new(Aoife.Id, "Aoife", CoverageLevel.Town, "Rathdrum", start.AddDays(1), start.AddDays(5), AssignmentEffect.OwnerBefore),
+                new AssignmentPeriod(Colm.Id, "Colm", CoverageLevel.County, "Wicklow", start, null, AssignmentEffect.OwnerBefore)
+            ],
+            coverage.History.Assignments);
+        Assert.Empty(coverage.History.TownMoves);
     }
 
     [Fact]
@@ -162,20 +195,21 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [InlineData(false)]
     public async Task Should_KeepTheOtherAssignment_When_AnotherManagerSavesFirst(bool isAssignedAlready)
     {
+        await AddLocationsAsync(_rathdrum, 1);
         if (isAssignedAlready)
             await AssignAsync(_wicklow, Colm);
+        ExpectedMove[] agreed = [new(isAssignedAlready ? Colm.Id : null, 1)];
         await using OrderingDbContext other = _database.CreateContext();
         bool hasRun = false;
-        await using OrderingDbContext db = _database.CreateContext(new BeforeSaveInterceptor(async () =>
+        await using OrderingDbContext db = _database.CreateContext(new BeforeTransactionInterceptor(async () =>
         {
-            // The first save adds the rep. The second is the assignment itself.
-            if (hasRun || !await other.Reps.AnyAsync(rep => rep.Id == Aoife.Id))
+            if (hasRun)
                 return;
             hasRun = true;
-            Assert.Equal(AssignStatus.Assigned, await StoreOn(other).AssignAsync(_wicklow, Brian, "first", []));
+            Assert.Equal(AssignStatus.Assigned, await StoreOn(other).AssignAsync(_wicklow, Brian, "first", agreed));
         }));
 
-        Assert.Equal(AssignStatus.ImpactChanged, await StoreOn(db).AssignAsync(_wicklow, Aoife, "second", []));
+        Assert.Equal(AssignStatus.ImpactChanged, await StoreOn(db).AssignAsync(_wicklow, Aoife, "second", agreed));
 
         Assert.True(hasRun);
         Assert.Equal("Brian via Wicklow", Describe(await OwnerAsync(_wicklow)));
@@ -212,6 +246,7 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_FindNothing_When_ThePlaceDoesNotExist()
     {
+        Assert.Null(await _store.FindLocationCoverageAsync(9999));
         foreach (CoverageLevel level in Enum.GetValues<CoverageLevel>())
         {
             var missing = new PlaceKey(level, 9999);
@@ -246,11 +281,5 @@ public sealed class CoverageStoreTests : IAsyncLifetime
                 CoverageLevel.Location,
                 (await customers.AddLocationAsync(_customerId, $"Shop {i:D2}", town.Id)).Location!.Id));
         return [.. added];
-    }
-
-    private sealed class ManualClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

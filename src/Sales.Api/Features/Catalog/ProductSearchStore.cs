@@ -43,7 +43,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
     public async Task<ProductMatches> SearchAsync(
         ProductSearch search,
         string? afterSku,
-        CategoryTree tree,
+        CategoryHierarchy tree,
         int limit = PageLimit,
         CancellationToken cancellationToken = default)
     {
@@ -52,7 +52,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
         if (!string.IsNullOrEmpty(afterSku))
             matching = matching.Where(item => string.Compare(item.Sku, afterSku) > 0);
 
-        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<CatalogItem> listed = db.ListedItems();
         var rows = await matching
             .OrderBy(item => item.Sku)
             .Take(limit + 1)
@@ -62,7 +62,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
                     item.Id, item.Sku, item.Name, item.UnitPrice, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)),
                 item.CategoryId,
                 PrimaryBrand = item.PrimaryBrand == null ? null : item.PrimaryBrand.Name,
-                Availability = orderable.Any(other => other.Id == item.Id)
+                Availability = listed.Any(other => other.Id == item.Id)
                     ? item.MarkedAs
                     : ProductAvailability.Unavailable
             })
@@ -82,12 +82,11 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
             next);
     }
 
-    private IQueryable<CatalogItem> Matching(ProductSearch search, CategoryTree tree)
+    private IQueryable<CatalogItem> Matching(ProductSearch search, CategoryHierarchy tree)
     {
         IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking().Matching(search.Text);
         if (search.BrandId is { } brandId)
-            products = products.Where(item => item.PrimaryBrandId == brandId ||
-                db.AlternativeBrands.Any(link => link.ProductId == item.Id && link.BrandId == brandId));
+            products = products.WithAnyBrand(db, [brandId]);
         if (search.SupplierId is { } supplierId)
             products = products.Where(item => item.SupplierId == supplierId);
         if (search.CategoryId is { } categoryId)
@@ -108,8 +107,8 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
         if (search.IncludeUnavailable)
             return products;
 
-        IQueryable<CatalogItem> orderable = db.OrderableItems();
+        IQueryable<CatalogItem> listed = db.ListedItems();
         return products.Where(item => (item.Category == null || !item.Category.IsArchived) &&
-            orderable.Any(other => other.Id == item.Id));
+            listed.Any(other => other.Id == item.Id));
     }
 }

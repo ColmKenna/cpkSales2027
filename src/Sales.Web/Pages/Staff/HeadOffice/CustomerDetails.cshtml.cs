@@ -9,7 +9,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     A customer's locations. Adding one takes two steps, because a town's name can be in several counties:
 ///     search for the town, then choose it and name the location.
 /// </summary>
-public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CustomerDetailsModel(
+    HeadOfficeCustomerClient customers, HeadOfficeGeographyClient geography) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CustomerId { get; set; }
 
@@ -41,10 +42,16 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
             return await LoadAsync(cancellationToken);
 
         ApiCallResult<LocationDto> result = await ReadAccessAsync(
-            api.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken));
+            customers.AddLocationAsync(CustomerId, Name, TownId!.Value, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Name), "This customer already has a location with this name in the town.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(nameof(TownId), "This town can't take new locations any more. Choose another.");
             return await LoadAsync(cancellationToken);
         }
 
@@ -57,16 +64,24 @@ public sealed class CustomerDetailsModel(SalesAuthorizedApiClient api) : StaffDa
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CustomerDetailsDto> customer = await ReadAccessAsync(
-            api.GetCustomerAsync(CustomerId, After, cancellationToken));
+        Task<ApiCallResult<CustomerDetailsDto>> customerTask =
+            customers.GetCustomerAsync(CustomerId, After, cancellationToken);
+        Task<ApiCallResult<TownMatchesDto>>? townsTask = string.IsNullOrWhiteSpace(Town)
+            ? null
+            : geography.FindTownsAsync(Town, cancellationToken);
+
+        if (townsTask is not null)
+            await Task.WhenAll(customerTask, townsTask);
+
+        ApiCallResult<CustomerDetailsDto> customer = RecordAccess(await customerTask);
         if (customer.Value is null)
             return StaffAccessFilter.Failure(customer.StatusCode);
 
         Details = customer.Value;
-        if (string.IsNullOrWhiteSpace(Town))
+        if (townsTask is null)
             return Page();
 
-        ApiCallResult<TownMatchesDto> towns = await ReadAccessAsync(api.FindTownsAsync(Town, cancellationToken));
+        ApiCallResult<TownMatchesDto> towns = RecordAccess(await townsTask);
         if (towns.Value is null)
             return StaffAccessFilter.Failure(towns.StatusCode);
 

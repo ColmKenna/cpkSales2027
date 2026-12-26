@@ -42,7 +42,7 @@ public sealed class StockSuggestionStoreTests : IAsyncLifetime
             new StaffMember(Colm, Colm, null),
             "manager",
             [new ExpectedMove(null, 2)]));
-        _store = new StockSuggestionStore(_db, coverage, new RepProductStore(_db));
+        _store = new StockSuggestionStore(_db, coverage, new RepProductStore(_db, TimeProvider.System));
 
         var catalog = new CatalogStore(_db, TimeProvider.System);
         foreach (string name in new[] { "Aspirin", "Bandage", "Cream", "Drops", "Eyewash" })
