@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226111216_CoverRepOwnedLocations")]
-partial class _20261226111216_CoverRepOwnedLocations
+[Migration("20261226114451_CoverRepOwnedLocations")]
+partial class _20261226114451_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1533,6 +1533,14 @@ partial class _20261226111216_CoverRepOwnedLocations
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<DateTime?>("DecidedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<int?>("EarlierProspectId")
                     .HasColumnType("int");
 
@@ -1540,6 +1548,9 @@ partial class _20261226111216_CoverRepOwnedLocations
                     .HasColumnType("datetime2");
 
                 b.Property<int?>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Outcome")
                     .HasColumnType("int");
 
                 b.Property<int>("ProspectId")
@@ -1628,8 +1639,19 @@ partial class _20261226111216_CoverRepOwnedLocations
                     .HasMaxLength(300)
                     .HasColumnType("nvarchar(300)");
 
+                b.Property<DateTime?>("ClosedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CoveredById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<DateTime>("CreatedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<int?>("DuplicateOfId")
+                    .HasColumnType("int");
 
                 b.Property<double?>("Latitude")
                     .HasColumnType("float");
@@ -1647,6 +1669,9 @@ partial class _20261226111216_CoverRepOwnedLocations
                     .HasMaxLength(100)
                     .HasColumnType("nvarchar(100)");
 
+                b.Property<int?>("MergedIntoId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -1655,6 +1680,9 @@ partial class _20261226111216_CoverRepOwnedLocations
                 b.Property<string>("Notes")
                     .HasMaxLength(2000)
                     .HasColumnType("nvarchar(2000)");
+
+                b.Property<int?>("Outcome")
+                    .HasColumnType("int");
 
                 b.Property<string>("RepId")
                     .IsRequired()
@@ -1673,11 +1701,17 @@ partial class _20261226111216_CoverRepOwnedLocations
 
                 b.HasKey("Id");
 
+                b.HasIndex("CoveredById");
+
+                b.HasIndex("DuplicateOfId");
+
                 b.HasIndex("LeadId")
                     .IsUnique()
                     .HasFilter("[LeadId] IS NOT NULL");
 
                 b.HasIndex("LocationTypeId");
+
+                b.HasIndex("MergedIntoId");
 
                 b.HasIndex("TownId");
 
@@ -3598,6 +3632,16 @@ partial class _20261226111216_CoverRepOwnedLocations
 
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
             {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveredBy")
+                    .WithMany()
+                    .HasForeignKey("CoveredById")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "DuplicateOf")
+                    .WithMany()
+                    .HasForeignKey("DuplicateOfId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
                     .WithOne("Prospect")
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
@@ -3608,13 +3652,24 @@ partial class _20261226111216_CoverRepOwnedLocations
                     .HasForeignKey("LocationTypeId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Prospecting.Prospect", "MergedInto")
+                    .WithMany()
+                    .HasForeignKey("MergedIntoId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
                     .HasForeignKey("TownId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.Navigation("CoveredBy");
+
+                b.Navigation("DuplicateOf");
+
                 b.Navigation("LocationType");
+
+                b.Navigation("MergedInto");
 
                 b.Navigation("Town");
             });

@@ -29,6 +29,7 @@ AddAuthorizedApiClient<HeadOfficeCustomerClient>();
 AddAuthorizedApiClient<HeadOfficeLocationProfileClient>();
 AddAuthorizedApiClient<HeadOfficeCatalogClient>();
 AddAuthorizedApiClient<HeadOfficeRangeClient>();
+AddAuthorizedApiClient<HeadOfficeDuplicateClient>();
 AddAuthorizedApiClient<HeadOfficePriceTierClient>();
 AddAuthorizedApiClient<HeadOfficePromotionClient>();
 AddAuthorizedApiClient<HeadOfficeRestrictionGroupClient>();

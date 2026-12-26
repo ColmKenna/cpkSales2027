@@ -42,6 +42,34 @@
         }
     }
 </section>
+<section class="card" id="duplicates">
+    <h2>Duplicate Review (@Model.Duplicates.Count)</h2>
+    @if (Model.Duplicates.Items.Length == 0)
+    {
+        <p>No Prospects are waiting for a decision.</p>
+    }
+    else
+    {
+        <p>These Prospects look like a customer or a Prospect that we have already. Open one to compare them and decide.</p>
+        <ul class="listed" role="list">
+            @foreach (WaitingDuplicateDto duplicate in Model.Duplicates.Items)
+            {
+                <li>
+                    <a asp-page="./DecideDuplicate" asp-route-prospectId="@duplicate.ProspectId"><strong>@duplicate.Name, @duplicate.Town.Name, @duplicate.Town.County</strong></a>
+                    @foreach (WaitingMatchDto match in duplicate.Matches)
+                    {
+                        <span>@match.Text</span>
+                    }
+                    <span>@duplicate.SavedText</span>
+                </li>
+            }
+        </ul>
+        @if (Model.Duplicates.Count > Model.Duplicates.Items.Length)
+        {
+            <p>The oldest @Model.Duplicates.Items.Length are shown.</p>
+        }
+    }
+</section>
 <section class="card">
     <h2>Orders</h2>
     <p>See the Orders that were accepted at the order cut-off and released to the warehouse, and those still waiting for it.</p>

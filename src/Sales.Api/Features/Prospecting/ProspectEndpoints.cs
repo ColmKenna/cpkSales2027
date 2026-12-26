@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Sales.Api.Auth;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
@@ -48,11 +50,16 @@ internal static class ProspectEndpoints
             : Results.NotFound();
 
     /// <summary>
-    ///     Answers 409 when the details were changed since the rep read them, and refuses a location type that can't be
+    ///     Answers 409 when the details were changed since the rep read them or Head Office closed the prospect, and refuses a location type that can't be
     ///     chosen. A detail that is blank is still missing.
     /// </summary>
     private static async Task<IResult> CompleteAsync(
-        int id, CompleteProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
+        int id,
+        CompleteProspect request,
+        HttpContext context,
+        ProspectStore store,
+        RepStore reps,
+        CancellationToken cancellationToken)
     {
         string? address = CompetitorNoteRequest.CleanText(request.Address);
         if (address?.Length > ProspectRules.MaxAddressLength)
@@ -61,8 +68,11 @@ internal static class ProspectEndpoints
         if (contact?.Length > CustomerDirectory.MaxNameLength)
             return Refuse(nameof(request.MainContact), $"Use at most {CustomerDirectory.MaxNameLength} characters.");
 
+        // Head Office reads who the rep is, also when no manager ever chose them for anything.
+        StaffMember rep = context.GetStaffMember();
+        await reps.SaveAsync(rep, cancellationToken);
         CompleteProspectResult result = await store.CompleteAsync(
-            user.FindFirstValue("sub")!,
+            rep.Id,
             id,
             request.Revision,
             new ProspectDetails(address, contact, request.LocationTypeId),
@@ -71,11 +81,12 @@ internal static class ProspectEndpoints
         {
             CompleteProspectStatus.NotFound => Results.NotFound(),
             CompleteProspectStatus.TypeNotAvailable => Refuse(nameof(request.LocationTypeId), "Choose another Location Type."),
-            CompleteProspectStatus.DetailsChanged => Results.Conflict(),
+            CompleteProspectStatus.DetailsChanged or CompleteProspectStatus.Closed => Results.Conflict(),
             _ => Results.Ok(result.Progress)
         };
     }
 
+    /// <summary>Answers 409 when Head Office closed the prospect.</summary>
     private static async Task<IResult> RateAsync(
         int id, RateProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
     {
@@ -83,9 +94,10 @@ internal static class ProspectEndpoints
             is { } problem)
             return problem;
 
-        return await store.RateAsync(user.FindFirstValue("sub")!, id, susceptibility, why, cancellationToken) is { } rating
-            ? Results.Ok(rating)
-            : Results.NotFound();
+        string repId = user.FindFirstValue("sub")!;
+        return await store.RateAsync(repId, id, susceptibility, why, cancellationToken) is { } rating ? Results.Ok(rating)
+            : await store.FindAsync(repId, id, cancellationToken) is null ? Results.NotFound()
+            : Results.Conflict();
     }
 
     /// <summary>A rep can visit a business anywhere, so these are not only the towns that they cover.</summary>
@@ -99,7 +111,7 @@ internal static class ProspectEndpoints
     ///     that says something else. Answers 422 when the rep may not see a product or a category that it is linked to.
     /// </summary>
     private static async Task<IResult> CreateAsync(
-        CreateProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
+        CreateProspect request, HttpContext context, ProspectStore store, RepStore reps, CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
             return Refuse(nameof(request.SubmissionId), "Give a submission id.");
@@ -123,8 +135,10 @@ internal static class ProspectEndpoints
             position = new PositionReading(new GeoPosition(latitude, longitude), metres);
         }
 
+        StaffMember rep = context.GetStaffMember();
+        await reps.SaveAsync(rep, cancellationToken);
         CreateProspectResult result = await store.CreateAsync(
-            user.FindFirstValue("sub")!,
+            rep.Id,
             new ProspectEntry(
                 request.SubmissionId, request.LeadId, name, request.TownId, susceptibility, why, notes)
             {

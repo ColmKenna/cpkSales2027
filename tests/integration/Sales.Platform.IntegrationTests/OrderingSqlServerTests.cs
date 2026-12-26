@@ -1336,6 +1336,41 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         ProspectRecord completed = (await Prospects(db).FindAsync("colm", walkedIn))!;
         Assert.Equal((1, 2), (completed.Revision, completed.Ratings.Count));
 
+        // Only one of these decisions is saved.
+        DuplicateReview review = (await Duplicates(db).FindAsync(match.ProspectId))!;
+        Assert.Equal(match.Id, Assert.Single(review.Prospects).MatchId);
+        Assert.Equal(1, (await Duplicates(db).ListWaitingAsync()).Count);
+        DecideDuplicateStatus[] decisions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Duplicates(own).DecideAsync(match.ProspectId, "office", new DuplicateDecision(
+                DuplicateOutcome.Merged, [match.Id], match.Id, null, i % 2 == 0 ? match.ProspectId : match.EarlierProspectId));
+        }));
+        Assert.Equal(3, decisions.Count(decision => decision == DecideDuplicateStatus.Decided));
+        Assert.Equal(3, decisions.Count(decision => decision == DecideDuplicateStatus.Changed));
+        Assert.Equal(1, await db.Prospects.CountAsync(p => p.MergedIntoId != null && p.Outcome == DuplicateOutcome.Merged));
+        Assert.Equal(0, (await Duplicates(db).ListWaitingAsync()).Count);
+
+        // Handing a location over and deciding that the prospect is new exclude each other too.
+        var customers = new CustomerStore(db);
+        int location = (await customers.AddLocationAsync(
+            (await customers.AddAsync("Kavanagh"))!.Id, "Kavanagh Pharmacy", arklow)).Location!.Id;
+        await new RepStore(db).SaveAsync(new StaffMember("colm", "Colm", null));
+        int lapsed = (await Prospects(db).CreateAsync(
+            "colm", walkIn with { SubmissionId = Guid.NewGuid(), Name = "Kavanagh Chemist" })).Prospect!.Id;
+        LocationMatch account = Assert.Single((await Duplicates(db).FindAsync(lapsed))!.Locations);
+        Assert.Equal(new OrderingPattern(null, null), account.Orders);
+        decisions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Duplicates(own).DecideAsync(lapsed, "office", i % 2 == 0
+                ? new DuplicateDecision(DuplicateOutcome.HandedOver, [account.MatchId], account.MatchId)
+                : new DuplicateDecision(DuplicateOutcome.New, [account.MatchId]));
+        }));
+        Assert.Equal(3, decisions.Count(decision => decision == DecideDuplicateStatus.Decided));
+        bool isHandedOver = await db.OwnersNow().AnyAsync(owner => owner.Location.Id == location && owner.RepId == "colm");
+        Assert.Equal(isHandedOver, (await Prospects(db).FindAsync("colm", lapsed))!.Outcome?.Location?.Id == location);
+
         // Only one of these can have the lead: two different prospects, or closing it.
         bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
         {
@@ -1358,6 +1393,12 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         static LeadStore Leads(OrderingDbContext db) =>
             new(db, TimeProvider.System, Options.Create(new LeadOptions()));
+
+        static DuplicateStore Duplicates(OrderingDbContext db) => new(
+            db,
+            TimeProvider.System,
+            new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System),
+            Prospects(db));
 
         static ProspectStore Prospects(OrderingDbContext db) =>
             new(
