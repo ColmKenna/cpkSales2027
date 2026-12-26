@@ -190,15 +190,10 @@ internal static class CategoryEndpoints
         int categoryId, MoveProducts request, CategoryStore store, CancellationToken cancellationToken)
     {
         if (request.ProductIds is not { Length: > 0 and <= CategoryStore.MoveProductsLimit } productIds)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.ProductIds)] = [$"Choose from 1 to {CategoryStore.MoveProductsLimit} products."]
-            });
+            return ValidationProblems.SingleField(
+                nameof(request.ProductIds), $"Choose from 1 to {CategoryStore.MoveProductsLimit} products.");
         if (request.DestinationId == categoryId)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.DestinationId)] = ["Choose a different category."]
-            });
+            return ValidationProblems.SingleField(nameof(request.DestinationId), "Choose a different category.");
 
         return await store.MoveProductsAsync(categoryId, request.DestinationId, productIds, cancellationToken) is { } moved
             ? Results.Ok(moved)

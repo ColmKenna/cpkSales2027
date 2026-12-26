@@ -37,7 +37,7 @@ internal static class CallEndpoints
         int locationId, SaveCall request, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken)
     {
         if (CompetitorNoteRequest.Read(request.CompetitorNotes, out CompetitorNoteEntry[] notes) is { } noteProblem)
-            return Refuse(nameof(SaveCall.CompetitorNotes), noteProblem);
+            return ValidationProblems.SingleField(nameof(SaveCall.CompetitorNotes), noteProblem);
 
         var submission = new CallSubmission(
             request.SubmissionId,
@@ -54,7 +54,7 @@ internal static class CallEndpoints
             RangeChanges = request.RangeChanges ?? []
         };
         if (FindProblem(submission) is { } problem)
-            return Refuse(problem.Field, problem.Message);
+            return ValidationProblems.SingleField(problem.Field, problem.Message);
 
         SaveCallResult result = await store.SaveAsync(
             locationId, user.FindFirstValue("sub")!, submission, cancellationToken);
@@ -62,7 +62,7 @@ internal static class CallEndpoints
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
             SaveCallStatus.LocationClosed => Results.StatusCode(StatusCodes.Status410Gone),
-            SaveCallStatus.OriginalNotFound => Refuse(
+            SaveCallStatus.OriginalNotFound => ValidationProblems.SingleField(
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
             SaveCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
@@ -92,14 +92,14 @@ internal static class CallEndpoints
                     ? (nameof(CorrectCall.RangeIds), "Give the ranges that stay on the call.")
                 : FindProblem(request.Channel, notes, request.Stock) ?? FindPhoneProblem(request.Channel, request.Stock);
         if (problem is not null)
-            return Refuse(problem.Value.Field, problem.Value.Message);
+            return ValidationProblems.SingleField(problem.Value.Field, problem.Value.Message);
 
         CompetitorNoteText[] competitorNotes =
             [.. request.CompetitorNotes!.Select(note => note with { Text = CompetitorNoteRequest.CleanText(note.Text) ?? "" })];
         if (competitorNotes.DistinctBy(note => note.Number).Count() != competitorNotes.Length)
-            return Refuse(nameof(CorrectCall.CompetitorNotes), "Give each note once.");
+            return ValidationProblems.SingleField(nameof(CorrectCall.CompetitorNotes), "Give each note once.");
         if (competitorNotes.Select(note => CompetitorNoteRequest.FindTextProblem(note.Text)).FirstOrDefault(p => p is not null) is { } wrong)
-            return Refuse(nameof(CorrectCall.CompetitorNotes), wrong);
+            return ValidationProblems.SingleField(nameof(CorrectCall.CompetitorNotes), wrong);
 
         CorrectCallStatus status = await store.CorrectAsync(
             locationId,
@@ -117,16 +117,13 @@ internal static class CallEndpoints
             CorrectCallStatus.NotFound => Results.NotFound(),
             CorrectCallStatus.Changed => Results.Conflict(),
             CorrectCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
-            CorrectCallStatus.AddsSomething =>
-                Refuse(nameof(CorrectCall.Stock), "Record what you want to add on a follow-up call."),
-            CorrectCallStatus.NothingLeft =>
-                Refuse(nameof(CorrectCall.Stock), "Keep at least one thing from the call."),
+            CorrectCallStatus.AddsSomething => ValidationProblems.SingleField(
+                nameof(CorrectCall.Stock), "Record what you want to add on a follow-up call."),
+            CorrectCallStatus.NothingLeft => ValidationProblems.SingleField(
+                nameof(CorrectCall.Stock), "Keep at least one thing from the call."),
             _ => Results.Ok(new SavedCall(callId, request.Channel))
         };
     }
-
-    private static IResult Refuse(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
     private static (string Field, string Message)? FindProblem(CallSubmission call)
     {

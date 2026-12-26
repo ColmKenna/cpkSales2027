@@ -79,7 +79,7 @@ internal static class DraftOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
-            return Problem(nameof(StartOrder.SubmissionId), "Give the order an id.");
+            return ValidationProblems.SingleField(nameof(StartOrder.SubmissionId), "Give the order an id.");
 
         string repId = user.FindFirstValue("sub")!;
         var line = new OrderEntry(request.ProductId, request.Quantity, request.Unit);
@@ -128,9 +128,10 @@ internal static class DraftOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (!CatalogLimits.IsPrice(request.Price))
-            return Problem(nameof(OverridePrice.Price), "Enter a price above zero, with at most two decimal places.");
+            return ValidationProblems.SingleField(
+                nameof(OverridePrice.Price), "Enter a price above zero, with at most two decimal places.");
         if (request.Reason?.Trim() is not { Length: > 0 and <= CallLimits.MaxOverrideReasonLength } reason)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(OverridePrice.Reason), $"Give a reason of up to {CallLimits.MaxOverrideReasonLength} characters.");
         return Describe(await store.OverridePriceAsync(
             locationId,
@@ -189,7 +190,7 @@ internal static class DraftOrderEndpoints
         DraftOrderStore store,
         CancellationToken cancellationToken) =>
         request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines || lines.Any(line => line is null)
-            ? Problem(nameof(SubmitOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.")
+            ? ValidationProblems.SingleField(nameof(SubmitOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.")
             : Describe(await store.SubmitAsync(
                 locationId, user.FindFirstValue("sub")!, orderId, lines, request.Offers, cancellationToken));
 
@@ -209,29 +210,28 @@ internal static class DraftOrderEndpoints
         CancellationToken cancellationToken) =>
         Describe(await store.DeleteAsync(locationId, user.FindFirstValue("sub")!, orderId, cancellationToken));
 
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
-
     private static IResult Describe(DraftOrderResult result) => result.Status switch
     {
         DraftOrderStatus.Done => Results.Ok(new ChangedOrder(result.OrderId!.Value, result.LostOffers ?? [])),
         DraftOrderStatus.NotFound => Results.NotFound(),
         DraftOrderStatus.Closed => Results.Conflict(),
         DraftOrderStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-        DraftOrderStatus.QuantityNotAllowed => Problem(
+        DraftOrderStatus.QuantityNotAllowed => ValidationProblems.SingleField(
             nameof(SetQuantity.Quantity),
             $"Enter a quantity up to {CallLimits.MaxOrderQuantity} that fits the product's minimum and step."),
-        DraftOrderStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} lines."),
-        DraftOrderStatus.LastLine => Problem("Lines", "A submitted order needs at least one product. Cancel it instead."),
-        DraftOrderStatus.PriceNotLower => Problem(
+        DraftOrderStatus.Full => ValidationProblems.SingleField(
+            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} lines."),
+        DraftOrderStatus.LastLine => ValidationProblems.SingleField(
+            "Lines", "A submitted order needs at least one product. Cancel it instead."),
+        DraftOrderStatus.PriceNotLower => ValidationProblems.SingleField(
             nameof(OverridePrice.Price), "Enter less than the line costs now. An override can only lower the price."),
-        DraftOrderStatus.BelowFloor => Problem(
+        DraftOrderStatus.BelowFloor => ValidationProblems.SingleField(
             nameof(OverridePrice.Price), "The price is lower than your discount allowance reaches."),
-        DraftOrderStatus.InOffer => Problem(
+        DraftOrderStatus.InOffer => ValidationProblems.SingleField(
             nameof(OverridePrice.Price), "The line is part of an offer, which can't be combined with another discount."),
-        DraftOrderStatus.NotDiscontinuing => Problem(
+        DraftOrderStatus.NotDiscontinuing => ValidationProblems.SingleField(
             nameof(GiveFree.Quantity), "Only a product that is being discontinued can be given free of charge."),
-        DraftOrderStatus.OverFreeAllowance => Problem(
+        DraftOrderStatus.OverFreeAllowance => ValidationProblems.SingleField(
             nameof(GiveFree.Quantity), "It is more than you may still give free of charge this month."),
         _ => Results.UnprocessableEntity()
     };

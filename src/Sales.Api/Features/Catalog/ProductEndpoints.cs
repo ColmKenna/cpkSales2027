@@ -199,7 +199,7 @@ internal static class ProductEndpoints
             [.. (request.AlternativeBrandIds ?? []).Distinct()],
             request.SupplierId);
         if (BrandRules.FindProblem(classification.PrimaryBrandId, classification.AlternativeBrandIds) is { } problem)
-            return Problem(nameof(request.AlternativeBrandIds), problem);
+            return ValidationProblems.SingleField(nameof(request.AlternativeBrandIds), problem);
 
         return await classifications.SetAsync(productId, classification, cancellationToken) switch
         {
@@ -236,7 +236,8 @@ internal static class ProductEndpoints
         {
             if (request.RunOutQuantity is not { } quantity ||
                 !Quantities.IsRunOut(quantity, isWhole: request.Unit == UnitOfMeasure.Each))
-                return Problem(nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
+                return ValidationProblems.SingleField(
+                    nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
 
             return await products.SetRunOutAsync(
                     productId, quantity, request.Unit, request.BringBack, cancellationToken) switch
@@ -253,14 +254,14 @@ internal static class ProductEndpoints
         if (request.MarkedAs is not { } markedAs ||
             markedAs is not (ProductAvailability.Active or ProductAvailability.Discontinuing or
                 ProductAvailability.TemporarilyUnavailable))
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(request.MarkedAs),
                 "A product can be marked as Active, Discontinuing, RunOut or TemporarilyUnavailable.");
 
         // Reps and customers read the day without its year, so it must be the next one with that name.
         DateOnly? expectedBack = markedAs == ProductAvailability.TemporarilyUnavailable ? request.ExpectedBack : null;
         if (expectedBack <= calendar.Today || expectedBack >= calendar.Today.AddYears(1))
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(request.ExpectedBack), "Expected Back must be after today, in Ireland, and less than a year away.");
 
         return await products.MarkAsync(productId, markedAs, expectedBack, request.BringBack, cancellationToken) switch
@@ -300,7 +301,7 @@ internal static class ProductEndpoints
         await store.LinkAsync(productId, replacementId, cancellationToken) switch
         {
             LinkReplacementStatus.NotFound => Results.NotFound(),
-            LinkReplacementStatus.SameProduct => Problem(nameof(replacementId), "A product can't replace itself."),
+            LinkReplacementStatus.SameProduct => ValidationProblems.SingleField(nameof(replacementId), "A product can't replace itself."),
             LinkReplacementStatus.LinkedTheOtherWay => Results.Conflict(),
             _ => Results.Ok(new ReplacementLink(productId, replacementId))
         };
@@ -346,7 +347,7 @@ internal static class ProductEndpoints
                 productId, request.Price, request.StartsOn, cancellationToken) switch
             {
                 SchedulePriceStatus.NotFound => Results.NotFound(),
-                SchedulePriceStatus.NotInFuture => Problem(
+                SchedulePriceStatus.NotInFuture => ValidationProblems.SingleField(
                     nameof(request.StartsOn), "A scheduled price must start on a day after today, in Ireland."),
                 SchedulePriceStatus.DuplicateDate => Results.Conflict(),
                 _ => Results.Ok(request)
@@ -370,7 +371,7 @@ internal static class ProductEndpoints
             return invalid;
         if (!Enum.IsDefined(request.Unit) ||
             !Quantities.IsBreak(request.FromQuantity, isWhole: request.Unit == UnitOfMeasure.Each))
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(request.FromQuantity),
                 $"Send a quantity above zero and up to {CallLimits.MaxOrderQuantity} that is whole for Each, and its unit.");
 
@@ -380,7 +381,7 @@ internal static class ProductEndpoints
         {
             AddQuantityBreakStatus.ProductNotFound => Results.NotFound(),
             AddQuantityBreakStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-            AddQuantityBreakStatus.NotAboveMinimum => Problem(
+            AddQuantityBreakStatus.NotAboveMinimum => ValidationProblems.SingleField(
                 nameof(request.FromQuantity), "A break must start above the least that can be ordered."),
             AddQuantityBreakStatus.DuplicateQuantity => Results.Conflict(),
             _ => Results.Ok(result.Break)
@@ -400,10 +401,7 @@ internal static class ProductEndpoints
     private static IResult? CheckPrice(decimal price) =>
         CatalogLimits.IsPrice(price)
             ? null
-            : Problem(
+            : ValidationProblems.SingleField(
                 "Price",
                 $"Price must be above zero, at most {CatalogLimits.MaxUnitPrice:0} and have no more than two decimal places.");
-
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }
