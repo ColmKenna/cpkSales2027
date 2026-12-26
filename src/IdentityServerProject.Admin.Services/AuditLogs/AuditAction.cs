@@ -78,8 +78,6 @@ public readonly record struct AuditAction(string Value)
 
     public static implicit operator string(AuditAction action) => action.Value;
 
-    public static explicit operator AuditAction(string? value) => From(value);
-
     public bool Equals(AuditAction other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

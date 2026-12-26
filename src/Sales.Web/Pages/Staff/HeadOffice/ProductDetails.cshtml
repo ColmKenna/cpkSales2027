@@ -1,6 +1,7 @@
 @page "/head-office/products/{productId:guid}"
 @using System.Globalization
 @using Microsoft.AspNetCore.Mvc.ModelBinding
+@using Sales.Web.Pages.Staff.HeadOffice
 @model Sales.Web.Pages.Staff.HeadOffice.ProductDetailsModel
 @{
     CatalogItemDto product = Model.Product.Item;
@@ -21,7 +22,11 @@
 </nav>
 <h1>@product.Name</h1>
 <p>@product.Sku · Base price @product.PriceText without tax</p>
-@if (Model.Product.IsSoldOut)
+@if (Model.Product.IsRetired)
+{
+    <p><strong>Unavailable</strong>: retired, so it can't be ordered whatever Ranges it is in.</p>
+}
+else if (Model.Product.IsSoldOut)
 {
     <p><strong>Unavailable</strong>: the Run-out Quantity is used up, so it can't be ordered.</p>
 }
@@ -36,6 +41,10 @@ else if (Model.Product.Availability == AvailabilityNames.Discontinuing)
 else if (Model.Product.Availability == AvailabilityNames.RunOut)
 {
     <p><strong>Run-out</strong>: reps and customers can still order it, and see that stock is limited.</p>
+}
+else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
+{
+    <p><strong>Temporarily Unavailable</strong>: it can't be ordered now. Reps and customers see "@Model.Product.BackInStockText".</p>
 }
 @if (Model.StatusMessage is not null)
 {
@@ -86,6 +95,67 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
     }
 </section>
 <section class="card">
+    <h2 id="breaks-heading">Quantity breaks</h2>
+    <p>A larger quantity on one line can have a lower price@(unit == Units.Each ? " each" : Units.Per(unit)). The whole line then has that price. A Customer always pays the lowest of the Base Price, their Price Tiers and the breaks that the quantity reaches. Nothing is taken off twice. Changes apply at once, and Orders already submitted keep their prices.</p>
+    <form method="post" class="form-row" asp-page-handler="AddBreak" asp-route-productId="@Model.ProductId">
+        <input type="hidden" name="@nameof(Model.BreakUnit)" value="@unit" />
+        <div class="field">
+            <label for="BreakFrom">From quantity@(Units.LabelSuffix(unit))</label>
+            <input name="@nameof(Model.BreakFrom)" id="BreakFrom" value="@Model.BreakFrom" type="text" required
+                   inputmode="@Units.InputMode(unit)" autocomplete="off" aria-describedby="break-from-error"
+                   aria-invalid="@InvalidField(nameof(Model.BreakFrom))" />
+            <span id="break-from-error" asp-validation-for="BreakFrom"></span>
+        </div>
+        <div class="field">
+            <label asp-for="BreakPrice">Price@(unit == Units.Each ? " each" : Units.Per(unit)) without tax (@CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol)</label>
+            <input asp-for="BreakPrice" type="number" required min="0.01" max="@CatalogLimits.MaxUnitPrice" step="0.01"
+                   aria-describedby="break-price-error" aria-invalid="@InvalidField(nameof(Model.BreakPrice))" />
+            <span id="break-price-error" asp-validation-for="BreakPrice"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add break</button>
+    </form>
+    @if (Model.Product.QuantityBreaks.Length > 0)
+    {
+        <div class="table-scroll" role="region" aria-labelledby="breaks-heading" tabindex="0">
+            <table class="table">
+                <caption class="sr-only">Quantity breaks, smallest quantity first</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Quantity</th>
+                        <th scope="col">Price</th>
+                        <th scope="col">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (QuantityBreakDto quantityBreak in Model.Product.QuantityBreaks)
+                    {
+                        <tr>
+                            <td>@quantityBreak.QuantityText</td>
+                            <td class="cell-wrap">@quantityBreak.PriceText
+                                @if (!quantityBreak.IsInUse)
+                                {
+                                    <div class="notice">Not in use, because the product is now sold in another unit.</div>
+                                }
+                                else if (quantityBreak.Warning is not null)
+                                {
+                                    <div class="notice">@quantityBreak.Warning</div>
+                                }
+                            </td>
+                            <td class="cell-action">
+                                <form method="post" class="actions" asp-page-handler="RemoveBreak" asp-route-productId="@Model.ProductId">
+                                    <input type="hidden" name="@nameof(Model.BreakFrom)" value="@Units.Format(quantityBreak.FromQuantity)" />
+                                    <input type="hidden" name="@nameof(Model.BreakUnit)" value="@quantityBreak.Unit" />
+                                    <button class="btn btn-secondary" type="submit">Remove<span class="sr-only"> the break at @quantityBreak.QuantityText</span></button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<section class="card">
     <h2>Unit and quantity steps</h2>
     <p>Reps and customers can order this product @product.Measure.RuleText. A new unit, minimum or step applies at once. Orders already submitted keep the unit and quantities they had.</p>
     <p>A new unit does not convert the base price. The same amount becomes the price for one of the new unit, for scheduled prices too, so change the prices as well if they are different.</p>
@@ -104,7 +174,7 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
 </section>
 <section class="card">
     <h2>Availability</h2>
-    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. It stays in its Ranges. Changes apply at once, and you can change it back.</p>
+    <p>Mark a product as Discontinuing when it is coming to an end. Reps and customers can still order it, and see "Being discontinued" beside it. Mark it as Run-out when you are selling the last of it: they see about how much is left, and it becomes Unavailable when nothing is. Mark it as Temporarily Unavailable when it is out of stock and coming back: nobody can order it until you mark it as something else, but reps can still count it. It stays in its Ranges. Changes apply at once, and you can change it back. To take it off sale for good, retire it.</p>
     @if (Model.Product.RunOut is { } runOut)
     {
         <p>
@@ -116,18 +186,32 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
             <p class="alert alert-error">Oversold by @Units.Describe(-runOut.Remaining, unit). The Orders still go through, so decide who goes short.</p>
         }
     }
-    @if (Model.Product is { IsUnavailable: true, IsSoldOut: false })
+    @if (Model.Product.ExpectedBack is { HasPassed: true } passed)
+    {
+        <p class="alert alert-error">It was expected back around @ProductDetailsModel.FormatDay(passed.Day), and it still can't be ordered. Reps and customers now see "@Model.Product.BackInStockText". Choose a new day, or mark it as Active if it is back.</p>
+    }
+    @if (Model.Product.IsRetired)
+    {
+        <p>This product is retired. To bring it back, choose what to mark it as. It is on sale again at once, unless it has left all its active Ranges.</p>
+    }
+    else if (Model.Product is { IsUnavailable: true, IsSoldOut: false })
     {
         <p>This product is Unavailable now. What you choose here shows once it is back on sale.</p>
     }
     <form method="post" class="form-row" asp-page-handler="Availability" asp-route-productId="@Model.ProductId">
         <input type="hidden" name="@nameof(Model.RunOutUnit)" value="@unit" />
+        <input type="hidden" name="@nameof(Model.BringBack)" value="@(Model.Product.IsRetired ? "true" : "false")" />
         <div class="field">
             <label asp-for="MarkedAs">Mark as</label>
-            <select asp-for="MarkedAs">
+            <select asp-for="MarkedAs" required>
+                @if (Model.Product.IsRetired)
+                {
+                    <option value="">Retired</option>
+                }
                 <option value="@AvailabilityNames.Active">Active</option>
                 <option value="@AvailabilityNames.Discontinuing">Discontinuing</option>
                 <option value="@AvailabilityNames.RunOut">Run-out</option>
+                <option value="@AvailabilityNames.TemporarilyUnavailable">Temporarily Unavailable</option>
             </select>
         </div>
         <div class="field for-run-out">
@@ -140,8 +224,37 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
                 : "What there was when Run-out began")</span>
             <span id="run-out-error" asp-validation-for="RunOutQuantity"></span>
         </div>
-        <button class="btn btn-primary" type="submit">Save availability</button>
+        <div class="field for-temporarily-unavailable">
+            <label asp-for="ExpectedBack">Expected Back (optional)</label>
+            <input name="@nameof(Model.ExpectedBack)" id="ExpectedBack" type="date"
+                   value="@(Model.ExpectedBack is { } day ? RecordDespatchModel.FormatDate(day) : null)"
+                   aria-describedby="expected-back-error" aria-invalid="@InvalidField(nameof(Model.ExpectedBack))" />
+            <span id="expected-back-error" asp-validation-for="ExpectedBack"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">@(Model.Product.IsRetired ? "Bring back" : "Save availability")</button>
     </form>
+    @if (!Model.Product.IsRetired)
+    {
+        <div class="actions">
+            <a class="btn btn-secondary" asp-page="./RetireProduct" asp-route-productId="@Model.ProductId">Retire this product</a>
+        </div>
+    }
+</section>
+<section class="card">
+    <h2>Replacements</h2>
+    <p>A link shows on both products. Reps and customers see what replaces a product once it is Discontinuing or in Run-out, and never while it is Active.</p>
+    <h3 id="replaced-by">Replaced by</h3>
+    @if (Model.Product.Replacements.ReplacedBy.Length == 0)
+    {
+        <p>Nothing replaces this product.</p>
+    }
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, false, Model.Product.Replacements.ReplacedBy)" />
+    <h3 id="replaces">Replaces</h3>
+    @if (Model.Product.Replacements.Replaces.Length == 0)
+    {
+        <p>This product replaces nothing.</p>
+    }
+    <partial name="_ReplacementList" model="new ReplacementList(Model.ProductId, true, Model.Product.Replacements.Replaces)" />
 </section>
 <partial name="_ProductRanges" model="Model" />
 <section class="card">
@@ -183,3 +296,4 @@ else if (Model.Product.Availability == AvailabilityNames.RunOut)
             .ToArray(),
         AriaLabelledBy: "prices-heading")' />
 </section>
+<partial name="_ReplacementPicker" model="Model" />

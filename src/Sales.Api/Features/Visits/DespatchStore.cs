@@ -71,6 +71,23 @@ internal sealed record RecordDespatchResult(
     }
 }
 
+/// <summary>A line of an order as it is stored.</summary>
+internal sealed record OrderedLine(
+    Guid ProductId,
+    bool IsFree,
+    decimal Quantity,
+    UnitOfMeasure Unit,
+    decimal? UnitPrice,
+    decimal? PriceBeforeOverride,
+    string? OverrideReason)
+{
+    /// <summary>Whether it is the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Where the line comes when a product has several and only some of it was sent.</summary>
+    internal int DespatchOrder => IsReward ? 2 : IsFree ? 1 : 0;
+}
+
 /// <summary>Records what the warehouse reports that it sent of accepted orders.</summary>
 internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calendar, TimeProvider timeProvider)
 {
@@ -99,7 +116,9 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
         if (despatch.Lines.Any(line => wholeOnly.Contains(line.ProductId) && !decimal.IsInteger(line.Quantity)))
             return new RecordDespatchResult(RecordDespatchStatus.NotWhole);
 
-        Dictionary<Guid, decimal> outstanding = order.Lines.ToDictionary(line => line.ProductId, line => line.Quantity);
+        Dictionary<Guid, decimal> outstanding = order.Lines
+            .GroupBy(line => line.ProductId, line => line.Quantity)
+            .ToDictionary(product => product.Key, product => product.Sum());
         foreach (DespatchLine line in order.Despatches.SelectMany(d => d.Lines))
             outstanding[line.ProductId] -= line.Quantity;
         Dictionary<Guid, decimal> tooMany = despatch.Lines
@@ -153,6 +172,33 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
             .GroupBy(line => (line.ProductId, line.DespatchedOn), line => line.Quantity)
             .OrderBy(day => day.Key.DespatchedOn)
             .ToLookup(day => day.Key.ProductId, day => new LineDespatch(day.Key.DespatchedOn, day.Sum()));
+    }
+
+    /// <summary>
+    ///     Says what was sent of one line, from <see cref="ReadAsync" />. The warehouse reports each product as a whole, so
+    ///     when an order also has some of it free, what was sent first counts for the line that is paid for, and the
+    ///     reward of an offer comes last.
+    /// </summary>
+    /// <param name="lines">Every line of the order.</param>
+    public static IReadOnlyList<LineDespatch> ShareOf(
+        OrderedLine line, IEnumerable<OrderedLine> lines, ILookup<Guid, LineDespatch> despatches)
+    {
+        decimal ahead = lines
+            .Where(other => other.ProductId == line.ProductId && other.DespatchOrder < line.DespatchOrder)
+            .Sum(other => other.Quantity);
+        decimal room = line.Quantity;
+        List<LineDespatch> share = [];
+        foreach (LineDespatch despatch in despatches[line.ProductId])
+        {
+            decimal before = Math.Min(ahead, despatch.Quantity);
+            decimal quantity = Math.Min(room, despatch.Quantity - before);
+            ahead -= before;
+            room -= quantity;
+            if (quantity > 0m)
+                share.Add(despatch with { Quantity = quantity });
+        }
+
+        return share;
     }
 
     /// <summary>Loads a submitted order with its lines and despatches, all from the same revision.</summary>

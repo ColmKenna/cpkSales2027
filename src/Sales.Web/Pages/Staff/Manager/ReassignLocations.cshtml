@@ -1,0 +1,235 @@
+@page "/manager/territories/batches/new"
+@model Sales.Web.Pages.Staff.Manager.ReassignLocationsModel
+@{
+    ViewData["Title"] = "Reassign Locations";
+    BatchFormDto form = Model.Form;
+    bool HasError(string field) => ViewData.ModelState[field]?.Errors.Count > 0;
+    bool noneTicked = HasError(nameof(Model.LocationIds));
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./Batches">Batches</a>
+    <span aria-current="page">Reassign Locations</span>
+</nav>
+<h1>Reassign Locations</h1>
+<p>Move some of a rep's Locations to another rep as a named batch, for example to cover leave. Nothing changes until you
+    confirm.</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>1. Choose whose Locations</h2>
+    @if (form.Holders.Length == 0)
+    {
+        <p>No rep holds any areas yet. <a asp-page="./Territories">Assign some</a> first.</p>
+    }
+    else
+    {
+        <form method="get" class="form-row" asp-page="./ReassignLocations">
+            <div class="field">
+                <label for="from-rep">From</label>
+                <select id="from-rep" name="fromRepId" required>
+                    <option value="">Choose a rep</option>
+                    @if (form.From is { } emptied && !form.Holders.Any(rep => rep.Id == emptied.Id))
+                    {
+                        <option value="@emptied.Id" selected>@emptied.Label</option>
+                    }
+                    @foreach (RepDto rep in form.Holders)
+                    {
+                        <option value="@rep.Id" selected="@(rep.Id == form.From?.Id)">@rep.Label</option>
+                    }
+                </select>
+            </div>
+            <button class="btn btn-secondary" type="submit">Show Locations</button>
+        </form>
+    }
+</section>
+@if (form is { From: { } from, Found: { } found })
+{
+    bool isAreaListed = string.IsNullOrEmpty(Model.Area) || found.Counties.Any(county =>
+        Model.Area == $"County-{county.Id}" || county.Towns.Any(town => Model.Area == $"Town-{town.Id}"));
+    <section class="card">
+        <h2>2. Filter @from.Name's Locations</h2>
+        @if (found.Owned == 0)
+        {
+            <p>@from.Name owns no Locations.</p>
+        }
+        else
+        {
+            <form method="get" class="form-row" asp-page="./ReassignLocations">
+                <input type="hidden" name="fromRepId" value="@from.Id" />
+                <div class="field">
+                    <label for="filter-search">Location, town or customer</label>
+                    <input id="filter-search" name="search" type="search" value="@Model.Search" autocomplete="off"
+                           maxlength="@CustomerDirectory.MaxNameLength" />
+                </div>
+                <div class="field">
+                    <label for="filter-area">Area</label>
+                    <select id="filter-area" name="area">
+                        <option value="">All areas</option>
+                        @if (!isAreaListed)
+                        {
+                            <option value="@Model.Area" selected>An area without Locations of @from.Name's</option>
+                        }
+                        @foreach (OwnedCountyDto county in found.Counties)
+                        {
+                            <optgroup label="@county.Name, @county.Region">
+                                <option value="County-@county.Id" selected="@(Model.Area == $"County-{county.Id}")">All of @county.Name (@county.Towns.Sum(town => town.Locations))</option>
+                                @foreach (OwnedTownDto town in county.Towns)
+                                {
+                                    <option value="Town-@town.Id" selected="@(Model.Area == $"Town-{town.Id}")">@town.Name (@town.Locations)</option>
+                                }
+                            </optgroup>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="filter-profile">Location Profile</label>
+                    <select id="filter-profile" name="profileId">
+                        <option value="">Any</option>
+                        @foreach (FilterChoiceDto profile in found.Profiles)
+                        {
+                            <option value="@profile.Id" selected="@(profile.Id == Model.ProfileId)">@profile.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="filter-type">Location Type</label>
+                    <select id="filter-type" name="typeId">
+                        <option value="">Any</option>
+                        @foreach (FilterChoiceDto type in found.Types)
+                        {
+                            <option value="@type.Id" selected="@(type.Id == Model.TypeId)">@type.Name</option>
+                        }
+                    </select>
+                </div>
+                <button class="btn btn-secondary" type="submit">Filter Locations</button>
+            </form>
+            <p role="status">
+                @if (Model.IsFiltered)
+                {
+                    @:@found.Matching of @from.Name's @TransferAreasModel.CountLocations(found.Owned) @(found.Matching == 1 ? "matches" : "match").
+                }
+                else
+                {
+                    @:@from.Name owns @TransferAreasModel.CountLocations(found.Owned).
+                }
+                @if (found.Matching > BatchLimits.MaxLocations)
+                {
+                    @:A batch can have at most @BatchLimits.MaxLocations. Filter them further, and make a batch for each part.
+                }
+            </p>
+        }
+    </section>
+    @if (found.Locations.Length > 0)
+    {
+        <section class="card">
+            <h2>3. Review the Locations and name the batch</h2>
+            <p>Untick any that should stay with @from.Name. Filtering again ticks everything that it finds.</p>
+            <form method="post" asp-page="./ReassignLocations" asp-page-handler="Preview" asp-fragment="impact">
+                <input type="hidden" name="FromRepId" value="@from.Id" />
+                <input type="hidden" name="Search" value="@Model.Search" />
+                <input type="hidden" name="Area" value="@Model.Area" />
+                <input type="hidden" name="ProfileId" value="@Model.ProfileId" />
+                <input type="hidden" name="TypeId" value="@Model.TypeId" />
+                <fieldset class="choices" aria-describedby="locations-error">
+                    <legend>Locations to reassign</legend>
+                    <div class="options review">
+                        @foreach (BatchLocationDto item in found.Locations)
+                        {
+                            <label><input type="checkbox" name="LocationIds" value="@item.Location.Id" checked="@Model.LocationIds.Contains(item.Location.Id)" /> <span>@item.Location.FullName (@item.Customer.Name)</span></label>
+                        }
+                    </div>
+                    <span id="locations-error" asp-validation-for="LocationIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>
+                </fieldset>
+                <div class="form-row">
+                    <div class="field">
+                        <label for="to-rep">To</label>
+                        <select id="to-rep" name="ToRepId" required aria-describedby="to-rep-error"
+                                aria-invalid="@(HasError(nameof(Model.ToRepId)) ? "true" : null)">
+                            <option value="">Choose a rep</option>
+                            @foreach (RepDto rep in form.Reps.Where(rep => rep.Id != from.Id))
+                            {
+                                <option value="@rep.Id" selected="@(rep.Id == Model.ToRepId)">@rep.Label</option>
+                            }
+                        </select>
+                        <span id="to-rep-error" asp-validation-for="ToRepId"></span>
+                    </div>
+                    <div class="field">
+                        <label for="batch-name">Batch name, such as "Paternity cover"</label>
+                        <input id="batch-name" name="BatchName" value="@Model.BatchName" required autocomplete="off"
+                               maxlength="@BatchLimits.MaxNameLength" aria-describedby="batch-name-error"
+                               aria-invalid="@(HasError(nameof(Model.BatchName)) ? "true" : null)" />
+                        <span id="batch-name-error" asp-validation-for="BatchName"></span>
+                    </div>
+                    <button class="btn btn-secondary" type="submit">Preview batch</button>
+                </div>
+            </form>
+        </section>
+    }
+    @if (Model.To is { } to)
+    {
+        int count = Model.LocationIds.Distinct().Count();
+        IReadOnlyList<OpenVisitDto> visits = Model.OpenVisits;
+        Dictionary<int, BatchLocationDto> locations = found.Locations.ToDictionary(item => item.Location.Id);
+        <section class="card" id="impact" aria-labelledby="impact-heading">
+            <h2 id="impact-heading">4. Reassign to @to.Name as "@Model.BatchName!.Trim()"?</h2>
+            <ul class="impact">
+                <li><strong>@TransferAreasModel.CountLocations(count) @(count == 1 ? "moves" : "move") from @from.Name to @to.Name</strong></li>
+                <li>@from.Name keeps @TransferAreasModel.CountLocations(found.Owned - count)</li>
+            </ul>
+            <p>Each of these Locations is assigned to @to.Name directly, so it stays with @to.Name even when its Town or
+                County is assigned to someone else. The areas around them do not change. Calls and Orders already recorded
+                stay with the rep who recorded them.</p>
+            <form method="post" class="handover-form" asp-page="./ReassignLocations">
+                <input type="hidden" name="FromRepId" value="@from.Id" />
+                <input type="hidden" name="Search" value="@Model.Search" />
+                <input type="hidden" name="Area" value="@Model.Area" />
+                <input type="hidden" name="ProfileId" value="@Model.ProfileId" />
+                <input type="hidden" name="TypeId" value="@Model.TypeId" />
+                <input type="hidden" name="ToRepId" value="@to.Id" />
+                <input type="hidden" name="BatchName" value="@Model.BatchName" />
+                @foreach (int id in Model.LocationIds.Distinct())
+                {
+                    <input type="hidden" name="LocationIds" value="@id" />
+                }
+                @if (visits.Count > 0 && !Model.CanLeaveVisits)
+                {
+                    <p>@AbsenceVisitsModel.CountOpenVisits(visits.Count) @(visits.Count == 1 ? "goes" : "go") to @to.Name, because @from.Name is no longer a rep.</p>
+                }
+                else if (visits.Count > 0)
+                {
+                    <fieldset class="choices">
+                        <legend>What happens to @AbsenceVisitsModel.CountOpenVisits(visits.Count)?</legend>
+                        <div class="options review">
+                            <label><input type="radio" name="Visits" value="@ReassignLocationsModel.MoveVisits" checked="@(Model.Visits == ReassignLocationsModel.MoveVisits)" />
+                                <span><strong>Move all to @to.Name</strong><br /><small>@to.Name sees them as inherited, and chooses new days.</small></span></label>
+                            <label><input type="radio" name="Visits" value="@ReassignLocationsModel.LeaveVisits" checked="@(Model.Visits == ReassignLocationsModel.LeaveVisits)" />
+                                <span><strong>Leave all with @from.Name</strong><br /><small>@from.Name keeps the planned days, and can work at these Locations until the visits are made.</small></span></label>
+                            <label><input type="radio" name="Visits" value="@ReassignLocationsModel.ChooseVisits" checked="@(Model.Visits == ReassignLocationsModel.ChooseVisits)" />
+                                <span><strong>Choose for each visit</strong></span></label>
+                        </div>
+                    </fieldset>
+                    <fieldset class="choices each-visit">
+                        <legend>Tick the visits to leave with @from.Name</legend>
+                        <div class="options review">
+                            @foreach (OpenVisitDto visit in visits)
+                            {
+                                BatchLocationDto item = locations[visit.LocationId];
+                                <label><input type="checkbox" name="LeaveVisitsAt" value="@visit.LocationId" checked="@Model.LeaveVisitsAt.Contains(visit.LocationId)" />
+                                    <span>@item.Location.FullName (@item.Customer.Name)<br /><small>@visit.Text</small></span></label>
+                            }
+                        </div>
+                    </fieldset>
+                }
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Reassign to @to.Name</button>
+                    <a class="btn btn-secondary" asp-page="./Batches">Cancel</a>
+                </div>
+            </form>
+        </section>
+    }
+}

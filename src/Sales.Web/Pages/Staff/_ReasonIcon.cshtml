@@ -1,0 +1,37 @@
+@model DueReasonTypeDto?
+@if (Model is { } type)
+{
+    @* The type's name stands beside it, so screen readers skip the icon. *@
+    <svg class="icon reason-icon reason-@type.Colour.ToLowerInvariant()" viewBox="0 0 24 24" aria-hidden="true" data-reason="@type.Icon">
+        @switch (type.Icon)
+        {
+            case "Clock":
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3.5 2" />
+                break;
+            case "Star":
+                <path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z" />
+                break;
+            case "Tag":
+                <path d="M3 12V3h9l9 9-9 9z" />
+                <circle cx="7.5" cy="7.5" r="1" />
+                break;
+            case "Calendar":
+                <path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" />
+                break;
+            case "Box":
+                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" />
+                break;
+            case "Speech":
+                <path d="M3 4h18v13H11l-5 4v-4H3z" />
+                break;
+            case "Flag":
+                <path d="M5 21V4h14l-3 4.5 3 4.5H5" />
+                break;
+            default:
+                <path d="M12 3.5L22 20.5H2z" />
+                <path d="M12 10v4.5M12 17.4v.1" />
+                break;
+        }
+    </svg>
+}

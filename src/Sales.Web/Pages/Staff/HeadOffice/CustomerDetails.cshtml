@@ -18,6 +18,13 @@
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
 <section class="card">
+    <h2>Price Tiers</h2>
+    <p>@(Model.Details.PriceTiers.Length == 0
+            ? "None, so every Location pays the Base Price."
+            : $"{string.Join(", ", Model.Details.PriceTiers)}. They count for every Location.")</p>
+    <a class="btn btn-secondary" asp-page="./CustomerPriceTiers" asp-route-customerId="@Model.CustomerId">Choose Price Tiers</a>
+</section>
+<section class="card">
     <h2>Add a location</h2>
     <p>Find the town first. The location takes its county and region from the town.</p>
     <form method="get" class="form-row" asp-route-customerId="@Model.CustomerId">
@@ -31,7 +38,8 @@
     @if (Model.Towns is { Items.Length: 0 })
     {
         <p role="status">
-            No town starts with “@Model.Town”. Check the spelling, or <a asp-page="./Geography">add the town</a> first.
+            No active town starts with “@Model.Town”. Check the spelling, or
+            <a asp-page="./Geography">add or un-archive the town</a> first.
         </p>
     }
     else if (Model.Towns is { } towns)
@@ -74,13 +82,13 @@
     }
     else
     {
-        <p>Open a location to manage its contacts.</p>
+        <p>Open a location to manage its type, Location Profiles, Master Location and contacts.</p>
         <partial name="_DataTable" model='new DataTableModel(
             "Locations",
             ["Location", "Town", "County", "Region"],
             Model.Details.Locations
                 .Select(location => (IReadOnlyList<string>)[
-                    location.Name,
+                    location.IsClosed ? $"{location.Name} (closed)" : location.Name,
                     location.Town.Name,
                     location.Town.County,
                     location.Town.Region

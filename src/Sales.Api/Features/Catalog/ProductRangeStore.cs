@@ -6,6 +6,9 @@ namespace Sales.Api.Features.Catalog;
 
 internal sealed record RangeSummary(int Id, string Name, int ProductCount, bool IsArchived = false);
 
+/// <param name="Available">How many of its products can be ordered now, through this range or in any other way.</param>
+internal sealed record RangeAvailability(RangeSummary Range, int Available);
+
 /// <param name="HasProduct">Whether the product asked about is in the range.</param>
 internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
 
@@ -13,7 +16,7 @@ internal sealed record ProductRangeChoice(int Id, string Name, bool HasProduct);
 internal sealed record AddedToRange(int Id, string Name, int Added);
 
 /// <param name="WasRemoved">False when the product was not in the range.</param>
-/// <param name="IsUnavailable">Whether removing it left the product in no active range.</param>
+/// <param name="IsUnavailable">Whether the product cannot be ordered now, because it is in no active range or is retired.</param>
 internal sealed record RemovedFromRange(int Id, string Name, bool WasRemoved, bool IsUnavailable);
 
 internal enum ChangeRangeStatus
@@ -43,13 +46,23 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
     public static readonly Expression<Func<ProductRange, RangeSummary>> Summary =
         range => new RangeSummary(range.Id, range.Name, range.Products.Count, range.IsArchived);
 
+    /// <summary>Lists either the active ranges or the archived ones by name, with how many of their products can be ordered.</summary>
     // Read in full, not in pages: a business has a few ranges for each season.
-    public async Task<IReadOnlyList<RangeSummary>> ListAsync(CancellationToken cancellationToken = default) =>
-        await db.ProductRanges
-            .Where(range => !range.IsArchived)
+    public async Task<IReadOnlyList<RangeAvailability>> ListAsync(
+        bool archived = false, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> orderable = db.OrderableItems();
+
+        // Archived ranges can share a name, so the newest of them comes first.
+        return await db.ProductRanges
+            .Where(range => range.IsArchived == archived)
             .OrderBy(range => range.NormalizedName)
-            .Select(Summary)
+            .ThenByDescending(range => range.Id)
+            .Select(range => new RangeAvailability(
+                new RangeSummary(range.Id, range.Name, range.Products.Count, range.IsArchived),
+                range.Products.Count(link => orderable.Any(item => item.Id == link.ProductId))))
             .ToListAsync(cancellationToken);
+    }
 
     /// <summary>Lists every active range, and says which of them the product is in.</summary>
     public async Task<IReadOnlyList<ProductRangeChoice>> ListForProductAsync(
@@ -163,14 +176,16 @@ internal sealed class ProductRangeStore(OrderingDbContext db)
                 bool isLast = !await db.ProductRanges.AnyAsync(
                     other => other.Id != rangeId && !other.IsArchived &&
                         other.Products.Any(l => l.ProductId == productId), cancellation);
-                if (isLast && !allowUnavailable)
+                bool isRetired = await db.CatalogItems.AnyAsync(
+                    item => item.Id == productId && item.MarkedAs == ProductAvailability.Unavailable, cancellation);
+                if (isLast && !isRetired && !allowUnavailable)
                     return new RemoveFromRangeResult(ChangeRangeStatus.WouldBecomeUnavailable);
 
                 await link.ExecuteDeleteAsync(cancellation);
                 await db.CatalogItems.Where(item => item.Id == productId)
                     .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true), cancellation);
                 return new RemoveFromRangeResult(
-                    ChangeRangeStatus.Done, new RemovedFromRange(range.Id, range.Name, true, isLast));
+                    ChangeRangeStatus.Done, new RemovedFromRange(range.Id, range.Name, true, isLast || isRetired));
             },
             cancellationToken);
 

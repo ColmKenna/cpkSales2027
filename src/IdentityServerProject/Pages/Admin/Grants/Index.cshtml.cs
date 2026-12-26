@@ -2,23 +2,14 @@ using IdentityServerProject.Configuration;
 using IdentityServerProject.Services;
 using IdentityServerProject.Services.Grants;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
 namespace IdentityServerProject.Pages.Admin.Grants;
 
-public sealed class IndexModel : PageModel
+public sealed class IndexModel(IGrantListService grantListService, IOptions<AdminConsoleOptions> options)
+    : PaginatedAdminIndexPageModel(options)
 {
-    private readonly IGrantListService _grantListService;
-    private readonly AdminConsoleOptions _options;
-
-    public IndexModel(IGrantListService grantListService, IOptions<AdminConsoleOptions> options)
-    {
-        _grantListService = grantListService;
-        _options = options.Value;
-    }
-
-    [BindProperty(SupportsGet = true)] public int PageNumber { get; set; } = 1;
+    private readonly IGrantListService _grantListService = grantListService;
 
     [BindProperty(SupportsGet = true)] public string? SubjectId { get; set; }
 
@@ -32,8 +23,7 @@ public sealed class IndexModel : PageModel
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
-        PageNumber = pagination.PageNumber;
+        Pagination pagination = ResolvePagination();
 
         var filter = GrantFilter.Create(SubjectId, ClientId, TypeFilter);
         Grants = await _grantListService.GetGrantsAsync(

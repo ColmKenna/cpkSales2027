@@ -22,8 +22,26 @@ internal sealed class Location
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
 
-    /// <summary>One of the location's contacts, or null while it has none.</summary>
+    /// <summary>
+    ///     One of the location's contacts, or null while it has none. They stay here when they are marked inactive,
+    ///     until someone replaces them.
+    /// </summary>
     public int? MainContactId { get; init; }
 
     public Contact? MainContact { get; set; }
+
+    /// <summary>What kind of shop it is, or null while nobody has said.</summary>
+    public int? TypeId { get; set; }
+
+    public LocationType? Type { get; init; }
+
+    /// <summary>
+    ///     The Master Location that this branch belongs to: a location of the same customer that has none itself.
+    /// </summary>
+    public int? MasterLocationId { get; set; }
+
+    public Location? MasterLocation { get; init; }
+
+    /// <summary>The times that it was closed for good. It is closed now when one of them was not reopened.</summary>
+    public ICollection<PermanentClosure> PermanentClosures { get; init; } = [];
 }

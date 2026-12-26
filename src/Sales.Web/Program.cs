@@ -16,11 +16,25 @@ builder.Services.AddHttpClient<SalesPublicApiClient>(client =>
     client.BaseAddress = new Uri("https+http://sales-api");
 });
 
-builder.Services.AddHttpClient<SalesAuthorizedApiClient>(client =>
-{
-    client.BaseAddress = new Uri("https+http://sales-api");
-})
-.AddUserAccessTokenHandler();
+void AddAuthorizedApiClient<TClient>() where TClient : class =>
+    builder.Services.AddHttpClient<TClient>(client =>
+    {
+        client.BaseAddress = new Uri("https+http://sales-api");
+    })
+    .AddUserAccessTokenHandler();
+
+AddAuthorizedApiClient<SalesAuthorizedApiClient>();
+AddAuthorizedApiClient<HeadOfficeGeographyClient>();
+AddAuthorizedApiClient<HeadOfficeCustomerClient>();
+AddAuthorizedApiClient<HeadOfficeLocationProfileClient>();
+AddAuthorizedApiClient<HeadOfficeCatalogClient>();
+AddAuthorizedApiClient<HeadOfficeRangeClient>();
+AddAuthorizedApiClient<HeadOfficePriceTierClient>();
+AddAuthorizedApiClient<HeadOfficePromotionClient>();
+AddAuthorizedApiClient<HeadOfficeRestrictionGroupClient>();
+AddAuthorizedApiClient<HeadOfficeOrdersClient>();
+AddAuthorizedApiClient<ManagerClient>();
+AddAuthorizedApiClient<RepClient>();
 
 builder.Services.AddScoped<StaffAccessFilter>();
 builder.Services.AddRazorPages(options =>

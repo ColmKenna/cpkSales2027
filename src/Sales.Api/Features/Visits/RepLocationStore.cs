@@ -5,7 +5,13 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
-internal sealed record RepLocationMatch(int Id, string Name, string Customer, string Town);
+/// <param name="IsClosed">Whether it is closed for good.</param>
+/// <param name="IsSpecialist">Whether the rep is only a specialist there, and not its owner.</param>
+/// <param name="CoveringFor">The owner that the rep covers a visit for, or null.</param>
+/// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
+internal sealed record RepLocationMatch(
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
+    bool IsFinishing);
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -20,61 +26,98 @@ internal sealed record LocationActivity(
     int? CallId,
     CallChannel? Channel,
     bool IsFollowUp,
-    IReadOnlyList<RecordedOrder> Orders);
+    IReadOnlyList<RecordedOrder> Orders)
+{
+    /// <summary>What Head Office decided about the range changes that the call proposed, or null when it proposed none.</summary>
+    public RangeProposalStatus? RangeReview { get; init; }
+}
+
+/// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
+internal sealed record RepMainContact(string Name, bool IsActive);
+
+/// <summary>A rep's part as a specialist at a location.</summary>
+/// <param name="Brands">The brands that they are there for. Those can be none.</param>
+/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
+/// <param name="IsPrimaryRep">Whether they own it themselves.</param>
+internal sealed record SpecialistRole(IReadOnlyList<RepBrand> Brands, string? PrimaryRep, bool IsPrimaryRep);
+
+/// <summary>A rep's part at a location that went to somebody else, where a visit was left with them to finish.</summary>
+/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
+/// <param name="IsVisitOpen">Whether they have still to make the visit.</param>
+internal sealed record RepHandover(string? OwnerName, bool IsVisitOpen);
 
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
-///     was theirs before but is not now.
+///     was theirs before but is not now. Specialist is null unless they are one there, and Cover unless they cover a visit there. Handover
+///     is null unless a visit there was left with them. Positions has the location's position and then the one before it, as far as
+///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
+///     location is closed for good, in the reps' local time, or null while it is open. VisitsDue has the visits that it is
+///     waiting for now, first deadline first, and nothing for a former owner. Chain has the branches of a Master Location,
+///     and is null for any other location and for a former owner.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
     string Customer,
-    string? MainContact,
+    RepMainContact? MainContact,
     bool IsAssigned,
+    SpecialistRole? Specialist,
+    RepCover? Cover,
+    RepHandover? Handover,
+    IReadOnlyList<RepPosition> Positions,
+    ClosureState? Closure,
+    DateTimeOffset? ClosedAt,
+    IReadOnlyList<VisitDueSummary> VisitsDue,
+    Chain? Chain,
     IReadOnlyList<LocationActivity> Recent);
 
-/// <summary>Finds and opens locations for the rep who owns them.</summary>
-internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore coverage)
+/// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
+internal sealed class RepLocationStore(
+    OrderingDbContext db,
+    CoverageStore coverage,
+    LocationPositionStore positions,
+    TemporaryClosureStore closures,
+    RepProductStore products,
+    ChainStore chains,
+    BusinessCalendar calendar)
 {
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
     /// <summary>
-    ///     Lists the locations that the rep owns and whose name, town and customer together contain every word
-    ///     of the search. Returns null when the location to continue after does not exist.
+    ///     Lists the locations that are assigned to the rep and whose name, town and customer together contain every word
+    ///     of the search. Returns null when the location to continue after does not exist or is not assigned
+    ///     to the rep.
     /// </summary>
     public async Task<RepLocationMatches?> SearchAsync(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
-        IQueryable<Location> locations = coverage.OwnedBy(repId);
+        IQueryable<Location> owned = coverage.OwnedBy(repId);
+        IQueryable<Location> assigned = coverage.AssignedTo(repId);
+        IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
+        IQueryable<VisitCover> covers = db.CoversNow(calendar.Today).Where(cover => cover.RepId == repId);
+        IQueryable<VisitDue> left = db.LeftVisits(repId, calendar.Today);
+        IQueryable<Location> locations = assigned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||
                 l.Customer.NormalizedName.Contains(word));
 
-        if (afterLocationId.HasValue)
-        {
-            var last = await db.Locations.AsNoTracking()
-                .Where(l => l.Id == afterLocationId)
-                .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
-                .SingleOrDefaultAsync(cancellationToken);
-            if (last is null)
-                return null;
+        if (await locations.AfterAsync(assigned, afterLocationId, cancellationToken) is not { } following)
+            return null;
 
-            locations = locations.Where(l =>
-                string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
-                (l.NormalizedName == last.NormalizedName &&
-                 (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
-                  (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
-        }
-
-        List<RepLocationMatch> rows = await locations
-            .OrderBy(l => l.NormalizedName)
-            .ThenBy(l => l.Town.NormalizedName)
-            .ThenBy(l => l.Id)
+        List<RepLocationMatch> rows = await following
+            .InListOrder()
             .Take(PageLimit + 1)
-            .Select(l => new RepLocationMatch(l.Id, l.Name, l.Customer.Name, l.Town.Name))
+            .Select(l => new RepLocationMatch(
+                l.Id,
+                l.Name,
+                l.Customer.Name,
+                l.Town.Name,
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
+                !owned.Any(own => own.Id == l.Id) && matches.Any(match => match.LocationId == l.Id),
+                covers.Where(cover => cover.LocationId == l.Id).Select(cover => cover.AbsentRepName).FirstOrDefault(),
+                left.Any(due => due.LocationId == l.Id)))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -82,29 +125,79 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
     }
 
     /// <summary>
-    ///     Opens a location that the rep owns, owned before, or recorded something at. Returns null for any
-    ///     other. Someone who does not own it now sees only what they recorded there themselves.
+    ///     Opens a location that is assigned to the rep, that they owned before, or that they recorded something at.
+    ///     Returns null for any other. Someone who no longer has it sees only what they recorded there themselves.
     /// </summary>
     public async Task<RepLocation?> FindAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
         RepOwnership ownership = await coverage.ReadOwnershipAsync(locationId, repId, cancellationToken);
-        bool isAssigned = ownership == RepOwnership.Current;
+        bool isSpecialist = await db.SpecialistMatchesNow()
+            .AnyAsync(match => match.RepId == repId && match.LocationId == locationId, cancellationToken);
+        RepCover? cover = PlannerStore.Describe(await db.CoversNow(calendar.Today)
+            .Where(c => c.RepId == repId && c.LocationId == locationId)
+            .ToListAsync(cancellationToken));
+        var elsewhere = await db.VisitsElsewhere(repId, calendar.Today)
+            .Where(due => due.LocationId == locationId)
+            .Select(due => new { due.State, IsLeft = due.LeftWithId == repId })
+            .ToArrayAsync(cancellationToken);
+        VisitDueState[] left = [.. elsewhere.Where(due => due.IsLeft).Select(due => due.State)];
+        bool isAssigned =
+            isSpecialist || cover is not null || elsewhere.Length > 0 || ownership == RepOwnership.Current;
         IReadOnlyList<LocationActivity> recent =
             await ReadRecentAsync(locationId, repId, isAssigned, cancellationToken);
-        if (ownership == RepOwnership.Never && recent.Count == 0)
+        if (ownership == RepOwnership.Never && !isAssigned && recent.Count == 0)
             return null;
 
+        EffectiveOwner? owner = isSpecialist || left.Length > 0
+            ? (await coverage.FindAsync(new PlaceKey(CoverageLevel.Location, locationId), cancellationToken))?[^1].Owner
+            : null;
+        RepHandover? handover =
+            left.Length == 0 ? null : new RepHandover(owner?.RepName, left.Contains(VisitDueState.Open));
+        SpecialistRole? specialist = null;
+        if (isSpecialist)
+        {
+            specialist = new SpecialistRole(
+                await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken),
+                owner?.RepName,
+                owner?.RepId == repId);
+        }
+
+        IReadOnlyList<RepPosition> taken =
+            isAssigned ? await positions.ReadAsync(locationId, repId, cancellationToken) : [];
+        ClosureState? closure =
+            isAssigned ? await closures.ReadAsync(locationId, repId, cancellationToken) : null;
+        IReadOnlyList<VisitDueSummary> visitsDue = closure is null
+            ? []
+            : await db.OpenVisitDues(locationId, closure.Today).AsNoTracking()
+                .OrderBy(due => due.StartsOn)
+                .Summarize(db, closure.Today, repId)
+                .ToListAsync(cancellationToken);
+        Chain? chain = isAssigned ? await chains.ReadAsync(locationId, repId, cancellationToken) : null;
+        DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
+            .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
+            .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
+            .SingleOrDefaultAsync(cancellationToken);
+        closedAt = closedAt is { } utc ? BusinessCalendar.ToLocal(utc) : null;
         return await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
             .Select(l => new RepLocation(
                 new LocationSummary(
                     l.Id,
                     l.Name,
-                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)),
+                    new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                    closedAt != null),
                 l.Customer.Name,
-                l.MainContact!.Name,
+                l.MainContact == null ? null : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
                 isAssigned,
+                specialist,
+                cover,
+                handover,
+                taken,
+                closure,
+                closedAt,
+                visitsDue,
+                chain,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }
@@ -139,6 +232,14 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
             .ThenBy(order => order.Id)
             .Select(order => new { order.CallId, Order = new RecordedOrder(order.Id, order.State, order.Despatched) })
             .ToListAsync(cancellationToken);
+        var reviews = await db.RangeProposals.AsNoTracking()
+            .Where(proposal => callIds.Contains(proposal.CallId))
+            .Select(proposal => new
+            {
+                proposal.CallId, Confirmed = proposal.Changes.Select(change => change.IsConfirmed).ToList()
+            })
+            .ToDictionaryAsync(proposal => proposal.CallId, proposal => proposal.Confirmed, cancellationToken);
+        IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
         var onTheirOwn = await orders
             .Where(order => order.CallId == null)
             .OrderByDescending(order => order.CapturedAtUtc)
@@ -150,6 +251,8 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                 order.CapturedAtUtc,
                 order.State,
                 order.Despatched,
+                OrderedBy = order.OrderedBy!.Name,
+                CanDraftForChain = order.OrderedById != null && draftable.Any(o => o.Id == order.Id),
                 order.RepId,
                 RepName = order.Rep.Name
             })
@@ -165,14 +268,24 @@ internal sealed class RepLocationStore(OrderingDbContext db, CoverageStore cover
                     call.Id,
                     call.Channel,
                     call.IsFollowUp,
-                    [.. ordersByCall[call.Id]]))
+                    [.. ordersByCall[call.Id]])
+                {
+                    RangeReview = reviews.TryGetValue(call.Id, out List<bool?>? confirmed)
+                        ? RangeProposal.StatusOf(confirmed)
+                        : null
+                })
                 .Concat(onTheirOwn.Select(order => new LocationActivity(
                     BusinessCalendar.ToLocal(order.CapturedAtUtc),
                     order.RepId == repId ? null : order.RepName,
                     null,
                     null,
                     false,
-                    [new RecordedOrder(order.Id, order.State, order.Despatched)])))
+                    [
+                        new RecordedOrder(order.Id, order.State, order.Despatched)
+                        {
+                            OrderedBy = order.OrderedBy, CanDraftForChain = order.CanDraftForChain
+                        }
+                    ])))
                 .OrderByDescending(activity => activity.At)
                 .Take(RecentLimit)
         ];

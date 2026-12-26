@@ -7,7 +7,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     A submitted order and what was despatched of it. Nothing here accepts it or changes its lines, because the
 ///     order cut-off accepts orders and Head Office never edits them.
 /// </summary>
-public sealed class OrderDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class OrderDetailsModel(HeadOfficeOrdersClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int OrderId { get; set; }
 

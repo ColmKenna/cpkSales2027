@@ -46,8 +46,6 @@ public readonly record struct AuditCategory(string Value)
 
     public static implicit operator string(AuditCategory category) => category.Value;
 
-    public static explicit operator AuditCategory(string? value) => Create(value);
-
     public bool Equals(AuditCategory other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

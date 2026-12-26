@@ -1,0 +1,200 @@
+@page "/manager/territories/reps/{repId}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.RepCoverageModel
+@{
+    RepDto rep = Model.Details.Rep;
+    RepCoverageDto coverage = Model.Details.Coverage;
+    ViewData["Title"] = $"Coverage of {rep.Name}";
+}
+@functions {
+    private async Task WriteTime(DateTimeOffset at)
+    {
+        <time datetime="@at.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@at.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./Reps">Reps</a>
+    <span aria-current="page">@rep.Name</span>
+</nav>
+<h1>@rep.Name</h1>
+@if (!Model.Details.IsCurrent)
+{
+    <p>This person is no longer a rep.</p>
+}
+<p>Owns <strong>@TransferAreasModel.CountLocations(coverage.Owned)</strong> now.</p>
+<section class="card">
+    <h2 id="territories-heading">Territories</h2>
+    @if (coverage.Territories.Length == 0)
+    {
+        <p>No Region, County or Town is assigned to @rep.Name.</p>
+    }
+    else
+    {
+        <p>A Location is carved out when another rep owns it, because it or an area around it is assigned to them more
+            specifically.</p>
+        <div class="table-scroll" role="region" aria-labelledby="territories-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Territory</th>
+                        <th scope="col">Locations</th>
+                        <th scope="col">Carved out to</th>
+                        <th scope="col">Since</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (HeldTerritoryDto held in coverage.Territories)
+                    {
+                        <tr>
+                            <td class="cell-wrap">
+                                <a asp-page="./Territories" asp-all-route-data="@held.Route">@held.Name</a>
+                                @($"({held.KindText})")
+                            </td>
+                            <td class="cell-wrap">@TransferAreasModel.CountLocations(held.Locations), @held.CarvedOut.Sum(part => part.Count) carved out</td>
+                            <td class="cell-wrap">@(held.CarvedOut.Length == 0 ? "Nobody" : string.Join(", ", held.CarvedOut.Select(part => $"{part.RepName} ({part.Count})")))</td>
+                            <td>@{ await WriteTime(held.Since); }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+@if (coverage.Assigned > 0)
+{
+    <section class="card">
+        <h2 id="locations-heading">Locations assigned one by one</h2>
+        <p>@TransferAreasModel.CountLocations(coverage.Assigned) @(coverage.Assigned == 1 ? "is" : "are") assigned to @rep.Name directly.
+            @(coverage.Assigned > coverage.Locations.Length ? $"The first {coverage.Locations.Length} are listed." : null)</p>
+        <div class="table-scroll" role="region" aria-labelledby="locations-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Location</th>
+                        <th scope="col">Customer</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (BatchLocationDto item in coverage.Locations)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@item.Location.Id">@item.Location.FullName</a></td>
+                            <td class="cell-wrap">@item.Customer.Name</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+<section class="card">
+    <h2 id="specialist-heading">Specialist scopes</h2>
+    @if (coverage.Specialists.Length == 0)
+    {
+        <p>@rep.Name has never been a Specialist.</p>
+    }
+    else
+    {
+        <p>A Specialist covers Locations beside their Primary Rep, so these don't count as owned.</p>
+        <div class="table-scroll" role="region" aria-labelledby="specialist-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Scope</th>
+                        <th scope="col">Matches now</th>
+                        <th scope="col">From</th>
+                        <th scope="col">Until</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (RepSpecialistDto specialist in coverage.Specialists)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./SpecialistDetails" asp-route-id="@specialist.Assignment.Id">@specialist.Assignment.ScopeText</a></td>
+                            <td>@(specialist.Assignment.EndedAt is null ? TransferAreasModel.CountLocations(specialist.Matching) : "Ended")</td>
+                            <td>@{ await WriteTime(specialist.Assignment.At); }</td>
+                            <td>
+                                @if (specialist.Assignment.EndedAt is { } ended)
+                                {
+                                    await WriteTime(ended);
+                                }
+                                else
+                                {
+                                    <text>Still current</text>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<section class="card">
+    <h2 id="history-heading">Gained and lost</h2>
+    @if (coverage.Changes.Length == 0)
+    {
+        <p>Nothing has ever been assigned to @rep.Name.</p>
+    }
+    else
+    {
+        <p>Every change of owner that @rep.Name was part of, latest first. The numbers count the Locations that exist
+            now, so one added later counts as if it had been there all along.</p>
+        <div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">When</th>
+                        <th scope="col">Change</th>
+                        <th scope="col">Because of</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (CoverageChangeDto change in coverage.Changes)
+                    {
+                        <tr>
+                            <td>@{ await WriteTime(change.At); }</td>
+                            <td class="cell-wrap">
+                                @switch (change.Kind)
+                                {
+                                    case "Gained":
+                                        <strong>Gained</strong>
+                                        @($"{TransferAreasModel.CountLocations(change.Locations)} from {change.OtherText}")
+                                        break;
+                                    case "Lost":
+                                        <strong>Lost</strong>
+                                        @($"{TransferAreasModel.CountLocations(change.Locations)} to {change.OtherText}")
+                                        break;
+                                    case "Assigned":
+                                        <text>Assigned, but no Location changed owner</text>
+                                        break;
+                                    default:
+                                        <text>Assignment ended, but no Location changed owner</text>
+                                        break;
+                                }
+                            </td>
+                            <td class="cell-wrap">
+                                @if (change.Batch is { } batch)
+                                {
+                                    <text>Batch</text>
+                                    <a asp-page="./BatchDetails" asp-route-id="@batch.Id">@batch.Name</a>@(change.IsReversal ? ", reversed" : null)
+                                }
+                                else
+                                {
+                                    @change.ReasonText
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (coverage.AllChanges > coverage.Changes.Length)
+        {
+            <p><a asp-page="./RepCoverage" asp-route-repId="@rep.Id" asp-route-allChanges="true">Show all @coverage.AllChanges changes</a></p>
+        }
+    }
+</section>

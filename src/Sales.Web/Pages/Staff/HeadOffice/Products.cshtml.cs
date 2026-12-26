@@ -5,7 +5,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>Finds products anywhere in the catalogue by code, name, brand, supplier and category together.</summary>
-public sealed class ProductsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ProductsModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     /// <summary>Words that the products' names and codes contain.</summary>
     [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxNameLength)]

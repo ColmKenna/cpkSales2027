@@ -1,0 +1,5 @@
+@model Sales.Web.Pages.Staff.Rep.LinePrice
+@if (Model.Line is { } quantity && BreakPrompt.Find(Model.Product, quantity) is { } prompt)
+{
+    <div class="break-prompt">@prompt.MoreText(quantity) @prompt.OfferText(Model.IsInOffer)</div>
+}

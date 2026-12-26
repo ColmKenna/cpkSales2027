@@ -19,7 +19,8 @@ internal readonly record struct DeleteListEntryResult(DeleteListEntryStatus Stat
 
 /// <summary>
 ///     Lists, adds, archives and deletes brands, suppliers, profiles and attributes. A name is unique in its list,
-///     ignoring case, among active and archived entries together. Only an entry that no product has can be deleted.
+///     ignoring case, among active and archived entries together. Only an entry that no product has can be deleted, and a
+///     brand only if no Specialist was ever assigned for it.
 /// </summary>
 internal sealed class ProductListStore(OrderingDbContext db)
 {
@@ -91,8 +92,10 @@ internal sealed class ProductListStore(OrderingDbContext db)
             if (exception is DbUpdateConcurrencyException)
                 return new DeleteListEntryResult(DeleteListEntryStatus.NotFound);
 
-            // The foreign keys decide, so a product that starts using the entry at the same moment is not missed.
-            if (await FindAsync(kind, entryId, cancellationToken) is { ProductCount: > 0 })
+            // The foreign keys decide, so a product or Specialist that starts using the entry at the same moment is not missed.
+            if (await FindAsync(kind, entryId, cancellationToken) is { ProductCount: > 0 } ||
+                (kind == ProductListKind.Brands &&
+                 await db.SpecialistScopeGroups.AnyAsync(group => group.BrandId == entryId, cancellationToken)))
                 return new DeleteListEntryResult(DeleteListEntryStatus.InUse);
             throw;
         }

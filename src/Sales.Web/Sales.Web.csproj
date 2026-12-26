@@ -16,12 +16,29 @@
         <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
         <Compile Include="..\Shared\BrandRules.cs" Link="Shared\BrandRules.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
+        <Compile Include="..\Shared\AbsenceRules.cs" Link="Shared\AbsenceRules.cs" />
+        <Compile Include="..\Shared\BatchLimits.cs" Link="Shared\BatchLimits.cs" />
+        <Compile Include="..\Shared\CampaignRules.cs" Link="Shared\CampaignRules.cs" />
+        <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
+        <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
+        <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
+        <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\OidcClientAuthenticationExtensions.cs" Link="Shared\OidcClientAuthenticationExtensions.cs" />
+        <Compile Include="..\Shared\OneOffRules.cs" Link="Shared\OneOffRules.cs" />
+        <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
+        <Compile Include="..\Shared\PriceTierRules.cs" Link="Shared\PriceTierRules.cs" />
+        <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />
+        <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />
+        <Compile Include="..\Shared\VisitDayRules.cs" Link="Shared\VisitDayRules.cs" />
+        <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
+        <Compile Include="..\Shared\VisitSequence.cs" Link="Shared\VisitSequence.cs" />
+        <Compile Include="..\Shared\WorkingDayRules.cs" Link="Shared\WorkingDayRules.cs" />
     </ItemGroup>
 
     <ItemGroup>

@@ -7,10 +7,13 @@ internal sealed record CustomerSummary(int Id, string Name);
 
 internal sealed record CustomerList(IReadOnlyList<CustomerSummary> Items, string? Next);
 
-internal sealed record LocationSummary(int Id, string Name, TownSummary Town);
+/// <param name="IsClosed">Whether it is closed for good. See <see cref="PermanentClosure" />.</param>
+internal sealed record LocationSummary(int Id, string Name, TownSummary Town, bool IsClosed);
 
 /// <summary>A customer with one page of its locations. Next is the id of the last location shown.</summary>
-internal sealed record CustomerDetails(CustomerSummary Customer, IReadOnlyList<LocationSummary> Locations, int? Next);
+/// <param name="PriceTiers">The names of the Price Tiers that all its locations have.</param>
+internal sealed record CustomerDetails(
+    CustomerSummary Customer, IReadOnlyList<string> PriceTiers, IReadOnlyList<LocationSummary> Locations, int? Next);
 
 internal enum AddLocationStatus
 {
@@ -57,37 +60,27 @@ internal sealed class CustomerStore(OrderingDbContext db)
         if (customer is null)
             return null;
 
-        IQueryable<Location> locations = db.Locations.AsNoTracking().Where(l => l.CustomerId == customerId);
-        if (afterLocationId.HasValue)
-        {
-            var last = await locations
-                .Where(l => l.Id == afterLocationId)
-                .Select(l => new { l.NormalizedName, TownName = l.Town.NormalizedName })
-                .SingleOrDefaultAsync(cancellationToken);
-            if (last is null)
-                return null;
-
-            // Branches often share one name, so the town and then the id decide their order.
-            locations = locations.Where(l =>
-                string.Compare(l.NormalizedName, last.NormalizedName) > 0 ||
-                (l.NormalizedName == last.NormalizedName &&
-                 (string.Compare(l.Town.NormalizedName, last.TownName) > 0 ||
-                  (l.Town.NormalizedName == last.TownName && l.Id > afterLocationId))));
-        }
+        IQueryable<Location> all = db.Locations.AsNoTracking().Where(l => l.CustomerId == customerId);
+        if (await all.AfterAsync(all, afterLocationId, cancellationToken) is not { } locations)
+            return null;
 
         List<LocationSummary> rows = await locations
-            .OrderBy(l => l.NormalizedName)
-            .ThenBy(l => l.Town.NormalizedName)
-            .ThenBy(l => l.Id)
+            .InListOrder()
             .Take(PageLimit + 1)
             .Select(l => new LocationSummary(
                 l.Id,
                 l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name)))
+                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
-        return new CustomerDetails(customer, rows, next);
+        List<string> priceTiers = await db.CustomerPriceTiers
+            .Where(link => link.CustomerId == customerId)
+            .OrderBy(link => link.Tier.NormalizedName)
+            .Select(link => link.Tier.Name)
+            .ToListAsync(cancellationToken);
+        return new CustomerDetails(customer, priceTiers, rows, next);
     }
 
     /// <summary>Returns null when another customer already has the name.</summary>
@@ -102,6 +95,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
         return added ? new CustomerSummary(customer.Id, customer.Name) : null;
     }
 
+    /// <summary>Adds a location. An archived town counts as not found, because it takes no new ones.</summary>
     public async Task<AddLocationResult> AddLocationAsync(
         int customerId, string name, int townId, CancellationToken cancellationToken = default)
     {
@@ -109,7 +103,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
             return new AddLocationResult(AddLocationStatus.CustomerNotFound);
 
         TownSummary? town = await db.Towns.AsNoTracking()
-            .Where(t => t.Id == townId)
+            .Where(t => t.Id == townId && !t.IsArchived)
             .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
             .SingleOrDefaultAsync(cancellationToken);
         if (town is null)
@@ -130,7 +124,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
             cancellationToken);
 
         return added
-            ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town))
+            ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town, false))
             : new AddLocationResult(AddLocationStatus.DuplicateName);
     }
 }
