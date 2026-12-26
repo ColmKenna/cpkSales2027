@@ -272,6 +272,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
 }
 
 .choices input, .stock-line > label input {
+    flex: none;
     width: 1.25rem;
     height: 1.25rem;
     accent-color: var(--accent);
@@ -927,6 +928,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-left: .25rem solid var(--accent);
     margin-top: 1rem;
     padding: .25rem 0 .25rem 1rem;
+}
+
+/* The offer to move the rest of a town beneath the message that a visit moved. */
+#town-move {
+    margin-top: 1.25rem;
 }
 
 /* A rep's planner: the week beside the visits that have no day yet. */

@@ -46,7 +46,7 @@ internal sealed record TodaysVisit(
     string? MadeBy,
     RecordedActivity? Activity);
 
-/// <param name="Visits">The visits that are scheduled for the day, by town and then by location.</param>
+/// <param name="Visits">The visits that are scheduled for the day, by town and then as they got the day.</param>
 /// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
 internal sealed record RepDay(
     DateOnly Date, IReadOnlyList<TodaysVisit> Visits, IReadOnlyList<RecordedActivity> Activities);
@@ -128,14 +128,18 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                     CoverForRepName = covers.Where(cover => cover.VisitDueId == due.Id)
                         .Select(cover => cover.AbsentRepName).FirstOrDefault(),
                     IsLeft = due.LeftWithId == repId,
+                    due.ScheduledAtUtc,
                     due.CallId,
                     Made = db.Calls.Where(call => call.Id == due.CallId)
                         .Select(call => new { call.CapturedAtUtc, call.RepId, RepName = call.Rep.Name }).FirstOrDefault()
                 })
             .ToListAsync(cancellationToken);
 
-        // Another call is needed while any of a location's visits is open.
-        var shown = visits.GroupBy(visit => visit.LocationId)
+        // The towns stay by name. A visit that got the day later comes after the others in its town. Another call is
+        // needed while any of a location's visits is open.
+        var shown = visits.GroupBy(visit => visit.Town.Id)
+            .SelectMany(town => town.GroupBy(visit => visit.LocationId)
+                .OrderBy(location => location.Min(visit => visit.ScheduledAtUtc ?? DateTimeOffset.MinValue)))
             .Select(location =>
                 location.FirstOrDefault(visit => visit.Due.State == VisitDueState.Open) ?? location.First())
             .ToList();

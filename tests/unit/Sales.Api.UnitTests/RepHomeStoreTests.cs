@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -140,6 +141,26 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
         Assert.Equal(visit.Id, day.Visits[1].Activity!.CallId);
         Assert.Equal(order.Id, Assert.Single(day.Visits[1].Activity!.Orders).Id);
         Assert.Equal(phoned.Id, Assert.Single(Assert.Single(day.Activities).Orders).Id);
+    }
+
+    [Fact]
+    public async Task Should_PutTheVisitAtTheEndOfItsTown_When_ItGotTheDayLast()
+    {
+        Location rathdrum = await _db.Locations.SingleAsync(l => l.Id == _rathdrum, TestContext.Current.CancellationToken);
+        int second = (await new CustomerStore(_db).AddLocationAsync(rathdrum.CustomerId, "Daly's", rathdrum.TownId)).Location!.Id;
+        foreach (int location in new[] { _rathdrum, _arklow, second })
+        {
+            await AssignAsync(location, Colm);
+            await AddVisitAsync(location, -2, 25, 0);
+        }
+
+        Assert.Equal([_arklow, second, _rathdrum], await VisitsAsync());
+        await _db.VisitDues.Where(due => due.LocationId != _rathdrum).ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.ScheduledAtUtc, Morning), TestContext.Current.CancellationToken);
+        Assert.Equal([_arklow, _rathdrum, second], await VisitsAsync());
+
+        async Task<IEnumerable<int>> VisitsAsync() =>
+            (await ReadAsync(Colm, Morning)).Visits.Select(visit => visit.LocationId);
     }
 
     [Fact]
