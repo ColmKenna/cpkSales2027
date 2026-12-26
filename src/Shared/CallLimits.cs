@@ -20,6 +20,9 @@ internal static class CallLimits
     /// <summary>How many Ranges a rep can ask Head Office to assign or remove on one Call.</summary>
     public const int MaxRangeChanges = 50;
 
+    /// <summary>For why Head Office rejected one of those changes.</summary>
+    public const int MaxRejectionReasonLength = 200;
+
     /// <summary>The most of one product that an Order can ask for. It catches typing mistakes.</summary>
     public const int MaxOrderQuantity = 99_999;
 

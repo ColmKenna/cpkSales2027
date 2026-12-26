@@ -74,12 +74,22 @@
         {
             <p>Waiting for Head Office. Nothing changes for the chain until they confirm it.</p>
         }
+        else
+        {
+            <p><strong>@review.StatusText</strong> by Head Office on @WaitingRangeProposalDto.Format(review.DecidedAt!.Value)</p>
+        }
         <ul class="products" role="list">
             @foreach (SavedRangeChangeDto change in review.Changes)
             {
                 <li>
-                    <span>@change.NameText</span>
-                    <strong>@change.KindText</strong>
+                    <div>
+                        <div>@change.NameText</div>
+                        @if (change.RejectionReason is not null)
+                        {
+                            <div class="source">Reason: @change.RejectionReason</div>
+                        }
+                    </div>
+                    <strong>@change.OutcomeText</strong>
                 </li>
             }
         </ul>

@@ -9,7 +9,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-/// <summary>Proposing range changes for a chain on a call, taking them off again, and listing them for Head Office.</summary>
+/// <summary>Proposing range changes for a chain on a call, taking them off again, and what Head Office decides.</summary>
 public sealed class RangeReviewTests : IAsyncLifetime
 {
     private const string Colm = "rep-colm";
@@ -90,7 +90,7 @@ public sealed class RangeReviewTests : IAsyncLifetime
         Assert.Equal(saved, await SaveAsync(call));
         Assert.Equal(
             SaveCallStatus.SavedDifferently, (await SaveAsync(call with { RangeChanges = [Add(_christmas)] })).Status);
-        WaitingRangeProposals waiting = await new RangeProposalStore(_db).ListWaitingAsync();
+        WaitingRangeProposals waiting = await new RangeProposalStore(_db, TimeProvider.System).ListWaitingAsync();
         Assert.Equal(1, waiting.Count);
         WaitingRangeProposal proposal = Assert.Single(waiting.Items);
         Assert.Equal(
@@ -101,7 +101,7 @@ public sealed class RangeReviewTests : IAsyncLifetime
         // Nothing changes for the chain until Head Office decides.
         Assert.Equal(_everyday, (await _db.AgreedRanges.AsNoTracking().SingleAsync()).RangeId);
         SavedRangeReview review = (await _records.ReadCallAsync(_master, Colm, saved.CallId!.Value))!.RangeReview!;
-        Assert.True(review.IsWaiting);
+        Assert.Equal((RangeProposalStatus.Proposed, null), (review.Status, review.DecidedAt));
         Assert.Equal(
             [new(_christmas, "Christmas", RangeChangeKind.Assign), new(_everyday, "Everyday", RangeChangeKind.Remove)],
             review.Changes);
@@ -122,8 +122,8 @@ public sealed class RangeReviewTests : IAsyncLifetime
         Assert.Equal(SaveCallStatus.Saved, (await SaveAsync(Review(Add(_summer), Remove(_old)))).Status);
         Assert.Equal(SaveCallStatus.RangesChanged, (await SaveAsync(Review(Add(_summer)))).Status);
         Assert.Equal(SaveCallStatus.RangesChanged, (await SaveAsync(Review(Remove(_old)))).Status);
-        await _db.RangeProposals.ExecuteUpdateAsync(p => p.SetProperty(x => x.DecidedAtUtc, DateTimeOffset.UtcNow));
-        Assert.Empty((await new RangeProposalStore(_db).ListWaitingAsync()).Items);
+        Assert.Equal(DecideProposalStatus.Decided, await DecideAsync(Rejected(_summer), Rejected(_old)));
+        Assert.Empty((await new RangeProposalStore(_db, TimeProvider.System).ListWaitingAsync()).Items);
         Assert.Equal(SaveCallStatus.Saved, (await SaveAsync(Review(Add(_summer)))).Status);
     }
 
@@ -158,10 +158,11 @@ public sealed class RangeReviewTests : IAsyncLifetime
             Assert.Single((await _records.ReadCallAsync(_master, Colm, call))!.RangeReview!.Changes).RangeId);
 
         // Once decided, only the rest of the call can be corrected.
-        await _db.RangeProposals.ExecuteUpdateAsync(p => p.SetProperty(x => x.DecidedAtUtc, DateTimeOffset.UtcNow));
-        Assert.Equal(CorrectCallStatus.Changed, await CorrectAsync(call, Correction(1)));
+        Assert.Equal(DecideProposalStatus.Decided, await DecideAsync(Confirmed(_christmas)));
+        foreach (int revision in new[] { 1, 2 })
+            Assert.Equal(CorrectCallStatus.Changed, await CorrectAsync(call, Correction(revision)));
         Assert.Equal(CorrectCallStatus.Corrected, await CorrectAsync(
-            call, Correction(1, _christmas) with { Channel = CallChannel.Phone }));
+            call, Correction(2, _christmas) with { Channel = CallChannel.Phone }));
     }
 
     [Fact]
@@ -187,8 +188,102 @@ public sealed class RangeReviewTests : IAsyncLifetime
         Assert.Null(Assert.Single((await _records.ReadCallAsync(_master, Colm, call))!.RangeReview!.Changes).Name);
         Assert.Equal(
             "Christmas",
-            Assert.Single(Assert.Single((await new RangeProposalStore(_db).ListWaitingAsync()).Items).Assign).Name);
+            Assert.Single(Assert.Single((await new RangeProposalStore(_db, TimeProvider.System).ListWaitingAsync()).Items).Assign).Name);
     }
+
+    [Fact]
+    public async Task Should_ChangeOnlyWhatIsConfirmed_When_HeadOfficeDecidesEachRange()
+    {
+        int call = (await SaveAsync(Review(Add(_christmas), Add(_summer), Remove(_everyday)))).CallId!.Value;
+        RangeDecision[] decisions =
+            [Confirmed(_christmas), Confirmed(_summer), Rejected(_everyday, "Contracted until year end")];
+
+        Assert.Equal(DecideProposalStatus.Decided, await DecideAsync(decisions));
+        Assert.Equal(DecideProposalStatus.Decided, await DecideAsync(decisions));
+        Assert.Equal(DecideProposalStatus.Changed, await DecideAsync(
+            Confirmed(_christmas), Confirmed(_summer), Rejected(_everyday, "Another reason")));
+
+        Assert.Equal([_everyday, _christmas, _summer], await ReadAgreedAsync());
+        Assert.Empty((await Proposals.ListWaitingAsync()).Items);
+        RangeProposal saved = await _db.RangeProposals.AsNoTracking().SingleAsync();
+        Assert.Equal("head-office", saved.DecidedById);
+        RangeProposalDetails details = (await Proposals.FindAsync(saved.Id))!;
+        Assert.Equal((RangeProposalStatus.PartlyConfirmed, 1), (details.Status, details.Branches));
+        Assert.Equal(["Everyday", "Christmas", "Summer"], details.AgreedRanges.Select(range => range.Name));
+
+        SavedCallRecord record = (await _records.ReadCallAsync(_master, Colm, call))!;
+        Assert.Equal(1, record.Revision);
+        Assert.Equal(RangeProposalStatus.PartlyConfirmed, record.RangeReview!.Status);
+        Assert.NotNull(record.RangeReview.DecidedAt);
+        Assert.Equal(
+            [
+                new(_christmas, "Christmas", RangeChangeKind.Assign) { IsConfirmed = true },
+                new(_summer, "Summer", RangeChangeKind.Assign) { IsConfirmed = true },
+                new(_everyday, "Everyday", RangeChangeKind.Remove)
+                {
+                    IsConfirmed = false, RejectionReason = "Contracted until year end"
+                }
+            ],
+            record.RangeReview.Changes);
+    }
+
+    [Fact]
+    public async Task Should_TakeTheRangeFromTheChain_When_ItsRemovalIsConfirmed()
+    {
+        await SaveAsync(Review(Remove(_everyday)));
+
+        Assert.Equal(DecideProposalStatus.Decided, await DecideAsync(Confirmed(_everyday)));
+
+        Assert.Empty(await ReadAgreedAsync());
+        Assert.True((await _calls.ReadReviewedRangesAsync(_master, Colm))!.Single(range => range.Id == _everyday).CanAdd);
+    }
+
+    [Fact]
+    public async Task Should_DecideNothing_When_TheProposalIsNotWhatHeadOfficeSaw()
+    {
+        int call = (await SaveAsync(Review(Add(_christmas), Add(_summer)))).CallId!.Value;
+        await _db.ProductRanges.Where(range => range.Id == _summer)
+            .ExecuteUpdateAsync(range => range.SetProperty(r => r.IsArchived, true));
+
+        Assert.Equal(DecideProposalStatus.Changed, await DecideAsync(Confirmed(_christmas)));
+        Assert.Equal(DecideProposalStatus.Changed, await DecideAsync(Confirmed(_christmas), Confirmed(_summer)));
+        Assert.Equal(CorrectCallStatus.Corrected, await CorrectAsync(call, Correction(0, _summer)));
+        Assert.Equal(DecideProposalStatus.Changed, await DecideAsync(Confirmed(_christmas), Rejected(_summer)));
+        Assert.Equal([_everyday], await ReadAgreedAsync());
+        Assert.Equal(DecideProposalStatus.NotFound, await Proposals.DecideAsync(int.MaxValue, "head-office", []));
+        Assert.Null(await Proposals.FindAsync(int.MaxValue));
+
+        // A range that was archived since can still be rejected.
+        Assert.Equal(DecideProposalStatus.Decided, await DecideAsync(Rejected(_summer)));
+        Assert.Equal(
+            RangeProposalStatus.Rejected, (await _records.ReadCallAsync(_master, Colm, call))!.RangeReview!.Status);
+    }
+
+    [Fact]
+    public async Task Should_HideTheReason_When_TheReaderMayNoLongerSeeTheRange()
+    {
+        int call = (await SaveAsync(Review(Add(_christmas)))).CallId!.Value;
+        await DecideAsync(Rejected(_christmas, "Christmas is too late"));
+        int group = await _db.RestrictionGroups.Select(g => g.Id).SingleAsync();
+        await _db.CatalogItems.ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group));
+
+        SavedRangeChange change = Assert.Single((await _records.ReadCallAsync(_master, Colm, call))!.RangeReview!.Changes);
+
+        Assert.Equal((null, false, null), (change.Name, change.IsConfirmed, change.RejectionReason));
+    }
+
+    private RangeProposalStore Proposals => new(_db, TimeProvider.System);
+
+    private static RangeDecision Confirmed(int range) => new(range, true, null);
+    private static RangeDecision Rejected(int range, string reason = "Not now") => new(range, false, reason);
+
+    /// <summary>Decides the newest proposal.</summary>
+    private async Task<DecideProposalStatus> DecideAsync(params RangeDecision[] decisions) =>
+        await Proposals.DecideAsync(await _db.RangeProposals.MaxAsync(p => p.Id), "head-office", decisions);
+
+    private Task<List<int>> ReadAgreedAsync() => _db.AgreedRanges.AsNoTracking()
+        .OrderBy(agreed => agreed.AgreedAtUtc).ThenBy(agreed => agreed.RangeId)
+        .Select(agreed => agreed.RangeId).ToListAsync();
 
     private static RangeChange Add(int range) => new(range, RangeChangeKind.Assign);
     private static RangeChange Remove(int range) => new(range, RangeChangeKind.Remove);

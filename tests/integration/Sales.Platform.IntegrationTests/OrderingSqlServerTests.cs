@@ -2214,7 +2214,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Should_KeepOneProposal_When_CallsProposeTheSameRangeAtOnce()
+    public async Task Should_KeepOneProposalAndOneDecision_When_SeveralAreMadeAtOnce()
     {
         await MigrateAsync();
         await using OrderingDbContext db = CreateContext();
@@ -2273,7 +2273,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int call = Assert.Single(await db.Calls.Select(c => c.Id).ToListAsync());
 
         // Every page that shows the proposal reads it from SQL Server.
-        WaitingRangeProposals waiting = await new RangeProposalStore(db).ListWaitingAsync();
+        WaitingRangeProposals waiting = await new RangeProposalStore(db, TimeProvider.System).ListWaitingAsync();
         Assert.Equal(1, waiting.Count);
         WaitingRangeProposal proposal = Assert.Single(waiting.Items);
         Assert.Equal(("Christmas", "Everyday"), (Assert.Single(proposal.Assign).Name, Assert.Single(proposal.Remove).Name));
@@ -2285,6 +2285,36 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, products).CorrectAsync(
             master, colm.Id, call, new CallCorrection(0, CallChannel.InPerson, null, []) { RangeIds = [christmas] }));
         Assert.Equal(1, await db.Set<ProposedRangeChange>().CountAsync());
+
+        // Two people confirm it, with two copies each, while the rep corrects the call again.
+        RangeDecision[] confirm = [new(christmas, true, null)];
+        Task<DecideProposalStatus>[] confirming =
+            [.. Enumerable.Range(0, 4).Select(i => DecideAsync($"office-{i % 2}", confirm))];
+        Task<DecideProposalStatus> rejecting = DecideAsync("office-2", [new(christmas, false, "Too late")]);
+        Task<CorrectCallStatus> correcting = CorrectAsync();
+        DecideProposalStatus[] confirmed = await Task.WhenAll(confirming);
+        Assert.Single(confirmed.Append(await rejecting).Distinct(), DecideProposalStatus.Decided);
+        Assert.Contains(await correcting, new[] { CorrectCallStatus.Corrected, CorrectCallStatus.Changed });
+        bool isConfirmed = await rejecting == DecideProposalStatus.Changed;
+        Assert.All(confirmed, status => Assert.Equal(
+            isConfirmed ? DecideProposalStatus.Decided : DecideProposalStatus.Changed, status));
+        RangeProposalDetails decided = (await new RangeProposalStore(db, TimeProvider.System).FindAsync(proposal.Id))!;
+        Assert.Equal(isConfirmed ? RangeProposalStatus.Confirmed : RangeProposalStatus.Rejected, decided.Status);
+        Assert.Equal(
+            isConfirmed ? ["Everyday", "Christmas"] : ["Everyday"], decided.AgreedRanges.Select(range => range.Name));
+
+        async Task<DecideProposalStatus> DecideAsync(string user, RangeDecision[] decisions)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new RangeProposalStore(own, TimeProvider.System).DecideAsync(proposal.Id, user, decisions);
+        }
+
+        async Task<CorrectCallStatus> CorrectAsync()
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new CallCorrectionStore(own, new RepProductStore(own, TimeProvider.System)).CorrectAsync(
+                master, colm.Id, call, new CallCorrection(1, CallChannel.InPerson, "Notes", []) { RangeIds = [christmas] });
+        }
 
         static CallStore CallsOn(OrderingDbContext context) =>
             new(context, CoverageOn(context), new RepProductStore(context, TimeProvider.System), TimeProvider.System);
