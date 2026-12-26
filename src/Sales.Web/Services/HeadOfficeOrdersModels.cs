@@ -95,6 +95,10 @@ public sealed record StockShortfallProductDto(
             : $"Stock shortfall: {Name} is short by {Units.Describe(ShortBy, Unit)} ({Units.Describe(Demand, Unit)} needed across open Orders, {Units.Describe(OnHand, Unit)} on hand) — will route to Stock Allocation at cut-off";
 }
 
+/// <summary>Unshipped quantity of a product released to the warehouse via Stock Allocation.</summary>
+public sealed record ReleasedOrderProductDto(
+    Guid ProductId, string Sku, string Name, decimal ReleasedQuantity, string Unit);
+
 /// <param name="Revision">Goes up with every change. A despatch says which one it is for.</param>
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
@@ -143,6 +147,9 @@ public sealed record HeadOfficeOrderDetailsDto(
 
     /// <summary>Products on this order whose demand exceeds available stock.</summary>
     public StockShortfallProductDto[] StockShortfalls { get; init; } = [];
+
+    /// <summary>Unshipped quantities released to the warehouse via Stock Allocation.</summary>
+    public ReleasedOrderProductDto[] WarehouseReleases { get; init; } = [];
 
     public DateTimeOffset? HeldAt { get; init; }
     public string? HoldNote { get; init; }

@@ -49,5 +49,28 @@ public sealed class HeadOfficeStockAllocationClient(
             string.Create(CultureInfo.InvariantCulture, $"{StockPath(productId)}/incoming/{incomingId}"),
             cancellationToken);
 
+    internal Task<ApiCallResult<ReleaseAllocationPreviewDto>> PreviewReleaseAsync(
+        Guid productId,
+        IReadOnlyList<ReleaseAllocationEntryDto> entries,
+        IReadOnlyCollection<int>? includeIncomingIds,
+        int? singleOrderId,
+        CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ReleaseAllocationPreviewDto>(
+            $"{BasePath}/products/{productId}/releases/preview",
+            new { entries, includeIncomingIds, singleOrderId },
+            cancellationToken);
+
+    internal Task<ApiCallResult<ReleaseOutcomeDto>> ConfirmReleaseAsync(
+        Guid productId,
+        Guid submissionId,
+        IReadOnlyList<ReleaseAllocationEntryDto> entries,
+        IReadOnlyCollection<int>? includeIncomingIds,
+        int? singleOrderId,
+        CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ReleaseOutcomeDto>(
+            $"{BasePath}/products/{productId}/releases",
+            new { submissionId, entries, includeIncomingIds, singleOrderId },
+            cancellationToken);
+
     private static string StockPath(Guid productId) => $"{ProductsPath}/{productId}/stock";
 }
