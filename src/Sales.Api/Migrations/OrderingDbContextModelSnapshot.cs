@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226225852_AddLocationTargets";
+    public override string LastMigrationId => "20261226232521_AddOrderAttribution";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2536,6 +2536,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("AcceptedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<string>("AttributedRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<int?>("CallId")
                     .HasColumnType("int");
 
@@ -2606,6 +2611,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("AttributedRepId");
+
                 b.HasIndex("CallId");
 
                 b.HasIndex("HeldAtUtc")
@@ -2623,6 +2630,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
+
+                b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
                 b.ToTable("LocationOrders");
             });
@@ -4446,6 +4455,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "AttributedRep")
+                    .WithMany()
+                    .HasForeignKey("AttributedRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
                     .WithMany("Orders")
                     .HasForeignKey("CallId")
@@ -4467,6 +4481,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
 
