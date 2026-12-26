@@ -23,6 +23,7 @@ internal enum CycleEndDecision
 /// <param name="Decision">Null while the rep has not decided.</param>
 /// <param name="Reason">Why it was missed, when the rep said so.</param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
+/// <param name="OneOff">What a manager asked for, when it is a single one-off. Otherwise null.</param>
 internal sealed record EndedVisit(
     int Id,
     LocationSummary Location,
@@ -33,7 +34,8 @@ internal sealed record EndedVisit(
     bool IsLeft,
     CycleEndDecision? Decision,
     string? Reason,
-    CampaignSummary? Campaign);
+    CampaignSummary? Campaign,
+    OneOffSummary? OneOff);
 
 /// <summary>The rep's Cycle End Digest, first deadline first.</summary>
 /// <param name="Today">The day in Ireland that this was read on.</param>
@@ -66,6 +68,7 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
         IQueryable<VisitDue> waiting = Waiting(repId), decided = Decided(repId);
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
         var visits = await (
                 from due in db.VisitDues.AsNoTracking()
                 let isWaiting = waiting.Any(visit => visit.Id == due.Id)
@@ -92,7 +95,8 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
                     : due.State == VisitDueState.Missed ? CycleEndDecision.Missed
                     : CycleEndDecision.KeepOverdue,
                     due.MissedReason,
-                    campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)))
+                    campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
+                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id)))
             .ToListAsync(cancellationToken);
         return new CycleEndDigest(
             today,
@@ -164,7 +168,7 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
     /// <summary>
     ///     The visits that a rep decided about and can still decide otherwise about. A visit that was missed is final once
     ///     the next digest is out, the location is closed for good or somebody made it after all, which for a recurring one
-    ///     is any visit.
+    ///     is any visit but one for a one-off.
     /// </summary>
     private IQueryable<VisitDue> Decided(string repId)
     {
@@ -177,6 +181,6 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
                     !db.PermanentClosures.Any(c => c.LocationId == due.LocationId && c.ReopenedAtUtc == null) &&
                     (due.IsOneOff || !db.Calls.Any(call =>
                         call.LocationId == due.LocationId && call.Channel == CallChannel.InPerson &&
-                        call.CapturedAtUtc >= due.SettledAtUtc)))));
+                        call.OneOffVisitId == null && call.CapturedAtUtc >= due.SettledAtUtc)))));
     }
 }

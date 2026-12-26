@@ -57,29 +57,29 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
 
     /// <summary>Puts a visit on a day, or moves it there from another one. Sending it twice is safe.</summary>
     public Task<IActionResult> OnPostScheduleAsync(
-        int locationId, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
+        VisitStop stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
         day is null
             ? Task.FromResult<IActionResult>(BadRequest())
-            : SaveAsync(locationId, from, day, isLateConfirmed, cancellationToken);
+            : SaveAsync(stop, from, day, isLateConfirmed, cancellationToken);
 
     /// <summary>
     ///     Moves other visits in the same town to the day that one has just moved to. Each is saved by itself, so one that
     ///     can't move doesn't hold up the rest. Sending it twice is safe.
     /// </summary>
-    /// <param name="locationIds">Those that the rep ticked.</param>
-    /// <param name="lateIds">Those that the page said will be late on that day.</param>
+    /// <param name="stops">Those that the rep ticked.</param>
+    /// <param name="lateStops">Those that the page said will be late on that day.</param>
     public async Task<IActionResult> OnPostMoveTownAsync(
-        int[] locationIds, int[] lateIds, DateOnly? from, DateOnly? day, CancellationToken cancellationToken)
+        VisitStop[] stops, VisitStop[] lateStops, DateOnly? from, DateOnly? day, CancellationToken cancellationToken)
     {
         if (from is null || day is not { } newDay || !ModelState.IsValid || !Enum.IsDefined(View))
             return BadRequest();
 
-        int[] chosen = [.. locationIds.Distinct()];
+        VisitStop[] chosen = [.. stops.Distinct()];
         int moved = 0;
-        foreach (int locationId in chosen)
+        foreach (VisitStop stop in chosen)
         {
             ApiCallResult<ScheduledVisitDto> result = await ReadAccessAsync(
-                api.ScheduleVisitAsync(locationId, from, newDay, lateIds.Contains(locationId), cancellationToken));
+                api.ScheduleVisitAsync(stop, from, newDay, lateStops.Contains(stop), cancellationToken));
             if (result.Value is { DueBy: null })
                 moved++;
             else if (result.Value is null && result.StatusCode is not
@@ -103,21 +103,21 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
 
     /// <summary>Takes a visit off its day, so that it needs another. Sending it twice is safe.</summary>
     public Task<IActionResult> OnPostUnscheduleAsync(
-        int locationId, DateOnly? from, CancellationToken cancellationToken) =>
+        VisitStop stop, DateOnly? from, CancellationToken cancellationToken) =>
         from is null
             ? Task.FromResult<IActionResult>(BadRequest())
-            : SaveAsync(locationId, from, day: null, isLateConfirmed: false, cancellationToken);
+            : SaveAsync(stop, from, day: null, isLateConfirmed: false, cancellationToken);
 
     /// <summary>Sets how long a scheduled visit takes, or the usual time when it is empty. Sending it twice is safe.</summary>
     public async Task<IActionResult> OnPostDurationAsync(
-        int locationId, DateOnly? day, int? minutes, CancellationToken cancellationToken)
+        VisitStop stop, DateOnly? day, int? minutes, CancellationToken cancellationToken)
     {
         if (day is not { } scheduled || !ModelState.IsValid || !Enum.IsDefined(View))
             return BadRequest();
 
-        Selected = locationId;
+        Selected = stop.LocationId;
         ApiCallResult<ScheduledVisitDto> result = await ReadAccessAsync(
-            api.SetVisitDurationAsync(locationId, scheduled, minutes, cancellationToken));
+            api.SetVisitDurationAsync(stop, scheduled, minutes, cancellationToken));
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
             return await ExplainAsync(
                 result.StatusCode,
@@ -128,41 +128,41 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Message = minutes is { } own
-            ? $"{saved.Location} takes {DayLoad.Format(own)} on {PlannerDto.Name(scheduled)}."
-            : $"{saved.Location} takes its usual time on {PlannerDto.Name(scheduled)}.";
-        return ShowSaved(locationId);
+            ? $"{PlannedLocationDto.Describe(saved.Location, stop)} takes {DayLoad.Format(own)} on {PlannerDto.Name(scheduled)}."
+            : $"{PlannedLocationDto.Describe(saved.Location, stop)} takes its usual time on {PlannerDto.Name(scheduled)}.";
+        return ShowSaved(stop.LocationId);
     }
 
     private async Task<IActionResult> SaveAsync(
-        int locationId, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken)
+        VisitStop stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid || !Enum.IsDefined(View))
             return BadRequest();
 
-        Selected = locationId;
+        Selected = stop.LocationId;
         ApiCallResult<ScheduledVisitDto> result = await ReadAccessAsync(
-            api.ScheduleVisitAsync(locationId, from, day, isLateConfirmed, cancellationToken));
+            api.ScheduleVisitAsync(stop, from, day, isLateConfirmed, cancellationToken));
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
             return await ExplainAsync(
                 result.StatusCode,
-                () => $"The visit was not scheduled. {DescribeProblem(locationId, from, day)}",
+                () => $"The visit was not scheduled. {DescribeProblem(stop, from, day)}",
                 cancellationToken);
 
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
         if (saved.DueBy is { } dueBy)
         {
-            Late = new LateVisit(locationId, saved.Location, from, day!.Value, dueBy, saved.Campaigns ?? []);
+            Late = new LateVisit(stop, saved.Location, from, day!.Value, dueBy, saved.Campaigns ?? [], saved.OneOff);
             return await LoadAsync(cancellationToken);
         }
 
         Message = day is { } scheduled
-            ? $"{saved.Location} is scheduled for {PlannerDto.Name(scheduled)}."
-            : $"{saved.Location} is off its day and needs another.";
+            ? $"{PlannedLocationDto.Describe(saved.Location, stop)} is scheduled for {PlannerDto.Name(scheduled)}."
+            : $"{PlannedLocationDto.Describe(saved.Location, stop)} is off its day and needs another.";
         if (from is { } movedFrom && day is { } movedTo)
             (MovedTownId, MovedFrom, MovedTo) =
                 (saved.TownId, movedFrom.ToDateTime(TimeOnly.MinValue), movedTo.ToDateTime(TimeOnly.MinValue));
-        return ShowSaved(locationId);
+        return ShowSaved(stop.LocationId);
     }
 
     private RedirectToPageResult ShowSaved(int? locationId) =>
@@ -182,8 +182,8 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
         return page;
     }
 
-    private string DescribeProblem(int locationId, DateOnly? from, DateOnly? day) =>
-        day is { } wanted && Planner.Locations.FirstOrDefault(l => l.Location.Id == locationId) is { } location &&
+    private string DescribeProblem(VisitStop stop, DateOnly? from, DateOnly? day) =>
+        day is { } wanted && Planner.Locations.FirstOrDefault(l => l.Stop == stop) is { } location &&
         location.FindProblem(wanted, Planner.Today, from, Planner.IsOff(wanted)) is { } problem
             ? problem
             : "Choose another day.";
@@ -210,8 +210,8 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             selected = selected ?? Selected
         })!;
 
-    /// <summary>The location whose visit can be dragged to a day, or null when it has none to schedule.</summary>
-    public int? VisitToMove(PlannedLocationDto location) => location.CanSchedule ? location.Location.Id : null;
+    /// <summary>The stop that can be dragged to a day, or null when it has none to schedule.</summary>
+    public VisitStop? VisitToMove(PlannedLocationDto location) => location.CanSchedule ? location.Stop : null;
 
     /// <summary>The day that such a visit is dragged from, or null when it needs a day.</summary>
     public string? DayToMove(PlannedLocationDto location) => Iso(location.DayToMove);
@@ -220,7 +220,7 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
     public static string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <summary>The id of the place on the page where a visit gets another day.</summary>
-    public static string VisitId(int locationId, DateOnly? from) => $"visit-{locationId}{(from is null ? null : $"-{Iso(from)}")}";
+    public static string VisitId(VisitStop stop, DateOnly? from) => $"visit-{stop}{(from is null ? null : $"-{Iso(from)}")}";
 
     /// <summary>The value that marks the links to the location that is selected.</summary>
     public string? Current(PlannedLocationDto location) => location.Location.Id == Selected ? "true" : null;

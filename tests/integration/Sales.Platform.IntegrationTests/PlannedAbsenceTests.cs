@@ -42,7 +42,7 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains(
             "The visit was not scheduled. You are off on this day.",
             await PostPageAsync(browser, $"{planner}&handler=Schedule", week,
-                ("locationId", $"{shop}"), ("day", $"{tuesday:yyyy-MM-dd}")));
+                ("stop", $"{shop}"), ("day", $"{tuesday:yyyy-MM-dd}")));
 
         // Overlapping days are only added once the manager agrees.
         string offer = Flat(await PostPageAsync(manager, Page, form, Fields(wednesday, thursday)));
@@ -189,13 +189,13 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         string planner = $"/rep/planner?week={Monday:yyyy-MM-dd}", week = await ReadAsync(browser, planner);
         Assert.Contains("<strong>Covering for Colm Kelly</strong>", week);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{planner}&handler=Schedule", week,
-            ("locationId", $"{shop}"), ("day", $"{Monday:yyyy-MM-dd}")));
+            ("stop", $"{shop}"), ("day", $"{Monday:yyyy-MM-dd}")));
         Assert.Contains($"Scheduled for {Name(Monday)}", await ReadAsync(browser, "/rep/home"));
         string own = await ReadAsync(owner, planner);
         Assert.Contains($"Aoife Nolan covers until {until} · Scheduled for {Name(Monday)}", own);
-        Assert.DoesNotContain(@"name=""locationId"" value=", own);
+        Assert.DoesNotContain(@"name=""stop"" value=", own);
         Assert.Contains("given to another rep", await PostPageAsync(owner, $"{planner}&handler=Schedule", own,
-            ("locationId", $"{shop}"), ("from", $"{Monday:yyyy-MM-dd}"), ("day", $"{Monday.AddDays(4):yyyy-MM-dd}")));
+            ("stop", $"{shop}"), ("from", $"{Monday:yyyy-MM-dd}"), ("day", $"{Monday.AddDays(4):yyyy-MM-dd}")));
 
         (string, string)[] Fields(StaffSite.Account who) =>
         [

@@ -37,7 +37,7 @@
                     section.querySelector("a[data-location][aria-current]")?.scrollIntoView({ block: "nearest" });
     });
 
-    // A visit has the id of its Location, and the day that it is moved from unless it needs one.
+    // A visit has the id of its stop, and the day that it is moved from unless it needs one.
     const form = document.getElementById("dropped-visit");
     const unscheduled = document.getElementById("unscheduled");
     let dragged = null;
@@ -85,7 +85,7 @@
             return;
 
         event.preventDefault();
-        form.elements.locationId.value = dragged.dataset.visit;
+        form.elements.stop.value = dragged.dataset.visit;
         form.elements.from.value = dragged.dataset.from ?? "";
         form.elements.day.value = place.dataset.day ?? "";
         if (place === unscheduled)

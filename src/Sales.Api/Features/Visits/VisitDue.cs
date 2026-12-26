@@ -36,7 +36,10 @@ internal sealed class VisitDue
     /// </summary>
     public bool IsOneOff { get; init; }
 
-    /// <summary>The campaign that the visit is for, or null.</summary>
+    /// <summary>
+    ///     The campaign that the visit is for, or null. A one-off without a campaign is a single one, and has a
+    ///     <see cref="VisitRequest" />.
+    /// </summary>
     public int? CampaignId { get; init; }
 
     /// <summary>
@@ -147,6 +150,7 @@ internal sealed class VisitDue
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 /// <param name="RoutedTo">Who makes this one-off instead of the owner, or null when that is the owner or the reader.</param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
+/// <param name="OneOff">What a manager asked for, when it is a single one-off. Otherwise null.</param>
 internal sealed record VisitDueSummary(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -155,7 +159,8 @@ internal sealed record VisitDueSummary(
     string? FinishedBy,
     string? InheritedFrom,
     string? RoutedTo = null,
-    CampaignSummary? Campaign = null);
+    CampaignSummary? Campaign = null,
+    OneOffSummary? OneOff = null);
 
 internal static class VisitDueQueries
 {
@@ -164,6 +169,7 @@ internal static class VisitDueQueries
         this IQueryable<VisitDue> visits, OrderingDbContext db, DateOnly today, string? readerId)
     {
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
         return visits.Select(due => new VisitDueSummary(
             due.StartsOn,
             due.EndsOn,
@@ -172,7 +178,8 @@ internal static class VisitDueQueries
             due.State == VisitDueState.Open && due.LeftWithId != readerId ? due.LeftWith!.Name : null,
             due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
             due.RoutedToId != readerId ? due.RoutedTo!.Name : null,
-            campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)));
+            campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
+            oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id)));
     }
 
     /// <summary>The visits that a rep planned for today, those that were made included.</summary>
@@ -190,7 +197,8 @@ internal static class VisitDueQueries
     /// <summary>
     ///     The recurring visits that a visit to a location on a day completes: those that were open, and one that was
     ///     marked as missed too early, because its last day had not passed. A one-off needs more than that: a campaign's
-    ///     asks for an outcome, see <see cref="CampaignVisitsOn" />.
+    ///     asks for an outcome, see <see cref="CampaignVisitsOn" />, and a single one is completed by a visit that was for it,
+    ///     see <see cref="OneOffVisitsOn" />.
     /// </summary>
     public static IQueryable<VisitDue> VisitDuesMadeOn(this OrderingDbContext db, int locationId, DateOnly day) =>
         db.VisitDues.Where(due => due.LocationId == locationId && !due.IsOneOff).WaitingOn(day);
@@ -201,6 +209,20 @@ internal static class VisitDueQueries
     /// </summary>
     public static IQueryable<VisitDue> CampaignVisitsOn(this OrderingDbContext db, int locationId, DateOnly day) =>
         db.VisitDues.Where(due => due.LocationId == locationId && due.CampaignId != null).WaitingOn(day);
+
+    /// <summary>The single one-offs that a call to a location on a day can be for, whoever makes them.</summary>
+    public static IQueryable<VisitDue> OneOffVisitsOn(this OrderingDbContext db, int locationId, DateOnly day) =>
+        db.VisitDues.Where(due => due.LocationId == locationId).WhereSingleOneOff().WaitingOn(day);
+
+    /// <summary>
+    ///     What a visit to a location on a day completes by itself: the single one-off that it was for, or else the
+    ///     recurring visits.
+    /// </summary>
+    public static IQueryable<VisitDue> VisitsMadeOn(
+        this OrderingDbContext db, int locationId, DateOnly day, int? oneOffVisitId) =>
+        oneOffVisitId is { } id
+            ? db.OneOffVisitsOn(locationId, day).Where(due => due.Id == id)
+            : db.VisitDuesMadeOn(locationId, day);
 
     /// <summary>Marks visits as made on a call, those that were marked as missed too early included.</summary>
     public static Task<int> CompleteAsync(

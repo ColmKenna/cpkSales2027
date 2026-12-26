@@ -22,12 +22,12 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     ///     either location is not one of today's visits any more.
     /// </summary>
     /// <param name="day">The day that the rep saw.</param>
-    /// <param name="beforeId">The location to visit right after this one, or null to visit this one last.</param>
+    /// <param name="before">The stop to visit right after this one, or null to visit this one last.</param>
     internal Task<ApiCallResult<SequencedVisitDto>> MoveInSequenceAsync(
-        int locationId, DateOnly day, int? beforeId, CancellationToken cancellationToken) =>
+        VisitStop stop, DateOnly day, VisitStop? before, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<SequencedVisitDto>(
-            string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{locationId}/sequence"),
-            new { day, beforeId },
+            string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{stop.LocationId}/sequence"),
+            new { day, stop.OneOffId, beforeId = before?.LocationId, beforeOneOffId = before?.OneOffId },
             cancellationToken);
 
     /// <summary>Reads a week of the signed-in rep's planner.</summary>
@@ -47,21 +47,21 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <param name="day">The day to visit on, or null for none.</param>
     /// <param name="isLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
     internal Task<ApiCallResult<ScheduledVisitDto>> ScheduleVisitAsync(
-        int locationId, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
+        VisitStop stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ScheduledVisitDto>(
-            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{locationId}/day"),
-            new { from, day, isLateConfirmed },
+            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/day"),
+            new { from, day, isLateConfirmed, stop.OneOffId },
             cancellationToken);
 
     /// <summary>
-    ///     Sets how long the visit to a location on a day takes. The answer is 409 when no visit is on that day any more.
+    ///     Sets how long a visit on a day takes. The answer is 409 when no visit is on that day any more.
     /// </summary>
-    /// <param name="minutes">Null for the location's Visit Duration.</param>
+    /// <param name="minutes">Null for what the visit takes unless the rep says so.</param>
     internal Task<ApiCallResult<ScheduledVisitDto>> SetVisitDurationAsync(
-        int locationId, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
+        VisitStop stop, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ScheduledVisitDto>(
-            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{locationId}/duration"),
-            new { day, minutes },
+            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/duration"),
+            new { day, minutes, stop.OneOffId },
             cancellationToken);
 
     /// <summary>Reads the visits that the signed-in rep did not make in time, with what they decided about each.</summary>
@@ -293,6 +293,18 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/campaigns"),
                 chosenIds.Select(id => KeyValuePair.Create(
                     "outcomeId", (string?)id.ToString(CultureInfo.InvariantCulture)))),
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads the single one-off visits that a call can be for today, at a location that the signed-in rep has now.
+    /// </summary>
+    /// <param name="chosenId">The one that the rep chose, or null. The answer has it even if it is not waiting.</param>
+    internal Task<ApiCallResult<CallOneOffDto[]>> GetCallOneOffsAsync(
+        int locationId, int? chosenId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CallOneOffDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/one-offs"),
+                new Dictionary<string, string?> { ["chosenId"] = chosenId?.ToString(CultureInfo.InvariantCulture) }),
             cancellationToken);
 
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>

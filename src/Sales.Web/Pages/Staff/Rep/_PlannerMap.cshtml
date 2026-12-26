@@ -1,7 +1,9 @@
 @model Sales.Web.Pages.Staff.Rep.PlannerModel
 @{
     PlannerDto planner = Model.Planner;
-    PlannedLocationDto[] pinned = [.. planner.Locations.Where(location => location.Position is not null)];
+    @* A location has one pin, however many stops it is. *@
+    IGrouping<int, PlannedLocationDto>[] pinned =
+        [.. planner.Locations.Where(location => location.Position is not null).GroupBy(location => location.Location.Id)];
     PlannedLocationDto[] missing = [.. planner.Locations.Where(location => location.Position is null)];
 }
 @if (planner.Locations.Length == 0)
@@ -11,9 +13,9 @@
 @if (pinned.Length > 0)
 {
     PlannedLocationDto[] towns =
-        [.. pinned.Where(location => location.TownPosition is not null).DistinctBy(location => location.Location.Town.Id)];
+        [.. pinned.Select(stops => stops.First()).Where(location => location.TownPosition is not null).DistinctBy(location => location.Location.Town.Id)];
     var map = new PlannerMap(
-        [.. pinned.Select(location => location.Position!), .. towns.Select(town => town.TownPosition!)]);
+        [.. pinned.Select(stops => stops.First().Position!), .. towns.Select(town => town.TownPosition!)]);
 
     <p>Pins show the day of the visit. <span class="day-mark day-none" aria-hidden="true"></span> has no day yet. The map has no roads. Zoom in where pins overlap.</p>
     @* The script shows the buttons, because they do nothing without it. *@
@@ -27,14 +29,17 @@
             {
                 <span class="map-town" style="@map.Place(town.TownPosition!)" aria-hidden="true">@town.Location.Town.Name</span>
             }
-            @foreach (PlannedLocationDto location in pinned)
+            @foreach (IGrouping<int, PlannedLocationDto> stops in pinned)
             {
-                DateOnly[] days = [.. location.Days];
+                PlannedLocationDto location = stops.First();
+                PlannedLocationDto[] movable = [.. stops.Where(stop => stop.CanSchedule)];
+                PlannedLocationDto? dragged = movable.Length == 1 ? movable[0] : null;
+                DateOnly[] days = [.. stops.SelectMany(stop => stop.Days).Distinct().Order()];
                 string when = days.Length == 0 ? "no day yet" : string.Join(" and ", days.Select(PlannerDto.Name));
                 <a class="day-mark pin @(days.Length == 0 ? "day-none" : PlannerDto.Style(days[0]))"
                    style="@map.Place(location.Position!)" href="@Model.Link(selected: location.Location.Id)"
                    data-location="@location.Location.Id" aria-current="@Model.Current(location)"
-                   data-visit="@Model.VisitToMove(location)" data-from="@Model.DayToMove(location)"
+                   data-visit="@dragged?.Stop" data-from="@PlannerModel.Iso(dragged?.DayToMove)"
                    title="@location.Location.Name"
                    aria-label="@location.Location.Name, @location.Location.Town.Name: @when">@(days.Length == 0 ? null : PlannerDto.Mark(days[0]))</a>
             }
@@ -42,12 +47,16 @@
         </div>
     </div>
     <ul class="visits pin-details" role="list">
-        @foreach (PlannedLocationDto location in pinned)
+        @foreach (IGrouping<int, PlannedLocationDto> stops in pinned)
         {
+            PlannedLocationDto location = stops.First();
             <li data-location="@location.Location.Id" aria-current="@Model.Current(location)">
                 <strong>@location.Location.Name</strong>
                 <div>@location.Location.Town.Name, @location.Location.Town.County</div>
-                <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, location)" />
+                @foreach (PlannedLocationDto stop in stops)
+                {
+                    <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, stop)" />
+                }
             </li>
         }
     </ul>

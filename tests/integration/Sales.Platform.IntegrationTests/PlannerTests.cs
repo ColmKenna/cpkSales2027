@@ -110,7 +110,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 
         (string, string)[] Fields(DateOnly? from, DateOnly? day) =>
         [
-            ("locationId", $"{shop}"), ("from", $"{from:yyyy-MM-dd}"), ("day", $"{day:yyyy-MM-dd}")
+            ("stop", $"{shop}"), ("from", $"{from:yyyy-MM-dd}"), ("day", $"{day:yyyy-MM-dd}")
         ];
 
         async Task<string> FollowAsync(
@@ -142,24 +142,24 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 
         string page = Flat(await ReadAsync(browser, $"{Page}?{week}"));
         Assert.Contains($@"<option value=""{next:yyyy-MM-dd}"">{Name(next)}</option>", page);
-        page = await FollowAsync(schedule, ("locationId", $"{shop}"), ("from", Iso(tuesday)), ("day", Iso(next)));
+        page = await FollowAsync(schedule, ("stop", $"{shop}"), ("from", Iso(tuesday)), ("day", Iso(next)));
         Assert.Contains($"Move your other visits in Rathdrum to {Name(next)} too?", page);
-        Assert.Matches($@"name=""locationIds"" value=""{third}"" checked=""checked"" />", page);
-        Assert.Matches($@"name=""locationIds"" value=""{late}"" />", page);
-        Assert.Contains($@"name=""lateIds"" value=""{late}""", page);
-        Assert.Matches($@"name=""locationIds"" value=""{closed}"" disabled=""disabled"" />", page);
+        Assert.Matches($@"name=""stops"" value=""{third}"" checked=""checked"" />", page);
+        Assert.Matches($@"name=""stops"" value=""{late}"" />", page);
+        Assert.Contains($@"name=""lateStops"" value=""{late}""", page);
+        Assert.Matches($@"name=""stops"" value=""{closed}"" disabled=""disabled"" />", page);
         Assert.DoesNotContain("town-move", await ReadAsync(browser, $"{Page}?{week}"));
 
         // The closed one, and the late one that nobody confirmed, stay where they are.
         page = await FollowAsync(moveTown, ("from", Iso(tuesday)), ("day", Iso(next)),
-            ("locationIds", $"{third}"), ("locationIds", $"{closed}"), ("locationIds", $"{late}"));
+            ("stops", $"{third}"), ("stops", $"{closed}"), ("stops", $"{late}"));
         Assert.Contains($"1 more visit is scheduled for {Name(next)}.", page);
         Assert.Contains("2 visits were not moved. They may have been moved", page);
         Assert.Equal((next, next, tuesday, tuesday), (await ScheduledOnAsync(shop), await ScheduledOnAsync(third),
             await ScheduledOnAsync(closed), await ScheduledOnAsync(late)));
 
         page = await FollowAsync(moveTown, ("from", Iso(tuesday)), ("day", Iso(next)),
-            ("locationIds", $"{late}"), ("lateIds", $"{late}"));
+            ("stops", $"{late}"), ("lateStops", $"{late}"));
         Assert.DoesNotContain("not moved", page);
         Assert.Equal(next, await ScheduledOnAsync(late));
         page = await FollowAsync(moveTown, ("from", Iso(tuesday)), ("day", Iso(next)));
@@ -169,7 +169,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
         string nextWeek = await ReadAsync(browser, $"{Page}?week={Iso(next)}");
         int[] places = [.. new[] { shop, third, late }.Select(id => nextWeek.IndexOf($@"data-location=""{id}""", StringComparison.Ordinal))];
         Assert.True(places[0] > 0 && places[0] < places[1] && places[1] < places[2]);
-        page = await FollowAsync(schedule, ("locationId", $"{closed}"), ("from", Iso(tuesday)), ("day", Iso(wednesday)));
+        page = await FollowAsync(schedule, ("stop", $"{closed}"), ("from", Iso(tuesday)), ("day", Iso(wednesday)));
         Assert.DoesNotContain("town-move", page);
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, moveTown, page, ("from", Iso(tuesday))));
 
@@ -239,7 +239,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
             [("RepId", rep.Subject), ("Hours", hours), ("TravelMinutes", travel)];
 
         (string, string)[] Duration(string minutes) =>
-            [("locationId", $"{shop}"), ("day", $"{Today:yyyy-MM-dd}"), ("minutes", minutes)];
+            [("stop", $"{shop}"), ("day", $"{Today:yyyy-MM-dd}"), ("minutes", minutes)];
     }
 
     [Fact]

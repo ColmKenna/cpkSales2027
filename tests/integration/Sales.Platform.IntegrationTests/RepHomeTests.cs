@@ -145,12 +145,12 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
         Assert.Contains("nothing was moved", page);
         Assert.DoesNotContain("is now visit", page);
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(
-            browser, $"{Page}?handler=Sequence", page, ("locationId", $"{second}")));
+            browser, $"{Page}?handler=Sequence", page, ("stop", $"{second}")));
 
         async Task<string> MoveAsync(int location, string before, string day, string place, string button = "")
         {
             using HttpResponseMessage response = await PostAsync(browser, $"{Page}?handler=Sequence{button}", page,
-                ("locationId", $"{location}"), ("beforeId", before), ("day", day));
+                ("stop", $"{location}"), ("before", before), ("day", day));
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
             Assert.Equal($"{Page}#{place}", response.Headers.Location!.ToString());
             return await ReadAsync(browser, Page);

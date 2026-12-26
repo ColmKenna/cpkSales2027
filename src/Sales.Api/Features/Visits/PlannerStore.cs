@@ -40,12 +40,16 @@ internal sealed record RepCover(string ForRepName, DateOnly EndsOn);
 internal sealed record HandedOverVisit(
     int LocationId, string Location, string Town, string RepName, DateOnly? ScheduledOn, DateOnly CoverEndsOn);
 
-/// <summary>A location that the planner shows, with its visits, first deadline first.</summary>
+/// <summary>
+///     A stop that the planner shows, with its visits, first deadline first: a location, or a single one-off there. A
+///     location with one-offs comes several times.
+/// </summary>
 /// <param name="TownPosition">Where Head Office put the town on the map, or null.</param>
 /// <param name="Position">The location's own position, or null while it has none.</param>
 /// <param name="Closure">When it is closed for a while, now or later, or null.</param>
-/// <param name="Minutes">Its Visit Duration, or null when nobody has said.</param>
+/// <param name="Minutes">What the manager expects for a single one-off, or the location's Visit Duration. Null when nobody has said.</param>
 /// <param name="Cover">Null when it is the rep's own, or when the cover has ended.</param>
+/// <param name="OneOff">What a manager asked for, or null when these are the location's usual visits.</param>
 internal sealed record PlannedLocation(
     LocationSummary Location,
     string Customer,
@@ -54,6 +58,7 @@ internal sealed record PlannedLocation(
     ClosedDays? Closure,
     int? Minutes,
     RepCover? Cover,
+    OneOffSummary? OneOff,
     IReadOnlyList<PlannedVisit> Visits);
 
 /// <param name="Today">The day in Ireland that this was read on.</param>
@@ -91,7 +96,8 @@ internal sealed class PlannerStore(
         DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(6);
 
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
-        ILookup<int, PlannedVisit> visits = (await db.VisitsOf(repId, today)
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
+        ILookup<int, (int Id, OneOffSummary? OneOff, PlannedVisit Visit)> visits = (await db.VisitsOf(repId, today)
                 .Where(due =>
                     (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
                         due.StartsOn <= sunday) ||
@@ -99,7 +105,9 @@ internal sealed class PlannerStore(
                 .OrderBy(due => due.EndsOn)
                 .Select(due => new
                 {
+                    due.Id,
                     due.LocationId,
+                    OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id),
                     Visit = new PlannedVisit(
                         due.StartsOn,
                         due.EndsOn,
@@ -115,7 +123,7 @@ internal sealed class PlannerStore(
                         campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId))
                 })
                 .ToListAsync(cancellationToken))
-            .ToLookup(row => row.LocationId, row => row.Visit);
+            .ToLookup(row => row.LocationId, row => (row.Id, row.OneOff, row.Visit));
 
         int[] locationIds = [.. visits.Select(location => location.Key)];
         var locations = await db.Locations.AsNoTracking()
@@ -156,21 +164,27 @@ internal sealed class PlannerStore(
                 .OrderBy(a => a.StartsOn)
                 .Select(a => new AbsentDays(a.StartsOn, a.EndsOn, a.MinutesOff))
                 .ToListAsync(cancellationToken),
-            locations.ConvertAll(l => new PlannedLocation(
-                l.Summary,
-                l.Customer,
-                l is { TownLatitude: { } latitude, TownLongitude: { } longitude }
-                    ? new GeoPosition(latitude, longitude)
-                    : null,
-                l.Position is { } position ? new GeoPosition(position.Latitude, position.Longitude) : null,
-                l.Closure is { } closure ? new ClosedDays(closure.StartsOn, closure.EndsOn) : null,
-                minutes.TryGetValue(l.Summary.Id, out int duration) ? duration : null,
-                Describe(covers[l.Summary.Id]),
-                [.. visits[l.Summary.Id]])),
+            [
+                .. from l in locations
+                from stop in visits[l.Summary.Id].GroupBy(row => row.OneOff?.Id).OrderBy(stop => stop.Key is not null)
+                let oneOff = stop.First().OneOff
+                select new PlannedLocation(
+                    l.Summary,
+                    l.Customer,
+                    l is { TownLatitude: { } latitude, TownLongitude: { } longitude }
+                        ? new GeoPosition(latitude, longitude)
+                        : null,
+                    l.Position is { } position ? new GeoPosition(position.Latitude, position.Longitude) : null,
+                    l.Closure is { } closure ? new ClosedDays(closure.StartsOn, closure.EndsOn) : null,
+                    oneOff?.Minutes ?? (minutes.TryGetValue(l.Summary.Id, out int duration) ? duration : null),
+                    Describe(covers[l.Summary.Id].Where(cover => stop.Any(row => row.Id == cover.VisitDueId))),
+                    oneOff,
+                    [.. stop.Select(row => row.Visit)])
+            ],
             await ReadHandedOverAsync(repId, today, cancellationToken));
     }
 
-    /// <summary>Puts a rep's covers at one location together. Returns null when there are none.</summary>
+    /// <summary>Puts some of a rep's covers at one location together. Returns null when there are none.</summary>
     public static RepCover? Describe(IEnumerable<VisitCover> covers) =>
         covers.MaxBy(cover => cover.EndsOn) is { } last ? new RepCover(last.AbsentRepName, last.EndsOn) : null;
 

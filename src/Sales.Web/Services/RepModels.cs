@@ -46,8 +46,8 @@ public sealed record RecordedActivityDto(
     };
 }
 
-/// <summary>A location that the rep planned to visit today.</summary>
-/// <param name="Due">The visit due there with the first deadline.</param>
+/// <summary>A stop that the rep planned for today: a location, or a single one-off there.</summary>
+/// <param name="Due">The visit due with the first deadline.</param>
 /// <param name="CoverForRepName">Who has the visit and is off, when the rep covers it. Otherwise null.</param>
 /// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="MadeAt">When the visit was made, or null while it is still to be made.</param>
@@ -67,6 +67,11 @@ public sealed record TodaysVisitDto(
     RecordedActivityDto? Activity,
     CampaignDto[] Campaigns)
 {
+    public VisitStop Stop => new(LocationId, Due.OneOff?.Id);
+
+    /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
+    public string Name => PlannedLocationDto.Describe(Location, Stop);
+
     /// <summary>Why the rep makes the visit when it is not simply their own, such as "Covering for Colm".</summary>
     public string? RoleText => CoverForRepName is not null ? RepCoverDto.Describe(CoverForRepName)
         : IsLeft ? RepHandoverDto.FinishVisit
@@ -108,7 +113,10 @@ public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedA
 /// <param name="Number">Its place, from 1.</param>
 public sealed record SequencedVisitDto(string Location, int Number, int Count);
 
-/// <summary>A visit of the rep's that is overdue or due soon: a location's recurring visits together, or one of a campaign.</summary>
+/// <summary>
+///     A visit of the rep's that is overdue or due soon, or that a manager asked for: a location's recurring visits
+///     together, one of a campaign or a single one-off.
+/// </summary>
 /// <param name="Due">The one with the first deadline.</param>
 /// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
 public sealed record UpcomingVisitDto(
@@ -120,6 +128,18 @@ public sealed record UpcomingVisitDto(
     DateOnly? ScheduledOn)
 {
     public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
+
+    /// <summary>When it is due. A one-off that is not overdue has its whole Due Window, because that can begin later.</summary>
+    public string DueText => Due is { OneOff: not null, IsOverdue: false } ? Due.PeriodText : Due.DeadlineText;
+
+    /// <summary>What the list that it belongs to is called.</summary>
+    public string DescribeUrgency(DateOnly today) => Due.IsOverdue ? "Overdue"
+        : IsForLater(today) ? "One-off visits for later"
+        : $"Due within {VisitPlanRules.DueSoonDays} days";
+
+    /// <summary>Whether it can't be made yet or is not due soon. Only single one-offs are listed that early.</summary>
+    public bool IsForLater(DateOnly today) =>
+        Due.StartsOn > today || Due.EndsOn > today.AddDays(VisitPlanRules.DueSoonDays);
 }
 
 /// <summary>An order that lost products at its cut-off.</summary>
@@ -463,9 +483,11 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
 /// <param name="OutcomeIds">The outcomes of campaigns, one for each campaign at most.</param>
+/// <param name="OneOffVisitId">The single one-off visit that the call is for, or null for the location's usual visit.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced, int[] OutcomeIds);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced, int[] OutcomeIds,
+    int? OneOffVisitId = null);
 
 /// <summary>Says that the rep orders one product instead of another.</summary>
 public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
@@ -773,6 +795,9 @@ public sealed record SavedCallRecordDto(
     LinkedCallDto? Original,
     LinkedCallDto[] FollowUps)
 {
+    /// <summary>The single one-off visit that the call was for, or null.</summary>
+    public OneOffDto? OneOff { get; init; }
+
     public string CallText => RecordedActivityDto.DescribeCall(Channel, IsFollowUp)!;
 
     /// <summary>Whether the rep can record a follow-up, or continue a draft from this Call.</summary>

@@ -67,6 +67,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<PlannedAbsence> PlannedAbsences => Set<PlannedAbsence>();
     public DbSet<AbsenceVisit> AbsenceVisits => Set<AbsenceVisit>();
     public DbSet<VisitDue> VisitDues => Set<VisitDue>();
+    public DbSet<VisitRequest> VisitRequests => Set<VisitRequest>();
     public DbSet<VisitCampaign> VisitCampaigns => Set<VisitCampaign>();
     public DbSet<CampaignOutcome> CampaignOutcomes => Set<CampaignOutcome>();
     public DbSet<CallOutcome> CallOutcomes => Set<CallOutcome>();
@@ -299,6 +300,19 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             type.HasData(DueReasonType.Initial);
         });
 
+        modelBuilder.Entity<VisitRequest>(request =>
+        {
+            request.HasKey(r => r.VisitDueId);
+            request.HasOne(r => r.Visit).WithOne().HasForeignKey<VisitRequest>(r => r.VisitDueId)
+                .OnDelete(DeleteBehavior.Cascade);
+            request.HasIndex(r => r.Key).IsUnique();
+            request.Property(r => r.Reason).HasMaxLength(CampaignRules.MaxReasonLength);
+            request.HasOne(r => r.ReasonType).WithMany().HasForeignKey(r => r.ReasonTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(request.Property(r => r.CreatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            request.Property(r => r.CreatedAtUtc).HasConversion(UtcDateTime);
+        });
+
         modelBuilder.Entity<VisitCampaign>(campaign =>
         {
             campaign.HasIndex(c => c.Key).IsUnique();
@@ -417,6 +431,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             call.HasOne(c => c.Location).WithMany().HasForeignKey(c => c.LocationId).OnDelete(DeleteBehavior.Restrict);
             call.HasOne(c => c.FollowUpOf).WithMany().HasForeignKey(c => c.FollowUpOfId)
                 .OnDelete(DeleteBehavior.Restrict);
+            call.HasOne<VisitDue>().WithMany().HasForeignKey(c => c.OneOffVisitId).OnDelete(DeleteBehavior.Restrict);
             call.HasOne(c => c.Rep).WithMany().HasForeignKey(c => c.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(call.Property(c => c.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             call.Property(c => c.CapturedAtUtc).HasConversion(UtcDateTime);
