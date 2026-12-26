@@ -8,10 +8,7 @@ internal static class NameRules
     {
         name = input?.Trim() ?? string.Empty;
         return name.Length is 0 || name.Length > maxLength
-            ? Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["Name"] = [$"Enter a name of up to {maxLength} characters."]
-            })
+            ? ValidationProblems.SingleField("Name", $"Enter a name of up to {maxLength} characters.")
             : null;
     }
 

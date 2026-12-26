@@ -179,10 +179,8 @@ internal static class ProductRangeEndpoints
     private static IResult? CheckProducts(Guid[]? productIds) =>
         productIds is { Length: > 0 and <= CatalogLimits.MaxRangeSelection }
             ? null
-            : Problem($"Choose 1 to {CatalogLimits.MaxRangeSelection} products.");
+            : ValidationProblems.SingleField("ProductIds", $"Choose 1 to {CatalogLimits.MaxRangeSelection} products.");
 
-    private static IResult UnknownProduct() => Problem("One of the products does not exist.");
-
-    private static IResult Problem(string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { ["ProductIds"] = [message] });
+    private static IResult UnknownProduct() =>
+        ValidationProblems.SingleField("ProductIds", "One of the products does not exist.");
 }
