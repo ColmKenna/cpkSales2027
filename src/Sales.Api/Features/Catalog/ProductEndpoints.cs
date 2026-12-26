@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 
@@ -214,12 +215,7 @@ internal static class ProductEndpoints
         if (BrandRules.FindProblem(classification.PrimaryBrandId, classification.AlternativeBrandIds) is { } problem)
             return Problem(nameof(request.AlternativeBrandIds), problem);
 
-        return await classifications.SetAsync(productId, classification, cancellationToken) switch
-        {
-            SetClassificationStatus.ProductNotFound => Results.NotFound(),
-            SetClassificationStatus.EntryNotAvailable => Results.Conflict(),
-            _ => Results.Ok(classification)
-        };
+        return ToResult(await classifications.SetAsync(productId, classification, cancellationToken), classification);
     }
 
     private static async Task<IResult> SetMeasureAsync(
@@ -230,12 +226,7 @@ internal static class ProductEndpoints
             return Results.ValidationProblem(errors);
 
         SetMeasureResult result = await products.SetMeasureAsync(productId, measure, cancellationToken);
-        return result.Status switch
-        {
-            SetMeasureStatus.NotFound => Results.NotFound(),
-            SetMeasureStatus.InRunOut => Results.Conflict(),
-            _ => Results.Ok(result.Item)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> MarkAsync(
@@ -251,14 +242,10 @@ internal static class ProductEndpoints
                 !Quantities.IsRunOut(quantity, isWhole: request.Unit == UnitOfMeasure.Each))
                 return Problem(nameof(request.RunOutQuantity), "Enter what is left to sell, above zero.");
 
-            return await products.SetRunOutAsync(
-                    productId, quantity, request.Unit, request.BringBack, cancellationToken) switch
-            {
-                SetRunOutStatus.NotFound => Results.NotFound(),
-                SetRunOutStatus.Retired => Results.Conflict(),
-                SetRunOutStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-                _ => Results.Ok(request)
-            };
+            return ToResult(
+                await products.SetRunOutAsync(
+                    productId, quantity, request.Unit, request.BringBack, cancellationToken),
+                request);
         }
 
         // Unavailable is not a choice here: it follows from the product's ranges and what is left of it, or from
@@ -276,12 +263,8 @@ internal static class ProductEndpoints
             return Problem(
                 nameof(request.ExpectedBack), "Expected Back must be after today, in Ireland, and less than a year away.");
 
-        return await products.MarkAsync(productId, markedAs, expectedBack, request.BringBack, cancellationToken) switch
-        {
-            MarkProductStatus.NotFound => Results.NotFound(),
-            MarkProductStatus.Retired => Results.Conflict(),
-            _ => Results.Ok(request)
-        };
+        return ToResult(
+            await products.MarkAsync(productId, markedAs, expectedBack, request.BringBack, cancellationToken), request);
     }
 
     /// <summary>Answers 409 when the product is retired already.</summary>
@@ -289,34 +272,18 @@ internal static class ProductEndpoints
         Guid productId, ProductRetirementStore store, CancellationToken cancellationToken)
     {
         PreviewRetirementResult result = await store.PreviewAsync(productId, cancellationToken);
-        return result.Status switch
-        {
-            RetireProductStatus.NotFound => Results.NotFound(),
-            RetireProductStatus.AlreadyRetired => Results.Conflict(),
-            _ => Results.Ok(result.Preview)
-        };
+        return ToResult(result);
     }
 
     /// <summary>Answers 409 when the product is retired already.</summary>
     private static async Task<IResult> RetireAsync(
         Guid productId, ProductRetirementStore store, CancellationToken cancellationToken) =>
-        await store.RetireAsync(productId, cancellationToken) switch
-        {
-            RetireProductStatus.NotFound => Results.NotFound(),
-            RetireProductStatus.AlreadyRetired => Results.Conflict(),
-            _ => Results.Ok(new RetiredProduct(productId))
-        };
+        ToResult(await store.RetireAsync(productId, cancellationToken), productId);
 
     /// <summary>Answers 409 when the product replaces the other one already.</summary>
     private static async Task<IResult> LinkReplacementAsync(
         Guid productId, Guid replacementId, ProductReplacementStore store, CancellationToken cancellationToken) =>
-        await store.LinkAsync(productId, replacementId, cancellationToken) switch
-        {
-            LinkReplacementStatus.NotFound => Results.NotFound(),
-            LinkReplacementStatus.SameProduct => Problem(nameof(replacementId), "A product can't replace itself."),
-            LinkReplacementStatus.LinkedTheOtherWay => Results.Conflict(),
-            _ => Results.Ok(new ReplacementLink(productId, replacementId))
-        };
+        ToResult(await store.LinkAsync(productId, replacementId, cancellationToken), productId, replacementId);
 
     private static async Task<IResult> UnlinkReplacementAsync(
         Guid productId, Guid replacementId, ProductReplacementStore store, CancellationToken cancellationToken) =>
@@ -326,12 +293,8 @@ internal static class ProductEndpoints
 
     private static async Task<IResult> SetRestrictionGroupAsync(
         Guid productId, SetRestrictionGroup request, ProductStore products, CancellationToken cancellationToken) =>
-        await products.SetRestrictionGroupAsync(productId, request.RestrictionGroupId, cancellationToken) switch
-        {
-            SetRestrictionGroupStatus.ProductNotFound => Results.NotFound(),
-            SetRestrictionGroupStatus.GroupNotAvailable => Results.Conflict(),
-            _ => Results.Ok(request)
-        };
+        ToResult(
+            await products.SetRestrictionGroupAsync(productId, request.RestrictionGroupId, cancellationToken), request);
 
     private static async Task<IResult> SetWatchedAsync(
         Guid productId, SetWatched request, ProductStore products, CancellationToken cancellationToken)
@@ -354,12 +317,7 @@ internal static class ProductEndpoints
 
         ChangeBasePriceResult result = await products.ChangeBasePriceAsync(
             productId, request.Price, request.ReplacesPrice, cancellationToken);
-        return result.Status switch
-        {
-            ChangeBasePriceStatus.NotFound => Results.NotFound(),
-            ChangeBasePriceStatus.CurrentPriceChanged => Results.Conflict(),
-            _ => Results.Ok(result.Item)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> SchedulePriceAsync(
@@ -368,15 +326,8 @@ internal static class ProductEndpoints
         if (CheckPrice(request.Price) is { } invalid)
             return invalid;
 
-        return await products.SchedulePriceAsync(
-                productId, request.Price, request.StartsOn, cancellationToken) switch
-            {
-                SchedulePriceStatus.NotFound => Results.NotFound(),
-                SchedulePriceStatus.NotInFuture => Problem(
-                    nameof(request.StartsOn), "A scheduled price must start on a day after today, in Ireland."),
-                SchedulePriceStatus.DuplicateDate => Results.Conflict(),
-                _ => Results.Ok(request)
-            };
+        return ToResult(
+            await products.SchedulePriceAsync(productId, request.Price, request.StartsOn, cancellationToken), request);
     }
 
     private static async Task<IResult> CancelScheduledPriceAsync(
@@ -402,15 +353,7 @@ internal static class ProductEndpoints
 
         AddQuantityBreakResult result = await store.AddAsync(
             productId, request.FromQuantity, request.Price, request.Unit, cancellationToken);
-        return result.Status switch
-        {
-            AddQuantityBreakStatus.ProductNotFound => Results.NotFound(),
-            AddQuantityBreakStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-            AddQuantityBreakStatus.NotAboveMinimum => Problem(
-                nameof(request.FromQuantity), "A break must start above the least that can be ordered."),
-            AddQuantityBreakStatus.DuplicateQuantity => Results.Conflict(),
-            _ => Results.Ok(result.Break)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> RemoveQuantityBreakAsync(
@@ -432,4 +375,110 @@ internal static class ProductEndpoints
 
     private static IResult Problem(string field, string message) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
+
+    internal static IResult ToResult(SetClassificationStatus status, ProductClassification classification) =>
+        status switch
+        {
+            SetClassificationStatus.Set => Results.Ok(classification),
+            SetClassificationStatus.ProductNotFound => Results.NotFound(),
+            SetClassificationStatus.EntryNotAvailable => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(SetClassificationStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(SetMeasureResult result) =>
+        result.Status switch
+        {
+            SetMeasureStatus.Set => Results.Ok(result.Item),
+            SetMeasureStatus.NotFound => Results.NotFound(),
+            SetMeasureStatus.InRunOut => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(SetMeasureStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult<T>(SetRunOutStatus status, T response) =>
+        status switch
+        {
+            SetRunOutStatus.Set => Results.Ok(response),
+            SetRunOutStatus.NotFound => Results.NotFound(),
+            SetRunOutStatus.Retired => Results.Conflict(),
+            SetRunOutStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            _ => throw new UnreachableException($"Unexpected {nameof(SetRunOutStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult<T>(MarkProductStatus status, T response) =>
+        status switch
+        {
+            MarkProductStatus.Marked => Results.Ok(response),
+            MarkProductStatus.NotFound => Results.NotFound(),
+            MarkProductStatus.Retired => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(MarkProductStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(PreviewRetirementResult result) =>
+        result.Status switch
+        {
+            RetireProductStatus.Retired => Results.Ok(result.Preview),
+            RetireProductStatus.NotFound => Results.NotFound(),
+            RetireProductStatus.AlreadyRetired => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(RetireProductStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(RetireProductStatus status, Guid productId) =>
+        status switch
+        {
+            RetireProductStatus.Retired => Results.Ok(new RetiredProduct(productId)),
+            RetireProductStatus.NotFound => Results.NotFound(),
+            RetireProductStatus.AlreadyRetired => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(RetireProductStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(LinkReplacementStatus status, Guid productId, Guid replacementId) =>
+        status switch
+        {
+            LinkReplacementStatus.Linked => Results.Ok(new ReplacementLink(productId, replacementId)),
+            LinkReplacementStatus.NotFound => Results.NotFound(),
+            LinkReplacementStatus.SameProduct => Problem(nameof(replacementId), "A product can't replace itself."),
+            LinkReplacementStatus.LinkedTheOtherWay => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(LinkReplacementStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult<T>(SetRestrictionGroupStatus status, T response) =>
+        status switch
+        {
+            SetRestrictionGroupStatus.Set => Results.Ok(response),
+            SetRestrictionGroupStatus.ProductNotFound => Results.NotFound(),
+            SetRestrictionGroupStatus.GroupNotAvailable => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(SetRestrictionGroupStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(ChangeBasePriceResult result) =>
+        result.Status switch
+        {
+            ChangeBasePriceStatus.Changed => Results.Ok(result.Item),
+            ChangeBasePriceStatus.NotFound => Results.NotFound(),
+            ChangeBasePriceStatus.CurrentPriceChanged => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(ChangeBasePriceStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(SchedulePriceStatus status, ScheduledPrice request) =>
+        status switch
+        {
+            SchedulePriceStatus.Scheduled => Results.Ok(request),
+            SchedulePriceStatus.NotFound => Results.NotFound(),
+            SchedulePriceStatus.NotInFuture => Problem(
+                nameof(request.StartsOn), "A scheduled price must start on a day after today, in Ireland."),
+            SchedulePriceStatus.DuplicateDate => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(SchedulePriceStatus)}: {status}.")
+        };
+
+    internal static IResult ToResult(AddQuantityBreakResult result) =>
+        result.Status switch
+        {
+            AddQuantityBreakStatus.Added => Results.Ok(result.Break),
+            AddQuantityBreakStatus.ProductNotFound => Results.NotFound(),
+            AddQuantityBreakStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            AddQuantityBreakStatus.NotAboveMinimum => Problem(
+                nameof(AddQuantityBreak.FromQuantity), "A break must start above the least that can be ordered."),
+            AddQuantityBreakStatus.DuplicateQuantity => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(AddQuantityBreakStatus)}: {result.Status}.")
+        };
 }

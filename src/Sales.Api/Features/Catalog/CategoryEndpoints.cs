@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
@@ -96,12 +98,7 @@ internal static class CategoryEndpoints
             return problem;
 
         AddCategoryResult result = await store.AddAsync(name, request.ParentId, cancellationToken);
-        return result.Status switch
-        {
-            AddCategoryStatus.ParentNotFound => Results.NotFound(),
-            AddCategoryStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Created((string?)null, result.Category)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> RenameAsync(
@@ -111,12 +108,7 @@ internal static class CategoryEndpoints
             return problem;
 
         RenameCategoryResult result = await store.RenameAsync(categoryId, name, cancellationToken);
-        return result.Status switch
-        {
-            RenameCategoryStatus.NotFound => Results.NotFound(),
-            RenameCategoryStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Ok(result.Category)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> PreviewMoveAsync(
@@ -133,12 +125,7 @@ internal static class CategoryEndpoints
             request.ParentId,
             new CategoryMoveImpact(request.Subcategories, request.Products),
             cancellationToken);
-        return result.Status switch
-        {
-            MoveCategoryStatus.NotFound => Results.NotFound(),
-            MoveCategoryStatus.Refused => Results.Conflict(),
-            _ => Results.Ok(CategoryMoveResponse.From(result.Move!))
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> PreviewArchiveAsync(
@@ -155,24 +142,14 @@ internal static class CategoryEndpoints
             request.DestinationId,
             new CategoryArchiveImpact(request.Subcategories, request.Products),
             cancellationToken);
-        return result.Status switch
-        {
-            ArchiveCategoryStatus.NotFound => Results.NotFound(),
-            ArchiveCategoryStatus.Refused => Results.Conflict(),
-            _ => Results.Ok(CategoryArchiveResponse.From(result.Archive!))
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> UnarchiveAsync(
         int categoryId, CategoryArchiveStore store, CancellationToken cancellationToken)
     {
         UnarchiveCategoryResult result = await store.UnarchiveAsync(categoryId, cancellationToken);
-        return result.Status switch
-        {
-            UnarchiveCategoryStatus.NotFound => Results.NotFound(),
-            UnarchiveCategoryStatus.ParentArchived => Results.Conflict(),
-            _ => Results.Ok(result.Category)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> FindProductsAsync(
@@ -215,4 +192,49 @@ internal static class CategoryEndpoints
             categoryId,
             (_, cancellation) => CatalogEndpoints.CreateItemAsync(request, categoryId, catalog, cancellation),
             cancellationToken) ?? Results.NotFound();
+
+    internal static IResult ToResult(AddCategoryResult result) =>
+        result.Status switch
+        {
+            AddCategoryStatus.Added => Results.Created((string?)null, result.Category),
+            AddCategoryStatus.ParentNotFound => Results.NotFound(),
+            AddCategoryStatus.DuplicateName => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(AddCategoryStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(RenameCategoryResult result) =>
+        result.Status switch
+        {
+            RenameCategoryStatus.Renamed => Results.Ok(result.Category),
+            RenameCategoryStatus.NotFound => Results.NotFound(),
+            RenameCategoryStatus.DuplicateName => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(RenameCategoryStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(MoveCategoryResult result) =>
+        result.Status switch
+        {
+            MoveCategoryStatus.Moved => Results.Ok(CategoryMoveResponse.From(result.Move!)),
+            MoveCategoryStatus.NotFound => Results.NotFound(),
+            MoveCategoryStatus.Refused => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(MoveCategoryStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(ArchiveCategoryResult result) =>
+        result.Status switch
+        {
+            ArchiveCategoryStatus.Archived => Results.Ok(CategoryArchiveResponse.From(result.Archive!)),
+            ArchiveCategoryStatus.NotFound => Results.NotFound(),
+            ArchiveCategoryStatus.Refused => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(ArchiveCategoryStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(UnarchiveCategoryResult result) =>
+        result.Status switch
+        {
+            UnarchiveCategoryStatus.Active => Results.Ok(result.Category),
+            UnarchiveCategoryStatus.NotFound => Results.NotFound(),
+            UnarchiveCategoryStatus.ParentArchived => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(UnarchiveCategoryStatus)}: {result.Status}.")
+        };
 }

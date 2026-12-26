@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
@@ -54,14 +56,7 @@ internal static class ContactEndpoints
 
         AddContactResult result = await store.AddAsync(
             customerId, locationId, name, request.TypeId, cancellationToken);
-        return result.Status switch
-        {
-            AddContactStatus.LocationNotFound => Results.NotFound(),
-            AddContactStatus.DuplicateName => Results.Conflict(),
-            AddContactStatus.TypeNotAvailable => Results.ValidationProblem(
-                new Dictionary<string, string[]> { [nameof(request.TypeId)] = ["Choose another Contact Type."] }),
-            _ => Results.Created((string?)null, result.Contact)
-        };
+        return ToResult(result);
     }
 
     /// <summary>Answers 409 when the Contact Type can't be chosen any more.</summary>
@@ -75,24 +70,14 @@ internal static class ContactEndpoints
     {
         SetContactTypeResult result = await store.SetTypeAsync(
             customerId, locationId, contactId, request.TypeId, cancellationToken);
-        return result.Status switch
-        {
-            SetContactTypeStatus.NotFound => Results.NotFound(),
-            SetContactTypeStatus.TypeNotAvailable => Results.Conflict(),
-            _ => Results.Ok(result.Contact)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> LinkAsync(
         int customerId, int locationId, int contactId, ContactStore store, CancellationToken cancellationToken)
     {
         LinkContactResult result = await store.LinkAsync(customerId, locationId, contactId, cancellationToken);
-        return result.Status switch
-        {
-            LinkContactStatus.NotFound => Results.NotFound(),
-            LinkContactStatus.ContactInactive => Results.Conflict(),
-            _ => Results.Ok(result.Contact)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> SetActiveAsync(
@@ -108,12 +93,7 @@ internal static class ContactEndpoints
 
         SetContactActiveResult result = await store.SetActiveAsync(
             customerId, locationId, contactId, request.IsActive, request.NewMainContactId, cancellationToken);
-        return result.Status switch
-        {
-            SetContactActiveStatus.NotFound => Results.NotFound(),
-            SetContactActiveStatus.NotReplaced => Results.Conflict(),
-            _ => Results.Ok(result.Change)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> ReplaceMainAsync(
@@ -125,12 +105,54 @@ internal static class ContactEndpoints
     {
         ReplaceMainContactResult result = await store.ReplaceMainAsync(
             customerId, locationId, request.ContactId, request.ReplacesContactId, cancellationToken);
-        return result.Status switch
+        return ToResult(result);
+    }
+
+    internal static IResult ToResult(AddContactResult result) =>
+        result.Status switch
         {
+            AddContactStatus.Added => Results.Created((string?)null, result.Contact),
+            AddContactStatus.LocationNotFound => Results.NotFound(),
+            AddContactStatus.DuplicateName => Results.Conflict(),
+            AddContactStatus.TypeNotAvailable => Results.ValidationProblem(
+                new Dictionary<string, string[]> { [nameof(CreateContact.TypeId)] = ["Choose another Contact Type."] }),
+            _ => throw new UnreachableException($"Unexpected {nameof(AddContactStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(SetContactTypeResult result) =>
+        result.Status switch
+        {
+            SetContactTypeStatus.Saved => Results.Ok(result.Contact),
+            SetContactTypeStatus.NotFound => Results.NotFound(),
+            SetContactTypeStatus.TypeNotAvailable => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(SetContactTypeStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(LinkContactResult result) =>
+        result.Status switch
+        {
+            LinkContactStatus.Linked => Results.Ok(result.Contact),
+            LinkContactStatus.NotFound => Results.NotFound(),
+            LinkContactStatus.ContactInactive => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(LinkContactStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(SetContactActiveResult result) =>
+        result.Status switch
+        {
+            SetContactActiveStatus.Saved => Results.Ok(result.Change),
+            SetContactActiveStatus.NotFound => Results.NotFound(),
+            SetContactActiveStatus.NotReplaced => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(SetContactActiveStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(ReplaceMainContactResult result) =>
+        result.Status switch
+        {
+            ReplaceMainContactStatus.Replaced => Results.Ok(result.Contact),
             ReplaceMainContactStatus.NotFound => Results.NotFound(),
             ReplaceMainContactStatus.MainContactChanged or ReplaceMainContactStatus.ContactInactive =>
                 Results.Conflict(),
-            _ => Results.Ok(result.Contact)
+            _ => throw new UnreachableException($"Unexpected {nameof(ReplaceMainContactStatus)}: {result.Status}.")
         };
-    }
 }
