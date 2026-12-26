@@ -33,7 +33,15 @@ internal sealed record ScheduleVisitResult(
     ScheduleVisitStatus Status, string? Location = null, DateOnly? DueBy = null, string? Problem = null,
     int? TownId = null);
 
-/// <summary>Puts a rep's visits on the days that they choose, takes them off again and sets how long they take.</summary>
+/// <summary>A visit that the rep has just given another place in today's sequence.</summary>
+/// <param name="Number">Its place, from 1.</param>
+/// <param name="Count">How many visits there are today.</param>
+internal sealed record SequencedVisit(string Location, int Number, int Count);
+
+/// <summary>
+///     Puts a rep's visits on the days that they choose, takes them off again, sets how long they take and puts today's
+///     in sequence.
+/// </summary>
 internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore coverage, TimeProvider timeProvider)
 {
     private readonly BusinessCalendar _calendar = new(timeProvider);
@@ -101,7 +109,7 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                 foreach (VisitDue due in chosen.Except(covered))
                     due.ScheduledOn = null;
                 foreach (VisitDue due in covered)
-                    (due.ScheduledOn, due.ScheduledAtUtc) = (newDay, timeProvider.GetUtcNow());
+                    (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber) = (newDay, timeProvider.GetUtcNow(), null);
 
                 DateOnly? EndOfCover(VisitDue due) =>
                     coverEnds.TryGetValue(due.Id, out DateOnly endsOn) ? endsOn : null;
@@ -138,6 +146,52 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                 due.Minutes = minutes;
             await db.SaveChangesAsync(cancellation);
             return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Moves one of today's visits in the rep's sequence. That fixes the place of all of them, and visits that get the
+    ///     day later join the end of their town. Doing it again is safe.
+    /// </summary>
+    /// <param name="day">The day that the rep saw, which has to be today still.</param>
+    /// <param name="beforeId">The location to visit right after this one, or null to visit this one last.</param>
+    /// <returns>Null when either is not one of the rep's visits for today any more. Nothing is saved then.</returns>
+    public Task<SequencedVisit?> MoveInSequenceAsync(
+        int locationId, string repId, DateOnly day, int? beforeId, CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            DateOnly today = _calendar.Today;
+            if (day != today)
+                return null;
+
+            // Two queries, because the first tracks nothing.
+            int[] ids = await db.VisitsToday(repId, today).Select(due => due.Id).ToArrayAsync(cancellation);
+            ILookup<int, VisitDue> visits =
+                (await db.VisitDues.Where(due => ids.Contains(due.Id)).ToListAsync(cancellation))
+                .ToLookup(due => due.LocationId);
+            int[] locationIds = [.. visits.Select(location => location.Key)];
+            var locations = await db.Locations.Where(l => locationIds.Contains(l.Id))
+                .InListOrder()
+                .Select(l => new { l.Id, l.Name, l.TownId, Town = l.Town.Name })
+                .ToListAsync(cancellation);
+            var sequence = VisitSequence.Arrange(locations, l => new VisitPlace(
+                visits[l.Id].Min(due => due.SequenceNumber),
+                l.TownId,
+                l.Town,
+                visits[l.Id].Min(due => due.ScheduledAtUtc ?? DateTimeOffset.MinValue)));
+
+            if (sequence.Find(l => l.Id == locationId) is not { } moved)
+                return null;
+            sequence.Remove(moved);
+            int index = beforeId is null ? sequence.Count : sequence.FindIndex(l => l.Id == beforeId);
+            if (index < 0)
+                return null;
+            sequence.Insert(index, moved);
+
+            for (int i = 0; i < sequence.Count; i++)
+                foreach (VisitDue due in visits[sequence[i].Id])
+                    due.SequenceNumber = i + 1;
+            await db.SaveChangesAsync(cancellation);
+            return new SequencedVisit(moved.Name, index + 1, sequence.Count);
         }, cancellationToken);
 
     /// <summary>Returns the location, or null when the rep has no visits to make there.</summary>

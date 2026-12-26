@@ -10,6 +10,7 @@ namespace Sales.Web.Services;
 /// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 /// <param name="ScheduledAtUtc">When it got its day, or null when that is not known.</param>
+/// <param name="SequenceNumber">Where the rep put it in the sequence of its day, or null.</param>
 public sealed record PlannedVisitDto(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -20,7 +21,8 @@ public sealed record PlannedVisitDto(
     int? Minutes = null,
     bool IsLeft = false,
     string? InheritedFrom = null,
-    DateTimeOffset? ScheduledAtUtc = null)
+    DateTimeOffset? ScheduledAtUtc = null,
+    int? SequenceNumber = null)
 {
     public bool IsDone => State == "Done";
 }
@@ -241,13 +243,19 @@ public sealed record PlannerDto(
     public IEnumerable<DateOnly> DaysToMoveTo =>
         Enumerable.Range(0, 14).Select(WeekStartsOn.AddDays).Where(day => day >= Today);
 
-    /// <summary>The locations with a visit on a day, by town. In a town, the one that got the day last is at the end.</summary>
+    /// <summary>The locations with a visit on a day, in the rep's sequence. See <see cref="VisitSequence" />.</summary>
     public IEnumerable<PlannedLocationDto> On(DateOnly day) =>
-        Locations.Where(location => location.Visits.Any(visit => visit.ScheduledOn == day))
-            .OrderBy(location => location.Location.Town.Name, StringComparer.InvariantCultureIgnoreCase)
-            .ThenBy(location => location.Location.Town.Id)
-            .ThenBy(location => location.Visits.Where(visit => visit.ScheduledOn == day)
-                .Min(visit => visit.ScheduledAtUtc ?? DateTimeOffset.MinValue));
+        VisitSequence.Arrange(
+            Locations.Where(location => location.Visits.Any(visit => visit.ScheduledOn == day)),
+            location =>
+            {
+                PlannedVisitDto[] visits = [.. location.Visits.Where(visit => visit.ScheduledOn == day)];
+                return new VisitPlace(
+                    visits.Min(visit => visit.SequenceNumber),
+                    location.Location.Town.Id,
+                    location.Location.Town.Name,
+                    visits.Min(visit => visit.ScheduledAtUtc ?? DateTimeOffset.MinValue));
+            });
 
     /// <summary>
     ///     Offers to move the visits that a town still has on a day to another day. Null when none of them can move.
@@ -281,8 +289,8 @@ public sealed record PlannerDto(
         return visits.Length == 0
             ? null
             : new DayLoad(
-                visits.Sum(minutes => minutes ?? 0) + visits.Length * WorkingDay.TravelMinutes,
-                Math.Max(WorkingDay.Minutes - (MinutesOff(day) ?? 0), 0),
+                WorkingDayRules.AddUp(visits, WorkingDay.TravelMinutes),
+                WorkingDayRules.Shorten(WorkingDay.Minutes, MinutesOff(day)),
                 visits.Count(minutes => minutes is null));
     }
 

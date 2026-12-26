@@ -45,6 +45,13 @@ internal static class VisitCovers
         db.AllCovers().Where(cover => cover.EndsOn >= today);
 
     /// <summary>
+    ///     The covers that say who makes a visit: those that go on, and those of visits that were made. Of every other
+    ///     visit, that is the rep who has it.
+    /// </summary>
+    public static IQueryable<VisitCover> CoversThatCount(this OrderingDbContext db, DateOnly today) =>
+        db.AllCovers().Where(cover => cover.EndsOn >= today || cover.IsDone);
+
+    /// <summary>
     ///     The visits that are a rep's to make: those that they have, without the ones that somebody else covers, and those
     ///     that they cover. One that was not made is theirs again when the cover has ended, and one that was made stays with
     ///     the rep who covered it.
@@ -52,7 +59,7 @@ internal static class VisitCovers
     public static IQueryable<VisitDue> VisitsOf(this OrderingDbContext db, string repId, DateOnly today)
     {
         IQueryable<VisitDue> held = db.VisitsHeldBy(repId);
-        IQueryable<VisitCover> covers = db.AllCovers().Where(cover => cover.EndsOn >= today || cover.IsDone);
+        IQueryable<VisitCover> covers = db.CoversThatCount(today);
         return db.VisitDues.AsNoTracking().Where(due =>
             covers.Any(cover => cover.VisitDueId == due.Id && cover.RepId == repId) ||
             (held.Any(own => own.Id == due.Id) && !covers.Any(cover => cover.VisitDueId == due.Id)));

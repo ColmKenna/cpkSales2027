@@ -23,6 +23,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<PlannedAbsenceStore>();
         services.AddScoped<AbsenceVisitStore>();
         services.AddScoped<TeamCoverStore>();
+        services.AddScoped<TeamVisitStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
@@ -65,9 +66,14 @@ internal static class RepHomeEndpoints
     /// <param name="TownId">The location's town, when the day was saved.</param>
     private sealed record ScheduledVisit(string Location, DateOnly? DueBy, int? TownId);
 
+    /// <param name="Day">The day that the caller saw, which has to be today still.</param>
+    /// <param name="BeforeId">The location to visit right after this one, or null to visit this one last.</param>
+    private sealed record SetVisitSequence(DateOnly? Day, int? BeforeId);
+
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapGet("/home", ReadAsync);
+        rep.MapPut("/home/visits/{locationId:int}/sequence", MoveInSequenceAsync);
         rep.MapGet("/planner", ReadPlannerAsync);
         rep.MapPut("/planner/locations/{locationId:int}/day", ScheduleAsync);
         rep.MapPut("/planner/locations/{locationId:int}/duration", SetDurationAsync);
@@ -92,6 +98,25 @@ internal static class RepHomeEndpoints
             await home.ReadCoveringAsync(repId, cancellationToken),
             await home.ReadLeftAsync(repId, cancellationToken),
             await cycleEnd.CountWaitingAsync(repId, cancellationToken)));
+    }
+
+    /// <summary>Answers 409 when either location is not one of the caller's visits for today any more.</summary>
+    private static async Task<IResult> MoveInSequenceAsync(
+        int locationId,
+        SetVisitSequence request,
+        ClaimsPrincipal user,
+        VisitScheduleStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Day is not { } day)
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                [nameof(request.Day)] = ["Give the day of the visits."]
+            });
+        return await store.MoveInSequenceAsync(
+            locationId, user.FindFirstValue("sub")!, day, request.BeforeId, cancellationToken) is { } moved
+            ? Results.Ok(moved)
+            : Results.Conflict();
     }
 
     /// <param name="week">Any day of the week to read, or null for this week.</param>

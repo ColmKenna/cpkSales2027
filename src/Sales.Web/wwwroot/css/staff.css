@@ -157,6 +157,25 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     white-space: nowrap;
 }
 
+/* The overview's counts. The headings wrap so that all of them fit beside the name. */
+.table .count {
+    position: relative;
+    text-align: right;
+    white-space: normal;
+}
+
+.table .count a {
+    display: inline-block;
+    min-width: 1.5rem;
+    padding-block: .25rem;
+    font-weight: 700;
+    overflow-wrap: normal;
+}
+
+.table-scroll + p {
+    margin-top: 1rem;
+}
+
 .impact {
     margin: 1rem 0;
     padding-left: 1.25rem;
@@ -1006,6 +1025,28 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 /* Rep home. */
 #today h3, #upcoming h3 {
     margin-top: 1.25rem;
+}
+
+/* The page opens at the visit that was moved, or at its button, beneath the message. */
+#visit-sequence li, #visit-sequence button {
+    scroll-margin-top: 12rem;
+}
+
+#visit-sequence .actions {
+    margin-block: .5rem;
+}
+
+#visit-sequence [draggable="true"] {
+    cursor: grab;
+}
+
+/* Where the visit goes that is being dragged. */
+#visit-sequence .drop-before {
+    box-shadow: 0 -.25rem var(--accent);
+}
+
+#visit-sequence .drop-after {
+    box-shadow: 0 .25rem var(--accent);
 }
 
 #upcoming details {
