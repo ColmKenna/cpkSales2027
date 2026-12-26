@@ -35,21 +35,12 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
         }
     };
 
-    private async Task SeedAsync(params Client[] clients)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.Clients.AddRange(clients);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     [Fact]
     public async Task Should_ReturnOnlyMatchingClient_When_GetClientsFilteringByClientName()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(tag, "alpha"), MakeClient(tag, "beta"));
+        await _factory.SeedClientsAsync(MakeClient(tag, "alpha"), MakeClient(tag, "beta"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -67,7 +58,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnOnlyMatchingClient_When_GetClientsFilteringByClientId()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(tag, "gamma"), MakeClient(tag, "delta"));
+        await _factory.SeedClientsAsync(MakeClient(tag, "gamma"), MakeClient(tag, "delta"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -85,7 +76,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnMatch_When_GetClientsWithFilterIsCaseInsensitive()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(tag, "epsilon"));
+        await _factory.SeedClientsAsync(MakeClient(tag, "epsilon"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -109,7 +100,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
         var first = MakeClient(tag, "alpha2");
         var tied = MakeClient(tag, "beta");
         tied.ClientName = first.ClientName;
-        await SeedAsync(MakeClient(tag, "zeta"), tied, first);
+        await _factory.SeedClientsAsync(MakeClient(tag, "zeta"), tied, first);
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -127,7 +118,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnCorrectPageAndTotalCount_When_GetClientsWithPagination()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(
+        await _factory.SeedClientsAsync(
             MakeClient(tag, "1"), MakeClient(tag, "2"), MakeClient(tag, "3"),
             MakeClient(tag, "4"), MakeClient(tag, "5"));
 
@@ -148,7 +139,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_MapEnabledFalse_When_GetClientsWithClientDisabled()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(tag, "off", false));
+        await _factory.SeedClientsAsync(MakeClient(tag, "off", false));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -169,7 +160,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_DeriveClientTypeFromGrantType_When_GetClients(string grantType, string expectedType)
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeClient(tag, "type", grantType: grantType));
+        await _factory.SeedClientsAsync(MakeClient(tag, "type", grantType: grantType));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -188,7 +179,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
         var tag = Guid.NewGuid().ToString("N");
         var client = MakeClient(tag, "multiple-grants");
         client.AllowedGrantTypes.Add(new ClientGrantType { GrantType = "client_credentials" });
-        await SeedAsync(client);
+        await _factory.SeedClientsAsync(client);
 
         var capture = _factory.ConfigurationCommands.BeginCapture();
 
@@ -237,7 +228,7 @@ public class ClientListServiceTests : IClassFixture<AdminWebFactory>
         midStringOnly.ClientId = $"other-{tag}-suffix";
         midStringOnly.ClientName = $"Other {tag} Suffix";
 
-        await SeedAsync(idMatch, nameMatch, midStringOnly);
+        await _factory.SeedClientsAsync(idMatch, nameMatch, midStringOnly);
 
         await _factory.RunInScopeAsync(async sp =>
         {
