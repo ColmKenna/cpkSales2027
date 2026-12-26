@@ -10,6 +10,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
     private const string RepLeadsPath = "/api/v1/staff/rep/leads";
+    private const string RepProspectsPath = "/api/v1/staff/rep/prospects";
+    private const string RepTownsPath = "/api/v1/staff/rep/towns";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
@@ -453,15 +455,34 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<LeadDto>> CaptureLeadAsync(CaptureLeadDto lead, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<LeadDto>(RepLeadsPath, lead, cancellationToken);
 
-    /// <summary>Records that the rep followed up a lead today. It is a conflict when the lead is scheduled or dead.</summary>
+    /// <summary>Records that the rep followed up a lead today. It is a conflict unless the lead is active or stale.</summary>
     internal Task<ApiCallResult<LeadDto>> FollowUpLeadAsync(int id, CancellationToken cancellationToken) =>
         _sender.PostAsync<LeadDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/follow-up"), cancellationToken);
 
-    /// <summary>Marks a lead dead. It is a conflict when it was closed before with another reason.</summary>
+    /// <summary>Marks a lead dead. It is a conflict when it was closed before with another reason, or converted.</summary>
     internal Task<ApiCallResult<LeadDto>> CloseLeadAsync(int id, string reason, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<LeadDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/closure"), new { reason }, cancellationToken);
+
+    /// <summary>Reads what a new prospect starts from when the rep visits a lead.</summary>
+    internal Task<ApiCallResult<ProspectStartDto>> StartProspectAsync(int leadId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProspectStartDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{leadId}/prospect"), cancellationToken);
+
+    /// <summary>
+    ///     Saves a prospect for the signed-in rep, which converts its lead. Sending the same one again is safe: it is
+    ///     saved once. It is a conflict when the lead can't be visited, or when the submission id belongs to a prospect
+    ///     that says something else.
+    /// </summary>
+    internal Task<ApiCallResult<ProspectDto>> CreateProspectAsync(
+        CreateProspectDto prospect, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ProspectDto>(RepProspectsPath, prospect, cancellationToken);
+
+    /// <summary>Finds active towns in any county, whether or not the rep covers them.</summary>
+    internal Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TownMatchesDto>(
+            QueryHelpers.AddQueryString(RepTownsPath, "startsWith", startsWith), cancellationToken);
 
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");

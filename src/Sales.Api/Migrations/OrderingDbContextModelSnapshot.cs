@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226090625_AddLeadProgress";
+    public override string LastMigrationId => "20261226093605_AddProspects";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1543,6 +1543,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
 
+                b.Property<DateTime?>("ConvertedAtUtc")
+                    .HasColumnType("datetime2");
+
                 b.Property<string>("Description")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -1571,6 +1574,54 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Leads");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("LeadId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Notes")
+                    .HasMaxLength(2000)
+                    .HasColumnType("nvarchar(2000)");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("LeadId")
+                    .IsUnique();
+
+                b.HasIndex("TownId");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("Prospects");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
@@ -3385,6 +3436,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
+            {
+                b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
+                    .WithOne("Prospect")
+                    .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Town");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.PlannedAbsence", "Absence")
@@ -3994,6 +4062,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Customers");
 
                 b.Navigation("PriceTiers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Lead", b =>
+            {
+                b.Navigation("Prospect");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>

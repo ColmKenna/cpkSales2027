@@ -1281,6 +1281,54 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SaveOneProspectOrCloseTheLead_When_TheRequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        LeadSummary lead = await CaptureAsync(), contested = await CaptureAsync();
+        Assert.Equal(arklow, Assert.Single((await Prospects(db).StartAsync("colm", lead.Id))!.Towns.Items).Id);
+
+        var entry = new ProspectEntry(Guid.NewGuid(), lead.Id, "Main Street Pharmacy", arklow, null);
+        CreateProspectResult[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CreateAsync("colm", entry);
+        }));
+        Assert.All(saved, one => Assert.Equal((CreateProspectStatus.Created, saved[0].Prospect), (one.Status, one.Prospect)));
+        Assert.Equal(1, await db.Prospects.CountAsync());
+
+        // Only one of these can have the lead: two different prospects, or closing it.
+        bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return i % 2 == 0
+                ? (await Leads(own).CloseAsync("colm", contested.Id, $"Reason {i}")).IsSaved
+                : (await Prospects(own).CreateAsync(
+                    "colm", entry with { SubmissionId = Guid.NewGuid(), LeadId = contested.Id })).Prospect is not null;
+        }));
+        Assert.Single(won, isWinner => isWinner);
+        LeadSummary after = (await Leads(db).FindAsync("colm", contested.Id))!;
+        Assert.Equal(after.Prospect is null, after.State == LeadState.Dead);
+
+        async Task<LeadSummary> CaptureAsync() => (await Leads(db).CaptureAsync(
+            "colm", new LeadEntry(Guid.NewGuid(), "New chemist, Main Street Arklow", "Seen from the car", null)))!;
+
+        OrderingDbContext CreateRetryingContext() => new(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+            .Options);
+
+        static LeadStore Leads(OrderingDbContext db) =>
+            new(db, TimeProvider.System, Options.Create(new LeadOptions()));
+
+        static ProspectStore Prospects(OrderingDbContext db) =>
+            new(db, TimeProvider.System, Leads(db), new GeographyStore(db));
+    }
+
+    [Fact]
     public async Task Should_KeepOneAreaAndPageByTown_When_AManagerSavesTheirAreaTwiceAtOnce()
     {
         await MigrateAsync();

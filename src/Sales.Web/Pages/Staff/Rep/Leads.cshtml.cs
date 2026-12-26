@@ -14,7 +14,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     [BindProperty] public string? Source { get; set; }
     [BindProperty] public DateOnly? ActionableFrom { get; set; }
 
-    /// <summary>"scheduled" or "dead" for those leads. Anything else lists the active and stale ones.</summary>
+    /// <summary>"scheduled", "dead" or "converted" for those leads. Anything else lists the active and stale ones.</summary>
     [BindProperty(SupportsGet = true)] public string? Show { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
@@ -37,6 +37,9 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
 
     /// <summary>Those that the rep closed, last closed first.</summary>
     public LeadDto[] Dead { get; private set; } = [];
+
+    /// <summary>Those that the rep visited, last visited first.</summary>
+    public LeadDto[] Converted { get; private set; } = [];
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -84,7 +87,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     {
         ApiCallResult<LeadDto> result = await ReadAccessAsync(api.FollowUpLeadAsync(id, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
-            return await ShowAgainAsync("That Lead can't be followed up now. It is Scheduled or Dead.", cancellationToken);
+            return await ShowAgainAsync("That Lead can't be followed up now. It is Scheduled, Dead or Converted.", cancellationToken);
         if (result.Value is not { } lead)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -105,7 +108,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
 
         ApiCallResult<LeadDto> result = await ReadAccessAsync(api.CloseLeadAsync(id, reason!, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
-            return await ShowAgainAsync("You closed that Lead before. It is under Dead.", cancellationToken);
+            return await ShowAgainAsync("That Lead is not open any more. It is under Dead or Converted.", cancellationToken);
         if (result.Value is not { } lead)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -137,9 +140,10 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
 
         Today = mine.Today;
         Stale = [.. mine.Leads.Where(lead => lead.IsStale).OrderByDescending(lead => lead.WeeksQuiet)];
-        Active = [.. mine.Leads.Where(lead => lead is { IsStale: false, IsScheduled: false, IsDead: false })];
+        Active = [.. mine.Leads.Where(lead => lead is { IsActionable: true, IsStale: false })];
         Scheduled = [.. mine.Leads.Where(lead => lead.IsScheduled).OrderBy(lead => lead.ActionableFrom)];
         Dead = [.. mine.Leads.Where(lead => lead.IsDead).OrderByDescending(lead => lead.ClosedOn)];
+        Converted = [.. mine.Leads.Where(lead => lead.IsConverted).OrderByDescending(lead => lead.ConvertedOn)];
         return null;
     }
 }

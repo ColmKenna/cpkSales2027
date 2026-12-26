@@ -1,0 +1,81 @@
+@page "/rep/leads/{leadId:int}/visit"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.NewProspectModel
+@{
+    ViewData["Title"] = "New Prospect";
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Leads">My Leads</a>
+    <span aria-current="page">New Prospect</span>
+</nav>
+<h1>New Prospect</h1>
+@if (!Model.Lead.IsActionable)
+{
+    <div class="alert alert-error" role="alert">
+        This Lead can't become a Prospect now, because it is @Model.Lead.State.
+        <a asp-page="./Leads" asp-route-show="@Model.Lead.State.ToLowerInvariant()">See your @Model.Lead.State Leads</a>
+    </div>
+}
+else
+{
+    @if (Model.ErrorMessage is not null)
+    {
+        <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+    }
+    <form method="post" class="card" asp-route-leadId="@Model.LeadId">
+        <p><strong>From your Lead:</strong> @Model.Lead.Description. @Model.Lead.Source</p>
+        <input type="hidden" asp-for="SubmissionId" />
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Name">Name</label>
+                <input asp-for="Name" required autocomplete="off" maxlength="@CustomerDirectory.MaxNameLength"
+                       aria-describedby="name-hint name-error" aria-invalid="@Invalid(nameof(Model.Name))" />
+                <small id="name-hint">It starts as what your Lead said. Change it to the name over the door.</small>
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Town">Start of the town's name</label>
+                <input asp-for="Town" autocomplete="off" maxlength="@GeographyLevel.MaxNameLength" aria-describedby="town-search-error"
+                       aria-invalid="@Invalid(nameof(Model.Town))" />
+                <span id="town-search-error" asp-validation-for="Town"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="FindTown" asp-route-leadId="@Model.LeadId">Find town</button>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="TownId">Town</label>
+                <select asp-for="TownId" required aria-describedby="town-hint town-error" aria-invalid="@Invalid(nameof(Model.TownId))">
+                    @if (Model.Towns.Items.Length != 1)
+                    {
+                        <option value="">@(Model.Towns.Items.Length == 0 ? "Find the town first" : $"Choose from {Model.Towns.Items.Length} towns")</option>
+                    }
+                    @foreach (TownDto town in Model.Towns.Items)
+                    {
+                        <option value="@town.Id">@town.Name, @town.County, @town.Region</option>
+                    }
+                </select>
+                <small id="town-hint" role="status">@Model.TownHint</small>
+                <span id="town-error" asp-validation-for="TownId"></span>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label asp-for="Notes">Notes (optional)</label>
+                <textarea asp-for="Notes" rows="5" maxlength="@ProspectRules.MaxNotesLength"
+                          aria-describedby="notes-error" aria-invalid="@Invalid(nameof(Model.Notes))"></textarea>
+                <span id="notes-error" asp-validation-for="Notes"></span>
+            </div>
+        </div>
+        <p>Saving the Prospect marks the Lead as Converted.</p>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Save Prospect</button>
+            <a class="btn btn-secondary" asp-page="./Leads">Back to My Leads</a>
+        </div>
+    </form>
+}
