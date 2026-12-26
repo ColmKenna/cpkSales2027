@@ -42,6 +42,13 @@ internal sealed record NotSuppliedOrderLine(
 /// <summary>A product on an order that Head Office currently watches.</summary>
 internal sealed record WatchedOrderProduct(Guid ProductId, string Sku, string Name, string? Note);
 
+/// <summary>A product on a pending order that is currently unavailable and will be removed at the cut-off.</summary>
+internal sealed record UnavailableOrderProduct(Guid ProductId, string Sku, string Name, NotSuppliedReason Reason);
+
+/// <summary>A run-out product on an order whose total ordered quantity exceeds what Head Office set for run-out.</summary>
+internal sealed record OversoldOrderProduct(
+    Guid ProductId, string Sku, string Name, decimal OversoldBy, UnitOfMeasure Unit);
+
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
 ///     is for. The times are in the reps' local time. CutOffAt is when a pending order is accepted, and null for any
@@ -68,8 +75,23 @@ internal sealed record HeadOfficeOrderDetails(
     /// <summary>Null for a location that never was a prospect's.</summary>
     public OrderProspect? Prospect { get; init; }
 
+    /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
+    /// <summary>Whether this non-prospect location has no prior accepted orders.</summary>
+    public bool IsNewLocation { get; init; }
+
     /// <summary>Products on this order that Head Office currently watches, deduplicated by product.</summary>
     public IReadOnlyList<WatchedOrderProduct> WatchedProducts { get; init; } = [];
+
+    /// <summary>Products on a pending order that are unavailable and will be removed at cut-off.</summary>
+    public IReadOnlyList<UnavailableOrderProduct> UnavailableLines { get; init; } = [];
+
+    /// <summary>Run-out products on this order whose total ordered quantity exceeds the run-out quantity.</summary>
+    public IReadOnlyList<OversoldOrderProduct> OversoldProducts { get; init; } = [];
 }
 
 /// <summary>
@@ -141,6 +163,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 o.Revision,
                 o.State,
                 o.Despatched,
+                o.IsFlagged,
+                o.FlagNote,
+                IsProspectCustomer = o.Location.Customer.IsProspect,
                 Customer = new CustomerSummary(o.Location.CustomerId, o.Location.Customer.Name),
                 Location = new LocationSummary(
                     o.LocationId,
@@ -176,7 +201,10 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         line.Product.Sku,
                         line.Product.Name,
                         line.Product.IsWatched,
-                        line.Product.WatchedNote
+                        line.Product.WatchedNote,
+                        line.Product.MarkedAs,
+                        ProductUnit = line.Product.Unit,
+                        line.QuantityBeforeRunOut
                     })
                     .ToList(),
                 NotSupplied = o.NotSuppliedLines
@@ -196,6 +224,76 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
         // The order was read first, so a despatch recorded since then makes its revision out of date.
         ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
         List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
+
+        bool isNewLocation = !order.IsProspectCustomer && order.Prospect?.ConvertedByOrderId != orderId &&
+            !await db.LocationOrders.AnyAsync(
+                other => other.LocationId == order.Location.Id &&
+                    other.State == LocationOrderState.Accepted &&
+                    other.Id != orderId &&
+                    (order.AcceptedAtUtc == null ||
+                     other.AcceptedAtUtc < order.AcceptedAtUtc ||
+                     (other.AcceptedAtUtc == order.AcceptedAtUtc && other.Id < orderId)),
+                cancellationToken);
+
+        List<UnavailableOrderProduct> unavailableLines = [];
+        if (order.State == LocationOrderState.Pending && order.Lines.Count > 0)
+        {
+            Guid[] productIds = [.. order.Lines.Select(line => line.Ordered.ProductId).Distinct()];
+            HashSet<Guid> kept = await db.KeptItems()
+                .Where(item => productIds.Contains(item.Id))
+                .Select(item => item.Id)
+                .ToHashSetAsync(cancellationToken);
+            unavailableLines =
+            [
+                .. order.Lines
+                    .Where(line => !kept.Contains(line.Ordered.ProductId))
+                    .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(line => line.Sku, StringComparer.Ordinal)
+                    .DistinctBy(line => line.Ordered.ProductId)
+                    .Select(line => new UnavailableOrderProduct(
+                        line.Ordered.ProductId,
+                        line.Sku,
+                        line.Name,
+                        line.MarkedAs == ProductAvailability.Unavailable
+                            ? NotSuppliedReason.Retired
+                            : NotSuppliedReason.NoActiveRange))
+            ];
+        }
+
+        List<OversoldOrderProduct> oversoldProducts = [];
+        if (order.State is LocationOrderState.Pending or LocationOrderState.Accepted)
+        {
+            Guid[] runOutIds =
+            [
+                .. order.Lines
+                    .Where(line => line.MarkedAs == ProductAvailability.RunOut &&
+                        line.Ordered.Unit == line.ProductUnit &&
+                        line.Ordered.Quantity > line.QuantityBeforeRunOut)
+                    .Select(line => line.Ordered.ProductId)
+                    .Distinct()
+            ];
+            if (runOutIds.Length > 0)
+            {
+                Dictionary<Guid, decimal> oversold = await db.RunOutStocks()
+                    .Where(stock => runOutIds.Contains(stock.ProductId) && stock.Remaining < 0m)
+                    .ToDictionaryAsync(stock => stock.ProductId, stock => -stock.Remaining, cancellationToken);
+                oversoldProducts =
+                [
+                    .. order.Lines
+                        .Where(line => oversold.ContainsKey(line.Ordered.ProductId))
+                        .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(line => line.Sku, StringComparer.Ordinal)
+                        .DistinctBy(line => line.Ordered.ProductId)
+                        .Select(line => new OversoldOrderProduct(
+                            line.Ordered.ProductId,
+                            line.Sku,
+                            line.Name,
+                            oversold[line.Ordered.ProductId],
+                            line.ProductUnit))
+                ];
+            }
+        }
+
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
         return new HeadOfficeOrderDetails(
             orderId,
@@ -241,6 +339,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
                     prospect.ConvertedByOrderId == orderId)
                 : null,
+            IsFlagged = order.IsFlagged,
+            FlagNote = order.FlagNote,
+            IsNewLocation = isNewLocation,
             WatchedProducts =
             [
                 .. order.Lines
@@ -250,7 +351,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .DistinctBy(line => line.Ordered.ProductId)
                     .Select(line => new WatchedOrderProduct(
                         line.Ordered.ProductId, line.Sku, line.Name, line.WatchedNote))
-            ]
+            ],
+            UnavailableLines = unavailableLines,
+            OversoldProducts = oversoldProducts
         };
     }
 

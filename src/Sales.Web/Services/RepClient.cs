@@ -246,6 +246,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/free?state={order.State}",
             cancellationToken);
 
+    /// <summary>Flags or unflags an order for Head Office attention, with an optional note.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SetOrderFlagAsync(
+        SeenOrder order, bool isFlagged, string? note, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/flag",
+            new { isFlagged, note, state = order.State },
+            cancellationToken);
+
     /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> CancelOrderAsync(
         int locationId, int orderId, CancellationToken cancellationToken) =>

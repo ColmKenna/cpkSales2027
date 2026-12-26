@@ -85,6 +85,12 @@ internal sealed class LocationOrder
     /// </summary>
     public int Revision { get; set; }
 
+    /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
+    public bool IsFlagged { get; set; }
+
+    /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
+    public string? FlagNote { get; set; }
+
     public ICollection<LocationOrderLine> Lines { get; init; } = [];
 
     /// <summary>Products that were on the order and that the rep took off again.</summary>

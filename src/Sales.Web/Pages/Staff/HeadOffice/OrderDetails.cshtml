@@ -31,17 +31,9 @@
 <section class="card">
     <h2>@order.StateName</h2>
     <p>@order.StateText</p>
-    @if (order is { IsProspect: true, State: "Pending" })
+    @foreach (string annotation in order.Annotations)
     {
-        <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
-    }
-    else if (order.Prospect is { IsFirstOrder: true })
-    {
-        <p>First Order: accepting it made this Prospect a customer.</p>
-    }
-    @foreach (WatchedOrderProductDto watched in order.WatchedProducts)
-    {
-        <div class="notice"><span><strong>@watched.Annotation</strong></span></div>
+        <div class="notice"><span><strong>@annotation</strong></span></div>
     }
     @if (order.DespatchWindow is not null)
     {
