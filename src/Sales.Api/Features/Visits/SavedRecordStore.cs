@@ -248,7 +248,11 @@ internal sealed record SavedOrderRecord(
     OrderCall? Call,
     SavedNotSupplied? NotSupplied,
     IReadOnlyList<SavedOrderLine> Lines,
-    IReadOnlyList<SavedOffer> Offers);
+    IReadOnlyList<SavedOffer> Offers)
+{
+    /// <summary>Whether the location is a prospect's, which accepting an order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+}
 
 /// <summary>
 ///     Reads saved calls and submitted orders without changing them. A rep sees their own for good, and those of
@@ -406,6 +410,7 @@ internal sealed class SavedRecordStore(
                 o.AcceptedAtUtc,
                 o.RepId,
                 RepName = o.Rep.Name,
+                o.Location.Customer.IsProspect,
                 OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
@@ -489,7 +494,7 @@ internal sealed class SavedRecordStore(
                         line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
             ],
-            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines));
+            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines)) { IsProspect = order.IsProspect };
     }
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>

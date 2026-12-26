@@ -19,7 +19,11 @@ internal sealed record LocationDetails(
     IReadOnlyList<ContactWithType> Contacts,
     IReadOnlyList<ContactWithType> InactiveContacts,
     IReadOnlyList<ContactSummary> OtherContacts,
-    IReadOnlyList<TypeChoice> ContactTypes);
+    IReadOnlyList<TypeChoice> ContactTypes)
+{
+    /// <summary>What a rep wrote down while it was a prospect, or null.</summary>
+    public string? Address { get; init; }
+}
 
 internal enum AddContactStatus
 {
@@ -96,7 +100,7 @@ internal sealed class ContactStore(OrderingDbContext db)
         int customerId, int locationId, CancellationToken cancellationToken = default)
     {
         var found = await db.Locations.AsNoTracking()
-            .Where(l => l.Id == locationId && l.CustomerId == customerId)
+            .Where(l => l.Id == locationId && l.CustomerId == customerId && !l.Customer.IsProspect)
             .Select(l => new
             {
                 Customer = new CustomerSummary(l.CustomerId, l.Customer.Name),
@@ -105,7 +109,8 @@ internal sealed class ContactStore(OrderingDbContext db)
                     l.Name,
                     new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                     l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
-                l.MainContactId
+                l.MainContactId,
+                Address = db.Prospects.Where(p => p.LocationId == l.Id).Select(p => p.Address).FirstOrDefault()
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (found is null)
@@ -137,7 +142,7 @@ internal sealed class ContactStore(OrderingDbContext db)
             [.. people.Where(person => person.IsLinked && !person.IsActive).Select(person => person.Contact)],
             [.. people.Where(person => !person.IsLinked && person.IsActive)
                 .Select(person => new ContactSummary(person.Contact.Id, person.Contact.Name))],
-            types);
+            types) { Address = found.Address };
     }
 
     /// <summary>Adds a person to the customer and links them to the location.</summary>
@@ -332,7 +337,8 @@ internal sealed class ContactStore(OrderingDbContext db)
 
     private Task<Location?> FindTrackedLocationAsync(
         int customerId, int locationId, CancellationToken cancellationToken) =>
-        db.Locations.SingleOrDefaultAsync(l => l.Id == locationId && l.CustomerId == customerId, cancellationToken);
+        db.Locations.SingleOrDefaultAsync(
+            l => l.Id == locationId && l.CustomerId == customerId && !l.Customer.IsProspect, cancellationToken);
 
     /// <summary>Returns null when the customer has no such location, or the location no such contact.</summary>
     private Task<Contact?> FindTrackedContactAsync(

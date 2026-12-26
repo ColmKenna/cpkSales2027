@@ -50,7 +50,11 @@ internal sealed record RepProspect(
     DateOnly SavedOn,
     IReadOnlyList<ProspectDetail> ToComplete,
     ProspectOutcome? Outcome = null,
-    bool HasMerged = false);
+    bool HasMerged = false)
+{
+    /// <summary>The day in Ireland on which an accepted order made it a customer, or null.</summary>
+    public DateOnly? CustomerSince { get; init; }
+}
 
 /// <summary>How Head Office closed a prospect as a duplicate, as far as whoever reads it may know.</summary>
 /// <param name="DecidedOn">In Ireland.</param>
@@ -115,6 +119,15 @@ internal sealed record ProspectRecord(
     /// <summary>How Head Office closed it as a duplicate. Nothing about it can be changed then.</summary>
     public ProspectOutcome? Outcome { get; init; }
 
+    /// <summary>
+    ///     The day in Ireland on which an accepted order made it a customer, or null. The rep can then still add details that
+    ///     are missing, and change nothing else.
+    /// </summary>
+    public DateOnly? CustomerSince { get; init; }
+
+    /// <summary>Where its calls and orders are, or null while there were none.</summary>
+    public int? LocationId { get; init; }
+
     /// <summary>What was written about the prospects that were merged into it, oldest first.</summary>
     public IReadOnlyList<ProspectVisit> Merged { get; init; } = [];
 }
@@ -135,7 +148,9 @@ internal enum CompleteProspectStatus
     /// <summary>The details were changed since the caller read them.</summary>
     DetailsChanged,
 
-    /// <summary>Head Office closed it as a duplicate.</summary>
+    /// <summary>
+    ///     Head Office closed it as a duplicate, or it became a customer and the change is to something that it had already.
+    /// </summary>
     Closed
 }
 
@@ -189,6 +204,7 @@ internal sealed class ProspectStore(
                 p.Address,
                 p.MainContact,
                 p.LocationTypeId,
+                p.ConvertedAtUtc,
                 HasMerged = db.Prospects.Any(other => other.MergedIntoId == p.Id)
             })
             .ToListAsync(cancellationToken);
@@ -196,7 +212,10 @@ internal sealed class ProspectStore(
             await ReadOutcomesAsync(db.Prospects.Where(p => p.RepId == repId), cancellationToken);
         return prospects.ConvertAll(p => new RepProspect(
             p.Id, p.Name, p.Town, p.Susceptibility, BusinessCalendar.DayOf(p.CreatedAtUtc),
-            Prospect.FindMissing(p.Address, p.MainContact, p.LocationTypeId), outcomes.GetValueOrDefault(p.Id), p.HasMerged));
+            Prospect.FindMissing(p.Address, p.MainContact, p.LocationTypeId), outcomes.GetValueOrDefault(p.Id), p.HasMerged)
+        {
+            CustomerSince = p.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null
+        });
     }
 
     /// <summary>Returns null when the rep has no such prospect.</summary>
@@ -234,6 +253,8 @@ internal sealed class ProspectStore(
         {
             Outcome = (await ReadOutcomesAsync(db.Prospects.Where(p => p.Id == prospectId), cancellationToken))
                 .GetValueOrDefault(prospectId),
+            CustomerSince = prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
+            LocationId = prospect.LocationId,
             Merged = await ReadVisitsAsync(repId, db.Prospects.Where(p => p.MergedIntoId == prospectId), cancellationToken)
         };
     }
@@ -368,16 +389,25 @@ internal sealed class ProspectStore(
             var saved = new ProspectDetails(prospect.Address, prospect.MainContact, prospect.LocationTypeId);
             if (saved != details)
             {
+                // What the customer's location has by now is Head Office's to change.
+                bool isCustomer = prospect.ConvertedAtUtc is not null;
+                if (isCustomer && ((saved.Address ?? details.Address) != details.Address ||
+                        (saved.MainContact ?? details.MainContact) != details.MainContact ||
+                        (saved.LocationTypeId ?? details.LocationTypeId) != details.LocationTypeId))
+                    return new CompleteProspectResult(CompleteProspectStatus.Closed);
                 if (prospect.Revision != revision)
                     return new CompleteProspectResult(CompleteProspectStatus.DetailsChanged);
                 if (details.LocationTypeId is { } typeId && typeId != saved.LocationTypeId &&
                     !await db.LocationTypes.AnyAsync(type => type.Id == typeId && !type.IsArchived, cancellation))
                     return new CompleteProspectResult(CompleteProspectStatus.TypeNotAvailable);
 
-                if (details.Address is { } address && address != saved.Address)
+                if (!isCustomer && details.Address is { } address && address != saved.Address)
                     await AddSameAddressAsync(prospect, address, cancellation);
                 (prospect.Address, prospect.MainContact, prospect.LocationTypeId) = details;
                 prospect.Revision++;
+                if (isCustomer)
+                    await db.CompleteLocationAsync(
+                        await db.Locations.SingleAsync(l => l.Id == prospect.LocationId, cancellation), details, cancellation);
                 await db.SaveChangesAsync(cancellation);
             }
 
@@ -389,7 +419,7 @@ internal sealed class ProspectStore(
     /// <summary>
     ///     Records what the rep thinks of a prospect now, and keeps what they thought before. Nothing is added when it
     ///     is what they thought last, so sending it again is safe. Returns null when the rep has no such prospect, or when
-    ///     Head Office closed it as a duplicate.
+    ///     Head Office closed it as a duplicate or it became a customer.
     /// </summary>
     public Task<ProspectRating?> RateAsync(
         string repId,
@@ -401,7 +431,8 @@ internal sealed class ProspectStore(
         {
             if (await db.Prospects.Include(p => p.SusceptibilityRatings)
                     .SingleOrDefaultAsync(
-                        p => p.Id == prospectId && p.RepId == repId && p.Outcome == null, cancellation) is not { } prospect)
+                        p => p.Id == prospectId && p.RepId == repId && p.Outcome == null && p.ConvertedAtUtc == null,
+                        cancellation) is not { } prospect)
                 return null;
 
             SusceptibilityRating? latest = prospect.SusceptibilityRatings.MaxBy(rating => rating.Id);
@@ -518,17 +549,23 @@ internal sealed class ProspectStore(
     /// <summary>
     ///     Finds what a new prospect is likely to be already, by its name: the locations in its town, also the closed
     ///     ones, and the prospects that anyone saved there. One that Head Office closed as a duplicate stands for what they
-    ///     decided that it is. No address is compared, because the new one has none yet.
+    ///     decided that it is, and one that became a customer for its location. No address is compared, because the new one has none yet.
     /// </summary>
     private async Task<IEnumerable<DuplicateMatch>> FindDuplicatesAsync(
         Prospect prospect, string town, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var locations = await db.Locations.Where(l => l.TownId == prospect.TownId)
+        var locations = await db.Locations.Where(l => l.TownId == prospect.TownId && !l.Customer.IsProspect)
             .OrderBy(l => l.Id)
             .Select(l => new { l.Id, l.Name, Customer = l.Customer.Name })
             .ToListAsync(cancellationToken);
         var earlier = await db.Prospects.Where(p => p.TownId == prospect.TownId)
-            .Select(p => new { p.Id, p.Name, p.DuplicateOfId, p.MergedIntoId })
+            .Select(p => new
+            {
+                p.Id,
+                p.Name,
+                DuplicateOfId = p.DuplicateOfId ?? (p.ConvertedAtUtc == null ? null : p.LocationId),
+                p.MergedIntoId
+            })
             .ToListAsync(cancellationToken);
         var alike = earlier.Where(p => IsAlike(p.Name)).ToList();
         IEnumerable<int> locationIds = locations.Where(l => IsAlike(l.Name) || IsAlike(l.Customer)).Select(l => l.Id)
@@ -553,7 +590,8 @@ internal sealed class ProspectStore(
     private async Task AddSameAddressAsync(Prospect prospect, string address, CancellationToken cancellationToken)
     {
         var others = await db.Prospects
-            .Where(p => p.TownId == prospect.TownId && p.Id != prospect.Id && p.Outcome == null && p.Address != null &&
+            .Where(p => p.TownId == prospect.TownId && p.Id != prospect.Id && p.Outcome == null &&
+                p.ConvertedAtUtc == null && p.Address != null &&
                 !db.DuplicateMatches.Any(match =>
                     (match.ProspectId == prospect.Id && match.EarlierProspectId == p.Id) ||
                     (match.ProspectId == p.Id && match.EarlierProspectId == prospect.Id)))

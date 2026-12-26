@@ -16,7 +16,7 @@
 <p class="actions">
     <a class="btn btn-primary" asp-page="./NewProspect">New Prospect</a>
 </p>
-@if (Model.ToFinish.Length + Model.Complete.Length + Model.Decided.Length == 0)
+@if (Model.ToFinish.Length + Model.Complete.Length + Model.Customers.Length + Model.Decided.Length == 0)
 {
     <section class="card">
         <p>You have no Prospects. Add one when you visit a shop that is not a customer.</p>
@@ -40,6 +40,13 @@ else
         <section class="card" id="complete">
             <h2>Complete (@Model.Complete.Length)</h2>
             <partial name="_Prospects" model="Model.Complete" />
+        </section>
+    }
+    @if (Model.Customers.Length > 0)
+    {
+        <section class="card" id="customers">
+            <h2>Now customers (@Model.Customers.Length)</h2>
+            <partial name="_Prospects" model="Model.Customers" />
         </section>
     }
     @if (Model.Decided.Length > 0)

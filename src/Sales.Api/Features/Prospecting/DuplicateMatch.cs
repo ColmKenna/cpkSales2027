@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Prospecting;
@@ -53,4 +55,43 @@ internal sealed class DuplicateMatch
 
     public void Decide(DuplicateOutcome outcome, string userId, DateTimeOffset now) =>
         (Outcome, DecidedAtUtc, DecidedById) = (outcome, now, userId);
+}
+
+internal static class DuplicateMatches
+{
+    /// <summary>
+    ///     Asks what was still to decide about a prospect that was closed or became a customer about what goes on instead,
+    ///     which is a prospect or a location. A question that was asked about those two before is not asked again. Whether a
+    ///     prospect that became a customer is another location stays a question about that prospect.
+    /// </summary>
+    public static async Task PassMatchesOnAsync(
+        this OrderingDbContext db, int goneId, int? keptId, int? locationId, CancellationToken cancellationToken)
+    {
+        List<DuplicateMatch> open = await db.DuplicateMatches
+            .Where(match => match.Outcome == null)
+            .Where(match => match.ProspectId == goneId || match.EarlierProspectId == goneId)
+            .Where(match => locationId == null || match.LocationId == null)
+            .OrderBy(match => match.Id)
+            .ToListAsync(cancellationToken);
+        db.DuplicateMatches.RemoveRange(open);
+        await db.SaveChangesAsync(cancellationToken);
+        foreach (DuplicateMatch match in open)
+        {
+            int? otherId = match.ProspectId == goneId ? match.EarlierProspectId : match.ProspectId;
+            // Either a prospect and a location, or two prospects of which the later one is decided about.
+            int prospect = Math.Max(keptId ?? 0, otherId ?? 0);
+            int? location = keptId is null ? locationId : match.LocationId;
+            int? earlier = location is null ? Math.Min(keptId!.Value, otherId!.Value) : null;
+            if (prospect == earlier || await db.DuplicateMatches.AnyAsync(known =>
+                    (known.ProspectId == prospect && known.LocationId == location && known.EarlierProspectId == earlier) ||
+                    (known.ProspectId == earlier && known.EarlierProspectId == prospect), cancellationToken))
+                continue;
+
+            db.DuplicateMatches.Add(new DuplicateMatch
+            {
+                ProspectId = prospect, LocationId = location, EarlierProspectId = earlier, FoundAtUtc = match.FoundAtUtc
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+    }
 }

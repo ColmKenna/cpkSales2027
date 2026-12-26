@@ -99,7 +99,18 @@ else if (!Model.Hub.IsAssigned)
 }
 <section class="card">
     <h2>Details</h2>
-    <p>Customer: <strong>@Model.Hub.Customer</strong></p>
+    @if (Model.Hub.IsProspect)
+    {
+        <p><strong>Prospect.</strong> It becomes a customer when its first Order is accepted.</p>
+    }
+    else
+    {
+        <p>Customer: <strong>@Model.Hub.Customer</strong></p>
+    }
+    @if (Model.Hub.ProspectId is { } prospectId)
+    {
+        <p><a asp-page="./ProspectDetails" asp-route-prospectId="@prospectId">What you wrote down about this Prospect</a></p>
+    }
     @if (Model.Hub.MainContact is { IsActive: false } inactive)
     {
         <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
@@ -108,7 +119,7 @@ else if (!Model.Hub.IsAssigned)
     {
         <p>Main contact: <strong>@active.Name</strong> (active)</p>
     }
-    else
+    else if (!Model.Hub.IsProspect)
     {
         <p>Main contact: <strong>None yet</strong></p>
     }

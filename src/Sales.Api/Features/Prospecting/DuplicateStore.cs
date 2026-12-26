@@ -25,6 +25,8 @@ internal sealed record WaitingDuplicates(int Count, IReadOnlyList<WaitingDuplica
 
 /// <summary>A prospect as Head Office compares it.</summary>
 /// <param name="Visits">What its rep wrote, and what was written about those that were merged into it. Oldest first.</param>
+/// <param name="OpenOrders">How many orders were submitted for it and not cancelled.</param>
+/// <param name="HasRecords">Whether a call was recorded or an order started there, which moves with a decision.</param>
 internal sealed record ComparedProspect(
     int Id,
     string Name,
@@ -33,7 +35,9 @@ internal sealed record ComparedProspect(
     string? Address,
     string? MainContact,
     string? LocationType,
-    IReadOnlyList<ProspectVisit> Visits);
+    IReadOnlyList<ProspectVisit> Visits,
+    int OpenOrders,
+    bool HasRecords);
 
 /// <summary>A location that the prospect is likely to be.</summary>
 /// <param name="MainContact">Null while it has none.</param>
@@ -61,7 +65,14 @@ internal sealed record DuplicateReview(
     ComparedProspect Prospect,
     IReadOnlyList<LocationMatch> Locations,
     IReadOnlyList<ProspectMatch> Prospects,
-    ProspectOutcome? Outcome);
+    ProspectOutcome? Outcome)
+{
+    /// <summary>
+    ///     The day in Ireland on which an accepted order made it a customer, or null. It can only be decided to be new then,
+    ///     because it is a location of its own.
+    /// </summary>
+    public DateOnly? CustomerSince { get; init; }
+}
 
 /// <summary>What Head Office decides about a prospect.</summary>
 /// <param name="SeenMatchIds">All the matches that they saw.</param>
@@ -160,7 +171,9 @@ internal sealed class DuplicateStore(
         if (!compared.TryGetValue(prospectId, out ComparedProspect? prospect))
             return null;
 
-        string repId = await db.Prospects.Where(p => p.Id == prospectId).Select(p => p.RepId).SingleAsync(cancellationToken);
+        var saved = await db.Prospects.Where(p => p.Id == prospectId).Select(p => new { p.RepId, p.ConvertedAtUtc })
+            .SingleAsync(cancellationToken);
+        string repId = saved.RepId;
         int[] locationIds = [.. matches.Select(match => match.LocationId).OfType<int>()];
         Dictionary<int, Owner> owners = await ReadOwnersAsync(locationIds, cancellationToken);
         Dictionary<int, OrderingPattern> orders = await OrderingPattern.ReadAsync(db, locationIds, cancellationToken);
@@ -185,7 +198,7 @@ internal sealed class DuplicateStore(
                 {
                     var location = locations[match.LocationId!.Value];
                     Owner owner = owners[location.Location.Id];
-                    bool isOpen = !location.Location.IsClosed;
+                    bool isOpen = !location.Location.IsClosed && saved.ConvertedAtUtc is null;
                     return new LocationMatch(
                         match.Id,
                         location.Customer,
@@ -205,12 +218,15 @@ internal sealed class DuplicateStore(
                     .Select(match => new ProspectMatch(match.Id, compared[match.EarlierProspectId!.Value]))
             ],
             (await prospects.ReadOutcomesAsync(db.Prospects.Where(p => p.Id == prospectId), cancellationToken))
-                .GetValueOrDefault(prospectId));
+                .GetValueOrDefault(prospectId))
+        {
+            CustomerSince = saved.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null
+        };
     }
 
     /// <summary>
     ///     Decides everything about a prospect at once, for good. When it is a location or another prospect, one of the two
-    ///     goes on, and what was still to decide about the other is asked about that one. Sending the same decision again
+    ///     goes on with the calls and orders of both, and what was still to decide about the other is asked about that one. Sending the same decision again
     ///     succeeds without changing anything.
     /// </summary>
     /// <param name="userId">The Head Office user who decides.</param>
@@ -242,10 +258,11 @@ internal sealed class DuplicateStore(
                 return DecideDuplicateStatus.Decided;
             }
 
-            if (chosen?.Outcome is not null || !await (chosen switch
+            if (chosen?.Outcome is not null || prospect.ConvertedAtUtc is not null ||
+                chosen?.EarlierProspect?.ConvertedAtUtc is not null || !await (chosen switch
                 {
                     { LocationId: { } locationId } => CloseAsLocationAsync(prospect, locationId, userId, decision, now, cancellation),
-                    { EarlierProspect: { } other } => MergeAsync(prospect, other, decision, now, cancellation),
+                    { EarlierProspect: { } other } => MergeAsync(prospect, other, userId, decision, now, cancellation),
                     _ => Task.FromResult(false)
                 }))
                 return DecideDuplicateStatus.Changed;
@@ -257,7 +274,7 @@ internal sealed class DuplicateStore(
             await db.SaveChangesAsync(cancellation);
 
             Prospect gone = prospect.Outcome is null ? chosen.EarlierProspect! : prospect;
-            await PassOnAsync(gone.Id, gone.MergedIntoId, gone.DuplicateOfId, cancellation);
+            await db.PassMatchesOnAsync(gone.Id, gone.MergedIntoId, gone.DuplicateOfId, cancellation);
             return DecideDuplicateStatus.Decided;
         }, cancellationToken);
 
@@ -294,6 +311,8 @@ internal sealed class DuplicateStore(
                     cancellationToken) != AssignStatus.Assigned))
             return false;
 
+        if (prospect.LocationId is { } own)
+            await db.MoveRecordsAsync(own, locationId, userId, now, cancellationToken);
         prospect.CloseAsLocation(
             decision.Outcome,
             locationId,
@@ -309,6 +328,7 @@ internal sealed class DuplicateStore(
     private async Task<bool> MergeAsync(
         Prospect prospect,
         Prospect other,
+        string userId,
         DuplicateDecision decision,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -324,6 +344,8 @@ internal sealed class DuplicateStore(
         kept.LocationTypeId ??= gone.LocationTypeId;
         if (before != (kept.Address, kept.MainContact, kept.LocationTypeId))
             kept.Revision++;
+        if (gone.LocationId is { } from)
+            await JoinLocationsAsync(kept, gone, from, userId, now, cancellationToken);
         gone.MergeInto(kept, now);
         foreach (Prospect merged in await db.Prospects.Where(p => p.MergedIntoId == gone.Id).ToListAsync(cancellationToken))
             merged.FollowMerge(kept.Id);
@@ -331,35 +353,29 @@ internal sealed class DuplicateStore(
     }
 
     /// <summary>
-    ///     Asks what was still to decide about a prospect that was closed about what goes on instead, which is a prospect or
-    ///     a location. A question that was asked about those two before is not asked again.
+    ///     Gives the location of the closed prospect to the one that goes on, with its rep. When both have one, the calls and
+    ///     orders move instead.
     /// </summary>
-    private async Task PassOnAsync(int goneId, int? keptId, int? locationId, CancellationToken cancellationToken)
+    private async Task JoinLocationsAsync(
+        Prospect kept, Prospect gone, int from, string userId, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        List<DuplicateMatch> open = await Waiting
-            .Where(match => match.ProspectId == goneId || match.EarlierProspectId == goneId)
-            .OrderBy(match => match.Id)
-            .ToListAsync(cancellationToken);
-        db.DuplicateMatches.RemoveRange(open);
-        await db.SaveChangesAsync(cancellationToken);
-        foreach (DuplicateMatch match in open)
+        if (kept.LocationId is { } to)
         {
-            int? otherId = match.ProspectId == goneId ? match.EarlierProspectId : match.ProspectId;
-            // Either a prospect and a location, or two prospects of which the later one is decided about.
-            int prospect = Math.Max(keptId ?? 0, otherId ?? 0);
-            int? location = keptId is null ? locationId : match.LocationId;
-            int? earlier = location is null ? Math.Min(keptId!.Value, otherId!.Value) : null;
-            if (prospect == earlier || await db.DuplicateMatches.AnyAsync(known =>
-                    (known.ProspectId == prospect && known.LocationId == location && known.EarlierProspectId == earlier) ||
-                    (known.ProspectId == earlier && known.EarlierProspectId == prospect), cancellationToken))
-                continue;
-
-            db.DuplicateMatches.Add(new DuplicateMatch
-            {
-                ProspectId = prospect, LocationId = location, EarlierProspectId = earlier, FoundAtUtc = match.FoundAtUtc
-            });
-            await db.SaveChangesAsync(cancellationToken);
+            await db.MoveRecordsAsync(from, to, userId, now, cancellationToken);
+            return;
         }
+
+        // A location has one prospect at a time.
+        gone.LocationId = null;
+        await db.SaveChangesAsync(cancellationToken);
+        kept.LocationId = from;
+        Location location = await db.Locations.Include(l => l.Customer).SingleAsync(l => l.Id == from, cancellationToken);
+        location.Name = location.Customer.Name = kept.Name;
+        location.NormalizedName = location.Customer.NormalizedName = NameRules.Normalize(kept.Name);
+
+        // It stays with the other rep while the name of this one is not known.
+        if (await db.Reps.AnyAsync(rep => rep.Id == kept.RepId, cancellationToken))
+            await db.GiveToAsync(coverage, from, kept.RepId, userId, cancellationToken);
     }
 
     private async Task<Dictionary<int, ComparedProspect>> CompareAsync(int[] ids, CancellationToken cancellationToken)
@@ -374,7 +390,11 @@ internal sealed class DuplicateStore(
                 RepName = db.Reps.Where(rep => rep.Id == p.RepId).Select(rep => rep.Name).FirstOrDefault(),
                 p.Address,
                 p.MainContact,
-                LocationType = p.LocationType!.Name
+                LocationType = p.LocationType!.Name,
+                OpenOrders = db.LocationOrders.Count(order => order.LocationId == p.LocationId &&
+                    (order.State == LocationOrderState.Pending || order.State == LocationOrderState.Accepted)),
+                HasRecords = db.Calls.Any(call => call.LocationId == p.LocationId) ||
+                    db.LocationOrders.Any(order => order.LocationId == p.LocationId)
             })
             .ToListAsync(cancellationToken);
         Dictionary<int, ComparedProspect> compared = [];
@@ -389,7 +409,9 @@ internal sealed class DuplicateStore(
                 row.MainContact,
                 row.LocationType,
                 await prospects.ReadVisitsAsync(
-                    null, db.Prospects.Where(p => p.Id == row.Id || p.MergedIntoId == row.Id), cancellationToken));
+                    null, db.Prospects.Where(p => p.Id == row.Id || p.MergedIntoId == row.Id), cancellationToken),
+                row.OpenOrders,
+                row.HasRecords);
         }
 
         return compared;

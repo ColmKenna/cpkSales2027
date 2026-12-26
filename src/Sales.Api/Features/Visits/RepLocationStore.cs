@@ -11,7 +11,11 @@ namespace Sales.Api.Features.Visits;
 /// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 internal sealed record RepLocationMatch(
     int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
-    bool IsFinishing);
+    bool IsFinishing)
+{
+    /// <summary>Whether it is no customer's yet.</summary>
+    public bool IsProspect { get; init; }
+}
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -68,7 +72,14 @@ internal sealed record RepLocation(
     DateTimeOffset? ClosedAt,
     IReadOnlyList<VisitDueSummary> VisitsDue,
     Chain? Chain,
-    IReadOnlyList<LocationActivity> Recent);
+    IReadOnlyList<LocationActivity> Recent)
+{
+    /// <summary>Whether it is no customer's yet. The first accepted order changes that.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>The prospect that the reader saved and that this is the location of, or null. It stays after it became a customer.</summary>
+    public int? ProspectId { get; init; }
+}
 
 /// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
 internal sealed class RepLocationStore(
@@ -127,6 +138,9 @@ internal sealed class RepLocationStore(
                 select location;
             assigned = assigned.Union(elsewhere);
         }
+        // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
+        assigned = assigned
+            .Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
         IQueryable<Location> locations = assigned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
@@ -148,7 +162,7 @@ internal sealed class RepLocationStore(
                 l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
                 false,
                 null,
-                false))
+                false) { IsProspect = l.Customer.IsProspect })
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -296,7 +310,13 @@ internal sealed class RepLocationStore(
                 closedAt,
                 visitsDue,
                 chain,
-                recent))
+                recent)
+            {
+                IsProspect = l.Customer.IsProspect,
+                ProspectId = db.Prospects.Where(p => p.LocationId == l.Id && p.RepId == repId)
+                    .Select(p => (int?)p.Id)
+                    .FirstOrDefault()
+            })
             .SingleOrDefaultAsync(cancellationToken);
     }
 

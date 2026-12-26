@@ -2,7 +2,18 @@ namespace Sales.Web.Services;
 
 public sealed record HeadOfficeOrderDto(
     int Id, string Customer, string Location, string Town, string RepName, DateTimeOffset SubmittedAt,
-    string Despatched);
+    string Despatched)
+{
+    /// <summary>Whether the Location is a prospect's, which accepting the Order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+}
+
+/// <summary>What a rep wrote down about a Location before it was a customer's.</summary>
+/// <param name="CustomerSince">The day on which it became a customer, or null while it is a prospect.</param>
+/// <param name="IsFirstOrder">Whether accepting this order made it one.</param>
+public sealed record OrderProspectDto(
+    string? Address, string? MainContact, string? LocationType, DateOnly? CustomerSince, bool IsFirstOrder);
+
 public sealed record HeadOfficeOrderListDto(HeadOfficeOrderDto[] Items, int? Next);
 
 /// <summary>The first and last day that a despatch recorded now can be for.</summary>
@@ -61,6 +72,11 @@ public sealed record HeadOfficeOrderDetailsDto(
     NotSuppliedLineDto[] NotSupplied,
     OrderOfferDto[] Offers)
 {
+    /// <summary>Null for a Location that never was a prospect's.</summary>
+    public OrderProspectDto? Prospect { get; init; }
+
+    public bool IsProspect => Prospect is { CustomerSince: null };
+
     public decimal Total => Lines.Sum(line => line.Total) - Offers.Sum(offer => offer.Discount);
 
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
