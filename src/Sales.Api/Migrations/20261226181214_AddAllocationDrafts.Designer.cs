@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226181112_CoverLocationHistoryQueries")]
-partial class _20261226181112_CoverLocationHistoryQueries
+[Migration("20261226181214_AddAllocationDrafts")]
+partial class _20261226181214_AddAllocationDrafts
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1814,6 +1814,66 @@ partial class _20261226181112_CoverLocationHistoryQueries
                 b.ToTable("ProspectSusceptibilityRatings");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("SavedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SavedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("ProductId");
+
+                b.ToTable("AllocationDrafts");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraftIncoming", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("IncomingStockId")
+                    .HasColumnType("int");
+
+                b.HasKey("ProductId", "IncomingStockId");
+
+                b.HasIndex("IncomingStockId");
+
+                b.ToTable("AllocationDraftIncomings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraftLine", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("AllocatedQuantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.HasKey("ProductId", "OrderId");
+
+                b.HasIndex("OrderId");
+
+                b.ToTable("AllocationDraftLines", t =>
+                    {
+                        t.HasCheckConstraint("CK_AllocationDraftLines_NonNegative", "AllocatedQuantity >= 0");
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
             {
                 var id = b.Property<int>("Id")
@@ -2055,16 +2115,14 @@ partial class _20261226181112_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2401,6 +2459,8 @@ partial class _20261226181112_CoverLocationHistoryQueries
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2411,10 +2471,6 @@ partial class _20261226181112_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });
@@ -3918,6 +3974,51 @@ partial class _20261226181112_CoverLocationHistoryQueries
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.StockAllocation.AllocationDraft", "ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraftIncoming", b =>
+            {
+                b.HasOne("Sales.Api.Features.StockAllocation.IncomingStock", "IncomingStock")
+                    .WithMany()
+                    .HasForeignKey("IncomingStockId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.StockAllocation.AllocationDraft", null)
+                    .WithMany("IncludedIncoming")
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("IncomingStock");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraftLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", "Order")
+                    .WithMany()
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.StockAllocation.AllocationDraft", null)
+                    .WithMany("Lines")
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Order");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4594,6 +4695,13 @@ partial class _20261226181112_CoverLocationHistoryQueries
         modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNote", b =>
             {
                 b.Navigation("Products");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
+            {
+                b.Navigation("IncludedIncoming");
+
+                b.Navigation("Lines");
             });
 
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>

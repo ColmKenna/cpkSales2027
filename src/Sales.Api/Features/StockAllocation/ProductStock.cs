@@ -66,3 +66,32 @@ internal sealed class AllocationReleaseLine
     public LocationOrder Order { get; init; } = null!;
     public required decimal ReleasedQuantity { get; init; }
 }
+
+/// <summary>
+///     One shared unreleased Draft Allocation per product persisted across Head Office sessions (SA-005).
+/// </summary>
+internal sealed class AllocationDraft
+{
+    public required Guid ProductId { get; init; }
+    public CatalogItem Product { get; init; } = null!;
+    public required DateTimeOffset SavedAtUtc { get; set; }
+    public required string SavedById { get; set; }
+    public int Revision { get; set; }
+    public ICollection<AllocationDraftLine> Lines { get; init; } = [];
+    public ICollection<AllocationDraftIncoming> IncludedIncoming { get; init; } = [];
+}
+
+internal sealed class AllocationDraftLine
+{
+    public Guid ProductId { get; init; }
+    public required int OrderId { get; init; }
+    public LocationOrder Order { get; init; } = null!;
+    public required decimal AllocatedQuantity { get; set; }
+}
+
+internal sealed class AllocationDraftIncoming
+{
+    public Guid ProductId { get; init; }
+    public required int IncomingStockId { get; init; }
+    public IncomingStock IncomingStock { get; init; } = null!;
+}

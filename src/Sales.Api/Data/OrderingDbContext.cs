@@ -8,6 +8,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.StockAllocation;
+using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -33,6 +34,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<IncomingStock> IncomingStocks => Set<IncomingStock>();
     public DbSet<AllocationRelease> AllocationReleases => Set<AllocationRelease>();
     public DbSet<AllocationReleaseLine> AllocationReleaseLines => Set<AllocationReleaseLine>();
+    public DbSet<AllocationDraft> AllocationDrafts => Set<AllocationDraft>();
+    public DbSet<AllocationDraftLine> AllocationDraftLines => Set<AllocationDraftLine>();
+    public DbSet<AllocationDraftIncoming> AllocationDraftIncomings => Set<AllocationDraftIncoming>();
+    public DbSet<RepTarget> RepTargets => Set<RepTarget>();
     public DbSet<BasePrice> BasePrices => Set<BasePrice>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<RestrictionGroup> RestrictionGroups => Set<RestrictionGroup>();
@@ -909,6 +914,36 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             line.ToTable(table => table.HasCheckConstraint("CK_AllocationReleaseLines_NonNegative", "ReleasedQuantity >= 0"));
         });
 
+        modelBuilder.Entity<AllocationDraft>(draft =>
+        {
+            draft.HasKey(d => d.ProductId);
+            draft.HasOne(d => d.Product).WithOne().HasForeignKey<AllocationDraft>(d => d.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            draft.Property(d => d.SavedAtUtc).HasConversion(UtcDateTime);
+            UseCaseSensitiveCollation(draft.Property(d => d.SavedById).HasMaxLength(Order.MaxSubjectIdLength));
+            draft.Property(d => d.Revision).IsConcurrencyToken();
+            draft.HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            draft.HasMany(d => d.IncludedIncoming).WithOne().HasForeignKey(i => i.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AllocationDraftLine>(line =>
+        {
+            line.HasKey(l => new { l.ProductId, l.OrderId });
+            line.HasOne(l => l.Order).WithMany().HasForeignKey(l => l.OrderId)
+                .OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.AllocatedQuantity).HasPrecision(12, Quantities.MaxDecimals);
+            line.ToTable(table => table.HasCheckConstraint("CK_AllocationDraftLines_NonNegative", "AllocatedQuantity >= 0"));
+        });
+
+        modelBuilder.Entity<AllocationDraftIncoming>(link =>
+        {
+            link.HasKey(i => new { i.ProductId, i.IncomingStockId });
+            link.HasOne(i => i.IncomingStock).WithMany().HasForeignKey(i => i.IncomingStockId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<BasePrice>(price =>
         {
             price.Property(p => p.Price).HasPrecision(18, 2);
@@ -1069,6 +1104,30 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             promotion.Property(p => p.MinimumSpend).HasPrecision(18, 2);
             promotion.Property(p => p.OrderDiscount).HasPrecision(18, 2);
+        });
+
+        modelBuilder.Entity<RepTarget>(target =>
+        {
+            target.HasKey(t => new { t.RepId, t.PeriodKind, t.Year, t.PeriodNumber });
+            target.HasIndex(t => new { t.PeriodKind, t.Year, t.PeriodNumber });
+            UseCaseSensitiveCollation(target.Property(t => t.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(target.Property(t => t.UpdatedById).HasMaxLength(Order.MaxSubjectIdLength));
+            target.Property(t => t.PeriodKind).HasConversion<int>();
+            target.Property(t => t.ValueTarget).HasPrecision(18, 2);
+            target.Property(t => t.UnitsTarget).HasPrecision(12, Quantities.MaxDecimals);
+            target.Property(t => t.UpdatedAtUtc).HasConversion(UtcDateTime);
+            target.HasOne(t => t.Rep).WithMany().HasForeignKey(t => t.RepId).OnDelete(DeleteBehavior.Restrict);
+            target.ToTable(table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_RepTargets_Period",
+                    "(PeriodKind = 1 AND PeriodNumber >= 1 AND PeriodNumber <= 4) OR (PeriodKind = 2 AND PeriodNumber >= 1 AND PeriodNumber <= 12)");
+                table.HasCheckConstraint("CK_RepTargets_Year", "Year >= 2000 AND Year <= 2100");
+                table.HasCheckConstraint("CK_RepTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
+                table.HasCheckConstraint(
+                    "CK_RepTargets_Positive",
+                    "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
+            });
         });
 
         modelBuilder.Entity<Order>(order =>
