@@ -16,7 +16,10 @@ internal enum LeadState
     Stale,
 
     /// <summary>The rep closed it with a reason.</summary>
-    Dead
+    Dead,
+
+    /// <summary>The rep visited it, which made it a <see cref="Prospect" />.</summary>
+    Converted
 }
 
 /// <summary>A tip about a business that nobody has visited yet. It is not a location.</summary>
@@ -56,6 +59,12 @@ internal sealed class Lead
     /// <summary>Why the rep closed it, such as "Unit never opened". Null while it is open.</summary>
     public string? ClosedReason { get; init; }
 
+    /// <summary>When the rep visited it and saved the <see cref="Prospect" />, or null until they do.</summary>
+    public DateTimeOffset? ConvertedAtUtc { get; init; }
+
+    /// <summary>What it became, or null until it is converted.</summary>
+    public Prospect? Prospect { get; init; }
+
     /// <summary>
     ///     The day in Ireland on which the lead was captured or last followed up. A day on which it became actionable
     ///     counts too, so that a lead isn't stale as soon as its day comes.
@@ -71,7 +80,8 @@ internal sealed class Lead
 
     /// <summary>Follows from the days, so a lead becomes active and stale by itself.</summary>
     public LeadState StateOn(DateOnly today, int staleAfterWeeks) =>
-        ClosedAtUtc is not null ? LeadState.Dead
+        ConvertedAtUtc is not null ? LeadState.Converted
+        : ClosedAtUtc is not null ? LeadState.Dead
         : ActionableFrom > today ? LeadState.Scheduled
         : WeeksQuietOn(today) >= staleAfterWeeks ? LeadState.Stale
         : LeadState.Active;

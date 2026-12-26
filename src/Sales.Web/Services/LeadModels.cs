@@ -5,13 +5,15 @@ namespace Sales.Web.Services;
 /// <param name="Source">Who or what the tip came from.</param>
 /// <param name="ActionableFrom">The first day on which the rep can follow it up, or null when that was at once.</param>
 /// <param name="State">
-///     "Active", "Scheduled" until <paramref name="ActionableFrom" />, "Stale" after a time without activity, or "Dead"
-///     once the rep closed it.
+///     "Active", "Scheduled" until <paramref name="ActionableFrom" />, "Stale" after a time without activity, "Dead"
+///     once the rep closed it, or "Converted" once they visited it.
 /// </param>
 /// <param name="FollowedUpOn">The day on which the rep last followed it up, or null when they never did.</param>
 /// <param name="WeeksQuiet">How many weeks nothing has happened for. Null unless it is stale.</param>
 /// <param name="ClosedOn">Null unless it is dead.</param>
 /// <param name="ClosedReason">Null unless it is dead.</param>
+/// <param name="ConvertedOn">Null unless it is converted.</param>
+/// <param name="Prospect">What it became. Null unless it is converted.</param>
 public sealed record LeadDto(
     int Id,
     string Description,
@@ -22,11 +24,17 @@ public sealed record LeadDto(
     DateOnly? FollowedUpOn,
     int? WeeksQuiet,
     DateOnly? ClosedOn,
-    string? ClosedReason)
+    string? ClosedReason,
+    DateOnly? ConvertedOn,
+    ProspectDto? Prospect)
 {
     public bool IsScheduled => State == "Scheduled";
     public bool IsStale => State == "Stale";
     public bool IsDead => State == "Dead";
+    public bool IsConverted => State == "Converted";
+
+    /// <summary>Whether the rep can visit it or follow it up now.</summary>
+    public bool IsActionable => State is "Active" or "Stale";
 
     /// <summary>Such as "No activity for 9 weeks — follow up or archive". Null unless it is stale.</summary>
     public string? StaleText =>

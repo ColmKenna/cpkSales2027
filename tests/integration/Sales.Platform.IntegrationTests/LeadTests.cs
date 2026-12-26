@@ -128,7 +128,7 @@ public sealed partial class LeadTests(StaffSite site) : IClassFixture<StaffSite>
 
         // A page that was open before still has the buttons.
         await AssertStatusAsync(HttpStatusCode.Redirect, CloseAsync(browser, form, "Unit never opened"));
-        Assert.Contains("You closed that Lead before.", await PostPageAsync(
+        Assert.Contains("That Lead is not open any more.", await PostPageAsync(
             browser, Page + "?handler=Close", form, ("id", LeadId(form)), ("reason", "Now a bank")));
         Assert.Contains("can't be followed up now", await PostPageAsync(
             browser, Page + "?handler=FollowUp", form, ("id", LeadId(form))));
