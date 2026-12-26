@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Visits;
@@ -207,6 +208,46 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
     }
 
     [Fact]
+    public async Task Should_TellTheCoveringRepsManager_When_AnotherManagerDecidesCover()
+    {
+        const string overview = "/manager/visits", heading = "<h2>Covering for another team</h2>";
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        (StaffSite.Account cover, int ownShop) = await site.AddRepAsync();
+        (rep.Name, cover.Name) = ("Orla Kerr", "Niall Shaw");
+        await AddVisitAsync(shop, Monday);
+        using HttpClient manager = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+        StaffSite.Account fiona = site.CreateAccount([StaffRoles.Manager]);
+        using HttpClient hers = site.Browser(fiona), api = site.Api(fiona), other = site.Api(rep);
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(manager, Page, await ReadAsync(manager, Page), Form(rep, Monday, Monday.AddDays(2), "")));
+        string path = Regex.Match(
+            Flat(await ReadAsync(manager, Page)), @"<strong>Orla Kerr</strong>.*?href=""([^""]+/visits)""").Groups[1].Value;
+        string page = await ReadAsync(manager, path);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, path, page,
+            ("seenStart", $"{Monday:yyyy-MM-dd}"), ("seenEnd", $"{Monday.AddDays(2):yyyy-MM-dd}"),
+            ("VisitIds", Regex.Match(page, @"<li id=""visit-(\d+)""").Groups[1].Value),
+            ("Decision", "Cover"), ("CoveringRepId", cover.Subject)));
+
+        // Nobody can say who her reps are until she chooses her area.
+        string before = await ReadAsync(hers, overview);
+        Assert.Contains(@"<a href=""/manager/my-area"">Choose your area</a>", before);
+        Assert.DoesNotContain(heading, before);
+        await AssertStatusAsync(HttpStatusCode.OK, api.PutAsJsonAsync("/api/v1/staff/manager/area", new
+        {
+            places = new[] { new { level = "County", id = await ReadCountyAsync(ownShop) } }
+        }));
+
+        string told = Flat(await ReadAsync(hers, overview));
+        Assert.Contains(heading, told);
+        Assert.Contains("<strong>Niall Shaw</strong> covers 1 visit for <strong>Orla Kerr</strong>", told);
+        Assert.Contains($"<li>Murphy's Pharmacy, Rathdrum, Wicklow: until {Short(Today.AddDays(20))}</li>", told);
+        Assert.Contains($@"href=""{path}""", told);
+        Assert.DoesNotContain("Choose your area", told);
+        Assert.DoesNotContain(heading, await ReadAsync(manager, overview));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, other.GetAsync("/api/v1/staff/manager/team-covers"));
+    }
+
+    [Fact]
     public async Task Should_ShortenTheWorkingDay_When_TheRepIsOffForPartOfADay()
     {
         (StaffSite.Account rep, int shop) = await site.AddRepAsync();
@@ -282,6 +323,13 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
     private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
+
+    private async Task<int> ReadCountyAsync(int shop)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Locations
+            .Where(location => location.Id == shop).Select(location => location.Town.CountyId).SingleAsync();
+    }
 
     private async Task AddVisitAsync(int shop, DateOnly scheduledOn, int startsDaysAgo = 5)
     {

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -72,14 +73,14 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
         string week = $"week={monday:yyyy-MM-dd}&view=List", schedule = $"{Page}?{week}&handler=Schedule";
 
         string page = Flat(await ReadAsync(browser, $"{Page}?{week}"));
-        Assert.Contains($@"<li data-visit=""{shop}"">", page);
+        Assert.Contains($@"<li data-visit=""{shop}"" id=""visit-{shop}"">", page);
         Assert.Contains($@"<option value=""{tuesday:yyyy-MM-dd}"">{Name(tuesday)}</option>", page);
         Assert.Contains($"{Name(saturday)}: The Location is temporarily closed on this day.</option>", page);
 
         page = await FollowAsync(schedule, page, null, tuesday);
         Assert.Contains($"Murphy's Pharmacy is scheduled for {Name(tuesday)}.", page);
         Assert.Contains("No visits are waiting for a day.", page);
-        Assert.Contains($@"<li data-visit=""{shop}"" data-from=""{tuesday:yyyy-MM-dd}"">", page);
+        Assert.Contains($@"<li data-visit=""{shop}"" data-from=""{tuesday:yyyy-MM-dd}"" id=""visit-{shop}-{tuesday:yyyy-MM-dd}"">", page);
         Assert.Equal(tuesday, await ScheduledOnAsync(shop));
 
         // The due date is Thursday, so Friday needs a confirmation.
@@ -121,6 +122,78 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
             string address = response.Headers.Location!.ToString();
             Assert.Equal($"{Page}?{week}&selected={shop}", address);
             return Flat(await ReadAsync(browser, address));
+        }
+    }
+
+    [Fact]
+    public async Task Should_OfferTheRestOfTheTown_When_TheRepMovesAVisitToTheNextWeek()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        DateOnly monday = Today.AddDays(8 - (Today.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)Today.DayOfWeek));
+        DateOnly tuesday = monday.AddDays(1), wednesday = monday.AddDays(2), next = monday.AddDays(9);
+        int late = await AddShopAsync("Daly's"), closed = await AddShopAsync("Keogh's"), third = await AddShopAsync("Nolan's");
+        foreach (int id in new[] { shop, closed, third })
+            await AddVisitAsync(id, Today.AddDays(-9), monday.AddDays(20), tuesday);
+        await AddVisitAsync(late, Today.AddDays(-9), monday.AddDays(3), tuesday);
+        await CloseAsync(closed, rep.Subject, next);
+        using HttpClient browser = site.Browser(rep);
+        string week = $"week={monday:yyyy-MM-dd}&view=List", schedule = $"{Page}?{week}&handler=Schedule";
+        string moveTown = $"{Page}?{week}&selected={shop}&handler=MoveTown";
+
+        string page = Flat(await ReadAsync(browser, $"{Page}?{week}"));
+        Assert.Contains($@"<option value=""{next:yyyy-MM-dd}"">{Name(next)}</option>", page);
+        page = await FollowAsync(schedule, ("locationId", $"{shop}"), ("from", Iso(tuesday)), ("day", Iso(next)));
+        Assert.Contains($"Move your other visits in Rathdrum to {Name(next)} too?", page);
+        Assert.Matches($@"name=""locationIds"" value=""{third}"" checked=""checked"" />", page);
+        Assert.Matches($@"name=""locationIds"" value=""{late}"" />", page);
+        Assert.Contains($@"name=""lateIds"" value=""{late}""", page);
+        Assert.Matches($@"name=""locationIds"" value=""{closed}"" disabled=""disabled"" />", page);
+        Assert.DoesNotContain("town-move", await ReadAsync(browser, $"{Page}?{week}"));
+
+        // The closed one, and the late one that nobody confirmed, stay where they are.
+        page = await FollowAsync(moveTown, ("from", Iso(tuesday)), ("day", Iso(next)),
+            ("locationIds", $"{third}"), ("locationIds", $"{closed}"), ("locationIds", $"{late}"));
+        Assert.Contains($"1 more visit is scheduled for {Name(next)}.", page);
+        Assert.Contains("2 visits were not moved. They may have been moved", page);
+        Assert.Equal((next, next, tuesday, tuesday), (await ScheduledOnAsync(shop), await ScheduledOnAsync(third),
+            await ScheduledOnAsync(closed), await ScheduledOnAsync(late)));
+
+        page = await FollowAsync(moveTown, ("from", Iso(tuesday)), ("day", Iso(next)),
+            ("locationIds", $"{late}"), ("lateIds", $"{late}"));
+        Assert.DoesNotContain("not moved", page);
+        Assert.Equal(next, await ScheduledOnAsync(late));
+        page = await FollowAsync(moveTown, ("from", Iso(tuesday)), ("day", Iso(next)));
+        Assert.Contains("No other visits were moved.", page);
+
+        // They are in the order in which they moved. A visit without others in its town moves without an offer.
+        string nextWeek = await ReadAsync(browser, $"{Page}?week={Iso(next)}");
+        int[] places = [.. new[] { shop, third, late }.Select(id => nextWeek.IndexOf($@"data-location=""{id}""", StringComparison.Ordinal))];
+        Assert.True(places[0] > 0 && places[0] < places[1] && places[1] < places[2]);
+        page = await FollowAsync(schedule, ("locationId", $"{closed}"), ("from", Iso(tuesday)), ("day", Iso(wednesday)));
+        Assert.DoesNotContain("town-move", page);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, moveTown, page, ("from", Iso(tuesday))));
+
+        static string Iso(DateOnly day) => $"{day:yyyy-MM-dd}";
+
+        async Task<string> FollowAsync(string action, params (string, string)[] fields)
+        {
+            using HttpResponseMessage response = await PostAsync(browser, action, page, fields);
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return Flat(await ReadAsync(browser, response.Headers.Location!.ToString()));
+        }
+
+        async Task<int> AddShopAsync(string name)
+        {
+            int id;
+            await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            {
+                OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+                var first = db.Locations.Where(l => l.Id == shop).Select(l => new { l.CustomerId, l.TownId }).Single();
+                id = (await new CustomerStore(db).AddLocationAsync(first.CustomerId, name, first.TownId)).Location!.Id;
+            }
+
+            await site.AssignAsync(id, rep.Subject);
+            return id;
         }
     }
 

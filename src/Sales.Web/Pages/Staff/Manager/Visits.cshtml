@@ -1,10 +1,41 @@
 @page "/manager/visits"
+@model Sales.Web.Pages.Staff.Manager.VisitsModel
 @{
     ViewData["Title"] = "Visit planning overview";
 }
 
 <p class="eyebrow">Sales manager</p>
 <h1>Visit planning overview</h1>
+@if (Model.Covers.NeedsArea)
+{
+    <p>Other managers have asked reps to cover visits. <a asp-page="./MyArea">Choose your area</a> to see here when your
+        reps cover for another team.</p>
+}
+@if (Model.Covers.Covers.Length > 0)
+{
+    <section class="card">
+        <h2>Covering for another team</h2>
+        <p>Another manager asked your reps to make these visits. You don't need to do anything.</p>
+        <ul class="visits" role="list">
+            @foreach (TeamCoverDto cover in Model.Covers.Covers)
+            {
+                <li>
+                    <strong>@cover.RepName</strong> covers @AbsenceVisitsModel.CountVisits(cover.Visits.Length) for <strong>@cover.AbsentRepName</strong>
+                    <details open="@(cover.Visits.Length <= 3)">
+                        <summary>Locations<span class="sr-only"> that @cover.RepName covers for @cover.AbsentRepName</span></summary>
+                        <ul>
+                            @foreach (TeamCoverVisitDto visit in cover.Visits)
+                            {
+                                <li>@visit.Location, @visit.Town, @visit.County: until @VisitDueDto.Format(visit.CoverEndsOn)</li>
+                            }
+                        </ul>
+                    </details>
+                    <a asp-page="./AbsenceVisits" asp-route-id="@cover.AbsenceId">See decisions<span class="sr-only"> about the visits of @cover.AbsentRepName</span></a>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>Territories</h2>
     <p>See which rep owns each Region, County, Town and Location, and assign them.</p>

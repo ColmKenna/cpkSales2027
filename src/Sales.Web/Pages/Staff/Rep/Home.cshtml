@@ -62,6 +62,68 @@
         <a class="btn btn-primary" asp-page="./CycleEnd">Open digest</a>
     </section>
 }
+<section class="card" id="today">
+    <h2>Today</h2>
+    <p>
+        <time datetime="@Model.Home.Today.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Home.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
+    </p>
+    @if (Model.Home.Today.Visits.Length == 0)
+    {
+        <p>You have no visits scheduled for today.</p>
+    }
+    <div class="towns">
+        @foreach (IGrouping<int, TodaysVisitDto> town in Model.Home.Today.Visits.GroupBy(visit => visit.Town.Id))
+        {
+            <h3>@town.First().Town.Name, @town.First().Town.County</h3>
+            <ul class="visits" role="list">
+                @foreach (TodaysVisitDto visit in town)
+                {
+                    <li>
+                        <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                        <div>@visit.Customer</div>
+                        @if (visit.RoleText is { } role)
+                        {
+                            <div><strong>@role</strong></div>
+                        }
+                        @if (visit.DescribeMade(Model.Home.Today.Date) is { } made)
+                        {
+                            <div><strong>Done</strong> @made</div>
+                        }
+                        else
+                        {
+                            <div>Visit due: @visit.Due.DeadlineText</div>
+                        }
+                        @if (visit.Activity is { } activity)
+                        {
+                            <partial name="_RecordedActivity" model="activity" />
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+    <h3>@(Model.Home.Today.Visits.Length == 0 ? "Calls and Orders" : "Other Calls and Orders")</h3>
+    @if (Model.Home.Today.Activities.Length == 0)
+    {
+        <p>You have no @(Model.Home.Today.Visits.Length == 0 ? null : "other ")Calls or Orders today.</p>
+    }
+    else
+    {
+        <ol class="day" role="list">
+            @foreach (RecordedActivityDto activity in Model.Home.Today.Activities)
+            {
+                <li>
+                    <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                    <div>
+                        <h4><a asp-page="./LocationHub" asp-route-locationId="@activity.LocationId">@activity.Location</a></h4>
+                        <p>@activity.Customer, @activity.Town</p>
+                        <partial name="_RecordedActivity" model="activity" />
+                    </div>
+                </li>
+            }
+        </ol>
+    }
+</section>
 @if (Model.Home.Covering.Length > 0)
 {
     <section class="card">
@@ -98,46 +160,24 @@
         </ul>
     </section>
 }
-<section class="card">
-    <h2>Today</h2>
-    <p>
-        <time datetime="@Model.Home.Today.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Home.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
-    </p>
-    @if (Model.Home.Today.Activities.Length == 0)
+<section class="card" id="upcoming">
+    <h2>Overdue and due soon</h2>
+    @if (Model.Home.Upcoming.Length == 0)
     {
-        <p>You have no Calls or Orders today.</p>
+        <p>No @(Model.Home.Today.Visits.Length == 0 ? null : "other ")visits are overdue or due within @VisitPlanRules.DueSoonDays days.</p>
     }
-    else
+    @foreach (IGrouping<bool, UpcomingVisitDto> group in Model.Home.Upcoming.GroupBy(visit => visit.Due.IsOverdue))
     {
-        <ol class="day" role="list">
-            @foreach (RecordedActivityDto activity in Model.Home.Today.Activities)
-            {
-                <li>
-                    <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
-                    <div>
-                        <h3><a asp-page="./LocationHub" asp-route-locationId="@activity.LocationId">@activity.Location</a></h3>
-                        <p>@activity.Customer, @activity.Town</p>
-                        @if (activity.CallId is { } callId)
-                        {
-                            <p>
-                                @activity.CallText
-                                <a asp-page="./SavedCall" asp-route-locationId="@activity.LocationId" asp-route-callId="@callId"
-                                   aria-label="View Call at @activity.Location">View Call</a>
-                            </p>
-                        }
-                        @foreach (RecordedOrderDto order in activity.Orders)
-                        {
-                            <partial name="_RecordedOrder"
-                                     model="new RecordedOrderRow(activity.LocationId, order, order.DescribeAction(canDraft: true))" />
-                        }
-                    </div>
-                </li>
-            }
-        </ol>
+        UpcomingVisitDto[] visits = [.. group];
+        <h3>@(group.Key ? "Overdue" : $"Due within {VisitPlanRules.DueSoonDays} days") (@visits.Length)</h3>
+        <partial name="_UpcomingVisits" model="visits[..Math.Min(visits.Length, HomeModel.FirstVisits)]" />
+        @if (visits.Length > HomeModel.FirstVisits)
+        {
+            <details>
+                <summary>Show @(visits.Length - HomeModel.FirstVisits) more</summary>
+                <partial name="_UpcomingVisits" model="visits[HomeModel.FirstVisits..]" />
+            </details>
+        }
     }
-</section>
-<section class="card">
-    <h2>Visits</h2>
-    <p>See which of your Locations are due a visit, on a list or a map.</p>
-    <a class="btn btn-secondary" asp-page="./Planner">Open Planner</a>
+    <p class="actions"><a class="btn btn-secondary" asp-page="./Planner">Open Planner</a></p>
 </section>

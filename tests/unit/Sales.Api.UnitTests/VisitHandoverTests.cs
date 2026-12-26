@@ -113,6 +113,45 @@ public sealed class VisitHandoverTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ListEachVisitOnceOnHome_When_ItIsScheduledForToday()
+    {
+        await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);
+        await ScheduleAsync(_murphys, Aoife, null, 13);
+        _clock.Advance(TimeSpan.FromDays(5));
+
+        TodaysVisit left = Assert.Single((await _home.ReadTodayAsync(Colm.Id)).Visits);
+        Assert.Equal((_byrnes, true, null), (left.LocationId, left.IsLeft, left.MadeAt));
+        Assert.Empty(await _home.ReadLeftAsync(Colm.Id));
+        Assert.Empty(await _home.ReadUpcomingAsync(Colm.Id));
+        TodaysVisit inherited = Assert.Single((await _home.ReadTodayAsync(Aoife.Id)).Visits);
+        Assert.Equal((_murphys, false, "Colm"), (inherited.LocationId, inherited.IsLeft, inherited.Due.InheritedFrom));
+
+        // The new owner can make a visit that was left with somebody else.
+        await CallAsync(_byrnes, Aoife);
+
+        TodaysVisit done = Assert.Single((await _home.ReadTodayAsync(Colm.Id)).Visits);
+        Assert.Equal((VisitDueState.Done, "Aoife", null), (done.Due.State, done.MadeBy, done.Activity));
+        Assert.Equal(_byrnes, Assert.Single((await _home.ReadTodayAsync(Aoife.Id)).Activities).LocationId);
+    }
+
+    [Fact]
+    public async Task Should_NameWhoIsOffOnHome_When_ACoveredVisitIsScheduledForToday()
+    {
+        await CoverBothAsync();
+        await ScheduleAsync(_byrnes, Brian, null, 14);
+        _clock.Advance(TimeSpan.FromDays(6));
+
+        TodaysVisit covered = Assert.Single((await _home.ReadTodayAsync(Brian.Id)).Visits);
+
+        // The other visit needs a day, so it stays on the list of covers.
+        Assert.Equal((_byrnes, "Colm"), (covered.LocationId, covered.CoverForRepName));
+        Assert.Equal(_murphys, Assert.Single(await _home.ReadCoveringAsync(Brian.Id)).LocationId);
+        Assert.Empty(await _home.ReadUpcomingAsync(Brian.Id));
+        Assert.Empty((await _home.ReadTodayAsync(Colm.Id)).Visits);
+        Assert.Empty(await _home.ReadUpcomingAsync(Colm.Id));
+    }
+
+    [Fact]
     public async Task Should_EndTheAccessAfterTheLastDay_When_TheLeftVisitIsMade()
     {
         await BatchAsync(Colm, Aoife, leaveAt: [_byrnes]);

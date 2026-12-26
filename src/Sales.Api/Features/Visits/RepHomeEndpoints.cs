@@ -22,6 +22,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<VisitScheduleStore>();
         services.AddScoped<PlannedAbsenceStore>();
         services.AddScoped<AbsenceVisitStore>();
+        services.AddScoped<TeamCoverStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
@@ -43,6 +44,7 @@ internal static class RepHomeEndpoints
     /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
     private sealed record RepHome(
         RepDay Today,
+        IReadOnlyList<UpcomingVisit> Upcoming,
         IReadOnlyList<NotSuppliedOrder> NotSupplied,
         IReadOnlyList<CoveredVisit> Covering,
         IReadOnlyList<LeftVisit> Left,
@@ -60,7 +62,8 @@ internal static class RepHomeEndpoints
     private sealed record SetVisitDuration(DateOnly? Day, int? Minutes);
 
     /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
-    private sealed record ScheduledVisit(string Location, DateOnly? DueBy);
+    /// <param name="TownId">The location's town, when the day was saved.</param>
+    private sealed record ScheduledVisit(string Location, DateOnly? DueBy, int? TownId);
 
     public static void MapRepHomeEndpoints(this RouteGroupBuilder rep)
     {
@@ -84,6 +87,7 @@ internal static class RepHomeEndpoints
         string repId = user.FindFirstValue("sub")!;
         return Results.Ok(new RepHome(
             await home.ReadTodayAsync(repId, cancellationToken),
+            await home.ReadUpcomingAsync(repId, cancellationToken),
             await notSupplied.ReadAsync(repId, cancellationToken),
             await home.ReadCoveringAsync(repId, cancellationToken),
             await home.ReadLeftAsync(repId, cancellationToken),
@@ -132,7 +136,7 @@ internal static class RepHomeEndpoints
         result.Status switch
         {
             ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
-                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy)),
+                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy, result.TownId)),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
             ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
                 new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
