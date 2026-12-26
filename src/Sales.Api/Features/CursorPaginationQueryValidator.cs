@@ -22,13 +22,13 @@ internal static class CursorPaginationQueryValidator
              effectiveLimit < 1 ||
              effectiveLimit > maxLimit))
         {
-            validationErrors ??= new Dictionary<string, string[]>();
+            validationErrors ??= [];
             validationErrors["limit"] = [$"Limit must be an integer between 1 and {maxLimit}."];
         }
 
         if (cursor is not null && !isValidCursor(cursor))
         {
-            validationErrors ??= new Dictionary<string, string[]>();
+            validationErrors ??= [];
             validationErrors["cursor"] = ["Cursor is invalid."];
         }
 

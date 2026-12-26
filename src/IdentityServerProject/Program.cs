@@ -165,7 +165,8 @@ builder.Services.ConfigureApplicationCookie(options =>
 });
 
 // The short-lived cookies that carry a sign-in between its steps.
-foreach (string scheme in new[] { IdentityConstants.ExternalScheme, IdentityConstants.TwoFactorUserIdScheme })
+ReadOnlySpan<string> shortLivedSchemes = [IdentityConstants.ExternalScheme, IdentityConstants.TwoFactorUserIdScheme];
+foreach (string scheme in shortLivedSchemes)
     builder.Services.Configure<CookieAuthenticationOptions>(scheme, options =>
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always);
 

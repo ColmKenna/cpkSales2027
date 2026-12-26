@@ -103,7 +103,7 @@ public static class CatalogEndpoints
 
     private static Dictionary<string, string[]> ValidateCreateRequest(CreateCatalogItemRequest request)
     {
-        var errors = new Dictionary<string, string[]>();
+        Dictionary<string, string[]> errors = [];
         string sku = request.Sku?.Trim() ?? string.Empty;
         string name = request.Name?.Trim() ?? string.Empty;
 
