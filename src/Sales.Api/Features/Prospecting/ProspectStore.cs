@@ -48,6 +48,50 @@ internal sealed record RepProspect(
     DateOnly SavedOn,
     IReadOnlyList<ProspectDetail> ToComplete);
 
+/// <summary>What the rep adds after the visit, already checked by <see cref="ProspectEndpoints" />. Each is null until then.</summary>
+internal sealed record ProspectDetails(string? Address, string? MainContact, int? LocationTypeId);
+
+/// <param name="RatedOn">The day in Ireland on which the rep thought so.</param>
+internal sealed record ProspectRating(Susceptibility Susceptibility, string? Notes, DateOnly RatedOn);
+
+/// <summary>All that the rep saved about a prospect.</summary>
+/// <param name="Revision">Which version of the details this is. Changing them needs it.</param>
+/// <param name="Ratings">Latest first. Empty for a prospect that was saved before reps were asked.</param>
+/// <param name="ToComplete">What the rep still has to add.</param>
+/// <param name="LocationTypes">Those to choose from: the active ones, and the one that it has.</param>
+internal sealed record ProspectRecord(
+    int Id,
+    int Revision,
+    string Name,
+    TownSummary Town,
+    DateOnly SavedOn,
+    ProspectDetails Details,
+    IReadOnlyList<ProspectRating> Ratings,
+    IReadOnlyList<SavedCompetitorNote> Sells,
+    string? Notes,
+    PositionReading? Position,
+    IReadOnlyList<ProspectDetail> ToComplete,
+    IReadOnlyList<TypeChoice> LocationTypes);
+
+/// <param name="ToComplete">What the rep still has to add after the change.</param>
+internal sealed record ProspectProgress(IReadOnlyList<ProspectDetail> ToComplete);
+
+internal enum CompleteProspectStatus
+{
+    Saved,
+
+    /// <summary>The rep has no such prospect.</summary>
+    NotFound,
+
+    /// <summary>There is no such location type, or it is archived and not the one that the prospect has.</summary>
+    TypeNotAvailable,
+
+    /// <summary>The details were changed since the caller read them.</summary>
+    DetailsChanged
+}
+
+internal readonly record struct CompleteProspectResult(CompleteProspectStatus Status, ProspectProgress? Progress = null);
+
 /// <summary>What a new prospect starts from.</summary>
 /// <param name="Lead">The lead that the rep is visiting. Only an active or stale one can become a prospect.</param>
 /// <param name="Towns">The towns that the lead's text ends with, such as "New chemist, Main Street Arklow".</param>
@@ -92,12 +136,124 @@ internal sealed class ProspectStore(
                 Susceptibility = p.SusceptibilityRatings.OrderByDescending(rating => rating.Id)
                     .Select(rating => (Susceptibility?)rating.Susceptibility)
                     .FirstOrDefault(),
-                p.CreatedAtUtc
+                p.CreatedAtUtc,
+                p.Address,
+                p.MainContact,
+                p.LocationTypeId
             })
             .ToListAsync(cancellationToken);
         return prospects.ConvertAll(p => new RepProspect(
-            p.Id, p.Name, p.Town, p.Susceptibility, BusinessCalendar.DayOf(p.CreatedAtUtc), Prospect.ToComplete));
+            p.Id, p.Name, p.Town, p.Susceptibility, BusinessCalendar.DayOf(p.CreatedAtUtc),
+            Prospect.FindMissing(p.Address, p.MainContact, p.LocationTypeId)));
     }
+
+    /// <summary>Returns null when the rep has no such prospect.</summary>
+    public async Task<ProspectRecord?> FindAsync(
+        string repId, int prospectId, CancellationToken cancellationToken = default)
+    {
+        Prospect? prospect = await db.Prospects.AsNoTracking()
+            .Include(p => p.Town.County.Region)
+            .Include(p => p.SusceptibilityRatings)
+            .Include(p => p.SellingNotes).ThenInclude(note => note.Products)
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(p => p.Id == prospectId && p.RepId == repId, cancellationToken);
+        if (prospect is null)
+            return null;
+
+        List<TypeChoice> types = await db.LocationTypes.AsNoTracking()
+            .Where(type => !type.IsArchived || type.Id == prospect.LocationTypeId)
+            .OrderBy(type => type.NormalizedName)
+            .Select(type => new TypeChoice(type.Id, type.Name, type.IsArchived))
+            .ToListAsync(cancellationToken);
+        LinkedNote[] sells =
+        [
+            .. prospect.SellingNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
+                note.Number, note.Text, note.Link, [.. note.Products.Select(product => product.ProductId)], note.CategoryId))
+        ];
+        return new ProspectRecord(
+            prospect.Id,
+            prospect.Revision,
+            prospect.Name,
+            new TownSummary(
+                prospect.TownId, prospect.Town.Name, prospect.Town.County.Name, prospect.Town.County.Region.Name),
+            BusinessCalendar.DayOf(prospect.CreatedAtUtc),
+            new ProspectDetails(prospect.Address, prospect.MainContact, prospect.LocationTypeId),
+            [
+                .. prospect.SusceptibilityRatings.OrderByDescending(rating => rating.Id).Select(rating =>
+                    new ProspectRating(rating.Susceptibility, rating.Notes, BusinessCalendar.DayOf(rating.RatedAtUtc)))
+            ],
+            await products.DescribeNotesAsync(repId, sells, cancellationToken),
+            prospect.Notes,
+            prospect.Position,
+            Prospect.FindMissing(prospect.Address, prospect.MainContact, prospect.LocationTypeId),
+            types);
+    }
+
+    /// <summary>
+    ///     Replaces the details that a rep adds after the visit. Any of them can still be missing. Saving what is there
+    ///     already always works, so sending a change again is safe.
+    /// </summary>
+    /// <param name="revision">The version that the rep changed, so that a page left open does not undo a later change.</param>
+    public Task<CompleteProspectResult> CompleteAsync(
+        string repId,
+        int prospectId,
+        int revision,
+        ProspectDetails details,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            if (await db.Prospects.SingleOrDefaultAsync(p => p.Id == prospectId && p.RepId == repId, cancellation)
+                is not { } prospect)
+                return new CompleteProspectResult(CompleteProspectStatus.NotFound);
+
+            var saved = new ProspectDetails(prospect.Address, prospect.MainContact, prospect.LocationTypeId);
+            if (saved != details)
+            {
+                if (prospect.Revision != revision)
+                    return new CompleteProspectResult(CompleteProspectStatus.DetailsChanged);
+                if (details.LocationTypeId is { } typeId && typeId != saved.LocationTypeId &&
+                    !await db.LocationTypes.AnyAsync(type => type.Id == typeId && !type.IsArchived, cancellation))
+                    return new CompleteProspectResult(CompleteProspectStatus.TypeNotAvailable);
+
+                (prospect.Address, prospect.MainContact, prospect.LocationTypeId) = details;
+                prospect.Revision++;
+                await db.SaveChangesAsync(cancellation);
+            }
+
+            return new CompleteProspectResult(
+                CompleteProspectStatus.Saved,
+                new ProspectProgress(Prospect.FindMissing(details.Address, details.MainContact, details.LocationTypeId)));
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Records what the rep thinks of a prospect now, and keeps what they thought before. Nothing is added when it
+    ///     is what they thought last, so sending it again is safe. Returns null when the rep has no such prospect.
+    /// </summary>
+    public Task<ProspectRating?> RateAsync(
+        string repId,
+        int prospectId,
+        Susceptibility susceptibility,
+        string? notes,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            if (await db.Prospects.Include(p => p.SusceptibilityRatings)
+                    .SingleOrDefaultAsync(p => p.Id == prospectId && p.RepId == repId, cancellation) is not { } prospect)
+                return null;
+
+            SusceptibilityRating? latest = prospect.SusceptibilityRatings.MaxBy(rating => rating.Id);
+            if (latest is null || (latest.Susceptibility, latest.Notes) != (susceptibility, notes))
+            {
+                latest = new SusceptibilityRating
+                {
+                    Susceptibility = susceptibility, Notes = notes, RatedAtUtc = timeProvider.GetUtcNow()
+                };
+                prospect.SusceptibilityRatings.Add(latest);
+                await db.SaveChangesAsync(cancellation);
+            }
+
+            return new ProspectRating(latest.Susceptibility, latest.Notes, BusinessCalendar.DayOf(latest.RatedAtUtc));
+        }, cancellationToken);
 
     /// <summary>Returns null when the rep has no such lead.</summary>
     public async Task<ProspectStart?> StartAsync(
@@ -198,7 +354,7 @@ internal sealed class ProspectStore(
 
     /// <summary>
     ///     Finds what a new prospect is likely to be already, by its name: the locations in its town, also the closed
-    ///     ones, and the prospects that anyone saved there. Neither has an address yet to compare.
+    ///     ones, and the prospects that anyone saved there. No address is compared, because the new one has none yet.
     /// </summary>
     private async Task<IEnumerable<DuplicateMatch>> FindDuplicatesAsync(
         Prospect prospect, string town, DateTimeOffset now, CancellationToken cancellationToken)

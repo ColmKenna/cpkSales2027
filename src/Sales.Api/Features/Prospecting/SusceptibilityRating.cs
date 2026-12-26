@@ -11,7 +11,7 @@ internal enum Susceptibility
     Low
 }
 
-/// <summary>What a rep thought of a prospect at one time. The latest one is current, and the earlier ones stay.</summary>
+/// <summary>What a rep thought of a prospect at one time. The latest one is current, and the earlier ones stay as its history.</summary>
 internal sealed class SusceptibilityRating
 {
     public int Id { get; init; }

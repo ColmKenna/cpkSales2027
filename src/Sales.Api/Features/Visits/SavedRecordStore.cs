@@ -8,7 +8,14 @@ using Sales.Api.Features.Pricing;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>What identifies a product on a saved call or order.</summary>
-internal sealed record SavedProduct(string Sku, string Name);
+internal sealed record SavedProduct(string Sku, string Name)
+{
+    /// <summary>Sorts what has a product by its name. Products that the reader may not see have none, so they come last.</summary>
+    public static IEnumerable<T> InNameOrder<T>(IEnumerable<T> lines, Func<T, SavedProduct?> product) =>
+        lines.OrderBy(line => product(line) is null)
+            .ThenBy(line => product(line)?.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(line => product(line)?.Sku, StringComparer.Ordinal);
+}
 
 /// <summary>
 ///     A product on a saved call. Product is null when the reader may not see it. Unit is what the count is in.
@@ -17,8 +24,9 @@ internal sealed record SavedStockLine(
     Guid ProductId, SavedProduct? Product, decimal? Count, UnitOfMeasure Unit, bool IsLow);
 
 /// <summary>
-///     A competitor note on a saved call. Products has a null for each one that the reader may not see. CategoryPath
-///     is from the top of the tree down, and null when Link is not a category or the reader may not see it.
+///     A competitor note on a saved call, or a note about what a prospect sells. Products has a null for each one that
+///     the reader may not see. CategoryPath is from the top of the tree down, and null when Link is not a category or
+///     the reader may not see it.
 /// </summary>
 internal sealed record SavedCompetitorNote(
     int Number,
@@ -26,6 +34,10 @@ internal sealed record SavedCompetitorNote(
     CompetitorNoteLink Link,
     IReadOnlyList<SavedProduct?> Products,
     IReadOnlyList<string>? CategoryPath);
+
+/// <summary>A note as it is stored, before it is decided what the reader may see of its link.</summary>
+internal sealed record LinkedNote(
+    int Number, string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId);
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on this call. A correction keeps it that way.</param>
@@ -263,14 +275,12 @@ internal sealed class SavedRecordStore(
                 c.FollowUpOfId,
                 c.OneOffVisitId,
                 Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList(),
-                Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new
-                {
+                Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
                     note.Number,
                     note.Text,
                     note.Link,
-                    ProductIds = note.Products.Select(product => product.ProductId).ToList(),
-                    note.CategoryId
-                }).ToList()
+                    note.Products.Select(product => product.ProductId).ToList(),
+                    note.CategoryId)).ToList()
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
@@ -311,11 +321,7 @@ internal sealed class SavedRecordStore(
                 c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
         ];
         Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
-            repId,
-            [.. call.Stock.Select(line => line.ProductId).Union(call.Notes.SelectMany(note => note.ProductIds))],
-            cancellationToken);
-        IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await products.ReadCategoryPathsAsync(
-            repId, [.. call.Notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+            repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
 
         // What the rep found out comes before what nobody checked.
         return new SavedCallRecord(
@@ -328,20 +334,13 @@ internal sealed class SavedRecordStore(
             call.RepId == repId ? null : call.RepName,
             call.PitchNotes,
             [
-                .. InNameOrder(
+                .. SavedProduct.InNameOrder(
                         call.Stock.Select(line => new SavedStockLine(
                             line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.Unit, line.IsLow)),
                         line => line.Product)
                     .OrderBy(line => line is { Count: null, IsLow: false })
             ],
-            [
-                .. call.Notes.Select(note => new SavedCompetitorNote(
-                    note.Number,
-                    note.Text,
-                    note.Link,
-                    [.. InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
-                    note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
-            ],
+            await products.DescribeNotesAsync(repId, call.Notes, cancellationToken),
             outcomes,
             call.OneOffVisitId is { } oneOffId
                 ? await db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
@@ -457,7 +456,7 @@ internal sealed class SavedRecordStore(
                 order.NotSupplied[0].ToldAtUtc is { } told ? BusinessCalendar.ToLocal(told) : null,
                 settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
                 [
-                    .. InNameOrder(
+                    .. SavedProduct.InNameOrder(
                         order.NotSupplied.OrderBy(line => line.IsFree).ThenBy(line => line.IsReward).Select(line => new RepNotSuppliedLine(
                             line.ProductId,
                             visible.GetValueOrDefault(line.ProductId),
@@ -485,7 +484,7 @@ internal sealed class SavedRecordStore(
             order.Call,
             notSupplied,
             [
-                .. InNameOrder(
+                .. SavedProduct.InNameOrder(
                     order.Lines.OrderBy(line => line.DespatchOrder).Select(line => SavedOrderLine.From(
                         line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
@@ -507,10 +506,4 @@ internal sealed class SavedRecordStore(
         string repId, Guid[] productIds, CancellationToken cancellationToken) =>
         (await products.ReadAsync(repId, productIds, cancellationToken))
         .ToDictionary(product => product.Id, product => new SavedProduct(product.Sku, product.Name));
-
-    // Products that the reader may not see have no name to sort by, so they come last.
-    private static IEnumerable<T> InNameOrder<T>(IEnumerable<T> lines, Func<T, SavedProduct?> product) =>
-        lines.OrderBy(line => product(line) is null)
-            .ThenBy(line => product(line)?.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(line => product(line)?.Sku, StringComparer.Ordinal);
 }

@@ -1318,6 +1318,24 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(
             both.Select(one => one.Prospect!.Id).Distinct().Order(), [match.EarlierProspectId!.Value, match.ProspectId]);
 
+        // Copies of one change to the susceptibility add it once, and of two different completions one is saved.
+        int walkedIn = both[0].Prospect!.Id;
+        ProspectRating?[] ratings = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).RateAsync("colm", walkedIn, Susceptibility.Low, "Owner changed");
+        }));
+        Assert.All(ratings, rating => Assert.Equal(Susceptibility.Low, rating!.Susceptibility));
+        CompleteProspectResult[] completions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CompleteAsync("colm", walkedIn, 0, new ProspectDetails($"{i % 2} Main Street", null, null));
+        }));
+        Assert.Equal(3, completions.Count(completion => completion.Status == CompleteProspectStatus.Saved));
+        Assert.Equal(3, completions.Count(completion => completion.Status == CompleteProspectStatus.DetailsChanged));
+        ProspectRecord completed = (await Prospects(db).FindAsync("colm", walkedIn))!;
+        Assert.Equal((1, 2), (completed.Revision, completed.Ratings.Count));
+
         // Only one of these can have the lead: two different prospects, or closing it.
         bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
         {

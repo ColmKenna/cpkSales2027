@@ -70,7 +70,28 @@ internal sealed class Prospect
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
 
-    /// <summary>What the rep still has to add. None of it is asked for in the shop, and there is nowhere to add it yet.</summary>
-    public static IReadOnlyList<ProspectDetail> ToComplete { get; } =
-        [ProspectDetail.Address, ProspectDetail.ContactDetails, ProspectDetail.LocationType];
+    /// <summary>Where it is in its town, in the rep's words. Like the two below, it is null until the rep adds it.</summary>
+    public string? Address { get; set; }
+
+    /// <summary>The name of the person to deal with. They are not a <see cref="Contact" />, because those belong to a customer.</summary>
+    public string? MainContact { get; set; }
+
+    public int? LocationTypeId { get; set; }
+    public LocationType? LocationType { get; init; }
+
+    /// <summary>Goes up each time that the address, main contact or location type changes.</summary>
+    public int Revision { get; set; }
+
+    /// <summary>Lists what the rep still has to add. None of it is asked for in the shop.</summary>
+    public static IReadOnlyList<ProspectDetail> FindMissing(string? address, string? mainContact, int? locationTypeId)
+    {
+        List<ProspectDetail> missing = [];
+        if (address is null)
+            missing.Add(ProspectDetail.Address);
+        if (mainContact is null)
+            missing.Add(ProspectDetail.ContactDetails);
+        if (locationTypeId is null)
+            missing.Add(ProspectDetail.LocationType);
+        return missing;
+    }
 }
