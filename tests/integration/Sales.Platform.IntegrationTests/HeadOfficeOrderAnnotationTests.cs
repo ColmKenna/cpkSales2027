@@ -51,7 +51,7 @@ public sealed class HeadOfficeOrderAnnotationTests(StaffSite site) : IClassFixtu
         string hoPage = $"/head-office/orders/{order}";
         string pending = await ReadAsync(headOffice, hoPage);
         Assert.Contains("Flagged by Rep: Early delivery please", pending);
-        AssertReadOnly(pending);
+        AssertNoAcceptOrLineEdit(pending);
 
         // Update flag to clear note while Pending.
         await AssertStatusAsync(HttpStatusCode.OK,
@@ -105,7 +105,7 @@ public sealed class HeadOfficeOrderAnnotationTests(StaffSite site) : IClassFixtu
         Assert.Contains("New Location: no prior Accepted Orders for this Location", firstPage);
         Assert.Contains($"Unavailable line: {retiringName} is retired and will be removed at the order cut-off", firstPage);
         Assert.Contains($"Oversold: {runOutName} is oversold by 3 across Run-out Orders", firstPage);
-        AssertReadOnly(firstPage);
+        AssertNoAcceptOrLineEdit(firstPage);
 
         // Pass cut-off on the first order only.
         await PassCutOffAsync(firstOrder);
@@ -133,6 +133,15 @@ public sealed class HeadOfficeOrderAnnotationTests(StaffSite site) : IClassFixtu
         Assert.DoesNotContain("<form", main);
         Assert.DoesNotContain("<button", main);
         Assert.DoesNotContain("<input", main);
+    }
+
+    private static void AssertNoAcceptOrLineEdit(string html)
+    {
+        string main = html[html.IndexOf("<main", StringComparison.Ordinal)..html.IndexOf("</main>", StringComparison.Ordinal)];
+        Assert.DoesNotContain("Accept Order", main);
+        Assert.DoesNotContain("Release Order", main);
+        Assert.DoesNotContain("Price Override", main);
+        Assert.DoesNotContain("Give free", main);
     }
 
     private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)

@@ -37,10 +37,10 @@ public sealed class WatchedProductTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains("<strong>Watched</strong>: Controlled batch", page);
         Assert.Contains("Unmark as Watched", page);
 
-        // Pending Order Detail shows the annotation and stays read-only.
+        // Pending Order Detail shows the annotation with no manual accept or line-edit controls.
         string pending = await ReadAsync(headOffice, watchedOrderPage);
         Assert.Contains($"<strong>Watched product: {watchedName} — Controlled batch</strong>", pending);
-        AssertReadOnly(pending);
+        AssertNoAcceptOrLineEdit(pending);
 
         // Other orders do not show it, and duplicate paid + FOC lines render it once.
         Assert.DoesNotContain("Watched product:", await ReadAsync(headOffice, otherOrderPage));
@@ -112,6 +112,15 @@ public sealed class WatchedProductTests(StaffSite site) : IClassFixture<StaffSit
         Assert.DoesNotContain("<form", main);
         Assert.DoesNotContain("<button", main);
         Assert.DoesNotContain("<input", main);
+    }
+
+    private static void AssertNoAcceptOrLineEdit(string html)
+    {
+        string main = html[html.IndexOf("<main", StringComparison.Ordinal)..html.IndexOf("</main>", StringComparison.Ordinal)];
+        Assert.DoesNotContain("Accept Order", main);
+        Assert.DoesNotContain("Release Order", main);
+        Assert.DoesNotContain("Price Override", main);
+        Assert.DoesNotContain("Give free", main);
     }
 
     private static async Task<string> WatchAsync(HttpClient headOffice, string productPage, string note)

@@ -6,7 +6,20 @@ public sealed record HeadOfficeOrderDto(
 {
     /// <summary>Whether the Location is a prospect's, which accepting the Order makes a customer's.</summary>
     public bool IsProspect { get; init; }
+
+    public int Revision { get; init; }
+    public DateTimeOffset? HeldAt { get; init; }
+    public string? HoldNote { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+    public string? RejectionReason { get; init; }
 }
+
+/// <summary>The Held Orders queue (H-06), ordered oldest hold first.</summary>
+public sealed record HeldOrderQueueDto(int Count, HeadOfficeOrderDto[] Items);
+
+public sealed record ReleasedOrderDto(string State);
+
+public sealed record DecidedOrderDto(int Id);
 
 /// <summary>What a rep wrote down about a Location before it was a customer's.</summary>
 /// <param name="CustomerSince">The day on which it became a customer, or null while it is a prospect.</param>
@@ -117,13 +130,18 @@ public sealed record HeadOfficeOrderDetailsDto(
     /// <summary>Run-out products on this order whose total ordered quantity exceeds the run-out quantity.</summary>
     public OversoldOrderProductDto[] OversoldProducts { get; init; } = [];
 
+    public DateTimeOffset? HeldAt { get; init; }
+    public string? HoldNote { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+    public string? RejectionReason { get; init; }
+
     /// <summary>Plain-sentence operational annotations shown read-only on Head Office Order Detail (H-02).</summary>
     public string[] Annotations
     {
         get
         {
             List<string> notes = [];
-            if (IsProspect && State == "Pending")
+            if (IsProspect && State is "Pending" or "Held")
                 notes.Add(ProspectOrders.Annotation);
             else if (Prospect is { IsFirstOrder: true })
                 notes.Add("First Order: accepting it made this Prospect a customer.");
@@ -181,6 +199,8 @@ public sealed record HeadOfficeOrderDetailsDto(
     {
         "Accepted" => "Accepted at the order cut-off and released to the warehouse.",
         "Pending" => "Accepted automatically at the order cut-off. Until then, the rep can still change or cancel it.",
+        "Held" => "On hold — will not accept at the order cut-off until Head Office releases it.",
+        "Rejected" => "Rejected by Head Office. Nothing will be supplied.",
         "Cancelled" => "Cancelled by the rep before the order cut-off, or at the cut-off because every product on it was " +
             "Unavailable by then. Nothing will be supplied.",
         _ => null

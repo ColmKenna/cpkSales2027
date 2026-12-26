@@ -17,7 +17,18 @@ internal sealed record HeadOfficeOrder(
 {
     /// <summary>Whether the location is a prospect's, which accepting the order makes a customer's.</summary>
     public bool IsProspect { get; init; }
+
+    /// <summary>Current revision of the order, sent back on Hold/Release/Reject requests.</summary>
+    public int Revision { get; init; }
+
+    public DateTimeOffset? HeldAt { get; init; }
+    public string? HoldNote { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+    public string? RejectionReason { get; init; }
 }
+
+/// <summary>The Held Orders queue (H-06), ordered oldest hold first.</summary>
+internal sealed record HeldOrderQueue(int Count, IReadOnlyList<HeadOfficeOrder> Items);
 
 /// <summary>What a rep wrote down about a location before it was a customer's. Locations have no address of their own.</summary>
 /// <param name="CustomerSince">The day in Ireland on which it became a customer, or null while it is a prospect.</param>
@@ -92,6 +103,11 @@ internal sealed record HeadOfficeOrderDetails(
 
     /// <summary>Run-out products on this order whose total ordered quantity exceeds the run-out quantity.</summary>
     public IReadOnlyList<OversoldOrderProduct> OversoldProducts { get; init; } = [];
+
+    public DateTimeOffset? HeldAt { get; init; }
+    public string? HoldNote { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+    public string? RejectionReason { get; init; }
 }
 
 /// <summary>
@@ -103,41 +119,66 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
     /// <summary>
-    ///     Lists the orders in a state, the last submitted first. Returns null when the order to continue after does
-    ///     not exist.
+    ///     Lists the orders in a state: oldest hold first for Held, and last submitted first for the others. Returns null
+    ///     when the order to continue after does not exist.
     /// </summary>
     public async Task<HeadOfficeOrderList?> ListAsync(
         LocationOrderState state, int? after, CancellationToken cancellationToken = default)
     {
         IQueryable<LocationOrder> orders = Submitted().Where(order => order.State == state);
-        if (after is not null)
+        if (state == LocationOrderState.Held)
         {
-            // The order can have changed state since the last page, and still marks the place.
-            DateTimeOffset? last = await Submitted()
-                .Where(order => order.Id == after)
-                .Select(order => order.SubmittedAtUtc)
-                .SingleOrDefaultAsync(cancellationToken);
-            if (last is null)
-                return null;
+            if (after is not null)
+            {
+                DateTimeOffset? lastHeld = await Submitted()
+                    .Where(order => order.Id == after)
+                    .Select(order => order.HeldAtUtc)
+                    .SingleOrDefaultAsync(cancellationToken);
+                if (lastHeld is null)
+                    return null;
 
-            orders = orders.Where(order =>
-                order.SubmittedAtUtc < last || (order.SubmittedAtUtc == last && order.Id < after));
+                orders = orders.Where(order =>
+                    order.HeldAtUtc > lastHeld || (order.HeldAtUtc == lastHeld && order.Id > after));
+            }
+
+            orders = orders.OrderBy(order => order.HeldAtUtc).ThenBy(order => order.Id);
+        }
+        else
+        {
+            if (after is not null)
+            {
+                // The order can have changed state since the last page, and still marks the place.
+                DateTimeOffset? last = await Submitted()
+                    .Where(order => order.Id == after)
+                    .Select(order => order.SubmittedAtUtc)
+                    .SingleOrDefaultAsync(cancellationToken);
+                if (last is null)
+                    return null;
+
+                orders = orders.Where(order =>
+                    order.SubmittedAtUtc < last || (order.SubmittedAtUtc == last && order.Id < after));
+            }
+
+            orders = orders.OrderByDescending(order => order.SubmittedAtUtc).ThenByDescending(order => order.Id);
         }
 
         var rows = await orders
-            .OrderByDescending(order => order.SubmittedAtUtc)
-            .ThenByDescending(order => order.Id)
             .Take(PageLimit + 1)
             .Select(order => new
             {
                 order.Id,
+                order.Revision,
                 Customer = order.Location.Customer.Name,
                 Location = order.Location.Name,
                 Town = order.Location.Town.Name,
                 RepName = order.Rep.Name,
                 order.SubmittedAtUtc,
                 order.Despatched,
-                order.Location.Customer.IsProspect
+                order.Location.Customer.IsProspect,
+                order.HeldAtUtc,
+                order.HoldNote,
+                order.RejectedAtUtc,
+                order.RejectionReason
             })
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
@@ -149,8 +190,24 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 row.Town,
                 row.RepName,
                 BusinessCalendar.ToLocal(row.SubmittedAtUtc!.Value),
-                row.Despatched) { IsProspect = row.IsProspect }),
+                row.Despatched)
+            {
+                IsProspect = row.IsProspect,
+                Revision = row.Revision,
+                HeldAt = row.HeldAtUtc is { } held ? BusinessCalendar.ToLocal(held) : null,
+                HoldNote = row.HoldNote,
+                RejectedAt = row.RejectedAtUtc is { } rejected ? BusinessCalendar.ToLocal(rejected) : null,
+                RejectionReason = row.RejectionReason
+            }),
             next);
+    }
+
+    /// <summary>Returns the count of held orders and the oldest 50 of them, oldest hold first.</summary>
+    public async Task<HeldOrderQueue> ListHeldQueueAsync(CancellationToken cancellationToken = default)
+    {
+        int count = await Submitted().CountAsync(order => order.State == LocationOrderState.Held, cancellationToken);
+        HeadOfficeOrderList? list = await ListAsync(LocationOrderState.Held, after: null, cancellationToken);
+        return new HeldOrderQueue(count, list?.Items ?? []);
     }
 
     /// <summary>Reads an order, or returns null when there is none or it is a draft.</summary>
@@ -181,6 +238,10 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 o.CapturedAtUtc,
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
+                o.HeldAtUtc,
+                o.HoldNote,
+                o.RejectedAtUtc,
+                o.RejectionReason,
                 Prospect = db.Prospects.Where(p => p.LocationId == o.LocationId)
                     .Select(p => new
                     {
@@ -236,7 +297,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 cancellationToken);
 
         List<UnavailableOrderProduct> unavailableLines = [];
-        if (order.State == LocationOrderState.Pending && order.Lines.Count > 0)
+        if (order.State is LocationOrderState.Pending or LocationOrderState.Held && order.Lines.Count > 0)
         {
             Guid[] productIds = [.. order.Lines.Select(line => line.Ordered.ProductId).Distinct()];
             HashSet<Guid> kept = await db.KeptItems()
@@ -261,7 +322,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
         }
 
         List<OversoldOrderProduct> oversoldProducts = [];
-        if (order.State is LocationOrderState.Pending or LocationOrderState.Accepted)
+        if (order.State is LocationOrderState.Pending or LocationOrderState.Held or LocationOrderState.Accepted)
         {
             Guid[] runOutIds =
             [
@@ -353,7 +414,11 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         line.Ordered.ProductId, line.Sku, line.Name, line.WatchedNote))
             ],
             UnavailableLines = unavailableLines,
-            OversoldProducts = oversoldProducts
+            OversoldProducts = oversoldProducts,
+            HeldAt = order.HeldAtUtc is { } heldAt ? BusinessCalendar.ToLocal(heldAt) : null,
+            HoldNote = order.HoldNote,
+            RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
+            RejectionReason = order.RejectionReason
         };
     }
 
