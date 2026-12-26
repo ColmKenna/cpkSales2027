@@ -26,6 +26,7 @@ public sealed partial class LocationPositionTests(StaffSite site) : IClassFixtur
         string html = await ReadAsync(browser, hub);
         Assert.Contains("Not confirmed on site yet.", html);
         Assert.Contains("Set location from GPS", html);
+        Assert.Contains("/js/read-position.js", html);
         Assert.Contains("/js/set-position.js", html);
 
         string saved = await CaptureAsync(browser, hub, html, "52.9339", "-6.2244", "11.4");

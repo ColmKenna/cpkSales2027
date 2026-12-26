@@ -385,10 +385,10 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
-    /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
     /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of the location's chain by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
-        int locationId,
+        int? locationId,
         string? search,
         int? categoryId,
         int? rangeId,
@@ -402,7 +402,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 RepProductsPath,
                 new Dictionary<string, string?>
                 {
-                    ["locationId"] = locationId.ToString(CultureInfo.InvariantCulture),
+                    ["locationId"] = locationId?.ToString(CultureInfo.InvariantCulture),
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
@@ -422,13 +422,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
-    /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
-        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        int? locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepProductDto[]>(
             QueryHelpers.AddQueryString(
-                string.Create(CultureInfo.InvariantCulture, $"{RepProductsPath}/named?locationId={locationId}"),
-                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+                $"{RepProductsPath}/named",
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))
+                    .Append(KeyValuePair.Create("locationId", locationId?.ToString(CultureInfo.InvariantCulture)))),
             cancellationToken);
 
     /// <summary>
@@ -469,6 +470,10 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<ProspectStartDto>> StartProspectAsync(int leadId, CancellationToken cancellationToken) =>
         _sender.GetAsync<ProspectStartDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{leadId}/prospect"), cancellationToken);
+
+    /// <summary>Reads the prospects of the signed-in rep, newest first.</summary>
+    internal Task<ApiCallResult<RepProspectDto[]>> GetProspectsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepProspectDto[]>(RepProspectsPath, cancellationToken);
 
     /// <summary>
     ///     Saves a prospect for the signed-in rep, which converts its lead. Sending the same one again is safe: it is

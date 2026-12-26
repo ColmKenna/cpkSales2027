@@ -1292,7 +1292,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         LeadSummary lead = await CaptureAsync(), contested = await CaptureAsync();
         Assert.Equal(arklow, Assert.Single((await Prospects(db).StartAsync("colm", lead.Id))!.Towns.Items).Id);
 
-        var entry = new ProspectEntry(Guid.NewGuid(), lead.Id, "Main Street Pharmacy", arklow, null);
+        var entry = new ProspectEntry(
+            Guid.NewGuid(), lead.Id, "Main Street Pharmacy", arklow, Susceptibility.High, null, null)
+        {
+            Position = new PositionReading(new GeoPosition(52.79413333333333, -6.164912345678901), 12.345678)
+        };
         CreateProspectResult[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
         {
             await using OrderingDbContext own = CreateRetryingContext();
@@ -1300,6 +1304,19 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }));
         Assert.All(saved, one => Assert.Equal((CreateProspectStatus.Created, saved[0].Prospect), (one.Status, one.Prospect)));
         Assert.Equal(1, await db.Prospects.CountAsync());
+
+        // Without a lead nothing but the submission id keeps the copies apart, and two reps can save one shop at once.
+        ProspectEntry walkIn = entry with { SubmissionId = Guid.NewGuid(), LeadId = null, Name = "Harbour Chemist" };
+        CreateProspectResult[] both = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CreateAsync(i % 2 == 0 ? "colm" : "aoife", walkIn);
+        }));
+        Assert.All(both, one => Assert.Equal(CreateProspectStatus.Created, one.Status));
+        Assert.Equal(3, await db.Prospects.CountAsync());
+        DuplicateMatch match = await db.DuplicateMatches.SingleAsync();
+        Assert.Equal(
+            both.Select(one => one.Prospect!.Id).Distinct().Order(), [match.EarlierProspectId!.Value, match.ProspectId]);
 
         // Only one of these can have the lead: two different prospects, or closing it.
         bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
@@ -1325,7 +1342,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             new(db, TimeProvider.System, Options.Create(new LeadOptions()));
 
         static ProspectStore Prospects(OrderingDbContext db) =>
-            new(db, TimeProvider.System, Leads(db), new GeographyStore(db));
+            new(
+                db, TimeProvider.System, Leads(db), new GeographyStore(db), new RepProductStore(db, TimeProvider.System));
     }
 
     [Fact]

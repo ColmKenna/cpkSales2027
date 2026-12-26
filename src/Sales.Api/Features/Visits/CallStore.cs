@@ -25,8 +25,11 @@ internal sealed record CompetitorNoteEntry(
 {
     /// <summary>Whether a saved note says the same.</summary>
     public bool IsSavedAs(CompetitorNote note) =>
-        (Text, Link, CategoryId) == (note.Text, note.Link, note.CategoryId) &&
-        note.Products.Select(product => product.ProductId).ToHashSet().SetEquals(ProductIds);
+        IsSavedAs(note.Text, note.Link, note.Products.Select(product => product.ProductId), note.CategoryId);
+
+    /// <summary>Whether a saved note with these values says the same.</summary>
+    public bool IsSavedAs(string text, CompetitorNoteLink link, IEnumerable<Guid> productIds, int? categoryId) =>
+        (Text, Link, CategoryId) == (text, link, categoryId) && productIds.ToHashSet().SetEquals(ProductIds);
 }
 
 /// <summary>
@@ -170,7 +173,7 @@ internal sealed class CallStore(
             .ToDictionary(product => product.Id);
         if (visible.Count != productIds.Length ||
             submission.Order.Any(line => !visible[line.ProductId].IsOrderable) ||
-            !await CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
+            !await products.CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
 
         // One that the rep may no longer see is left out, because the order no longer shows it either.
@@ -421,14 +424,6 @@ internal sealed class CallStore(
                 due.RoutedToId != repId ? due.RoutedTo!.Name : null,
                 waiting.Any(visit => visit.Id == due.Id)))
             .ToListAsync(cancellationToken);
-    }
-
-    private async Task<bool> CanSeeCategoriesAsync(
-        string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
-    {
-        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
-        return categoryIds.Length == 0 ||
-            !categoryIds.Except((await products.ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
     }
 
     private async Task<SaveCallResult?> FindSavedAsync(

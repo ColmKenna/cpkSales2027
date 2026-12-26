@@ -4,4 +4,7 @@ namespace Sales;
 internal static class ProspectRules
 {
     public const int MaxNotesLength = 2000;
+
+    /// <summary>For why a rep chose a Susceptibility.</summary>
+    public const int MaxSusceptibilityNotesLength = 500;
 }

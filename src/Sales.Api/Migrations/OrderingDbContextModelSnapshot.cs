@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226093605_AddProspects";
+    public override string LastMigrationId => "20261226100740_AddProspectDetails";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1522,6 +1522,40 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("QuantityBreaks");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.DuplicateMatch", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("EarlierProspectId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("FoundAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int?>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ProspectId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EarlierProspectId");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("ProspectId");
+
+                b.ToTable("DuplicateMatches", t =>
+                    {
+                        t.HasCheckConstraint("CK_DuplicateMatches_OneKind", "(LocationId IS NULL AND EarlierProspectId IS NOT NULL) OR (LocationId IS NOT NULL AND EarlierProspectId IS NULL)");
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Lead", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1584,11 +1618,20 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<double?>("AccuracyMetres")
+                    .HasColumnType("float");
+
                 b.Property<DateTime>("CreatedAtUtc")
                     .HasColumnType("datetime2");
 
-                b.Property<int>("LeadId")
+                b.Property<double?>("Latitude")
+                    .HasColumnType("float");
+
+                b.Property<int?>("LeadId")
                     .HasColumnType("int");
+
+                b.Property<double?>("Longitude")
+                    .HasColumnType("float");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1614,7 +1657,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("LeadId")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("[LeadId] IS NOT NULL");
 
                 b.HasIndex("TownId");
 
@@ -1622,6 +1666,78 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Prospects");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNote", b =>
+            {
+                b.Property<int>("ProspectId")
+                    .HasColumnType("int");
+
+                b.Property<int>("Number")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CategoryId")
+                    .HasColumnType("int");
+
+                b.Property<int>("Link")
+                    .HasColumnType("int");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("nvarchar(1000)");
+
+                b.HasKey("ProspectId", "Number");
+
+                b.HasIndex("CategoryId");
+
+                b.ToTable("ProspectSellingNotes");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNoteProduct", b =>
+            {
+                b.Property<int>("ProspectId")
+                    .HasColumnType("int");
+
+                b.Property<int>("NoteNumber")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("ProspectId", "NoteNumber", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("ProspectSellingNoteProducts");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SusceptibilityRating", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<string>("Notes")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<int>("ProspectId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Susceptibility")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProspectId");
+
+                b.ToTable("ProspectSusceptibilityRatings");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
@@ -3436,13 +3552,37 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.DuplicateMatch", b =>
+            {
+                b.HasOne("Sales.Api.Features.Prospecting.Prospect", "EarlierProspect")
+                    .WithMany()
+                    .HasForeignKey("EarlierProspectId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Prospecting.Prospect", "Prospect")
+                    .WithMany()
+                    .HasForeignKey("ProspectId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("EarlierProspect");
+
+                b.Navigation("Location");
+
+                b.Navigation("Prospect");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
             {
                 b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
                     .WithOne("Prospect")
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
@@ -3451,6 +3591,48 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Town");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNote", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.Category", "Category")
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Prospecting.Prospect", null)
+                    .WithMany("SellingNotes")
+                    .HasForeignKey("ProspectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Category");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNoteProduct", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Prospecting.SellingNote", null)
+                    .WithMany("Products")
+                    .HasForeignKey("ProspectId", "NoteNumber")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SusceptibilityRating", b =>
+            {
+                b.HasOne("Sales.Api.Features.Prospecting.Prospect", null)
+                    .WithMany("SusceptibilityRatings")
+                    .HasForeignKey("ProspectId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
@@ -4067,6 +4249,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Lead", b =>
             {
                 b.Navigation("Prospect");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
+            {
+                b.Navigation("SellingNotes");
+
+                b.Navigation("SusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNote", b =>
+            {
+                b.Navigation("Products");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
