@@ -10,7 +10,7 @@ internal enum ScheduleVisitStatus
     /// <summary>The visit is on the day now, or has no day any more.</summary>
     Saved,
 
-    /// <summary>The location is not the rep's, and they neither cover nor finish a visit there.</summary>
+    /// <summary>The location is not the rep's, and they have no visit to make there for anybody else.</summary>
     NotFound,
 
     /// <summary>The visit can't be made on that day. See <see cref="VisitDayRules" />.</summary>
@@ -29,9 +29,10 @@ internal enum ScheduleVisitStatus
 /// <param name="DueBy">The deadline that the day is after, when the rep has to confirm that.</param>
 /// <param name="Problem">Why the visit can't be made on that day, when that is so.</param>
 /// <param name="TownId">The location's town, when the day was saved.</param>
+/// <param name="Campaigns">Those whose deadline the day is after, when the rep has to confirm that.</param>
 internal sealed record ScheduleVisitResult(
     ScheduleVisitStatus Status, string? Location = null, DateOnly? DueBy = null, string? Problem = null,
-    int? TownId = null);
+    int? TownId = null, IReadOnlyList<CampaignSummary>? Campaigns = null);
 
 /// <summary>A visit that the rep has just given another place in today's sequence.</summary>
 /// <param name="Number">Its place, from 1.</param>
@@ -103,7 +104,16 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                         (due.NeedsDay(today) || due.ScheduledOn == from))
                 ];
                 if (!isLateConfirmed && covered[0].EndsOn < newDay)
-                    return new ScheduleVisitResult(ScheduleVisitStatus.Late, name, covered[0].EndsOn);
+                {
+                    int[] late = [.. covered.Where(due => due.EndsOn < newDay).Select(due => due.CampaignId).OfType<int>()];
+                    return new ScheduleVisitResult(
+                        ScheduleVisitStatus.Late,
+                        name,
+                        covered[0].EndsOn,
+                        Campaigns: await db.CampaignSummaries().Where(campaign => late.Contains(campaign.Id))
+                            .OrderBy(campaign => campaign.Id)
+                            .ToListAsync(cancellation));
+                }
 
                 // Those that have not begun by an earlier day need another visit.
                 foreach (VisitDue due in chosen.Except(covered))
@@ -199,11 +209,11 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
     {
         IQueryable<Location> owned = coverage.OwnedBy(repId);
         IQueryable<VisitCover> covers = db.CoversNow(_calendar.Today).Where(cover => cover.RepId == repId);
-        IQueryable<VisitDue> left = db.LeftVisits(repId, _calendar.Today);
+        IQueryable<VisitDue> elsewhere = db.VisitsElsewhere(repId, _calendar.Today);
         return db.Locations
             .Where(l => l.Id == locationId &&
                 (owned.Any(own => own.Id == l.Id) || covers.Any(cover => cover.LocationId == l.Id) ||
-                    left.Any(due => due.LocationId == l.Id)))
+                    elsewhere.Any(due => due.LocationId == l.Id)))
             .Select(l => new VisitedLocation(l.Name, l.TownId))
             .SingleOrDefaultAsync(cancellationToken);
     }

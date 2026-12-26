@@ -13,6 +13,7 @@ namespace Sales.Api.Features.Visits;
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
 /// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
+/// <param name="Campaign">The campaign that it is for, or null.</param>
 internal sealed record PlannedVisit(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -24,7 +25,8 @@ internal sealed record PlannedVisit(
     int? SequenceNumber,
     int? Minutes,
     bool IsLeft,
-    string? InheritedFrom);
+    string? InheritedFrom,
+    CampaignSummary? Campaign);
 
 /// <summary>A rep's part at a location where they cover visits.</summary>
 /// <param name="ForRepName">The owner, who is off.</param>
@@ -77,7 +79,7 @@ internal sealed class PlannerStore(
     /// <summary>
     ///     Reads the visits that are scheduled in a week, and those that need a day and can be made by the end of it,
     ///     overdue ones included. They are the visits at the locations that the rep owns, those that they cover and those
-    ///     that were left with them: a specialist only helps there. Locations without such visits are left out.
+    ///     that were left with them or routed to them: otherwise a specialist only helps there. Locations without such visits are left out.
     /// </summary>
     /// <param name="day">Any day of the week, or null for this week. It is kept within a year from today.</param>
     public async Task<RepPlanner> ReadAsync(
@@ -88,6 +90,7 @@ internal sealed class PlannerStore(
         shown = shown < today.AddYears(-1) ? today.AddYears(-1) : shown > today.AddYears(1) ? today.AddYears(1) : shown;
         DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(6);
 
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         ILookup<int, PlannedVisit> visits = (await db.VisitsOf(repId, today)
                 .Where(due =>
                     (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
@@ -108,7 +111,8 @@ internal sealed class PlannerStore(
                         due.SequenceNumber,
                         due.Minutes,
                         due.LeftWithId == repId,
-                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null)
+                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId))
                 })
                 .ToListAsync(cancellationToken))
             .ToLookup(row => row.LocationId, row => row.Visit);

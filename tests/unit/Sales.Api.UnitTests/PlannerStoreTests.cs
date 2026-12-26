@@ -61,9 +61,9 @@ public sealed class PlannerStoreTests : IAsyncLifetime
             (location.Location.Name, location.Location.Town.Name, location.Customer));
         Assert.Equal(
             [
-                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null, true, null, null, null, false, null),
-                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13), true, null, null, 25, false, null),
-                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18), false, null, null, null, false, null)
+                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null, true, null, null, null, false, null, null),
+                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13), true, null, null, 25, false, null, null),
+                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18), false, null, null, null, false, null, null)
             ],
             location.Visits);
 

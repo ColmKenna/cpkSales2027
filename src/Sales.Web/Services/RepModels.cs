@@ -53,6 +53,7 @@ public sealed record RecordedActivityDto(
 /// <param name="MadeAt">When the visit was made, or null while it is still to be made.</param>
 /// <param name="MadeBy">Who made it, or null when the rep did or nobody has.</param>
 /// <param name="Activity">The rep's own call that completed it, with its orders. Otherwise null.</param>
+/// <param name="Campaigns">The campaigns that the rep has still to visit for, first due date first.</param>
 public sealed record TodaysVisitDto(
     int LocationId,
     string Location,
@@ -63,7 +64,8 @@ public sealed record TodaysVisitDto(
     bool IsLeft,
     DateTimeOffset? MadeAt,
     string? MadeBy,
-    RecordedActivityDto? Activity)
+    RecordedActivityDto? Activity,
+    CampaignDto[] Campaigns)
 {
     /// <summary>Why the rep makes the visit when it is not simply their own, such as "Covering for Colm".</summary>
     public string? RoleText => CoverForRepName is not null ? RepCoverDto.Describe(CoverForRepName)
@@ -106,7 +108,7 @@ public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedA
 /// <param name="Number">Its place, from 1.</param>
 public sealed record SequencedVisitDto(string Location, int Number, int Count);
 
-/// <summary>A location of the rep's own with a visit that is overdue or due soon.</summary>
+/// <summary>A visit of the rep's that is overdue or due soon: a location's recurring visits together, or one of a campaign.</summary>
 /// <param name="Due">The one with the first deadline.</param>
 /// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
 public sealed record UpcomingVisitDto(
@@ -162,7 +164,7 @@ public sealed record LeftVisitDto(
     public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
 }
 
-/// <param name="Upcoming">The rep's own locations with a visit that is overdue or due soon, first due date first.</param>
+/// <param name="Upcoming">The rep's visits that are overdue or due soon, first due date first.</param>
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
 /// </param>

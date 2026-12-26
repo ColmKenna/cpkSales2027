@@ -153,6 +153,7 @@ manager.MapVisitPlanEndpoints();
 manager.MapPlannedAbsenceEndpoints();
 manager.MapTeamCoverEndpoints();
 manager.MapTeamVisitEndpoints();
+manager.MapCampaignEndpoints();
 manager.MapAbsenceVisitEndpoints();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();

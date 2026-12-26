@@ -1,0 +1,34 @@
+@model CampaignDto?
+@if (Model is { } campaign)
+{
+    <div class="campaign">
+        @if (campaign.ReasonType is { } type)
+        {
+            @* The type's name stands beside it, so screen readers skip the icon. *@
+            <svg class="icon reason-@type.Colour.ToLowerInvariant()" viewBox="0 0 24 24" aria-hidden="true" data-reason="@type.Icon">
+                @switch (type.Icon)
+                {
+                    case "Clock":
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 7v5l3.5 2" />
+                        break;
+                    case "Star":
+                        <path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z" />
+                        break;
+                    case "Tag":
+                        <path d="M3 12V3h9l9 9-9 9z" />
+                        <circle cx="7.5" cy="7.5" r="1" />
+                        break;
+                    default:
+                        <path d="M12 3.5L22 20.5H2z" />
+                        <path d="M12 10v4.5M12 17.4v.1" />
+                        break;
+                }
+            </svg>
+        }
+        <span>Campaign: <strong>@campaign.Name</strong>@if (campaign.ReasonText is { } reason)
+        {
+            <br />@reason
+        }</span>
+    </div>
+}

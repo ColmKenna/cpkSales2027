@@ -152,7 +152,7 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
         if (saved.DueBy is { } dueBy)
         {
-            Late = new LateVisit(locationId, saved.Location, from, day!.Value, dueBy);
+            Late = new LateVisit(locationId, saved.Location, from, day!.Value, dueBy, saved.Campaigns ?? []);
             return await LoadAsync(cancellationToken);
         }
 
