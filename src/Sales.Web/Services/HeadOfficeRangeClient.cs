@@ -14,6 +14,10 @@ public sealed class HeadOfficeRangeClient(HttpClient httpClient, ILogger<HeadOff
         _sender.GetAsync<RangeAvailabilityDto[]>(
             archived ? $"{RangesPath}?archived=true" : RangesPath, cancellationToken);
 
+    /// <summary>Reads the Range Proposals that Head Office has still to decide.</summary>
+    internal Task<ApiCallResult<WaitingRangeProposalsDto>> GetWaitingProposalsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<WaitingRangeProposalsDto>("/api/v1/staff/head-office/range-proposals", cancellationToken);
+
     internal Task<ApiCallResult<RangeDetailsDto>> GetRangeAsync(
         int rangeId, string? afterSku, CancellationToken cancellationToken) =>
         _sender.GetAfterAsync<RangeDetailsDto>(RangePath(rangeId), afterSku, cancellationToken);

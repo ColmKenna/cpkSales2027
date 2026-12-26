@@ -53,6 +53,9 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
     // Without a name, a form that has no campaigns would not bind.
     [BindProperty(Name = nameof(Outcomes))] public Dictionary<int, int?> Outcomes { get; set; } = [];
 
+    /// <summary>The Ranges whose proposed change the rep takes off the call.</summary>
+    [BindProperty] public List<int> TakenOffRanges { get; set; } = [];
+
     /// <summary>Shown on the call's own page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
@@ -97,7 +100,8 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
             CallId,
             new CorrectCallDto(Revision, Channel!, PitchNotes, [.. Kept.Select(ToEntry)],
                 [.. KeptNotes.Select(note => new CompetitorNoteTextDto(note.Number, note.Text))],
-                [.. Outcomes.Values.OfType<int>()]),
+                [.. Outcomes.Values.OfType<int>()],
+                [.. KeptRanges]),
             cancellationToken));
         if (result.Value is not null)
         {
@@ -159,6 +163,9 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
 
     private IEnumerable<CompetitorNote> KeptNotes => CompetitorNotes.Where(note => !note.Remove);
 
+    private IEnumerable<int> KeptRanges =>
+        (Call.RangeReview?.Changes ?? []).Select(change => change.RangeId).Except(TakenOffRanges);
+
     private StockEntryDto ToEntry(StockLine line)
     {
         SavedStockLineDto? saved = FindSaved(line);
@@ -195,12 +202,12 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
 
         // Calls from before their contents were recorded have nothing to lose.
         bool hadSomething = Call.PitchNotes is not null || Call.CompetitorNotes.Length > 0 ||
-            Call.Outcomes.Length > 0 || Call.Stock.Any(line => !line.IsNotChecked);
+            Call.Outcomes.Length > 0 || Call.RangeReview is not null || Call.Stock.Any(line => !line.IsNotChecked);
         if (ModelState.IsValid && hadSomething && string.IsNullOrWhiteSpace(PitchNotes) && !KeptNotes.Any() &&
-            !Outcomes.Values.OfType<int>().Any() &&
+            !Outcomes.Values.OfType<int>().Any() && !KeptRanges.Any() &&
             kept.Select(ToEntry).All(entry => entry is { Count: null, IsLow: false }))
             ErrorMessage = "Nothing is saved yet. A saved Call cannot be deleted, so keep at least one thing that " +
-                "you recorded: pitch notes, a competitor note, a campaign outcome, a count or a Low mark.";
+                "you recorded: pitch notes, a competitor note, a campaign outcome, a Range change, a count or a Low mark.";
     }
 
     private string? FindCountProblem(StockLine line, string unit)
@@ -255,6 +262,7 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
             .. Call.CompetitorNotes.Select(note => new CompetitorNote { Number = note.Number, Text = note.Text })
         ];
         Outcomes = Call.Outcomes.ToDictionary(saved => saved.Campaign.Id, saved => (int?)saved.OutcomeId);
+        TakenOffRanges = [];
     }
 
     private PageResult ShowChanged()

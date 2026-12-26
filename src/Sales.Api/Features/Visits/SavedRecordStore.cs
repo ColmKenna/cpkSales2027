@@ -33,6 +33,14 @@ internal sealed record SavedCompetitorNote(
 internal sealed record SavedOutcome(
     CampaignSummary Campaign, int OutcomeId, bool CompletedVisit, IReadOnlyList<CampaignOutcomeSummary> Choices);
 
+/// <summary>What a rep asked Head Office on a call to change about the ranges of a chain.</summary>
+/// <param name="IsWaiting">Whether Head Office has still to decide it. Until then the rep can take changes off.</param>
+/// <param name="Changes">The ranges to assign first, each group by name.</param>
+internal sealed record SavedRangeReview(bool IsWaiting, IReadOnlyList<SavedRangeChange> Changes);
+
+/// <param name="Name">Null when the reader may not see the range.</param>
+internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind);
+
 /// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
 ///     reps' local time.
@@ -45,6 +53,7 @@ internal sealed record LinkedCall(int Id, CallChannel Channel, DateTimeOffset At
 ///     correct it. IsAssigned says whether the location is the reader's now. At is in the reps' local time.
 ///     Original is the call that a follow-up adds to, or null when the reader may not see it. FollowUps are the ones
 ///     that add to this call, earliest first. OneOff is the single one-off visit that the call was for, or null.
+///     RangeReview is null when the call proposed no range changes.
 /// </summary>
 internal sealed record SavedCallRecord(
     int Id,
@@ -59,6 +68,7 @@ internal sealed record SavedCallRecord(
     IReadOnlyList<SavedCompetitorNote> CompetitorNotes,
     IReadOnlyList<SavedOutcome> Outcomes,
     OneOffSummary? OneOff,
+    SavedRangeReview? RangeReview,
     IReadOnlyList<RecordedOrder> Orders,
     bool IsFollowUp,
     LinkedCall? Original,
@@ -326,10 +336,37 @@ internal sealed class SavedRecordStore(
             call.OneOffVisitId is { } oneOffId
                 ? await db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
                 : null,
+            await ReadRangeReviewAsync(callId, repId, cancellationToken),
             orders,
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),
             [.. links.Where(link => link.Id != call.FollowUpOfId)]);
+    }
+
+    private async Task<SavedRangeReview?> ReadRangeReviewAsync(
+        int callId, string repId, CancellationToken cancellationToken)
+    {
+        IQueryable<ProductRange> nameable = products.NameableTo(repId);
+        var proposal = await db.RangeProposals.AsNoTracking()
+            .Where(p => p.CallId == callId)
+            .Select(p => new
+            {
+                IsWaiting = p.DecidedAtUtc == null,
+                Changes = p.Changes.Select(change => new SavedRangeChange(
+                    change.RangeId,
+                    nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
+                    change.Kind)).ToList()
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        return proposal is null
+            ? null
+            : new SavedRangeReview(
+                proposal.IsWaiting,
+                [
+                    .. proposal.Changes.OrderBy(change => change.Kind)
+                        .ThenBy(change => change.Name is null)
+                        .ThenBy(change => change.Name, StringComparer.OrdinalIgnoreCase)
+                ]);
     }
 
     /// <summary>Reads a submitted order, or returns null when it is a draft or the rep may not see it.</summary>

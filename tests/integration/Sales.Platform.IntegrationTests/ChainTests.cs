@@ -76,7 +76,7 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         return [.. branches];
     }
 
-    // Nothing in the site agrees or proposes a Range yet, so these are saved directly.
+    // Nothing in the site agrees a Range yet, so these are saved directly.
     private async Task AgreeAsync(int master, string repId, int closedForAWhile, int closedForGood, DateOnly lastDay)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
