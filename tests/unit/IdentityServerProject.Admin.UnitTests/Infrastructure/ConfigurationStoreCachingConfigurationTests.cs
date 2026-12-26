@@ -135,6 +135,31 @@ public class ConfigurationStoreCachingConfigurationTests
         Assert.Equal(4, spyCache.RemovedKeys.Count);
     }
 
+    [Fact]
+    public async Task DuendeConfigurationStoreCacheInvalidator_InvalidateCorsOriginsAsync_DeduplicatesTrimmedAndLowercasedKeys()
+    {
+        var spyCache = new RecordingHybridCache();
+        var invalidator = new DuendeConfigurationStoreCacheInvalidator(spyCache);
+
+        await invalidator.InvalidateCorsOriginsAsync(
+        [
+            "  https://SPA.Example.Test  ",
+            "https://SPA.Example.Test",
+            "  https://spa.example.test ",
+            "https://spa.example.test",
+            "   ",
+            ""
+        ]);
+
+        string corsEntryTypeName = typeof(CachingCorsPolicyService<CorsPolicyService>.CorsCacheEntry).FullName!;
+        string expectedOriginal = $"IS:{corsEntryTypeName}-https://SPA.Example.Test";
+        string expectedLower = $"IS:{corsEntryTypeName}-https://spa.example.test";
+
+        Assert.Equal(2, spyCache.RemovedKeys.Count);
+        Assert.Contains(expectedOriginal, spyCache.RemovedKeys);
+        Assert.Contains(expectedLower, spyCache.RemovedKeys);
+    }
+
     private sealed class RecordingHybridCache : HybridCache
     {
         public List<string> RemovedKeys { get; } = [];
