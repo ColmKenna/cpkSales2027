@@ -265,6 +265,13 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
         </form>
     }
 </section>
+<section class="card" id="warehouse-stock">
+    <h2>Warehouse stock</h2>
+    <p>Record On Hand stock and dated Incoming deliveries in this product's Unit of Measure to drive Short Products and Stock Allocation live.</p>
+    <div class="actions">
+        <a class="btn btn-secondary" asp-page="./ProductStock" asp-route-productId="@Model.ProductId">Record On Hand &amp; Incoming stock</a>
+    </div>
+</section>
 <section class="card">
     <h2>Replacements</h2>
     <p>A link shows on both products. Reps and customers see what replaces a product once it is Discontinuing or in Run-out, and never while it is Active.</p>
