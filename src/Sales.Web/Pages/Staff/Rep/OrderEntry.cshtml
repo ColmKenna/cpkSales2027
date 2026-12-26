@@ -38,6 +38,35 @@
         </div>
     }
 
+    // One list on the order pad. The first product that "Show more products" adds is found by its place in the list.
+    private async Task WriteProductsAsync(RepProductDto[] products, bool hasMore, string idPrefix, string? rangeName = null)
+    {
+        <ul class="products" role="list">
+            @for (int i = 0; i < products.Length; i++)
+            {
+                RepProductDto product = products[i];
+                <li id="product-@product.Id">
+                    <div id="@idPrefix-@i">
+                        <strong>@product.Name</strong> @product.Sku
+                        <partial name="_LinePrice" model="Model.PriceOnOrder(product)" />
+                        <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
+                        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
+                    </div>
+                    @{ await WriteQuantityButtonsAsync(product); }
+                    <partial name="_Replacements" model="Model.ListReplacements(product)" />
+                </li>
+            }
+        </ul>
+        @if (hasMore && Model.Pages < CallLimits.MaxProductPages)
+        {
+            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
+               asp-fragment="@idPrefix-@products.Length" aria-label="@(rangeName is null ? null : $"Show more products in {rangeName}")">Show more products</a>
+        }
+    }
+
+    private static string CountProducts(int count, bool hasMore) =>
+        hasMore ? $"Showing the first {count} products" : count == 1 ? "1 product" : $"{count} products";
+
     private async Task WriteFreeButtonAsync(RepProductDto product)
     {
         if (!Model.CanGiveFree(product))
@@ -154,30 +183,34 @@
             }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
-        <p role="status">@(found.Items.Length == 0
-                ? string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'"
-            : found.HasMore ? $"Showing the first {found.Items.Length} products."
-            : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
-        <ul class="products" role="list">
-            @for (int i = 0; i < found.Items.Length; i++)
-            {
-                RepProductDto product = found.Items[i];
-                <li id="product-@product.Id">
-                    <div id="found-@i">
-                        <strong>@product.Name</strong> @product.Sku
-                        <partial name="_LinePrice" model="Model.PriceOnOrder(product)" />
-                        <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
-                        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
-                    </div>
-                    @{ await WriteQuantityButtonsAsync(product); }
-                    <partial name="_Replacements" model="Model.ListReplacements(product)" />
-                </li>
-            }
-        </ul>
-        @if (found.HasMore && Model.Pages < CallLimits.MaxProductPages)
+        @foreach (AgreedProductsDto range in Model.AgreedSections)
         {
-            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
-               asp-fragment="found-@found.Items.Length">Show more products</a>
+            <details class="agreed-products" id="agreed-@range.RangeId" open>
+                <summary>
+                    <h3>@range.Name</h3>
+                    <span>Agreed Range · @CountProducts(range.Items.Length, range.HasMore)</span>
+                </summary>
+                @if (range.Items.Length == 0)
+                {
+                    <p>Its products are listed above or can't be ordered now.</p>
+                }
+                else
+                {
+                    await WriteProductsAsync(range.Items, range.HasMore, $"agreed-{range.RangeId}", range.Name);
+                }
+            </details>
+        }
+        @if (Model.AgreedSections.Length > 0)
+        {
+            <h3>Other products</h3>
+        }
+        <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.HasMore)
+            : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
+            : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
+        @{ await WriteProductsAsync(found.Items, found.HasMore, "found"); }
+        @if (Model.AgreedSections.Length > 0 && !Model.IsNarrowed)
+        {
+            <script src="~/js/agreed-products.js" asp-append-version="true" defer></script>
         }
     </section>
 }
