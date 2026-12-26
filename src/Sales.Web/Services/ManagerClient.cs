@@ -10,6 +10,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
     private const string AbsencesPath = "/api/v1/staff/manager/absences";
     private const string TeamCoversPath = "/api/v1/staff/manager/team-covers";
+    private const string TeamVisitsPath = "/api/v1/staff/manager/visits";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -58,6 +59,29 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     /// <summary>Reads which of the manager's reps cover for another team, because another manager decided so.</summary>
     internal Task<ApiCallResult<TeamCoversDto>> GetTeamCoversAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<TeamCoversDto>(TeamCoversPath, cancellationToken);
+
+    /// <summary>Reads what needs attention in the visits, for each rep or for each region.</summary>
+    /// <param name="everywhere">Whether to count what is outside the manager's area too.</param>
+    internal Task<ApiCallResult<TeamVisitOverviewDto>> GetTeamVisitsAsync(
+        bool byRegion, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamVisitOverviewDto>(
+            QueryHelpers.AddQueryString(TeamVisitsPath, new Dictionary<string, string?>
+            {
+                ["byRegion"] = byRegion ? "true" : null, ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
+
+    /// <summary>Reads what is behind one line of that. Without a rep and a region, that is the line for no rep.</summary>
+    internal Task<ApiCallResult<TeamVisitDetailsDto>> GetTeamVisitDetailsAsync(
+        string? repId, int? regionId, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamVisitDetailsDto>(
+            QueryHelpers.AddQueryString($"{TeamVisitsPath}/details", new Dictionary<string, string?>
+            {
+                ["repId"] = repId,
+                ["regionId"] = regionId?.ToString(CultureInfo.InvariantCulture),
+                ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
 
     /// <summary>Reads every current rep, and the absences that have not ended.</summary>
     internal Task<ApiCallResult<AbsencePageDto>> GetAbsencesAsync(CancellationToken cancellationToken) =>

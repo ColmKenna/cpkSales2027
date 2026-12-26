@@ -3,6 +3,7 @@
 @model Sales.Web.Pages.Staff.Rep.HomeModel
 @{
     ViewData["Title"] = "Rep home";
+    TodaysVisitDto[] planned = Model.Home.Today.Visits;
 }
 
 <p class="eyebrow">Field salesperson</p>
@@ -67,19 +68,34 @@
     <p>
         <time datetime="@Model.Home.Today.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Home.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
     </p>
-    @if (Model.Home.Today.Visits.Length == 0)
+    @if (planned.Length == 0)
     {
         <p>You have no visits scheduled for today.</p>
     }
-    <div class="towns">
-        @foreach (IGrouping<int, TodaysVisitDto> town in Model.Home.Today.Visits.GroupBy(visit => visit.Town.Id))
+    else if (planned.Length > 1)
+    {
+        <p>Use Move up and Move down to choose your visit sequence<span id="drag-help" hidden>, or drag a visit to its place</span>.</p>
+    }
+    @if (Model.NotMoved is not null)
+    {
+        <div class="alert alert-error planner-message" role="alert">@Model.NotMoved</div>
+    }
+    @if (Model.Moved is not null)
+    {
+        <div class="alert alert-success planner-message" id="visit-moved" role="status">@Model.Moved</div>
+    }
+    <div class="towns" id="visit-sequence">
+        @foreach (TownStop town in Model.Home.Today.Towns)
         {
-            <h3>@town.First().Town.Name, @town.First().Town.County</h3>
-            <ul class="visits" role="list">
-                @foreach (TodaysVisitDto visit in town)
+            <h3>@town.Town.Name, @town.Town.County</h3>
+            <ol class="visits" role="list">
+                @for (int i = 0; i < town.Visits.Count; i++)
                 {
-                    <li>
-                        <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                    TodaysVisitDto visit = town.Visits[i];
+                    int number = town.FirstNumber + i;
+                    bool canMove = planned.Length > 1 && visit.MadeAt is null;
+                    <li id="@HomeModel.VisitId(visit.LocationId)" data-visit="@visit.LocationId" draggable="@(canMove ? "true" : null)">
+                        @(number). <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
                         <div>@visit.Customer</div>
                         @if (visit.RoleText is { } role)
                         {
@@ -97,9 +113,24 @@
                         {
                             <partial name="_RecordedActivity" model="activity" />
                         }
+                        @if (canMove)
+                        {
+                            <form method="post" class="actions">
+                                <input type="hidden" name="locationId" value="@visit.LocationId" />
+                                <input type="hidden" name="day" value="@PlannerModel.Iso(Model.Home.Today.Date)" />
+                                <button type="submit" class="btn btn-secondary" name="beforeId" id="@HomeModel.MoveId(visit.LocationId, isUp: true)"
+                                        asp-page-handler="Sequence" asp-route-isUp="true"
+                                        value="@(number > 1 ? planned[number - 2].LocationId : null)" disabled="@(number == 1)"
+                                        aria-label="Move up @visit.Location">Move up</button>
+                                <button type="submit" class="btn btn-secondary" name="beforeId" id="@HomeModel.MoveId(visit.LocationId, isUp: false)"
+                                        asp-page-handler="Sequence" asp-route-isUp="false"
+                                        value="@(number + 1 < planned.Length ? planned[number + 1].LocationId : null)" disabled="@(number == planned.Length)"
+                                        aria-label="Move down @visit.Location">Move down</button>
+                            </form>
+                        }
                     </li>
                 }
-            </ul>
+            </ol>
         }
     </div>
     <h3>@(Model.Home.Today.Visits.Length == 0 ? "Calls and Orders" : "Other Calls and Orders")</h3>
@@ -181,3 +212,13 @@
     }
     <p class="actions"><a class="btn btn-secondary" asp-page="./Planner">Open Planner</a></p>
 </section>
+@if (planned.Length > 1)
+{
+    @* The script fills this in when a visit is dropped in another place. *@
+    <form method="post" id="dropped-visit" hidden asp-page-handler="Sequence">
+        <input type="hidden" name="locationId" />
+        <input type="hidden" name="day" value="@PlannerModel.Iso(Model.Home.Today.Date)" />
+        <input type="hidden" name="beforeId" />
+    </form>
+    <script src="~/js/visit-sequence.js" asp-append-version="true" defer></script>
+}

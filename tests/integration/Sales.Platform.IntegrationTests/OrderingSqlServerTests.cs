@@ -934,6 +934,20 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         TeamCovers told = await teamCovers.ReadAsync("other-manager");
         Assert.False(told.NeedsArea);
         Assert.Empty(told.Covers);
+
+        // The overview translates to SQL, and has the visits at the rep who covers them.
+        var teamReps = new RepStore(db);
+        var teamDays = new RepWorkingDayStore(db, teamReps);
+        var team = new TeamVisitStore(
+            db, CoverageOn(db), areas, new LocationSetupStore(db), teamDays,
+            new PlannedAbsenceStore(db, teamReps, teamDays, visits, TimeProvider.System), calendar);
+        await db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.EndsOn, today.AddDays(10)));
+        TeamVisitOverview overview = await team.SummarizeAsync("other-manager", byRegion: false, everywhere: false);
+        Assert.Equal(0, overview.Unassigned);
+        Assert.Equal(ids.Length, overview.Rows.Single(row => row.RepId == "rep-b").DueSoon);
+        Assert.Equal(shops.Count, Assert.Single(
+            (await team.SummarizeAsync("other-manager", byRegion: true, everywhere: false)).Rows).DueSoon);
+        await db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.EndsOn, today.AddDays(20)));
         var planner = new PlannerStore(
             db, new LocationSetupStore(db), new RepWorkingDayStore(db, new RepStore(db)), calendar);
         RepPlanner covering = await planner.ReadAsync("rep-b", null);

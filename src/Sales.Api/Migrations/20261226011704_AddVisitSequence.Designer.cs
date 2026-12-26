@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226011508_CoverRepProductSearch")]
-partial class _20261226011508_CoverRepProductSearch
+[Migration("20261226011704_AddVisitSequence")]
+partial class _20261226011704_AddVisitSequence
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226011508_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2150,6 +2146,9 @@ partial class _20261226011508_CoverRepProductSearch
 
                 b.Property<DateOnly?>("ScheduledOn")
                     .HasColumnType("date");
+
+                b.Property<int?>("SequenceNumber")
+                    .HasColumnType("int");
 
                 b.Property<DateTime?>("SettledAtUtc")
                     .HasColumnType("datetime2");

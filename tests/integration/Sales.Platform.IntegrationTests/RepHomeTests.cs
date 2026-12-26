@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
@@ -112,6 +113,51 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
     }
 
     [Fact]
+    public async Task Should_KeepTheVisitSequence_When_TheRepMovesAVisit()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        int second;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            Location first = (await db.Locations.FindAsync([shop], TestContext.Current.CancellationToken))!;
+            second = (await new CustomerStore(db).AddLocationAsync(first.CustomerId, "Zoe's", first.TownId)).Location!.Id;
+        }
+
+        await site.AssignAsync(second, rep.Subject);
+        await AddVisitAsync(shop, today.AddDays(-3), today.AddDays(5), today);
+        using HttpClient browser = site.Browser(rep);
+        Assert.DoesNotContain("Move up", await browser.GetStringAsync(Page));
+        await AddVisitAsync(second, today.AddDays(-3), today.AddDays(5), today);
+        string page = await ReadAsync(browser, Page);
+        Assert.Matches("1\\. <a .*2\\. <a [^>]*>Zoe's</a>", page.ReplaceLineEndings(" "));
+
+        page = await MoveAsync(second, $"{shop}", $"{today:yyyy-MM-dd}", $"visit-{second}-down", "&isUp=true");
+        Assert.Contains("Zoe's is now visit 1 of 2.", page);
+        Assert.Matches("1\\. <a [^>]*>Zoe's</a>.*2\\. <a ", page.ReplaceLineEndings(" "));
+        page = await MoveAsync(second, "", $"{today:yyyy-MM-dd}", $"visit-{second}-up", "&isUp=false");
+        Assert.Contains("Zoe's is now visit 2 of 2.", page);
+        page = await MoveAsync(second, $"{shop}", $"{today:yyyy-MM-dd}", $"visit-{second}");
+
+        // The page was opened yesterday.
+        page = await MoveAsync(second, $"{shop}", $"{today.AddDays(-1):yyyy-MM-dd}", "today");
+        Assert.Contains("nothing was moved", page);
+        Assert.DoesNotContain("is now visit", page);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(
+            browser, $"{Page}?handler=Sequence", page, ("locationId", $"{second}")));
+
+        async Task<string> MoveAsync(int location, string before, string day, string place, string button = "")
+        {
+            using HttpResponseMessage response = await PostAsync(browser, $"{Page}?handler=Sequence{button}", page,
+                ("locationId", $"{location}"), ("beforeId", before), ("day", day));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal($"{Page}#{place}", response.Headers.Location!.ToString());
+            return await ReadAsync(browser, Page);
+        }
+    }
+
+    [Fact]
     public async Task Should_RefuseTheDay_When_TheCallerIsNotARep()
     {
         using HttpClient anonymous = site.Api();
@@ -119,6 +165,7 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
 
         using HttpClient manager = site.Api(site.CreateAccount(["Sales Manager", "Head Office User"]));
         await AssertStatusAsync(HttpStatusCode.Forbidden, manager.GetAsync(Endpoint));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, manager.PutAsJsonAsync($"{Endpoint}/visits/1/sequence", new { }));
 
         StaffSite.Account former = site.CreateAccount(["Field Salesperson"]);
         using HttpClient browser = site.Browser(former);
