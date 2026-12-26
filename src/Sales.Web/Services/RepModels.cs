@@ -223,7 +223,12 @@ public sealed record RepHomeDto(
 /// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 public sealed record RepLocationMatchDto(
     int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
-    bool IsFinishing);
+    bool IsFinishing)
+{
+    /// <summary>Whether it is no customer's yet.</summary>
+    public bool IsProspect { get; init; }
+}
+
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -334,6 +339,12 @@ public sealed record RepLocationDto(
     ChainDto? Chain,
     LocationActivityDto[] Recent)
 {
+    /// <summary>Whether it is no customer's yet. The first accepted order changes that.</summary>
+    public bool IsProspect { get; init; }
+
+    /// <summary>The prospect that the signed-in rep saved and that this is the Location of, or null.</summary>
+    public int? ProspectId { get; init; }
+
     /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
     public bool CanRecord => IsAssigned && !Location.IsClosed;
 
@@ -672,6 +683,9 @@ public sealed record DraftOrderDto(
 {
     public bool IsPending => State == "Pending";
 
+    /// <summary>Whether the Location is a prospect's, which accepting the Order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+
     /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
     public OrderingMasterDto? OrderedBy { get; init; }
 
@@ -894,6 +908,9 @@ public sealed record SavedOrderRecordDto(
     SavedOrderLineDto[] Lines,
     OrderOfferDto[] Offers)
 {
+    /// <summary>Whether the Location is a prospect's, which accepting an Order makes a customer's.</summary>
+    public bool IsProspect { get; init; }
+
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
 

@@ -627,6 +627,10 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     padding-left: .5rem;
 }
 
+main > .notice {
+    margin: .75rem 0 1rem;
+}
+
 /* Keeps a row short where the table scrolls sideways on a phone. */
 .table .notice {
     min-width: 14rem;

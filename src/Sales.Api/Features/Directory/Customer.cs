@@ -4,8 +4,18 @@ namespace Sales.Api.Features.Directory;
 internal sealed class Customer
 {
     public int Id { get; init; }
-    public required string Name { get; init; }
-    public required string NormalizedName { get; init; }
+    public required string Name { get; set; }
+    public required string NormalizedName { get; set; }
+
+    /// <summary>
+    ///     Whether it has not become a customer yet. It is here only so that a rep can record calls and take orders at its
+    ///     one location, and is in no list of customers. Its name need not be unique until it becomes one.
+    /// </summary>
+    public bool IsProspect { get; set; }
+
+    /// <param name="name">One that no other customer has.</param>
+    public void BecomeCustomer(string name, string normalizedName) =>
+        (Name, NormalizedName, IsProspect) = (name, normalizedName, false);
 }
 
 /// <summary>
@@ -19,8 +29,8 @@ internal sealed class Location
     public Customer Customer { get; init; } = null!;
     public required int TownId { get; init; }
     public Town Town { get; init; } = null!;
-    public required string Name { get; init; }
-    public required string NormalizedName { get; init; }
+    public required string Name { get; set; }
+    public required string NormalizedName { get; set; }
 
     /// <summary>
     ///     One of the location's contacts, or null while it has none. They stay here when they are marked inactive,

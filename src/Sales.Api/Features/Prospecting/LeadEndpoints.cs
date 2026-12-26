@@ -17,7 +17,8 @@ internal static class LeadEndpoints
             .BindConfiguration(LeadOptions.SectionName)
             .ValidateDataAnnotations()
             .ValidateOnStart();
-        return services.AddScoped<LeadStore>().AddScoped<ProspectStore>().AddScoped<DuplicateStore>();
+        return services.AddScoped<LeadStore>().AddScoped<ProspectStore>()
+            .AddScoped<ProspectLocationStore>().AddScoped<DuplicateStore>();
     }
 
     public static void MapLeadEndpoints(this RouteGroupBuilder rep)

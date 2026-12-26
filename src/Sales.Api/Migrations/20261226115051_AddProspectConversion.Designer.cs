@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226114552_CoverRepProductSearch")]
-partial class _20261226114552_CoverRepProductSearch
+[Migration("20261226115051_AddProspectConversion")]
+partial class _20261226115051_AddProspectConversion
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226114552_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -878,6 +874,9 @@ partial class _20261226114552_CoverRepProductSearch
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<bool>("IsProspect")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -892,7 +891,8 @@ partial class _20261226114552_CoverRepProductSearch
                 b.HasKey("Id");
 
                 var index = b.HasIndex("NormalizedName")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("IsProspect = 0");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
@@ -1641,6 +1641,12 @@ partial class _20261226114552_CoverRepProductSearch
                 b.Property<DateTime?>("ClosedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<DateTime?>("ConvertedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int?>("ConvertedByOrderId")
+                    .HasColumnType("int");
+
                 b.Property<string>("CoveredById")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
@@ -1656,6 +1662,9 @@ partial class _20261226114552_CoverRepProductSearch
                     .HasColumnType("float");
 
                 b.Property<int?>("LeadId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("LocationId")
                     .HasColumnType("int");
 
                 b.Property<int?>("LocationTypeId")
@@ -1700,6 +1709,8 @@ partial class _20261226114552_CoverRepProductSearch
 
                 b.HasKey("Id");
 
+                b.HasIndex("ConvertedByOrderId");
+
                 b.HasIndex("CoveredById");
 
                 b.HasIndex("DuplicateOfId");
@@ -1707,6 +1718,10 @@ partial class _20261226114552_CoverRepProductSearch
                 b.HasIndex("LeadId")
                     .IsUnique()
                     .HasFilter("[LeadId] IS NOT NULL");
+
+                b.HasIndex("LocationId")
+                    .IsUnique()
+                    .HasFilter("[LocationId] IS NOT NULL");
 
                 b.HasIndex("LocationTypeId");
 
@@ -3631,6 +3646,11 @@ partial class _20261226114552_CoverRepProductSearch
 
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
             {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany()
+                    .HasForeignKey("ConvertedByOrderId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveredBy")
                     .WithMany()
                     .HasForeignKey("CoveredById")
@@ -3644,6 +3664,11 @@ partial class _20261226114552_CoverRepProductSearch
                 b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
                     .WithOne("Prospect")
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LocationId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.LocationType", "LocationType")
@@ -3665,6 +3690,8 @@ partial class _20261226114552_CoverRepProductSearch
                 b.Navigation("CoveredBy");
 
                 b.Navigation("DuplicateOf");
+
+                b.Navigation("Location");
 
                 b.Navigation("LocationType");
 

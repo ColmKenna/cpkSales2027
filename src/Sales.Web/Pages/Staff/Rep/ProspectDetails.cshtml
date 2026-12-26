@@ -4,6 +4,7 @@
 @{
     ProspectRecordDto prospect = Model.Prospect;
     ViewData["Title"] = prospect.Name;
+    bool isCustomer = prospect.CustomerSince is not null, isOpen = prospect.Outcome is null && !isCustomer;
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -23,12 +24,32 @@
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
 }
+@if (isOpen)
+{
+    <form method="post" class="actions" asp-page="./ProspectDetails" asp-page-handler="Open" asp-route-prospectId="@prospect.Id">
+        <button class="btn btn-primary" type="submit" name="Next" value="@ProspectDetailsModel.RecordCall">Record Call</button>
+        <button class="btn btn-secondary" type="submit" name="Next" value="@ProspectDetailsModel.NewOrder">New Order</button>
+    </form>
+    <p>It becomes a customer when its first Order is accepted.@if (prospect.LocationId is { } records) { <text> <a asp-page="./LocationHub" asp-route-locationId="@records">See its Calls and Orders</a></text> }</p>
+}
+@if (prospect.CustomerSince is { } since)
+{
+    <div class="notice">
+        <span>
+            <strong>A customer since @VisitDueDto.Format(since).</strong>
+            Its first Order was accepted then. <a asp-page="./LocationHub" asp-route-locationId="@prospect.LocationId">Open its Location</a>
+        </span>
+    </div>
+}
 @if (prospect.Outcome is not null)
 {
     <section class="card" id="outcome">
         <h2>Decided by Head Office</h2>
         <partial name="_ProspectOutcome" model="prospect.Outcome" />
     </section>
+}
+@if (prospect.Outcome is not null || (isCustomer && prospect.ToComplete.Length == 0))
+{
     <section class="card">
         <h2>Details</h2>
         <dl class="summary">
@@ -49,11 +70,15 @@ else
         {
             <p><strong>To complete:</strong> @prospect.ToCompleteText. You can save some now and the rest later.</p>
         }
+        @if (isCustomer)
+        {
+            <p>You can add what is missing. Ask Head Office to change what is here already.</p>
+        }
         <input type="hidden" asp-for="Revision" />
         <div class="form-row">
             <div class="field">
                 <label asp-for="Address">Address</label>
-                <textarea asp-for="Address" rows="3" maxlength="@ProspectRules.MaxAddressLength"
+                <textarea asp-for="Address" rows="3" readonly="@(isCustomer && prospect.Details.Address is not null)" maxlength="@ProspectRules.MaxAddressLength"
                           aria-describedby="address-hint address-error" aria-invalid="@Invalid(nameof(Model.Address))"></textarea>
                 <small id="address-hint">Such as the street and the Eircode. The town is saved already.</small>
                 <span id="address-error" asp-validation-for="Address"></span>
@@ -62,7 +87,7 @@ else
         <div class="form-row">
             <div class="field">
                 <label asp-for="MainContact">Main Contact</label>
-                <input asp-for="MainContact" autocomplete="off" maxlength="@CustomerDirectory.MaxNameLength"
+                <input asp-for="MainContact" autocomplete="off" readonly="@(isCustomer && prospect.Details.MainContact is not null)" maxlength="@CustomerDirectory.MaxNameLength"
                        aria-describedby="contact-hint contact-error" aria-invalid="@Invalid(nameof(Model.MainContact))" />
                 <small id="contact-hint">The name of the person to deal with.</small>
                 <span id="contact-error" asp-validation-for="MainContact"></span>
@@ -72,8 +97,12 @@ else
             <div class="field">
                 <label asp-for="LocationTypeId">Location Type</label>
                 <select asp-for="LocationTypeId" aria-describedby="@(prospect.LocationTypes.Length == 0 ? "type-hint type-error" : "type-error")" aria-invalid="@Invalid(nameof(Model.LocationTypeId))">
-                    <option value="">Not chosen</option>
-                    @foreach (TypeChoiceDto type in prospect.LocationTypes)
+                    @if (!isCustomer || prospect.Details.LocationTypeId is null)
+                    {
+                        <option value="">Not chosen</option>
+                    }
+                    @foreach (TypeChoiceDto type in prospect.LocationTypes.Where(type =>
+                        !isCustomer || prospect.Details.LocationTypeId is null || type.Id == prospect.Details.LocationTypeId))
                     {
                         <option value="@type.Id">@type.Label</option>
                     }
@@ -113,7 +142,7 @@ else
             }
         </ol>
     }
-    @if (prospect.Outcome is null)
+    @if (isOpen)
     {
         <details class="revert" open="@Model.IsRating">
             <summary>Change Susceptibility</summary>

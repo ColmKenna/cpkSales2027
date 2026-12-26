@@ -80,14 +80,14 @@
                 </tr>
                 <tr>
                     <th scope="row">Orders</th>
-                    <td>None</td>
+                    <td>@prospect.OrdersText</td>
                     @foreach (LocationMatchDto match in review.Locations)
                     {
                         <td>@match.Orders.Text</td>
                     }
-                    @foreach (ProspectMatchDto _ in review.Prospects)
+                    @foreach (ProspectMatchDto match in review.Prospects)
                     {
-                        <td>None</td>
+                        <td>@match.Prospect.OrdersText</td>
                     }
                 </tr>
                 <tr>
@@ -151,13 +151,20 @@
 </section>
 <form method="post" class="card duplicate-decision" asp-page="./DecideDuplicate" asp-route-prospectId="@prospect.Id">
     <h2>What is this Prospect?</h2>
-    <p>A decision can't be changed here afterwards.</p>
+    @if (review.CustomerSince is { } since)
+    {
+        <p>It became a customer on @OrderingPatternDto.Format(since), when its first Order was accepted. Two customers can't be joined here, so you can only take it off the Worklist.</p>
+    }
+    else
+    {
+        <p>A decision can't be changed here afterwards.@(prospects.Any(p => p.HasRecords) ? " Calls and Orders at a Prospect that is closed move to the one that it is." : null)</p>
+    }
     <span id="decision-error" asp-validation-for="Decision"></span>
     @foreach (int id in review.Locations.Select(match => match.MatchId).Concat(review.Prospects.Select(match => match.MatchId)))
     {
         <input type="hidden" name="Matches" value="@id" />
     }
-    @foreach (LocationMatchDto match in review.Locations)
+    @foreach (LocationMatchDto match in review.CustomerSince is null ? review.Locations : [])
     {
         string owner = match.OwnerName ?? "nobody";
         <input type="hidden" name="Owners" value="@DecideDuplicateModel.Own(match.MatchId, match.OwnerId)" />
@@ -205,8 +212,15 @@
         </fieldset>
     }
     <fieldset class="choices" aria-describedby="decision-error">
-        <legend>It is none of these</legend>
-        @Choice(DecideDuplicateModel.IsNew, "It is new", $"{rep} goes on with the Prospect, and it leaves the Worklist.")
+        <legend>@(review.CustomerSince is null ? "It is none of these" : "Leave both as they are")</legend>
+        @if (review.CustomerSince is null)
+        {
+            @Choice(DecideDuplicateModel.IsNew, "It is new", $"{rep} goes on with the Prospect, and it leaves the Worklist.")
+        }
+        else
+        {
+            @Choice(DecideDuplicateModel.IsNew, "Keep them as two customers", "It leaves the Worklist, and nothing else changes.")
+        }
     </fieldset>
     <div class="actions">
         <button class="btn btn-primary" type="submit">Save decision</button>

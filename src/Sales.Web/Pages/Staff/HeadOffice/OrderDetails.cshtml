@@ -31,6 +31,14 @@
 <section class="card">
     <h2>@order.StateName</h2>
     <p>@order.StateText</p>
+    @if (order is { IsProspect: true, State: "Pending" })
+    {
+        <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
+    }
+    else if (order.Prospect is { IsFirstOrder: true })
+    {
+        <p>First Order: accepting it made this Prospect a customer.</p>
+    }
     @if (order.DespatchWindow is not null)
     {
         <div class="actions despatch">
@@ -40,11 +48,33 @@
     <dl class="summary">
         <dt>Location</dt>
         <dd>
-            <a asp-page="./LocationDetails" asp-route-customerId="@order.Customer.Id" asp-route-locationId="@location.Id">@location.Name</a>,
+            @if (order.IsProspect)
+            {
+                @:@location.Name,
+            }
+            else
+            {
+                <a asp-page="./LocationDetails" asp-route-customerId="@order.Customer.Id" asp-route-locationId="@location.Id">@location.Name</a>@:,
+            }
             @location.Town.Name, @location.Town.County
         </dd>
-        <dt>Customer</dt>
-        <dd><a asp-page="./CustomerDetails" asp-route-customerId="@order.Customer.Id">@order.Customer.Name</a></dd>
+        @if (order.Prospect is { } prospect)
+        {
+            <dt>Address</dt>
+            <dd class="typed">@(prospect.Address ?? "Not entered yet")</dd>
+        }
+        @if (order is { IsProspect: true, Prospect: { } details })
+        {
+            <dt>Main Contact</dt>
+            <dd>@(details.MainContact ?? "Not entered yet")</dd>
+            <dt>Location Type</dt>
+            <dd>@(details.LocationType ?? "Not entered yet")</dd>
+        }
+        else
+        {
+            <dt>Customer</dt>
+            <dd><a asp-page="./CustomerDetails" asp-route-customerId="@order.Customer.Id">@order.Customer.Name</a></dd>
+        }
         @if (order.OrderedBy is { } master)
         {
             <dt>Ordered by</dt>

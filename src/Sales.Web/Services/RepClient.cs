@@ -510,6 +510,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.PutJsonAsync<ProspectRatingDto>(
             ProspectPath(prospectId) + "/susceptibility", new { susceptibility, notes }, cancellationToken);
 
+    /// <summary>
+    ///     Finds the Location of a prospect for Calls and Orders, or makes it the first time. It is a conflict when Head Office
+    ///     closed the prospect or when the Location is no longer the signed-in rep's.
+    /// </summary>
+    internal Task<ApiCallResult<ProspectLocationDto>> OpenProspectLocationAsync(
+        int prospectId, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ProspectLocationDto>(ProspectPath(prospectId) + "/location", new { }, cancellationToken);
+
     /// <summary>Finds active towns in any county, whether or not the rep covers them.</summary>
     internal Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
         _sender.GetAsync<TownMatchesDto>(
