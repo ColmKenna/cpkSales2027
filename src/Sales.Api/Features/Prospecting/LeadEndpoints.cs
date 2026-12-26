@@ -9,13 +9,23 @@ internal static class LeadEndpoints
     /// <param name="SubmissionId">New for each lead. Sending the same one again saves nothing more.</param>
     private sealed record CaptureLead(Guid SubmissionId, string? Description, string? Source, DateOnly? ActionableFrom);
 
-    public static IServiceCollection AddProspectingFeature(this IServiceCollection services) =>
-        services.AddScoped<LeadStore>();
+    private sealed record CloseLead(string? Reason);
+
+    public static IServiceCollection AddProspectingFeature(this IServiceCollection services)
+    {
+        services.AddOptions<LeadOptions>()
+            .BindConfiguration(LeadOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        return services.AddScoped<LeadStore>();
+    }
 
     public static void MapLeadEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapGet("/leads", ListAsync);
         rep.MapPost("/leads", CaptureAsync);
+        rep.MapPost("/leads/{id:int}/follow-up", FollowUpAsync);
+        rep.MapPost("/leads/{id:int}/closure", CloseAsync);
     }
 
     private static async Task<IResult> ListAsync(
@@ -47,6 +57,25 @@ internal static class LeadEndpoints
             ? Results.Ok(saved)
             : Results.Conflict();
     }
+
+    /// <summary>Answers 409 when the lead is scheduled or dead.</summary>
+    private static async Task<IResult> FollowUpAsync(
+        int id, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken) =>
+        Describe(await store.FollowUpAsync(user.FindFirstValue("sub")!, id, cancellationToken));
+
+    /// <summary>Answers 409 when the lead was closed before with another reason.</summary>
+    private static async Task<IResult> CloseAsync(
+        int id, CloseLead request, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken) =>
+        request.Reason?.Trim() is { Length: > 0 and <= LeadRules.MaxTextLength } reason
+            ? Describe(await store.CloseAsync(user.FindFirstValue("sub")!, id, reason, cancellationToken))
+            : Refuse(nameof(request.Reason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
+
+    private static IResult Describe(LeadChange change) => change switch
+    {
+        { Lead: null } => Results.NotFound(),
+        { IsSaved: false } => Results.Conflict(),
+        _ => Results.Ok(change.Lead)
+    };
 
     private static IResult Refuse(string field, string problem) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });

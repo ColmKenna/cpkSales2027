@@ -453,6 +453,16 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<LeadDto>> CaptureLeadAsync(CaptureLeadDto lead, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<LeadDto>(RepLeadsPath, lead, cancellationToken);
 
+    /// <summary>Records that the rep followed up a lead today. It is a conflict when the lead is scheduled or dead.</summary>
+    internal Task<ApiCallResult<LeadDto>> FollowUpLeadAsync(int id, CancellationToken cancellationToken) =>
+        _sender.PostAsync<LeadDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/follow-up"), cancellationToken);
+
+    /// <summary>Marks a lead dead. It is a conflict when it was closed before with another reason.</summary>
+    internal Task<ApiCallResult<LeadDto>> CloseLeadAsync(int id, string reason, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<LeadDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/closure"), new { reason }, cancellationToken);
+
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");
 

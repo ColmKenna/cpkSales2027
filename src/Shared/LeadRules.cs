@@ -3,7 +3,7 @@ namespace Sales;
 /// <summary>The rules that Sales.Api and Sales.Web share for Leads.</summary>
 internal static class LeadRules
 {
-    /// <summary>For what the Lead is about, and for where it came from.</summary>
+    /// <summary>For what the Lead is about, for where it came from and for why it was closed.</summary>
     public const int MaxTextLength = 200;
 
     /// <summary>
