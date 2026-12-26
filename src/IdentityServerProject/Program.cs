@@ -313,7 +313,8 @@ await using (AsyncServiceScope migrationScope = app.Services.CreateAsyncScope())
         app.Environment,
         migrationScope.ServiceProvider.GetRequiredService<ApplicationDbContext>(),
         migrationScope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(),
-        migrationScope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>());
+        migrationScope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>(),
+        app.Lifetime.ApplicationStopping);
 }
 
 await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
@@ -324,10 +325,14 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     // Development exercises the same gate Production relies on.
     await scope.ServiceProvider
         .GetRequiredService<IDatabaseSchemaReadinessValidator>()
-        .EnsureReadyAsync();
+        .EnsureReadyAsync(app.Lifetime.ApplicationStopping);
 }
 
-await DevelopmentSeeder.SeedDevelopmentDataAsync(app.Environment, app.Services, app.Configuration);
+await DevelopmentSeeder.SeedDevelopmentDataAsync(
+    app.Environment,
+    app.Services,
+    app.Configuration,
+    app.Lifetime.ApplicationStopping);
 
 if (!app.Environment.IsDevelopment())
 {

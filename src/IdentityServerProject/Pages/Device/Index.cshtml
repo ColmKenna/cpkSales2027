@@ -40,7 +40,7 @@ else
     <form method="get" asp-page="/Device/Index" class="auth-form">
         <div class="form-field">
             <label for="user-code" class="form-label">Code</label>
-            <input id="user-code" name="userCode" value="@Model.UserCode" class="form-control" inputmode="numeric" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus required/>
+            <input id="user-code" name="userCode" value="@Model.UserCode" class="form-control" inputmode="numeric" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus required asp-validation-error-id="auth-error"/>
         </div>
         <button type="submit" class="btn-primary auth-submit-btn">Continue</button>
     </form>

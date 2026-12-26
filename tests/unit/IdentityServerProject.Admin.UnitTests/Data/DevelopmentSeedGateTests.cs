@@ -53,6 +53,76 @@ public class DevelopmentSeedGateTests
         configuration.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task Should_ForwardCancellationToken_When_SeedIfDevelopmentWithDevelopment()
+    {
+        IHostEnvironment environment = FakeEnvironment(Environments.Development);
+        using var cts = new CancellationTokenSource();
+
+        CancellationToken observed = default;
+        await DevelopmentSeeder.SeedIfDevelopmentAsync(environment, ct =>
+        {
+            observed = ct;
+            return Task.CompletedTask;
+        }, cts.Token);
+
+        Assert.Equal(cts.Token, observed);
+    }
+
+    [Fact]
+    public async Task Should_NotExecuteTheCallback_When_SeedIfDevelopmentWithCancellationTokenOutsideDevelopment()
+    {
+        IHostEnvironment environment = FakeEnvironment(Environments.Production);
+        using var cts = new CancellationTokenSource();
+
+        bool executed = false;
+        await DevelopmentSeeder.SeedIfDevelopmentAsync(environment, _ =>
+        {
+            executed = true;
+            return Task.CompletedTask;
+        }, cts.Token);
+
+        Assert.False(executed);
+    }
+
+    [Fact]
+    public async Task Should_ThrowOperationCanceledException_When_SeedIfDevelopmentWithPreCancelledToken()
+    {
+        IHostEnvironment environment = FakeEnvironment(Environments.Development);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        bool executed = false;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DevelopmentSeeder.SeedIfDevelopmentAsync(environment, _ =>
+            {
+                executed = true;
+                return Task.CompletedTask;
+            }, cts.Token));
+
+        Assert.False(executed);
+    }
+
+    [Fact]
+    public async Task Should_ThrowOperationCanceledException_When_SeedDevelopmentDataWithPreCancelledToken()
+    {
+        IHostEnvironment environment = FakeEnvironment(Environments.Development);
+        var services = new Mock<IServiceProvider>(MockBehavior.Strict);
+        var configuration = new Mock<IConfiguration>(MockBehavior.Strict);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DevelopmentSeeder.SeedDevelopmentDataAsync(
+                environment,
+                services.Object,
+                configuration.Object,
+                cts.Token));
+
+        services.VerifyNoOtherCalls();
+        configuration.VerifyNoOtherCalls();
+    }
+
     private static IHostEnvironment FakeEnvironment(string environmentName)
     {
         var environment = new Mock<IHostEnvironment>();

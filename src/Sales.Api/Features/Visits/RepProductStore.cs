@@ -126,7 +126,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         IQueryable<CatalogItem> products = VisibleTo(repId);
         if (categoryId is { } id)
         {
-            CategoryTree tree = await LoadTreeAsync(products, cancellationToken);
+            CategoryHierarchy tree = await CategoryStore.LoadHierarchyAsync(db, cancellationToken);
             int?[] categoryIds = tree.Find(id) is { } category
                 ? [.. tree.WithDescendants(category).Select(node => (int?)node.Id)]
                 : [];
@@ -306,13 +306,59 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         if (categoryIds.Count == 0)
             return new Dictionary<int, IReadOnlyList<string>>();
 
-        CategoryTree all = await LoadTreeAsync(db.CatalogItems, cancellationToken);
-        CategoryTree visible = repId is null ? all : await LoadTreeAsync(VisibleTo(repId), cancellationToken);
-        return categoryIds.Distinct()
-            .Select(id => all.PathTo(all.Find(id)!))
-            .Where(path => path.All(step =>
-                all.CountBeneath(step) == 0 || visible.CountBeneath(visible.Find(step.Id)!) > 0))
-            .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
+        CategoryHierarchy tree = await CategoryStore.LoadHierarchyAsync(db, cancellationToken);
+        List<IReadOnlyList<CategoryHierarchyNode>> paths =
+        [
+            .. categoryIds.Distinct().Select(id => tree.PathTo(tree.Find(id)!))
+        ];
+        if (repId is null)
+            return ToPathDictionary(paths);
+
+        int?[] scopedCategoryIds =
+        [
+            .. paths.Select(path => path[0])
+                .Distinct()
+                .SelectMany(tree.WithDescendants)
+                .Select(node => (int?)node.Id)
+        ];
+
+        IQueryable<CatalogItem> visible = VisibleTo(repId);
+        var categoryPresence = await db.CatalogItems.AsNoTracking()
+            .Where(item => scopedCategoryIds.Contains(item.CategoryId))
+            .Select(item => new
+            {
+                CategoryId = item.CategoryId!.Value,
+                IsVisible = visible.Any(v => v.Id == item.Id)
+            })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        HashSet<int> nonEmptyCategories = [.. categoryPresence.Select(row => row.CategoryId)];
+        HashSet<int> visibleCategories =
+        [
+            .. categoryPresence.Where(row => row.IsVisible).Select(row => row.CategoryId)
+        ];
+
+        return ToPathDictionary(paths.Where(path => path.All(IsStepAllowed)));
+
+        static Dictionary<int, IReadOnlyList<string>> ToPathDictionary(
+            IEnumerable<IReadOnlyList<CategoryHierarchyNode>> allowedPaths) =>
+            allowedPaths.ToDictionary(
+                path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
+
+        bool IsStepAllowed(CategoryHierarchyNode step)
+        {
+            bool hasAny = false;
+            foreach (CategoryHierarchyNode descendant in tree.WithDescendants(step))
+            {
+                if (visibleCategories.Contains(descendant.Id))
+                    return true;
+                if (nonEmptyCategories.Contains(descendant.Id))
+                    hasAny = true;
+            }
+
+            return !hasAny;
+        }
     }
 
     /// <summary>

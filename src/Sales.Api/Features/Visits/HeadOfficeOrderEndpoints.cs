@@ -63,7 +63,7 @@ internal static class HeadOfficeOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Note?.Trim() is not { Length: > 0 and <= CallLimits.MaxHoldNoteLength } note)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(HoldOrder.Note), $"Enter a hold note of up to {CallLimits.MaxHoldNoteLength} characters.");
 
         return await store.HoldAsync(orderId, user.FindFirstValue("sub")!, request.Revision, note, cancellationToken) switch
@@ -95,7 +95,7 @@ internal static class HeadOfficeOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Reason?.Trim() is not { Length: > 0 and <= CallLimits.MaxRejectionReasonLength } reason)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(RejectOrder.Reason),
                 $"Enter a reason of up to {CallLimits.MaxRejectionReasonLength} characters.");
 
@@ -115,12 +115,13 @@ internal static class HeadOfficeOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
-            return Problem(nameof(request.SubmissionId), "Give the despatch an id.");
+            return ValidationProblems.SingleField(nameof(request.SubmissionId), "Give the despatch an id.");
         if (request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines ||
             lines.Any(line => line is not { Quantity: > 0 and <= CallLimits.MaxOrderQuantity } ||
                 !Quantities.IsPrecise(line.Quantity)) ||
             lines.DistinctBy(line => line.ProductId).Count() != lines.Length)
-            return Problem(nameof(request.Lines), "Send each product that was despatched once, with how much.");
+            return ValidationProblems.SingleField(
+                nameof(request.Lines), "Send each product that was despatched once, with how much.");
 
         RecordDespatchResult result = await store.RecordAsync(
             orderId,
@@ -132,9 +133,9 @@ internal static class HeadOfficeOrderEndpoints
             RecordDespatchStatus.Done => Results.Ok(new RecordedDespatch(result.Despatched)),
             RecordDespatchStatus.NotFound => Results.NotFound(),
             RecordDespatchStatus.OrderChanged => Results.Conflict(),
-            RecordDespatchStatus.InvalidDate => Problem(
+            RecordDespatchStatus.InvalidDate => ValidationProblems.SingleField(
                 nameof(request.DespatchedOn), "Give a day from when the order was accepted until today."),
-            RecordDespatchStatus.NotWhole => Problem(
+            RecordDespatchStatus.NotWhole => ValidationProblems.SingleField(
                 nameof(request.Lines), "Give a whole number of each product that is sold as Each."),
             _ => Results.ValidationProblem(result.Outstanding.ToDictionary(
                 product => product.Key.ToString(), product => new[]
@@ -143,7 +144,4 @@ internal static class HeadOfficeOrderEndpoints
                 }))
         };
     }
-
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

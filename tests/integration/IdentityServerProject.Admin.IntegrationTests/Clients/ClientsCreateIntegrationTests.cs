@@ -3,8 +3,6 @@ using System.Net;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Mappers;
-using Duende.IdentityServer.Models;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -33,19 +31,6 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
         _client.Dispose();
     }
 
-    private async Task SeedIdentityScopesAsync()
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
-            if (!await db.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
-            {
-                db.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                db.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
-                await db.SaveChangesAsync();
-            }
-        });
-    }
 
     [Fact]
     public async Task Should_Return200OKAndRenderCreateFormWithPresetCards_When_OnGet()
@@ -77,7 +62,7 @@ public class ClientsCreateIntegrationTests : IClassFixture<AdminWebFactory>, IDi
     [Fact]
     public async Task Should_CreateClientAndDisplaySecretRevealBanner_When_OnPost()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/Clients/Create");
 
         string clientId = $"web-app-{Guid.NewGuid():N}";

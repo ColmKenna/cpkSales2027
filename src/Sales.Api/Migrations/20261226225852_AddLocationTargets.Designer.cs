@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226225951_CoverLocationHistoryQueries")]
-partial class _20261226225951_CoverLocationHistoryQueries
+[Migration("20261226225852_AddLocationTargets")]
+partial class _20261226225852_AddLocationTargets
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2005,6 +2005,53 @@ partial class _20261226225951_CoverLocationHistoryQueries
                     });
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodKind")
+                    .HasColumnType("int");
+
+                b.Property<int>("Year")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodNumber")
+                    .HasColumnType("int");
+
+                b.Property<decimal?>("UnitsTarget")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal?>("ValueTarget")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("LocationId", "PeriodKind", "Year", "PeriodNumber");
+
+                b.HasIndex("PeriodKind", "Year", "PeriodNumber");
+
+                b.ToTable("LocationTargets", t =>
+                    {
+                        t.HasCheckConstraint("CK_LocationTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_LocationTargets_Period", "(PeriodKind = 1 AND PeriodNumber >= 1 AND PeriodNumber <= 4) OR (PeriodKind = 2 AND PeriodNumber >= 1 AND PeriodNumber <= 12)");
+
+                        t.HasCheckConstraint("CK_LocationTargets_Positive", "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
+
+                        t.HasCheckConstraint("CK_LocationTargets_Year", "Year >= 2000 AND Year <= 2100");
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
             {
                 b.Property<string>("RepId")
@@ -2218,16 +2265,14 @@ partial class _20261226225951_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2564,6 +2609,8 @@ partial class _20261226225951_CoverLocationHistoryQueries
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2574,10 +2621,6 @@ partial class _20261226225951_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });
@@ -4174,6 +4217,17 @@ partial class _20261226225951_CoverLocationHistoryQueries
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
