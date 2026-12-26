@@ -18,10 +18,11 @@ public static class SeedData
     public static async Task SeedClientsAndResourcesAsync(
         ConfigurationDbContext configDb,
         IReadOnlyList<SeedClientSpec> clients,
-        TokenLifetimes tokenLifetimes)
+        TokenLifetimes tokenLifetimes,
+        CancellationToken cancellationToken = default)
     {
-        await SeedClientsAsync(configDb, clients, tokenLifetimes);
-        await SeedResourcesAsync(configDb);
+        await SeedClientsAsync(configDb, clients, tokenLifetimes, cancellationToken);
+        await SeedResourcesAsync(configDb, cancellationToken);
     }
 
     public static async Task SeedSysAdminAsync(
@@ -79,22 +80,26 @@ public static class SeedData
     private static async Task SeedClientsAsync(
         ConfigurationDbContext configDb,
         IReadOnlyList<SeedClientSpec> clients,
-        TokenLifetimes tokenLifetimes)
+        TokenLifetimes tokenLifetimes,
+        CancellationToken cancellationToken)
     {
-        List<string> existingClientIds = await configDb.Clients.Select(c => c.ClientId).ToListAsync();
+        List<string> existingClientIds = await configDb.Clients.Select(c => c.ClientId).ToListAsync(cancellationToken);
 
         foreach (Client client in Config.Clients(clients, tokenLifetimes))
             if (!existingClientIds.Contains(client.ClientId))
                 configDb.Clients.Add(client.ToEntity());
 
-        await configDb.SaveChangesAsync();
+        await configDb.SaveChangesAsync(cancellationToken);
     }
 
-    private static async Task SeedResourcesAsync(ConfigurationDbContext configDb)
+    private static async Task SeedResourcesAsync(
+        ConfigurationDbContext configDb,
+        CancellationToken cancellationToken)
     {
         // Tracked, not projected to names: an already-seeded row may need its protection flag
         // repaired below. The table holds a handful of rows, so loading it is not a cost.
-        List<IdentityResource> existingIdentityResources = await configDb.IdentityResources.ToListAsync();
+        List<IdentityResource> existingIdentityResources =
+            await configDb.IdentityResources.ToListAsync(cancellationToken);
         foreach (Duende.IdentityServer.Models.IdentityResource resource in Config.IdentityResources)
         {
             IdentityResource? existing = existingIdentityResources.FirstOrDefault(r => r.Name == resource.Name);
@@ -115,16 +120,17 @@ public static class SeedData
                 existing.NonEditable = true;
         }
 
-        List<string> existingApiScopes = await configDb.ApiScopes.Select(s => s.Name).ToListAsync();
+        List<string> existingApiScopes = await configDb.ApiScopes.Select(s => s.Name).ToListAsync(cancellationToken);
         foreach (ApiScope scope in Config.ApiScopes)
             if (!existingApiScopes.Contains(scope.Name))
                 configDb.ApiScopes.Add(scope.ToEntity());
 
-        List<string> existingApiResources = await configDb.ApiResources.Select(r => r.Name).ToListAsync();
+        List<string> existingApiResources =
+            await configDb.ApiResources.Select(r => r.Name).ToListAsync(cancellationToken);
         foreach (ApiResource resource in Config.ApiResources)
             if (!existingApiResources.Contains(resource.Name))
                 configDb.ApiResources.Add(resource.ToEntity());
 
-        await configDb.SaveChangesAsync();
+        await configDb.SaveChangesAsync(cancellationToken);
     }
 }
