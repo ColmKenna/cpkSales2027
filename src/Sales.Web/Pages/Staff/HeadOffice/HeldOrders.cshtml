@@ -1,0 +1,76 @@
+@page "/head-office/held-orders"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.HeldOrdersModel
+@{
+    ViewData["Title"] = "Held Orders";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Held Orders</span>
+</nav>
+<h1>Held Orders (@Model.Queue.Count)</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
+}
+<section class="card">
+    <p>Oldest hold first. Held Orders do not accept at the order cut-off. Internal hold notes are never shown to reps or customers.</p>
+    @if (Model.Queue.Items.Length == 0)
+    {
+        <p>No Orders are currently on hold.</p>
+    }
+    else
+    {
+        <ul class="visits" role="list">
+            @foreach (HeadOfficeOrderDto order in Model.Queue.Items)
+            {
+                bool isRejecting = Model.Rejecting?.OrderId == order.Id;
+                <li id="held-@order.Id">
+                    <a asp-page="./OrderDetails" asp-route-orderId="@order.Id"><strong>Order @order.Id — @order.Location, @order.Town (@order.Customer)</strong></a>
+                    @if (order.IsProspect)
+                    {
+                        <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
+                    }
+                    @if (order.HeldAt is { } heldAt)
+                    {
+                        <div>Held <time datetime="@heldAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@heldAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time> · Submitted by @order.RepName</div>
+                    }
+                    @if (order.HoldNote is { } note)
+                    {
+                        <div class="typed"><strong>Hold note:</strong> @note</div>
+                    }
+                    <form method="post" class="actions" asp-page-handler="Release">
+                        <input type="hidden" name="orderId" value="@order.Id" />
+                        <input type="hidden" name="revision" value="@order.Revision" />
+                        <button class="btn btn-primary" type="submit" aria-label="Release Order @order.Id">Release</button>
+                    </form>
+                    <details class="revert" open="@isRejecting">
+                        <summary aria-label="Reject Order @order.Id">Reject</summary>
+                        <form method="post" asp-page-handler="Reject">
+                            <input type="hidden" name="orderId" value="@order.Id" />
+                            <input type="hidden" name="revision" value="@order.Revision" />
+                            <div class="field">
+                                <label for="reason-@order.Id">Rejection reason</label>
+                                <input id="reason-@order.Id" name="reason" value="@(isRejecting ? Model.Rejecting!.Value.Reason : null)" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
+                                       aria-describedby="reason-@(order.Id)-hint reason-@(order.Id)-error"
+                                       aria-invalid="@(isRejecting ? "true" : null)" />
+                                <small id="reason-@(order.Id)-hint">Shown to the rep and customer.</small>
+                                <span id="reason-@(order.Id)-error" class="field-validation-error">@(isRejecting ? Model.Rejecting!.Value.Problem : null)</span>
+                            </div>
+                            <button class="btn btn-secondary" type="submit" aria-label="Confirm reject Order @order.Id">Reject Order</button>
+                        </form>
+                    </details>
+                </li>
+            }
+        </ul>
+        @if (Model.Queue.Count > Model.Queue.Items.Length)
+        {
+            <p>The oldest @Model.Queue.Items.Length are shown.</p>
+        }
+    }
+</section>

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
@@ -109,6 +110,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     [BindProperty] public string? OverridePrice { get; set; }
 
     [BindProperty] public string? OverrideReason { get; set; }
+
+    [BindProperty] public bool IsFlagged { get; set; }
+
+    [BindProperty] public string? FlagNote { get; set; }
 
     [BindProperty] public List<ReviewedLine> Reviewed { get; set; } = [];
 
@@ -317,6 +322,37 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The Price Override was not removed.", cancellationToken)
             : ShowAgain(result.Value, productId);
+    }
+
+    public async Task<IActionResult> OnPostFlagAsync(CancellationToken cancellationToken)
+    {
+        if (OrderId is not { } orderId)
+            return BadRequest();
+
+        string? note = IsFlagged && !string.IsNullOrWhiteSpace(FlagNote) ? FlagNote.Trim() : null;
+        if (note?.Length > CallLimits.MaxOrderFlagNoteLength)
+        {
+            ModelState.AddModelError(nameof(FlagNote),
+                $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
+            return await ShowAsync(cancellationToken);
+        }
+
+        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
+            api.SetOrderFlagAsync(new SeenOrder(LocationId, orderId, WasPending), IsFlagged, note, cancellationToken));
+        if (result.Value is not null)
+        {
+            StatusMessage = IsFlagged ? "Flagged this Order for Head Office." : "Removed the Head Office flag.";
+            return RedirectToPage("./OrderEntry", AtTab(ReviewTab));
+        }
+
+        if (result.StatusCode == HttpStatusCode.BadRequest)
+        {
+            ModelState.AddModelError(nameof(FlagNote),
+                $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
+            return await ShowAsync(cancellationToken);
+        }
+
+        return await ShowFailureAsync(result.StatusCode, "The flag was not saved.", cancellationToken);
     }
 
     /// <summary>Submits the order as the rep reviewed it. Submitting it twice is safe.</summary>
@@ -666,7 +702,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken));
         if (order.StatusCode == HttpStatusCode.Conflict && OrderId is { } closedId)
         {
-            ProblemMessage = $"You can no longer change Order {closedId}, because it was accepted or cancelled.";
+            ProblemMessage = $"You can no longer change Order {closedId}, because it is on hold, accepted, rejected or cancelled.";
             return RedirectToPage("./SavedOrder", new { LocationId, orderId = closedId });
         }
 
@@ -680,6 +716,11 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
         MasterId = Order.OrderedBy is { CanOpen: true } master ? master.Id : null;
+        if (ModelState.GetFieldValidationState(nameof(FlagNote)) != ModelValidationState.Invalid)
+        {
+            IsFlagged = Order.IsFlagged;
+            FlagNote = Order.FlagNote;
+        }
 
         // The rep may have stopped being a Specialist for the brand since the page opened.
         if (!Order.SpecialistBrands.Any(brand => brand.Id == BrandId))

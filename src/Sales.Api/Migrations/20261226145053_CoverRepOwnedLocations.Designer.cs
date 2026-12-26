@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226141535_CoverRepOwnedLocations")]
-partial class _20261226141535_CoverRepOwnedLocations
+[Migration("20261226145053_CoverRepOwnedLocations")]
+partial class _20261226145053_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2207,11 +2207,42 @@ partial class _20261226141535_CoverRepOwnedLocations
                 b.Property<int>("Despatched")
                     .HasColumnType("int");
 
+                b.Property<string>("FlagNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTime?>("HeldAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("HeldById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("HoldNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<bool>("IsFlagged")
+                    .HasColumnType("bit");
+
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
                 b.Property<int?>("OrderedById")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("RejectedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RejectedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("RejectionReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.Property<string>("RepId")
                     .IsRequired()
@@ -2238,6 +2269,9 @@ partial class _20261226141535_CoverRepOwnedLocations
                 b.HasKey("Id");
 
                 b.HasIndex("CallId");
+
+                b.HasIndex("HeldAtUtc")
+                    .HasFilter("HeldAtUtc IS NOT NULL");
 
                 b.HasIndex("LocationId");
 
