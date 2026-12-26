@@ -92,12 +92,21 @@ internal sealed class RepLocationStore(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
         IQueryable<Location> owned = coverage.OwnedBy(repId);
-        bool hasSpecialist = await db.SpecialistAssignments.AsNoTracking()
-            .AnyAsync(a => a.RepId == repId && a.EndedAtUtc == null, cancellationToken);
-        bool hasCover = await db.AbsenceVisits.AsNoTracking()
-            .AnyAsync(v => v.Decision == AbsenceDecision.Cover && v.CoveringRepId == repId, cancellationToken);
-        bool hasElsewhere = await db.VisitDues.AsNoTracking()
-            .AnyAsync(due => due.LeftWithId == repId || due.RoutedToId == repId, cancellationToken);
+        var flags = await db.Reps.AsNoTracking()
+            .Where(r => r.Id == repId)
+            .Select(r => new
+            {
+                HasSpecialist = db.SpecialistAssignments.Any(a => a.RepId == r.Id && a.EndedAtUtc == null),
+                HasCover = db.AbsenceVisits.Any(v => v.Decision == AbsenceDecision.Cover && v.CoveringRepId == r.Id),
+                HasElsewhere = db.VisitDues.Any(due => due.LeftWithId == r.Id || due.RoutedToId == r.Id)
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (flags is null)
+            return afterLocationId.HasValue ? null : new RepLocationMatches([], null);
+
+        bool hasSpecialist = flags.HasSpecialist;
+        bool hasCover = flags.HasCover;
+        bool hasElsewhere = flags.HasElsewhere;
         IQueryable<Location> assigned = owned;
         if (hasSpecialist)
             assigned = assigned.Union(db.SpecialistLocations(repId));

@@ -2353,7 +2353,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         // Two copies of one call race with two other calls that propose the same.
         CallSubmission[] calls =
         [
-            .. Enumerable.Range(0, 3).Select(_ => new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, null, [], [])
+            .. Enumerable.Range(0, 3).Select(_ => new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Initial notes", [], [])
             {
                 RangeChanges = [new(christmas, RangeChangeKind.Assign), new(everyday, RangeChangeKind.Remove)]
             })
@@ -2382,7 +2382,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             db, CoverageOn(db), products, new OrderCutOff(Options.Create(new OrderCutOffOptions()), TimeProvider.System)).ReadCallAsync(master, colm.Id, call))!;
         Assert.Equal(["Christmas", "Everyday"], record.RangeReview!.Changes.Select(change => change.Name));
         Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, products).CorrectAsync(
-            master, colm.Id, call, new CallCorrection(0, CallChannel.InPerson, null, []) { RangeIds = [christmas] }));
+            master, colm.Id, call, new CallCorrection(0, CallChannel.InPerson, "Initial notes", []) { RangeIds = [christmas] }));
         Assert.Equal(1, await db.Set<ProposedRangeChange>().CountAsync());
 
         // Two people confirm it, with two copies each, while the rep corrects the call again.
