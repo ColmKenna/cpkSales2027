@@ -190,11 +190,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     overflow-wrap: anywhere;
 }
 
-.day h3, .day p {
+.day h4, .day p {
     margin: 0;
 }
 
-.day h3 {
+.day h4 {
     font-size: 1rem;
 }
 
@@ -965,7 +965,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     margin-top: 1rem;
 }
 
-.week p {
+.week p, .visits p {
     margin: .25rem 0 0;
 }
 
@@ -995,6 +995,15 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 .visits > li[aria-current], .visits > li:has(> [aria-current]) {
     background: #fef6e0;
     border-left-color: var(--accent);
+}
+
+/* Rep home. */
+#today h3, #upcoming h3 {
+    margin-top: 1.25rem;
+}
+
+#upcoming details {
+    margin-top: .75rem;
 }
 
 /* Only the Location that is selected can be given a day, which keeps the lists short. */

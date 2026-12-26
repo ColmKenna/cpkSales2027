@@ -44,6 +44,7 @@ internal static class RepHomeEndpoints
     /// <param name="CycleDecisions">How many visits in the Cycle End Digest wait for a decision.</param>
     private sealed record RepHome(
         RepDay Today,
+        IReadOnlyList<UpcomingVisit> Upcoming,
         IReadOnlyList<NotSuppliedOrder> NotSupplied,
         IReadOnlyList<CoveredVisit> Covering,
         IReadOnlyList<LeftVisit> Left,
@@ -85,6 +86,7 @@ internal static class RepHomeEndpoints
         string repId = user.FindFirstValue("sub")!;
         return Results.Ok(new RepHome(
             await home.ReadTodayAsync(repId, cancellationToken),
+            await home.ReadUpcomingAsync(repId, cancellationToken),
             await notSupplied.ReadAsync(repId, cancellationToken),
             await home.ReadCoveringAsync(repId, cancellationToken),
             await home.ReadLeftAsync(repId, cancellationToken),
