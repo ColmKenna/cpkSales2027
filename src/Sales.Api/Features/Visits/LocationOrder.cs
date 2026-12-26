@@ -30,6 +30,20 @@ internal sealed class LocationOrder
     public required int LocationId { get; init; }
     public Location Location { get; init; } = null!;
 
+    /// <summary>
+    ///     The Master Location that ordered it for the location, which is one of its branches. Null when the location ordered
+    ///     for itself.
+    /// </summary>
+    public int? OrderedById { get; init; }
+
+    public Location? OrderedBy { get; init; }
+
+    /// <summary>
+    ///     The id that the <see cref="MultiBranchOrder" /> had that the order was split from, or null. That one is gone, so
+    ///     this only tells which orders were made together.
+    /// </summary>
+    public int? SplitFromId { get; init; }
+
     /// <summary>The rep who took the order, whoever owns the location now.</summary>
     public required string RepId { get; init; }
 
@@ -89,6 +103,20 @@ internal sealed class LocationOrder
 
     /// <summary>What the warehouse has sent. Only an accepted order has any.</summary>
     public ICollection<Despatch> Despatches { get; init; } = [];
+}
+
+internal static class LocationOrderQueries
+{
+    /// <summary>
+    ///     Finds the orders that a rep can change and submit while they are drafts: their location is open, and it is the
+    ///     rep's, or it is still a branch of the Master Location that ordered it and that one is the rep's.
+    /// </summary>
+    /// <param name="assigned">The locations that are the rep's now, from <see cref="CoverageStore.AssignedTo" />.</param>
+    public static IQueryable<LocationOrder> DraftableAt(this IQueryable<LocationOrder> orders, IQueryable<Location> assigned) =>
+        orders.Where(order =>
+            order.Location.PermanentClosures.All(closure => closure.ReopenedAtUtc != null) &&
+            assigned.Any(l => l.Id == order.LocationId ||
+                (l.Id == order.OrderedById && l.Id == order.Location.MasterLocationId)));
 }
 
 /// <summary>

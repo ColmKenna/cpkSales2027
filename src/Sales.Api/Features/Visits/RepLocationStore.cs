@@ -239,6 +239,7 @@ internal sealed class RepLocationStore(
                 proposal.CallId, Confirmed = proposal.Changes.Select(change => change.IsConfirmed).ToList()
             })
             .ToDictionaryAsync(proposal => proposal.CallId, proposal => proposal.Confirmed, cancellationToken);
+        IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
         var onTheirOwn = await orders
             .Where(order => order.CallId == null)
             .OrderByDescending(order => order.CapturedAtUtc)
@@ -250,6 +251,8 @@ internal sealed class RepLocationStore(
                 order.CapturedAtUtc,
                 order.State,
                 order.Despatched,
+                OrderedBy = order.OrderedBy!.Name,
+                CanDraftForChain = order.OrderedById != null && draftable.Any(o => o.Id == order.Id),
                 order.RepId,
                 RepName = order.Rep.Name
             })
@@ -277,7 +280,12 @@ internal sealed class RepLocationStore(
                     null,
                     null,
                     false,
-                    [new RecordedOrder(order.Id, order.State, order.Despatched)])))
+                    [
+                        new RecordedOrder(order.Id, order.State, order.Despatched)
+                        {
+                            OrderedBy = order.OrderedBy, CanDraftForChain = order.CanDraftForChain
+                        }
+                    ])))
                 .OrderByDescending(activity => activity.At)
                 .Take(RecentLimit)
         ];

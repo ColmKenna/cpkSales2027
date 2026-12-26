@@ -290,6 +290,101 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         }
     }
 
+    [Fact]
+    public async Task Should_MakeDraftOrdersThatTheRepCanSubmit_When_TheSplitIsSaved()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        int[] branches = await AddBranchesAsync(master, "Arklow shop", "Bray shop", "Carlow shop");
+        StaffSite.Account owner = site.CreateAccount(["Field Salesperson"]);
+        await site.AssignAsync(branches[1], owner.Subject);
+        Guid balm = Assert.Single(await site.AddProductsAsync($"Split{Guid.NewGuid():N} balm"));
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{master}", page = $"{hub}/multi-branch-order", review = $"{page}?step=review";
+        string start = await ReadAsync(browser, page);
+        await RedirectAsync(PostAsync(
+            browser, $"{page}?handler=Branches", start, [.. branches.Select(id => ("BranchIds", $"{id}"))]));
+        await SetAsync("24");
+        string old = await ReadAsync(browser, review);
+        Assert.Contains("Save 3 Draft Orders", old);
+        Assert.Contains($"action=\"{page}?step=review&handler=Split\"", old);
+
+        // A split that changed after the page opened is shown again.
+        await SetAsync("24", "12", "0");
+        string changed = await PostPageAsync(browser, $"{review}&handler=Split", old, ReadSplit(old));
+        Assert.Contains("the multi-branch order changed after this page opened", changed);
+        Assert.Contains("Save 2 Draft Orders", changed);
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{review}&handler=Split", changed, ReadSplit(changed))));
+
+        string saved = await ReadAsync(browser, hub);
+        Assert.Contains("2 Draft Orders created, one for each branch that gets something.", saved);
+        Assert.Contains(">Start multi-branch order<", saved);
+        Assert.Contains("Your Orders for branches (2)", saved);
+        int bray = (await FindOrderAsync(branches[1])).Id;
+        string path = $"/rep/locations/{branches[1]}", order = $"{path}/orders/{bray}";
+        Assert.Matches($@"(?s)Bray shop, Rathdrum</h3>.*href=""{order}\?tab=review""[^>]*>Continue<", saved);
+
+        // The branch is someone else's, but the rep finishes its draft like any other.
+        string branchHub = await ReadAsync(browser, path);
+        Assert.Contains("Not assigned to you", branchHub);
+        Assert.Contains("ordered by Murphy's Pharmacy", branchHub);
+        Assert.Matches($@"href=""{order}\?tab=review""[^>]*>Continue<", branchHub);
+        string draft = await ReadAsync(browser, $"{order}?tab=review");
+        Assert.Matches(@"(?s)Ordered by\s*<a href=""" + hub + @""">Murphy's Pharmacy, Rathdrum</a>\s*for this branch", draft);
+        Assert.Contains($"name=\"MasterId\" value=\"{master}\"", draft);
+        Assert.Contains("Order Pad", await ReadAsync(browser, order));
+        Assert.Equal(hub, await RedirectAsync(PostAsync(browser, $"{order}?handler=Submit&tab=review", draft,
+            ("MasterId", $"{master}"), ("Reviewed[0].ProductId", $"{balm}"), ("Reviewed[0].Quantity", "12"),
+            ("Reviewed[0].UnitPrice", "1.00"))));
+        LocationOrder submitted = await FindOrderAsync(branches[1]);
+        Assert.Equal((LocationOrderState.Pending, master, rep.Subject), (submitted.State, submitted.OrderedById, submitted.RepId));
+
+        // The branch's own rep sees it once it is submitted, and so does Head Office.
+        using HttpClient ownerBrowser = site.Browser(owner);
+        Assert.Contains("ordered by Murphy's Pharmacy", await ReadAsync(ownerBrowser, path));
+        Assert.Contains("<dd>Murphy's Pharmacy, Rathdrum, for this branch</dd>", await ReadAsync(ownerBrowser, $"{order}/details"));
+        using HttpClient office = site.Browser(site.CreateAccount(["Head Office User"]));
+        Assert.Contains(
+            "<dd>Murphy's Pharmacy, Rathdrum, for this branch</dd>", await ReadAsync(office, $"/head-office/orders/{bray}"));
+
+        // Deleting a draft twice brings the rep back to the Master Location, also at a branch that they can't open then.
+        int arklow = (await FindOrderAsync(branches[0])).Id;
+        string delete = $"/rep/locations/{branches[0]}/orders/{arklow}?handler=Delete&tab=review";
+        for (int i = 0; i < 2; i++)
+            Assert.Equal(hub, await RedirectAsync(PostAsync(browser, delete, draft, ("MasterId", $"{master}"))));
+        Assert.Contains("Your Orders for branches (1)", await ReadAsync(browser, hub));
+
+        Task<string> SetAsync(string all, params string[] own) => RedirectAsync(PostAsync(
+            browser, $"{page}?step=products&productId={balm}&handler=Set", start,
+            [
+                ("OrderUnit", "Each"), ("AllQuantity", all),
+                .. own.SelectMany((text, i) => new[]
+                {
+                    ($"Entries[{i}].BranchId", $"{branches[i + 1]}"), ($"Entries[{i}].Quantity", text)
+                })
+            ]));
+
+        static (string, string)[] ReadSplit(string html) =>
+        [
+            .. Regex.Matches(html, "name=\"(ReviewedId|ReviewedRevision|BranchIds)\" value=\"(\\d+)\"")
+                .Select(match => (match.Groups[1].Value, match.Groups[2].Value))
+        ];
+
+        static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
+        {
+            using HttpResponseMessage response = await request;
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return response.Headers.Location!.OriginalString;
+        }
+
+        async Task<LocationOrder> FindOrderAsync(int branch)
+        {
+            await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().LocationOrders.AsNoTracking()
+                .SingleAsync(o => o.LocationId == branch);
+        }
+    }
+
     private async Task AgreeAsync(int master, string name, int month, params Guid[] items)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

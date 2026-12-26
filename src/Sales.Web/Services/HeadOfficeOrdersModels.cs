@@ -39,6 +39,7 @@ public sealed record NotSuppliedLineDto(
 /// <param name="Revision">Goes up with every change. A despatch says which one it is for.</param>
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the location did.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="DespatchWindow">Null when there is nothing to despatch.</param>
 /// <param name="Lines">Head Office sees every product, so each line has one.</param>
@@ -50,6 +51,7 @@ public sealed record HeadOfficeOrderDetailsDto(
     string State,
     string Despatched,
     string RepName,
+    string? OrderedBy,
     DateTimeOffset TakenAt,
     DateTimeOffset SubmittedAt,
     DateTimeOffset? AcceptedAt,

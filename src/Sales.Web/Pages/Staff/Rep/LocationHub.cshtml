@@ -80,6 +80,13 @@ else if (Model.Hub.Closure is { Text: { } closed })
         <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
     </p>
 }
+else if (Model.Hub is { IsAssigned: false, HasChainOrders: true })
+{
+    <div class="alert alert-warning">
+        <strong>Not assigned to you</strong><br />
+        You can see what you recorded here, such as the Orders that you took for this branch at its Master Location.
+    </div>
+}
 else if (!Model.Hub.IsAssigned)
 {
     <div class="alert alert-warning">
