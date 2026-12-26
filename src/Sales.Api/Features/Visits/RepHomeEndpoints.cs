@@ -25,6 +25,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<TeamCoverStore>();
         services.AddScoped<TeamVisitStore>();
         services.AddScoped<CampaignStore>();
+        services.AddScoped<CampaignChangeStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();

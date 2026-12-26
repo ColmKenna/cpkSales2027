@@ -2131,7 +2131,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(CreateCampaignStatus.Created, first.Status);
         Assert.All(results, result => Assert.Equal(first, result));
         CampaignDetails details = (await StoreOn(db).FindAsync(first.Id!.Value))!;
-        Assert.Equal((shops.Length, shops.Length), (details.Campaign.Visits, details.Visits.Count));
+        Assert.Equal((shops.Length, shops.Length), (details.Campaign.Progress.Visits, details.Visits.Count));
         Assert.Single(details.Visits, visit => visit.RepName == "Aoife");
         Assert.Equal(shops.Length, await coverage.OwnedBy(colm.Id).CountAsync());
         Assert.Equal(shops.Length, await db.TerritoryAssignments.CountAsync());
@@ -2150,6 +2150,40 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Single((await new PlannerStore(db, new LocationSetupStore(db), workingDays, calendar)
             .ReadAsync(aoife.Id, null)).Locations);
         Assert.Empty((await new CycleEndStore(db, TimeProvider.System).ReadAsync(aoife.Id)).Waiting);
+
+        // A manager extends all of it, and cancels all but one visit.
+        db.ChangeTracker.Clear();
+        var changes = new CampaignChangeStore(db, TimeProvider.System);
+        Assert.Equal(
+            new ExtendCampaignResult(ExtendCampaignStatus.Extended, shops.Length),
+            await changes.ExtendAsync(first.Id.Value, today.AddDays(14), today.AddDays(21)));
+        Assert.Equal(
+            new CancelledVisits(shops.Length - 1, 0),
+            await changes.CancelAsync(first.Id.Value, [.. details.Visits.Skip(1).Select(visit => visit.Id)], "manager"));
+        Assert.Equal(
+            (today.AddDays(21), new CampaignProgress(1, 0, 0, 0, shops.Length - 1)),
+            Assert.Single((await StoreOn(db).ListAsync(null)).Items) is var item ? (item.EndsOn, item.Progress) : default);
+
+        // Copies of the call that completes the visit which is left. The others find the first one.
+        CampaignVisit left = details.Visits[0];
+        int accepted = await db.CampaignOutcomes.Where(outcome => outcome.CompletesVisit).Select(o => o.Id).SingleAsync();
+        CallSubmission submission =
+            new(Guid.NewGuid(), CallChannel.InPerson, null, [], []) { OutcomeIds = [accepted] };
+        SaveCallResult[] saved = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await CallsOn(own).SaveAsync(left.Location.Id, colm.Id, submission);
+        }));
+        Assert.Equal(SaveCallStatus.Saved, saved[0].Status);
+        Assert.All(saved, result => Assert.Equal(saved[0], result));
+        CampaignVisit made = (await StoreOn(db).FindAsync(first.Id.Value))!.Visits.Single(visit => visit.Id == left.Id);
+        Assert.Equal((VisitDueState.Done, accepted), (made.State, made.OutcomeId));
+        Assert.False(Assert.Single((await CallsOn(db).ReadCampaignsAsync(left.Location.Id, colm.Id, [accepted]))!).IsWaiting);
+
+        static CallStore CallsOn(OrderingDbContext context) =>
+            new(context, CoverageOn(context), new RepProductStore(context, TimeProvider.System), TimeProvider.System);
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);

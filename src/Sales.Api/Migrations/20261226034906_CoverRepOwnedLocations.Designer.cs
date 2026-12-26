@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226024940_CoverRepOwnedLocations")]
-partial class _20261226024940_CoverRepOwnedLocations
+[Migration("20261226034906_CoverRepOwnedLocations")]
+partial class _20261226034906_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1624,6 +1624,26 @@ partial class _20261226024940_CoverRepOwnedLocations
                 b.ToTable("Calls");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OutcomeId")
+                    .HasColumnType("int");
+
+                b.HasKey("CallId", "VisitDueId");
+
+                b.HasIndex("OutcomeId");
+
+                b.HasIndex("VisitDueId");
+
+                b.ToTable("CallOutcomes");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
             {
                 b.Property<int>("CallId")
@@ -2251,6 +2271,14 @@ partial class _20261226024940_CoverRepOwnedLocations
 
                 b.Property<int?>("CampaignId")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("CancelledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CancelledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<DateOnly>("EndsOn")
                     .HasColumnType("date");
@@ -3122,6 +3150,29 @@ partial class _20261226024940_CoverRepOwnedLocations
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany("Outcomes")
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Outcome");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", null)
@@ -3518,6 +3569,8 @@ partial class _20261226024940_CoverRepOwnedLocations
                 b.Navigation("CompetitorNotes");
 
                 b.Navigation("Orders");
+
+                b.Navigation("Outcomes");
 
                 b.Navigation("StockLines");
             });

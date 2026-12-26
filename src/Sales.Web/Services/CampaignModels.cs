@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Sales.Web.Services;
 
 /// <summary>A kind of reason for asking for a visit.</summary>
@@ -63,9 +65,40 @@ public sealed record CampaignFormDto(RepDto[] Reps, ScopeChoicesDto Scope, Campa
 public sealed record CampaignFilterDto(
     string? Search, bool MyArea, int? RegionId, int? CountyId, int? ProfileId, int? TypeId, int? BrandId);
 
-public sealed record CampaignOutcomeDto(string Name, bool CompletesVisit)
+/// <param name="Id">Null for one that is not saved yet.</param>
+public sealed record CampaignOutcomeDto(string Name, bool CompletesVisit, int? Id = null)
 {
     public string EffectText => CompletesVisit ? "Completes the visit" : "The visit stays due";
+}
+
+/// <summary>A campaign that a call to a location can have an outcome for.</summary>
+/// <param name="EndsOn">When its visit there is due.</param>
+/// <param name="RoutedTo">Who makes the visit instead of the location's rep. Null when that is the location's rep or the reader.</param>
+/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't have an outcome for it any more.</param>
+public sealed record CallCampaignDto(
+    CampaignDto Campaign,
+    DateOnly EndsOn,
+    bool IsOverdue,
+    string? RoutedTo,
+    bool IsWaiting,
+    CampaignOutcomeDto[] Outcomes)
+{
+    /// <summary>Such as "Due by Fri 16 Oct 2026. Aoife makes this visit."</summary>
+    public string DueText =>
+        $"{(IsOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(EndsOn)}." +
+        (RoutedTo is null ? null : $" {RoutedTo} makes this visit.");
+}
+
+/// <summary>The outcomes of one campaign to choose from on a call.</summary>
+/// <param name="Note">What to know about the campaign's visit.</param>
+/// <param name="ChosenId">Null for no outcome.</param>
+public sealed record OutcomeChoice(CampaignDto Campaign, string Note, CampaignOutcomeDto[] Outcomes, int? ChosenId)
+{
+    /// <summary>The name of the form field that has the choice.</summary>
+    public string Field => FieldFor(Campaign.Id);
+
+    public static string FieldFor(int campaignId) =>
+        string.Create(CultureInfo.InvariantCulture, $"Outcomes[{campaignId}]");
 }
 
 /// <param name="AssignsLocation">Whether the rep becomes the location's Primary Rep, because it has none.</param>
@@ -85,8 +118,46 @@ public sealed record NewCampaignDto(
 
 public sealed record SavedCampaignDto(int Id);
 
-/// <param name="Visits">How many visits it was created with.</param>
-public sealed record CampaignListItemDto(int Id, string Name, DateOnly StartsOn, DateOnly EndsOn, int Visits)
+/// <summary>How far a campaign is.</summary>
+/// <param name="Visits">How many visits it asks for, without those that were cancelled.</param>
+/// <param name="Overdue">How many are still open after their due date.</param>
+public sealed record CampaignProgressDto(int Visits, int Done, int Overdue, int Missed, int Cancelled)
+{
+    /// <summary>Such as "22 of 38 done".</summary>
+    public string DoneText => $"{Done} of {Visits} done";
+
+    /// <summary>Such as "5 to do, 2 overdue, 1 missed, 1 cancelled". Without a part that has no visits. Null when none has.</summary>
+    public string? RestText
+    {
+        get
+        {
+            string[] parts =
+            [
+                .. new[]
+                    {
+                        (Count: Visits - Done - Overdue - Missed, Label: "to do"),
+                        (Count: Overdue, Label: "overdue"),
+                        (Count: Missed, Label: "missed"),
+                        (Count: Cancelled, Label: "cancelled")
+                    }
+                    .Where(part => part.Count > 0)
+                    .Select(part => $"{part.Count} {part.Label}")
+            ];
+            return parts.Length == 0 ? null : string.Join(", ", parts);
+        }
+    }
+
+    public static CampaignProgressDto Count(IReadOnlyCollection<CampaignVisitDto> visits) => new(
+        visits.Count(visit => visit.State != "Cancelled"),
+        visits.Count(visit => visit.State == "Done"),
+        visits.Count(visit => visit.IsOverdue),
+        visits.Count(visit => visit.State == "Missed"),
+        visits.Count(visit => visit.State == "Cancelled"));
+}
+
+/// <param name="EndsOn">When its visits are due. One can be due later because its rep is off.</param>
+public sealed record CampaignListItemDto(
+    int Id, string Name, DateOnly StartsOn, DateOnly EndsOn, CampaignProgressDto Progress)
 {
     /// <summary>Such as "Mon 5 Oct 2026 to Fri 30 Oct 2026".</summary>
     public string WindowText => $"{VisitDueDto.Format(StartsOn)} to {VisitDueDto.Format(EndsOn)}";
@@ -94,8 +165,83 @@ public sealed record CampaignListItemDto(int Id, string Name, DateOnly StartsOn,
 
 public sealed record CampaignPageDto(CampaignListItemDto[] Items, int? Next);
 
-/// <param name="RepName">Who makes the visit, or null when nobody does.</param>
-public sealed record CampaignVisitDto(CustomerDto Customer, LocationDto Location, string? RepName);
+/// <param name="RepId">Who makes or made the visit, or null when nobody does.</param>
+/// <param name="State">Open, Done, Missed or Cancelled.</param>
+/// <param name="IsOverdue">Whether it is still open after its due date.</param>
+/// <param name="ScheduledOn">The day that the rep plans to make it on, while it is open.</param>
+/// <param name="OutcomeId">The latest outcome that a rep recorded for it, or null.</param>
+/// <param name="IsCancelledByManager">Whether a manager cancelled it. Otherwise it was the location that closed.</param>
+public sealed record CampaignVisitDto(
+    int Id,
+    CustomerDto Customer,
+    LocationDto Location,
+    string? RepId,
+    string? RepName,
+    DateOnly EndsOn,
+    string State,
+    bool IsOverdue,
+    DateOnly? ScheduledOn,
+    int? OutcomeId,
+    string? MissedReason,
+    bool IsCancelledByManager)
+{
+    public bool IsOpen => State == "Open";
 
+    /// <summary>Such as "Overdue since Fri 16 Oct 2026", "Done" or "Missed: Shop was shut".</summary>
+    public string StateText => State switch
+    {
+        "Open" => $"{(IsOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(EndsOn)}",
+        "Missed" when MissedReason is not null => $"Missed: {MissedReason}",
+        "Cancelled" => IsCancelledByManager ? "Cancelled by a manager" : "Cancelled: the Location closed for good",
+        _ => State
+    };
+
+    /// <summary>Such as "Scheduled for Mon 12 Oct 2026". Null when the visit is not open.</summary>
+    public string? DayText => !IsOpen ? null
+        : ScheduledOn is { } day ? $"Scheduled for {VisitDueDto.Format(day)}"
+        : "No day yet";
+}
+
+/// <summary>A campaign's visits that are one rep's, or nobody's.</summary>
+public sealed record CampaignRepVisits(string? RepId, string Name, CampaignVisitDto[] Visits)
+{
+    public CampaignProgressDto Progress { get; } = CampaignProgressDto.Count(Visits);
+}
+
+/// <param name="Today">The day in Ireland that this was read on.</param>
 public sealed record CampaignDetailsDto(
-    CampaignListItemDto Campaign, CampaignDto About, CampaignOutcomeDto[] Outcomes, CampaignVisitDto[] Visits);
+    DateOnly Today,
+    CampaignListItemDto Campaign,
+    CampaignDto About,
+    CampaignOutcomeDto[] Outcomes,
+    CampaignVisitDto[] Visits)
+{
+    public int OpenCount => Visits.Count(visit => visit.IsOpen);
+
+    /// <summary>
+    ///     How many visits have each outcome now, in the order of the Outcome List, and last how many have none (null).
+    ///     Together they are all visits that were not cancelled.
+    /// </summary>
+    public IEnumerable<(CampaignOutcomeDto? Outcome, int Count)> OutcomeCounts =>
+        Outcomes.Append(null).Select(outcome =>
+            (outcome, Visits.Count(visit => visit.State != "Cancelled" && visit.OutcomeId == outcome?.Id)));
+
+    /// <summary>The visits by rep, by name. Those that nobody has come first.</summary>
+    public IEnumerable<CampaignRepVisits> ByRep => Visits
+        .GroupBy(visit => visit.RepId)
+        .Select(rep => new CampaignRepVisits(
+            rep.Key, rep.First().RepName ?? TeamVisitDetailsDto.NoRep, [.. rep]))
+        .OrderBy(rep => rep.RepId is not null)
+        .ThenBy(rep => rep.Name, StringComparer.CurrentCultureIgnoreCase)
+        .ThenBy(rep => rep.RepId, StringComparer.Ordinal);
+
+    public string? FindOutcome(CampaignVisitDto visit) =>
+        Array.Find(Outcomes, outcome => outcome.Id == visit.OutcomeId)?.Name;
+}
+
+/// <param name="Count">How many open visits a campaign has, which have the new due date or a later one of their own.</param>
+public sealed record ExtendedVisitsDto(int Count);
+
+/// <param name="Count">How many of the visits are cancelled now.</param>
+/// <param name="Skipped">How many were left as they are.</param>
+public sealed record CancelledVisitsDto(int Count, int Skipped);

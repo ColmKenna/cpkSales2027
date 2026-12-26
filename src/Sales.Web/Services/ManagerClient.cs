@@ -114,6 +114,22 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.GetAsync<CampaignDetailsDto>(
             string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}"), cancellationToken);
 
+    /// <summary>Gives a campaign's open visits a later due date. A conflict when the campaign has changed.</summary>
+    /// <param name="seen">The due date that the manager saw.</param>
+    internal Task<ApiCallResult<ExtendedVisitsDto>> ExtendCampaignAsync(
+        int id, DateOnly seen, DateOnly endsOn, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ExtendedVisitsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}/deadline"),
+            new { seen, endsOn },
+            cancellationToken);
+
+    internal Task<ApiCallResult<CancelledVisitsDto>> CancelCampaignVisitsAsync(
+        int id, IReadOnlyCollection<int> visitIds, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<CancelledVisitsDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{CampaignsPath}/{id}/cancelled-visits"),
+            new { visitIds },
+            cancellationToken);
+
     /// <summary>Reads every current rep, and the absences that have not ended.</summary>
     internal Task<ApiCallResult<AbsencePageDto>> GetAbsencesAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<AbsencePageDto>(AbsencesPath, cancellationToken);

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226024940_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261226034906_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1626,6 +1626,26 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Calls");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OutcomeId")
+                    .HasColumnType("int");
+
+                b.HasKey("CallId", "VisitDueId");
+
+                b.HasIndex("OutcomeId");
+
+                b.HasIndex("VisitDueId");
+
+                b.ToTable("CallOutcomes");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
             {
                 b.Property<int>("CallId")
@@ -2253,6 +2273,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int?>("CampaignId")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("CancelledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CancelledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<DateOnly>("EndsOn")
                     .HasColumnType("date");
@@ -3124,6 +3152,29 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany("Outcomes")
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Outcome");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", null)
@@ -3520,6 +3571,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("CompetitorNotes");
 
                 b.Navigation("Orders");
+
+                b.Navigation("Outcomes");
 
                 b.Navigation("StockLines");
             });
