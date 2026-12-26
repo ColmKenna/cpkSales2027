@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225235233_CoverLocationHistoryQueries")]
-partial class _20261225235233_CoverLocationHistoryQueries
+[Migration("20261226004357_AddVisitScheduledAt")]
+partial class _20261226004357_AddVisitScheduledAt
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1609,14 +1609,12 @@ partial class _20261225235233_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1789,6 +1787,8 @@ partial class _20261225235233_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1796,10 +1796,6 @@ partial class _20261225235233_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
@@ -2144,6 +2140,9 @@ partial class _20261225235233_CoverLocationHistoryQueries
                 b.Property<string>("MissedReason")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTime?>("ScheduledAtUtc")
+                    .HasColumnType("datetime2");
 
                 b.Property<DateOnly?>("ScheduledOn")
                     .HasColumnType("date");

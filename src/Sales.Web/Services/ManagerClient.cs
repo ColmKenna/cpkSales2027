@@ -9,6 +9,7 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     private const string AllowancesPath = "/api/v1/staff/manager/allowances";
     private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
     private const string AbsencesPath = "/api/v1/staff/manager/absences";
+    private const string TeamCoversPath = "/api/v1/staff/manager/team-covers";
     private const string TerritoriesPath = "/api/v1/staff/manager/territories";
     private const string TransfersPath = $"{TerritoriesPath}/transfers";
     private const string BatchesPath = $"{TerritoriesPath}/batches";
@@ -53,6 +54,10 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         string repId, int minutes, int travelMinutes, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<RepWorkingDayDto>(
             $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
+
+    /// <summary>Reads which of the manager's reps cover for another team, because another manager decided so.</summary>
+    internal Task<ApiCallResult<TeamCoversDto>> GetTeamCoversAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamCoversDto>(TeamCoversPath, cancellationToken);
 
     /// <summary>Reads every current rep, and the absences that have not ended.</summary>
     internal Task<ApiCallResult<AbsencePageDto>> GetAbsencesAsync(CancellationToken cancellationToken) =>

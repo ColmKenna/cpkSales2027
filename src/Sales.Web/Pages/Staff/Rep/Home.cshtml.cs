@@ -3,9 +3,15 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
 
-/// <summary>What the signed-in rep has recorded today, and what was not supplied on their orders.</summary>
+/// <summary>
+///     Where the signed-in rep goes today and what they have recorded, which visits are overdue or due soon, and what was
+///     not supplied on their orders.
+/// </summary>
 public sealed class HomeModel(RepClient api) : StaffDataPageModel
 {
+    /// <summary>How many overdue visits, and how many due soon, are in view before the rep asks for the others.</summary>
+    public const int FirstVisits = 10;
+
     /// <summary>Whether the orders that lost products are in view, and not only their number.</summary>
     [BindProperty(SupportsGet = true)] public bool ShowNotSupplied { get; set; }
 

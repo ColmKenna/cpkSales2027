@@ -1,6 +1,6 @@
 namespace Sales;
 
-/// <summary>The rules that Sales.Api and Sales.Web share for the day on which a location's visit cycle starts.</summary>
+/// <summary>The rules that Sales.Api and Sales.Web share for when visits are due.</summary>
 internal static class VisitPlanRules
 {
     /// <summary>
@@ -8,6 +8,9 @@ internal static class VisitPlanRules
     ///     Sunday. Moving it moves the deadline of the visits at all of them.
     /// </summary>
     public static readonly DateOnly UsualCycleStart = new(2026, 1, 5);
+
+    /// <summary>How many days before its deadline a visit is due soon.</summary>
+    public const int DueSoonDays = 14;
 
     /// <summary>
     ///     Says what is wrong with a Cycle Start, or null when it can be saved. A day more than a year away is most
