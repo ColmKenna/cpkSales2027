@@ -1,4 +1,22 @@
 @model ChainDto
+@if (Model.Orders.Length > 0)
+{
+    <section class="card" id="branch-orders">
+        <h2>Your Orders for branches (@Model.Orders.Length)</h2>
+        <p>Taken here, for the branch that each one names. They leave this list when they are accepted at the order cut-off.</p>
+        <ul class="products" role="list">
+            @foreach (ChainOrderDto row in Model.Orders)
+            {
+                <li>
+                    <div>
+                        <h3>@row.Branch, @row.Town</h3>
+                        <partial name="_RecordedOrder" model="new RecordedOrderRow(row.BranchId, row.Order, row.Order.DescribeAction(canDraft: false))" />
+                    </div>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card" id="branches">
     <h2>Branches (@Model.Branches.Length)</h2>
     @if (Model.Branches.Length > 0)

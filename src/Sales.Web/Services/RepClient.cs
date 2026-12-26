@@ -301,6 +301,16 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.DeleteAsync<ChangedMultiBranchOrderDto>(
             $"{MultiBranchOrderPath(locationId)}/lines/{productId}", cancellationToken);
 
+    /// <summary>
+    ///     Turns the multi-branch order into a draft for each branch that gets anything. Sending it again is safe. It is a
+    ///     conflict when the order was deleted, 412 when it is not what the rep reviewed, and 422 when a product on it needs
+    ///     attention first.
+    /// </summary>
+    internal Task<ApiCallResult<SavedSplitDto>> SplitMultiBranchOrderAsync(
+        int locationId, int id, int revision, IReadOnlyCollection<int> branchIds, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedSplitDto>(
+            $"{MultiBranchOrderPath(locationId)}/split", new { id, revision, branchIds }, cancellationToken);
+
     /// <summary>Deletes the signed-in rep's multi-branch order for good. Sending it again is safe.</summary>
     internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> DeleteMultiBranchOrderAsync(
         int locationId, CancellationToken cancellationToken) =>
@@ -373,8 +383,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have.</param>
-    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of a branch by Range, apart from the others.</param>
-    /// <param name="isForBranches">Whether the location is a Master Location, whose own Agreed Ranges to separate.</param>
+    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of the location's chain by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         int locationId,
         string? search,
@@ -384,8 +393,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
         int? brandId = null,
-        bool separateAgreed = false,
-        bool isForBranches = false) =>
+        bool separateAgreed = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -398,7 +406,6 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["separateAgreed"] = separateAgreed ? "true" : "false",
-                    ["isForBranches"] = isForBranches ? "true" : "false",
                     ["cursor"] = cursor
                 }),
             cancellationToken);

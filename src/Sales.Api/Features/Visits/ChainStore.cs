@@ -25,19 +25,24 @@ internal sealed record ChainRange(int Id, string Name, bool IsArchived, int Prod
 internal sealed record OpenRangeProposal(
     int Id, DateTimeOffset ProposedAt, string? RepName, IReadOnlyList<string> Assign, IReadOnlyList<string> Remove);
 
+/// <summary>An order that the reader took at the Master Location for one of its branches.</summary>
+internal sealed record ChainOrder(int BranchId, string Branch, string Town, RecordedOrder Order);
+
 /// <summary>What belongs to a Master Location. Times are in the reps' local time.</summary>
 /// <param name="Today">The day in Ireland that this was read on.</param>
 /// <param name="ClosedBranches">How many branches are left out because they are closed for good.</param>
 /// <param name="AgreedRanges">Oldest first.</param>
 /// <param name="Proposals">Oldest first.</param>
 /// <param name="IsOrderStarted">Whether the reader has a <see cref="MultiBranchOrder" /> to go on with.</param>
+/// <param name="Orders">Those that the reader can still change, drafts first and then by branch.</param>
 internal sealed record Chain(
     DateOnly Today,
     IReadOnlyList<ChainBranch> Branches,
     int ClosedBranches,
     IReadOnlyList<ChainRange> AgreedRanges,
     IReadOnlyList<OpenRangeProposal> Proposals,
-    bool IsOrderStarted);
+    bool IsOrderStarted,
+    IReadOnlyList<ChainOrder> Orders);
 
 /// <summary>
 ///     Reads the branches of a Master Location and the ranges agreed for them. A rep who may work at the Master Location
@@ -63,7 +68,29 @@ internal sealed class ChainStore(
             await ReadAgreedAsync(masterLocationId, repId, cancellationToken),
             await ReadProposalsAsync(masterLocationId, repId, cancellationToken),
             await db.MultiBranchOrders.AnyAsync(
-                order => order.MasterLocationId == masterLocationId && order.RepId == repId, cancellationToken));
+                order => order.MasterLocationId == masterLocationId && order.RepId == repId, cancellationToken),
+            await ReadOrdersAsync(masterLocationId, repId, cancellationToken));
+    }
+
+    private Task<List<ChainOrder>> ReadOrdersAsync(
+        int masterLocationId, string repId, CancellationToken cancellationToken)
+    {
+        IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
+        return db.LocationOrders.AsNoTracking()
+            .Where(order => order.OrderedById == masterLocationId && order.RepId == repId &&
+                (order.State == LocationOrderState.Draft || order.State == LocationOrderState.Pending))
+            .OrderBy(order => order.State)
+            .ThenBy(order => order.Location.NormalizedName)
+            .ThenBy(order => order.Id)
+            .Select(order => new ChainOrder(
+                order.LocationId,
+                order.Location.Name,
+                order.Location.Town.Name,
+                new RecordedOrder(order.Id, order.State, order.Despatched)
+                {
+                    CanDraftForChain = draftable.Any(o => o.Id == order.Id)
+                }))
+            .ToListAsync(cancellationToken);
     }
 
     /// <summary>

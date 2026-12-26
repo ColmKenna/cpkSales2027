@@ -87,6 +87,10 @@
 </nav>
 <h1>Multi-branch order</h1>
 <p>@location.Name, @location.Town.Name</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -151,6 +155,7 @@
                 {
                     <p>@left</p>
                 }
+                <p>It isn't for @location.Name itself. If it is a shop too, <a asp-page="./OrderEntry" asp-route-locationId="@location.Id">take its own Order</a> separately.</p>
                 <button class="btn btn-primary" type="submit">@(order.IsStarted ? "Save branches" : "Choose products")</button>
             </form>
         }
@@ -341,7 +346,23 @@ else
                     }
                 </details>
             }
-            <p>You can't turn this into Orders yet. It is kept here for you until then.</p>
+            @if (order.SplitCount == 0)
+            {
+                <p>No branch gets anything, so there is nothing to save.</p>
+            }
+            else if (order.Lines.All(line => line.Problem is null))
+            {
+                <p>Saving creates @(order.SplitCount == 1 ? "a Draft Order for the 1 branch that gets something" : $"a Draft Order for each of the {order.SplitCount} branches that get something"), at that branch's own prices. Nothing is sent until you submit each Order, and this multi-branch order is then finished.</p>
+                <form method="post" asp-page="./MultiBranchOrder" asp-page-handler="Split" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.ReviewStep)">
+                    <input type="hidden" name="ReviewedId" value="@order.Id" />
+                    <input type="hidden" name="ReviewedRevision" value="@order.Revision" />
+                    @foreach (int id in order.ChosenIds)
+                    {
+                        <input type="hidden" name="BranchIds" value="@id" />
+                    }
+                    <button class="btn btn-primary" type="submit">@(order.SplitCount == 1 ? "Save 1 Draft Order" : $"Save {order.SplitCount} Draft Orders")</button>
+                </form>
+            }
         }
     </section>
 }

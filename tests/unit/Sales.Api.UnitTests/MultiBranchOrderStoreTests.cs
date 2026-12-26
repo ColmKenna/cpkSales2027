@@ -6,6 +6,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Sales.Platform.IntegrationTests;
 using Sales.Web.Services;
 
 namespace Sales.Api.UnitTests;
@@ -186,6 +187,121 @@ public sealed class MultiBranchOrderStoreTests : IAsyncLifetime
         Assert.Equal(1, await _db.MultiBranchOrders.CountAsync());
     }
 
+    [Fact]
+    public async Task Should_MakeOneDraftForEachBranch_When_TheSplitIsSaved()
+    {
+        int arklow = await AddLocationAsync("Arklow", _master), bray = await AddLocationAsync("Bray", _master);
+        int carlow = await AddLocationAsync("Carlow", _master);
+        await AssignAsync(bray, Aoife);
+        Guid balm = await AddProductAsync("Balm"), oil = await AddProductAsync("Oil");
+        await ChooseAsync(arklow, bray, carlow);
+        await SetAsync(balm, 24m, (bray, 12m), (carlow, 0m));
+        await SetAsync(oil, 0m, (arklow, 3m));
+        ReviewedSplit reviewed = await ReviewAsync();
+
+        // The second copy finds what the first one made, also when the rep has started another order since.
+        Assert.Equal((MultiBranchStatus.Done, 2), await _store.SplitAsync(_master, Colm, reviewed));
+        Assert.Equal((MultiBranchStatus.Done, 2), await _store.SplitAsync(_master, Colm, reviewed));
+        await ChooseAsync(arklow);
+        Assert.Equal((MultiBranchStatus.Done, 2), await _store.SplitAsync(_master, Colm, reviewed));
+        Assert.True((await ReadAsync()).IsStarted);
+
+        LocationOrder[] drafts = await _db.LocationOrders.AsNoTracking().Include(o => o.Lines)
+            .OrderBy(o => o.LocationId).ToArrayAsync();
+        Assert.Equal([arklow, bray], drafts.Select(draft => draft.LocationId));
+        Assert.All(drafts, draft => Assert.Equal(
+            (LocationOrderState.Draft, _master, Colm, _clock.GetUtcNow()),
+            (draft.State, draft.OrderedById!.Value, draft.RepId, draft.CapturedAtUtc)));
+        Assert.Equal(
+            new[] { (balm, 24m), (oil, 3m) }.Order(),
+            drafts[0].Lines.Select(line => (line.ProductId, line.Quantity)).Order());
+        Assert.Equal([(balm, 12m)], drafts[1].Lines.Select(line => (line.ProductId, line.Quantity)));
+    }
+
+    [Fact]
+    public async Task Should_MakeNoDrafts_When_TheOrderIsNotAsReviewedOrNotReady()
+    {
+        int arklow = await AddLocationAsync("Arklow", _master), bray = await AddLocationAsync("Bray", _master);
+        Guid balm = await AddProductAsync("Balm");
+        await ChooseAsync(arklow, bray);
+        Assert.Equal(MultiBranchStatus.NotReady, await SplitAsync(await ReviewAsync()));
+        await SetAsync(balm, 0m, (bray, 5m));
+        ReviewedSplit reviewed = await ReviewAsync();
+
+        Assert.Equal(MultiBranchStatus.Changed, await SplitAsync(reviewed with { Revision = reviewed.Revision - 1 }));
+        Assert.Equal(MultiBranchStatus.Closed, await SplitAsync(reviewed with { Id = reviewed.Id + 1 }));
+        await _db.CatalogItems.ExecuteUpdateAsync(item => item.SetProperty(i => i.QuantityStep, 2m)
+            .SetProperty(i => i.MinimumQuantity, 2m).SetProperty(i => i.Unit, UnitOfMeasure.Litre));
+        Assert.Equal(MultiBranchStatus.NotReady, await SplitAsync(reviewed));
+        await _db.CatalogItems.ExecuteUpdateAsync(item => item.SetProperty(i => i.QuantityStep, 1m)
+            .SetProperty(i => i.MinimumQuantity, 1m).SetProperty(i => i.Unit, UnitOfMeasure.Each));
+
+        // The only branch that gets something closes, which the rep has to see before anything is saved.
+        await new PermanentClosureStore(_db, _clock).SetAsync(_customer, bray, true, "office");
+        Assert.Equal(MultiBranchStatus.Changed, await SplitAsync(reviewed));
+        Assert.Equal(MultiBranchStatus.NotReady, await SplitAsync(await ReviewAsync()));
+
+        Assert.False(await _db.LocationOrders.AnyAsync());
+        Assert.True((await ReadAsync()).IsStarted);
+        await AssignAsync(_master, Aoife);
+        Assert.Equal(MultiBranchStatus.NotFound, await SplitAsync(reviewed));
+
+        async Task<MultiBranchStatus> SplitAsync(ReviewedSplit split) =>
+            (await _store.SplitAsync(_master, Colm, split)).Status;
+    }
+
+    [Fact]
+    public async Task Should_LetTheRepOfTheMasterFinishTheDraft_When_TheBranchIsSomeoneElses()
+    {
+        int bray = await AddLocationAsync("Bray", _master);
+        await AssignAsync(bray, Aoife);
+        Guid balm = await AddProductAsync("Balm");
+        await ChooseAsync(bray);
+        await SetAsync(balm, 5m);
+        await _store.SplitAsync(_master, Colm, await ReviewAsync());
+        int id = (await _db.LocationOrders.SingleAsync()).Id;
+        _db.ChangeTracker.Clear();
+        var orders = new DraftOrderStore(
+            _db, _coverage, new RepProductStore(_db, _clock), TestCutOff.At(17, _clock), _clock);
+        var more = new OrderEntry(balm, 6m, UnitOfMeasure.Each);
+
+        await AssertDraftAsync(canEdit: true, canOpenMaster: true);
+        Assert.Equal(DraftOrderStatus.Done, (await orders.SetLineAsync(bray, Colm, id, more)).Status);
+
+        // That is only for this order. Another one there, and the branch's own rep, follow the usual rules.
+        Assert.Equal(DraftOrderStatus.Closed, (await orders.ReadAsync(bray, Colm, null)).Status);
+        Assert.Equal(DraftOrderStatus.Closed, (await orders.StartAsync(bray, Colm, Guid.NewGuid(), more)).Status);
+        Assert.Equal(DraftOrderStatus.NotFound, (await orders.ReadAsync(bray, Aoife, id)).Status);
+
+        // It ends when the branch leaves the chain, closes, or the rep loses the Master Location.
+        await SetMasterAsync(null);
+        await AssertDraftAsync(canEdit: false, canOpenMaster: true);
+        Assert.Equal(DraftOrderStatus.Closed, (await orders.SetLineAsync(bray, Colm, id, more)).Status);
+        await SetMasterAsync(_master);
+        var closures = new PermanentClosureStore(_db, _clock);
+        await closures.SetAsync(_customer, bray, true, "office");
+        await AssertDraftAsync(canEdit: false, canOpenMaster: true);
+        await closures.SetAsync(_customer, bray, false, "office");
+        await AssignAsync(_master, Aoife);
+        await AssertDraftAsync(canEdit: false, canOpenMaster: false);
+        await AssignAsync(_master, Colm);
+
+        Assert.Equal(DraftOrderStatus.Done, (await orders.SubmitAsync(
+            bray, Colm, id, [new ReviewedLine(balm, 6m, 2m)])).Status);
+        DraftOrder pending = (await orders.ReadAsync(bray, Colm, id)).Order!;
+        Assert.Equal((LocationOrderState.Pending, true), (pending.State, pending.CanEdit));
+
+        Task SetMasterAsync(int? master) => _db.Locations.Where(l => l.Id == bray)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+
+        async Task AssertDraftAsync(bool canEdit, bool canOpenMaster)
+        {
+            DraftOrder draft = (await orders.ReadAsync(bray, Colm, id)).Order!;
+            Assert.Equal(canEdit, draft.CanEdit);
+            Assert.Equal(new OrderingMaster(_master, "Head office", "Rathdrum", canOpenMaster), draft.OrderedBy);
+        }
+    }
+
     [Theory]
     [InlineData(24, "Each", "24 × 3 branches")]
     [InlineData(24, "Each", "24 × 2 branches, 1 adjusted", null, 12.0)]
@@ -224,7 +340,7 @@ public sealed class MultiBranchOrderStoreTests : IAsyncLifetime
         false);
 
     private static MultiBranchOrderDto Describe(params MultiBranchLineDto[] lines) =>
-        new(null!, default, true, [], 0, [1, 2, 3], 0, lines);
+        new(1, 1, null!, default, true, [], 0, [1, 2, 3], 0, lines);
 
     private MultiBranchOrderStore CreateStore(OrderingDbContext db)
     {
@@ -240,6 +356,12 @@ public sealed class MultiBranchOrderStoreTests : IAsyncLifetime
         (MultiBranchStatus status, OpenMultiBranchOrder? order) = await _store.ReadAsync(_master, Colm);
         Assert.Equal(MultiBranchStatus.Done, status);
         return order!;
+    }
+
+    private async Task<ReviewedSplit> ReviewAsync()
+    {
+        OpenMultiBranchOrder order = await ReadAsync();
+        return new ReviewedSplit(order.Id!.Value, order.Revision, order.ChosenIds);
     }
 
     private Task<MultiBranchStatus> ChooseAsync(params int[] branches) =>

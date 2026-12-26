@@ -8,7 +8,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>
 ///     Builds one order for several branches of a chain: which branches, then which products with a quantity for all of
-///     them that can be adjusted for each, then how it splits. A wide screen has the products and branches in a grid, and
+///     them that can be adjusted for each, then how it splits, which is saved as a Draft Order for each branch. A wide screen has the products and branches in a grid, and
 ///     any other has one product at a time. Each change is stored at once. The address says which step, search and product
 ///     are open.
 /// </summary>
@@ -42,7 +42,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     /// <summary>Whether the rep is asked to confirm that the order should be deleted.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
-    /// <summary>The branches that are ticked.</summary>
+    /// <summary>The branches that are ticked, or those that the reviewed split was for.</summary>
     [BindProperty] public int[] BranchIds { get; set; } = [];
 
     /// <summary>The quantity for every branch that is not adjusted, as the rep typed it.</summary>
@@ -53,7 +53,15 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public List<BranchEntry> Entries { get; set; } = [];
 
-    /// <summary>Shown on the location's page, which reads the same entry.</summary>
+    /// <summary>The order that the rep reviewed the split of, and how it was then.</summary>
+    [BindProperty] public int ReviewedId { get; set; }
+
+    [BindProperty] public int ReviewedRevision { get; set; }
+
+    /// <summary>
+    ///     Shown on the location's page, which reads the same entry. It is shown here when the rep comes from a call that they
+    ///     have just saved.
+    /// </summary>
     [TempData] public string? StatusMessage { get; set; }
 
     /// <summary>Shown on the location's page, when there is nothing to build here any more.</summary>
@@ -168,6 +176,33 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The product was not removed.", cancellationToken)
             : RedirectToPage(null, null, Here(), $"product-{productId}");
+    }
+
+    /// <summary>Saves the split as the rep reviewed it, as a Draft Order for each branch. Sending it twice is safe.</summary>
+    public async Task<IActionResult> OnPostSplitAsync(CancellationToken cancellationToken)
+    {
+        Step = ReviewStep;
+        ApiCallResult<SavedSplitDto> result = await ReadAccessAsync(api.SplitMultiBranchOrderAsync(
+            LocationId, ReviewedId, ReviewedRevision, BranchIds, cancellationToken));
+        if (result.Value is { Orders: var orders })
+        {
+            StatusMessage = orders == 1
+                ? "1 Draft Order created. Submit it when it is ready."
+                : $"{orders} Draft Orders created, one for each branch that gets something. Submit each one when it is ready.";
+            return RedirectToPage("./LocationHub", new { LocationId });
+        }
+
+        ErrorMessage = result.StatusCode switch
+        {
+            HttpStatusCode.PreconditionFailed =>
+                "Nothing was saved, because the multi-branch order changed after this page opened. Check the split now, then save it.",
+            HttpStatusCode.UnprocessableEntity =>
+                "Nothing was saved, because something on the multi-branch order can't be ordered as it is.",
+            _ => null
+        };
+        return ErrorMessage is null
+            ? await ShowFailureAsync(result.StatusCode, "The Draft Orders were not created.", cancellationToken)
+            : await ShowAsync(cancellationToken);
     }
 
     /// <summary>Deletes the order. Sending it twice is safe.</summary>
@@ -350,6 +385,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     private RedirectToPageResult Leave(string problem)
     {
         ProblemMessage = problem;
+        TempData.Keep(nameof(StatusMessage));
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
@@ -403,8 +439,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             Cursor,
             cancellationToken,
             excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-            separateAgreed: true,
-            isForBranches: true);
+            separateAgreed: true);
         if (categories.Value is null)
             return StaffAccessFilter.Failure(categories.StatusCode);
         if (ranges.Value is null)

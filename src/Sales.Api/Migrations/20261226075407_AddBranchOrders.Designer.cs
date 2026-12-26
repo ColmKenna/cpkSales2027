@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226071851_CoverRepProductSearch")]
-partial class _20261226071851_CoverRepProductSearch
+[Migration("20261226075407_AddBranchOrders")]
+partial class _20261226075407_AddBranchOrders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226071851_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -1915,6 +1911,9 @@ partial class _20261226071851_CoverRepProductSearch
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
+                b.Property<int?>("OrderedById")
+                    .HasColumnType("int");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -1923,6 +1922,9 @@ partial class _20261226071851_CoverRepProductSearch
 
                 b.Property<int>("Revision")
                     .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
 
                 b.Property<int>("State")
@@ -1939,6 +1941,9 @@ partial class _20261226071851_CoverRepProductSearch
                 b.HasIndex("CallId");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("OrderedById", "RepId")
+                    .HasFilter("OrderedById IS NOT NULL");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
@@ -3522,6 +3527,11 @@ partial class _20261226071851_CoverRepProductSearch
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.Location", "OrderedBy")
+                    .WithMany()
+                    .HasForeignKey("OrderedById")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
@@ -3531,6 +3541,8 @@ partial class _20261226071851_CoverRepProductSearch
                 b.Navigation("Call");
 
                 b.Navigation("Location");
+
+                b.Navigation("OrderedBy");
 
                 b.Navigation("Rep");
             });
