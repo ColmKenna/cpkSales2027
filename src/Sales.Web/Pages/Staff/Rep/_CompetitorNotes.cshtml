@@ -1,21 +1,21 @@
 @using Microsoft.AspNetCore.Mvc.ModelBinding
-@model Sales.Web.Pages.Staff.Rep.RecordCallModel
+@model Sales.Web.Pages.Staff.Rep.CompetitorNotePageModel
 @{
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 <section class="card" id="competitor-notes">
-    <h2>Competitor Notes</h2>
-    <p>Write down which competitor products you saw. You can link a note to our products or to a category.</p>
+    <h2>@Model.Wording.Title</h2>
+    <p>@Model.Wording.Hint</p>
     @for (int i = 0; i < Model.CompetitorNotes.Count; i++)
     {
-        RecordCallModel.CompetitorNote note = Model.CompetitorNotes[i];
+        CompetitorNotePageModel.CompetitorNote note = Model.CompetitorNotes[i];
         <div class="note" id="note-@i" role="group" aria-label="Note @(i + 1)">
             <div class="field">
                 <label asp-for="CompetitorNotes[i].Text">Note @(i + 1)</label>
                 <textarea asp-for="CompetitorNotes[i].Text" rows="3" maxlength="@CallLimits.MaxCompetitorNoteLength"
                           aria-describedby="note-error-@i"
-                          aria-invalid="@Invalid(RecordCallModel.NoteField(i, nameof(note.Text)))"></textarea>
+                          aria-invalid="@Invalid(CompetitorNotePageModel.NoteField(i, nameof(note.Text)))"></textarea>
                 <span id="note-error-@i" asp-validation-for="CompetitorNotes[i].Text"></span>
             </div>
             <input type="hidden" asp-for="CompetitorNotes[i].Link" />
@@ -24,7 +24,7 @@
                 @foreach (CompetitorNoteLink link in Enum.GetValues<CompetitorNoteLink>())
                 {
                     <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="LinkNote"
-                            asp-route-locationId="@Model.LocationId" asp-route-note="@i" asp-route-link="@link"
+                            asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-route-link="@link"
                             asp-fragment="note-@i" aria-pressed="@(note.Link == link ? "true" : "false")">@link</button>
                 }
             </div>
@@ -34,10 +34,10 @@
                     Changing the link to @relinking.Link clears @(note.Link == CompetitorNoteLink.Category ? "the category" : note.ProductIds.Count == 1 ? "the product" : $"the {note.ProductIds.Count} products") on this note.
                     <div class="actions">
                         <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="LinkNote"
-                                asp-route-locationId="@Model.LocationId" asp-route-note="@i" asp-route-link="@relinking.Link"
+                                asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-route-link="@relinking.Link"
                                 asp-route-clear="true" asp-fragment="note-@i">Clear and change to @relinking.Link</button>
                         <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit"
-                                asp-route-locationId="@Model.LocationId" asp-fragment="note-@i">Keep @note.Link</button>
+                                asp-all-route-data="Model.FormRoute" asp-fragment="note-@i">Keep @note.Link</button>
                     </div>
                 </div>
             }
@@ -50,7 +50,7 @@
                         {
                             RepProductDto? product = Model.Products.GetValueOrDefault(productId);
                             <li>
-                                <input type="hidden" name="@RecordCallModel.NoteField(i, nameof(note.ProductIds))" value="@productId" />
+                                <input type="hidden" name="@CompetitorNotePageModel.NoteField(i, nameof(note.ProductIds))" value="@productId" />
                                 <div>
                                     <strong>@(product?.Name ?? "Unavailable product")</strong> @product?.Sku
                                     @if (product is null)
@@ -59,7 +59,7 @@
                                     }
                                 </div>
                                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="RemoveNoteProduct"
-                                        asp-route-locationId="@Model.LocationId" asp-route-note="@i" asp-route-productId="@productId"
+                                        asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-route-productId="@productId"
                                         asp-fragment="note-@i"
                                         aria-label="Remove @(product?.Name ?? "Unavailable product") from note @(i + 1)">Remove</button>
                             </li>
@@ -68,7 +68,7 @@
                 }
                 <span asp-validation-for="CompetitorNotes[i].ProductIds"></span>
                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="PickProducts"
-                        asp-route-locationId="@Model.LocationId" asp-route-note="@i" asp-fragment="note-@i"
+                        asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-fragment="note-@i"
                         aria-label="Add products to note @(i + 1)">Add products</button>
             }
             else if (note.Link == CompetitorNoteLink.Category)
@@ -76,7 +76,7 @@
                 <div class="field">
                     <label asp-for="CompetitorNotes[i].CategoryId">Category</label>
                     <select asp-for="CompetitorNotes[i].CategoryId" aria-describedby="note-category-error-@i"
-                            aria-invalid="@Invalid(RecordCallModel.NoteField(i, nameof(note.CategoryId)))">
+                            aria-invalid="@Invalid(CompetitorNotePageModel.NoteField(i, nameof(note.CategoryId)))">
                         <option value="">Choose a category</option>
                         @foreach (RepCategoryDto category in Model.Categories)
                         {
@@ -87,17 +87,17 @@
                 </div>
             }
             <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="RemoveNote"
-                    asp-route-locationId="@Model.LocationId" asp-route-note="@i" asp-fragment="competitor-notes">Remove note @(i + 1)</button>
+                    asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-fragment="competitor-notes">Remove note @(i + 1)</button>
         </div>
     }
     @if (Model.CompetitorNotes.Count < CallLimits.MaxCompetitorNotes)
     {
         <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="AddNote"
-                asp-route-locationId="@Model.LocationId"
-                asp-fragment="note-@Model.CompetitorNotes.Count">Add a competitor note</button>
+                asp-all-route-data="Model.FormRoute"
+                asp-fragment="note-@Model.CompetitorNotes.Count">@Model.Wording.Add</button>
     }
     else
     {
-        <p>A Call can have up to @CallLimits.MaxCompetitorNotes competitor notes.</p>
+        <p>@Model.Wording.Full</p>
     }
 </section>

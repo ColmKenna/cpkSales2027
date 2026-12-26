@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226093152_CoverLocationHistoryQueries")]
-partial class _20261226093152_CoverLocationHistoryQueries
+[Migration("20261226093605_AddProspects")]
+partial class _20261226093605_AddProspects
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1541,6 +1541,9 @@ partial class _20261226093152_CoverLocationHistoryQueries
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
 
+                b.Property<DateTime?>("ConvertedAtUtc")
+                    .HasColumnType("datetime2");
+
                 b.Property<string>("Description")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -1569,6 +1572,54 @@ partial class _20261226093152_CoverLocationHistoryQueries
                     .IsUnique();
 
                 b.ToTable("Leads");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("LeadId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Notes")
+                    .HasMaxLength(2000)
+                    .HasColumnType("nvarchar(2000)");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("TownId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("LeadId")
+                    .IsUnique();
+
+                b.HasIndex("TownId");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("Prospects");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
@@ -1681,16 +1732,14 @@ partial class _20261226093152_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1993,6 +2042,8 @@ partial class _20261226093152_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2003,10 +2054,6 @@ partial class _20261226093152_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });
@@ -3387,6 +3434,23 @@ partial class _20261226093152_CoverLocationHistoryQueries
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
+            {
+                b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
+                    .WithOne("Prospect")
+                    .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Town", "Town")
+                    .WithMany()
+                    .HasForeignKey("TownId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Town");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.PlannedAbsence", "Absence")
@@ -3996,6 +4060,11 @@ partial class _20261226093152_CoverLocationHistoryQueries
                 b.Navigation("Customers");
 
                 b.Navigation("PriceTiers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Prospecting.Lead", b =>
+            {
+                b.Navigation("Prospect");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
