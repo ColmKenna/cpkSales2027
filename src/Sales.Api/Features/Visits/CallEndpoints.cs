@@ -263,7 +263,7 @@ internal static class CallEndpoints
         int? categoryId,
         int? rangeId,
         int? brandId,
-        int? pages,
+        string? cursor,
         ClaimsPrincipal user,
         RepProductStore store,
         DraftOrderStore orders,
@@ -271,10 +271,10 @@ internal static class CallEndpoints
         bool excludeUnavailable = false,
         bool separateAgreed = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
-        pages is < 1 or > CallLimits.MaxProductPages
+        (cursor is not null && !RepProductStore.TryParseCursor(cursor, out _))
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
-                user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, pages ?? 1, excludeUnavailable,
+                user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, cursor, excludeUnavailable,
                 await FindPricedLocationAsync(locationId, user, orders, cancellationToken), separateAgreed,
                 cancellationToken));
 

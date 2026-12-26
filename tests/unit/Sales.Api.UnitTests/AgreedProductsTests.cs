@@ -94,23 +94,31 @@ public sealed class AgreedProductsTests : IAsyncLifetime
         await AddAsync("Balm loose");
         int everyday = await AgreeAsync("Everyday", 1, [.. balms, spray]);
 
-        RepProductMatches first = await SearchAsync("balm", null, 1);
+        RepProductMatches first = await SearchAsync("balm", null, null);
         AgreedProducts section = Assert.Single(first.Agreed);
         Assert.Equal(RepProductStore.PageLimit, section.Items.Count);
-        Assert.True(section.HasMore);
+        Assert.NotNull(section.Next);
         Assert.Equal("Balm loose", Assert.Single(first.Items).Name);
-        Assert.False(first.HasMore);
+        Assert.Null(first.Next);
 
-        section = Assert.Single((await SearchAsync("balm", null, 2)).Agreed);
-        Assert.Equal(balms, section.Items.Select(item => item.Id));
-        Assert.False(section.HasMore);
+        AgreedProducts second = Assert.Single((await SearchAsync("balm", null, section.Next)).Agreed);
+        Assert.Equal(balms, section.Items.Concat(second.Items).Select(item => item.Id));
+        Assert.Null(second.Next);
 
-        RepProductMatches filtered = await SearchAsync(null, everyday, 2);
-        Assert.Equal(balms.Count + 1, Assert.Single(filtered.Agreed).Items.Count);
-        Assert.Empty(filtered.Items);
+        RepProductMatches filteredFirst = await SearchAsync(null, everyday, null);
+        AgreedProducts filteredPage1 = Assert.Single(filteredFirst.Agreed);
+        Assert.Equal(RepProductStore.PageLimit, filteredPage1.Items.Count);
+        Assert.NotNull(filteredPage1.Next);
+        Assert.Empty(filteredFirst.Items);
 
-        Task<RepProductMatches> SearchAsync(string? search, int? range, int pages) => _products.SearchAsync(
-            Colm, search, rangeId: range, pages: pages, locationId: _branch, separateAgreed: true);
+        RepProductMatches filteredSecond = await SearchAsync(null, everyday, filteredPage1.Next);
+        AgreedProducts filteredPage2 = Assert.Single(filteredSecond.Agreed);
+        Assert.Equal(balms.Count + 1, filteredPage1.Items.Count + filteredPage2.Items.Count);
+        Assert.Null(filteredPage2.Next);
+        Assert.Empty(filteredSecond.Items);
+
+        Task<RepProductMatches> SearchAsync(string? search, int? range, string? cursor) => _products.SearchAsync(
+            Colm, search, rangeId: range, cursor: cursor, locationId: _branch, separateAgreed: true);
     }
 
     private async Task<string[]> ReadAsync(int location) =>

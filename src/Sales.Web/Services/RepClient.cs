@@ -382,7 +382,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>
     ///     Finds the products that the signed-in rep may see, by name or code, by category, by Range and by brand together.
-    ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
+    ///     Without any of them it lists them all. Returns one page of matching products, with an opaque cursor when more follow.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
@@ -392,7 +392,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         string? search,
         int? categoryId,
         int? rangeId,
-        int pages,
+        string? cursor,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
         int? brandId = null,
@@ -409,7 +409,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["separateAgreed"] = separateAgreed ? "true" : "false",
-                    ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
+                    ["cursor"] = cursor
                 }),
             cancellationToken);
 

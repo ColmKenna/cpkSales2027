@@ -38,8 +38,8 @@
         </div>
     }
 
-    // One list on the order pad. The first product that "Show more products" adds is found by its place in the list.
-    private async Task WriteProductsAsync(RepProductDto[] products, bool hasMore, string idPrefix, string? rangeName = null)
+    // One list on the order pad.
+    private async Task WriteProductsAsync(RepProductDto[] products, string? next, string idPrefix, string? rangeName = null)
     {
         <ul class="products" role="list">
             @for (int i = 0; i < products.Length; i++)
@@ -57,15 +57,23 @@
                 </li>
             }
         </ul>
-        @if (hasMore && Model.Pages < CallLimits.MaxProductPages)
+        @if (Model.Cursor is not null || next is not null)
         {
-            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
-               asp-fragment="@idPrefix-@products.Length" aria-label="@(rangeName is null ? null : $"Show more products in {rangeName}")">Show more products</a>
+            <nav class="pagination" aria-label="@(rangeName is null ? "Product pages" : $"{rangeName} pages")">
+                @if (Model.Cursor is not null)
+                {
+                    <a asp-page="./OrderEntry" asp-all-route-data="Model.HereAt(null)">First page</a>
+                }
+                @if (next is not null)
+                {
+                    <a asp-page="./OrderEntry" asp-all-route-data="Model.HereAt(next)">Next page</a>
+                }
+            </nav>
         }
     }
 
-    private static string CountProducts(int count, bool hasMore) =>
-        hasMore ? $"Showing the first {count} products" : count == 1 ? "1 product" : $"{count} products";
+    private static string CountProducts(int count, string? next, bool hasCursor) =>
+        hasCursor || next is not null ? $"Showing {count} products" : count == 1 ? "1 product" : $"{count} products";
 
     private async Task WriteFreeButtonAsync(RepProductDto product)
     {
@@ -210,7 +218,7 @@
             <details class="agreed-products" id="agreed-@range.RangeId" open>
                 <summary>
                     <h3>@range.Name</h3>
-                    <span>Agreed Range · @CountProducts(range.Items.Length, range.HasMore)</span>
+                    <span>Agreed Range · @CountProducts(range.Items.Length, range.Next, Model.Cursor is not null)</span>
                 </summary>
                 @if (range.Items.Length == 0)
                 {
@@ -218,7 +226,7 @@
                 }
                 else
                 {
-                    await WriteProductsAsync(range.Items, range.HasMore, $"agreed-{range.RangeId}", range.Name);
+                    await WriteProductsAsync(range.Items, range.Next, $"agreed-{range.RangeId}", range.Name);
                 }
             </details>
         }
@@ -226,10 +234,10 @@
         {
             <h3>Other products</h3>
         }
-        <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.HasMore)
+        <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.Next, Model.Cursor is not null)
             : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
             : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
-        @{ await WriteProductsAsync(found.Items, found.HasMore, "found"); }
+        @{ await WriteProductsAsync(found.Items, found.Next, "found"); }
         @if (Model.AgreedSections.Length > 0 && !Model.IsNarrowed)
         {
             <script src="~/js/agreed-products.js" asp-append-version="true" defer></script>

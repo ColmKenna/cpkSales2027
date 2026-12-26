@@ -69,9 +69,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>The Specialist brand that the order pad is narrowed to.</summary>
     [BindProperty(SupportsGet = true)] public int? BrandId { get; set; }
 
-    /// <summary>How many pages of the products found are shown.</summary>
-    [BindProperty(SupportsGet = true)]
-    public int Pages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
+    /// <summary>The last product on the previous page, as an opaque cursor.</summary>
+    [BindProperty(SupportsGet = true)] public string? Cursor { get; set; }
 
     /// <summary>The product whose quantity popover is open.</summary>
     [BindProperty(SupportsGet = true)] public Guid? ProductId { get; set; }
@@ -483,7 +482,11 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     /// <summary>The route values that keep the rep where they are, with the popover open for a product or closed.</summary>
     /// <param name="replaces">The product that the popover's one is ordered instead of, if any.</param>
-    internal Dictionary<string, string> Here(Guid? productId = null, int? pages = null, Guid? replaces = null)
+    internal Dictionary<string, string> Here(Guid? productId = null, Guid? replaces = null) =>
+        HereAt(Cursor, productId, replaces);
+
+    /// <summary>The route values for a specific page cursor on the current search.</summary>
+    internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null, Guid? replaces = null)
     {
         Dictionary<string, string> values = AtTab(Tab ?? PadTab);
         if (!string.IsNullOrWhiteSpace(Search))
@@ -494,8 +497,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
         if (BrandId is { } brandId)
             values["brandId"] = brandId.ToString(CultureInfo.InvariantCulture);
-        if ((pages ?? Pages) is > 1 and var shown)
-            values["pages"] = shown.ToString(CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(cursor))
+            values["cursor"] = cursor;
         if (productId is { } id)
             values["productId"] = id.ToString();
         if (replaces is { } originalId)
@@ -704,7 +707,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 Search,
                 CategoryId,
                 RangeId,
-                Pages,
+                Cursor,
                 cancellationToken,
                 excludeUnavailable: string.IsNullOrWhiteSpace(Search),
                 brandId: BrandId,

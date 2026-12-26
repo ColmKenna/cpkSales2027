@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -309,6 +310,57 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
             submission, new { lines = new[] { new { productId = product, quantity = 1, unitPrice = 2m } } }));
         LocationOrder stored = Assert.Single(await ReadOrdersAsync(location));
         Assert.Equal((LocationOrderState.Draft, 1), (stored.State, Assert.Single(stored.Lines).Quantity));
+    }
+
+    [Fact]
+    public async Task Should_PageOrderPadWithCursorsAndPreserveCursorAcrossRedirects()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        string prefix = $"PadItem-{Guid.NewGuid():N}"[..16];
+        Guid[] products = await site.AddProductsAsync([.. Enumerable.Range(0, 25).Select(i => $"{prefix} {i:D2}")]);
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{location}/orders";
+
+        string first = await ReadAsync(browser, $"{page}?search={prefix}");
+        Assert.Contains("Showing 20 products", first);
+        Assert.Contains($"{prefix} 00", first);
+        Assert.DoesNotContain($"{prefix} 20", first);
+        Assert.Contains(">Next page</a>", first);
+        Assert.DoesNotContain(">First page</a>", first);
+
+        Match nextLink = Regex.Match(
+            first, @"href=""([^""]*cursor=([^""&]+)[^""]*)"">Next page</a>");
+        Assert.True(nextLink.Success);
+        string nextHref = WebUtility.HtmlDecode(nextLink.Groups[1].Value);
+        string nextCursor = WebUtility.HtmlDecode(nextLink.Groups[2].Value);
+
+        string second = await ReadAsync(browser, nextHref);
+        Assert.Contains("Showing 5 products", second);
+        Assert.Contains($"{prefix} 20", second);
+        Assert.Contains($"{prefix} 24", second);
+        Assert.DoesNotContain($"{prefix} 00", second);
+        Assert.Contains(">First page</a>", second);
+        Assert.DoesNotContain(">Next page</a>", second);
+
+        // Opening the quantity popover and saving a line on page 2 preserves the active cursor across PRG redirect.
+        string popoverUrl = $"{page}?tab=pad&search={prefix}&cursor={Uri.EscapeDataString(nextCursor)}&productId={products[20]}";
+        string popover = await ReadAsync(browser, popoverUrl);
+        Assert.Contains($"{prefix} 20</h2>", popover);
+        string redirect = await RedirectAsync(PostAsync(
+            browser,
+            $"{page}?handler=Set&tab=pad&search={prefix}&cursor={Uri.EscapeDataString(nextCursor)}&productId={products[20]}",
+            popover,
+            ("SubmissionId", Guid.NewGuid().ToString()),
+            ("OrderQuantity", "4")));
+        Assert.Contains($"cursor={Uri.EscapeDataString(nextCursor)}", redirect);
+        Assert.EndsWith($"#product-{products[20]}", redirect);
+
+        string returned = await ReadAsync(browser, redirect);
+        Assert.Contains(">On order (4)</a>", returned);
+        Assert.Contains($"{prefix} 20", returned);
+        Assert.DoesNotContain($"{prefix} 00", returned);
+
+        await AssertStatusAsync(HttpStatusCode.BadRequest, browser.GetAsync($"{page}?search={prefix}&cursor=invalid"));
     }
 
     private static (string, string)[] Reviewed(Guid product, int quantity) =>

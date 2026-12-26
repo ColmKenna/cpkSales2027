@@ -33,9 +33,8 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     /// <summary>The Range that the list of products is narrowed to.</summary>
     [BindProperty(SupportsGet = true)] public int? RangeId { get; set; }
 
-    /// <summary>How many pages of the products found are shown.</summary>
-    [BindProperty(SupportsGet = true)]
-    public int Pages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
+    /// <summary>The last product on the previous page, as an opaque cursor.</summary>
+    [BindProperty(SupportsGet = true)] public string? Cursor { get; set; }
 
     /// <summary>The product whose quantities are open, instead of the list of products.</summary>
     [BindProperty(SupportsGet = true)] public Guid? ProductId { get; set; }
@@ -223,7 +222,10 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         Array.Find(Order.Lines, line => line.ProductId == productId);
 
     /// <summary>The route values that keep the rep where they are, with a product open or closed.</summary>
-    internal Dictionary<string, string> Here(Guid? productId = null, int? pages = null)
+    internal Dictionary<string, string> Here(Guid? productId = null) => HereAt(Cursor, productId);
+
+    /// <summary>The route values for a specific page cursor on the current search.</summary>
+    internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null)
     {
         Dictionary<string, string> values = AtStep(Step ?? ProductsStep);
         if (!string.IsNullOrWhiteSpace(Search))
@@ -232,8 +234,8 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
         if (RangeId is { } rangeId)
             values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
-        if ((pages ?? Pages) is > 1 and var shown)
-            values["pages"] = shown.ToString(CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(cursor))
+            values["cursor"] = cursor;
         if (productId is { } id)
             values["productId"] = id.ToString();
         return values;
@@ -434,7 +436,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             Search,
             CategoryId,
             RangeId,
-            Pages,
+            Cursor,
             cancellationToken,
             excludeUnavailable: string.IsNullOrWhiteSpace(Search),
             separateAgreed: true);

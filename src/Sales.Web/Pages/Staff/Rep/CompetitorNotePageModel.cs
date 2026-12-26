@@ -241,7 +241,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         if (!string.IsNullOrWhiteSpace(NoteProductSearch))
         {
             ApiCallResult<RepProductMatchesDto> result = await Api.FindRepProductsAsync(
-                PricedLocationId, NoteProductSearch, null, null, 1, cancellationToken);
+                PricedLocationId, NoteProductSearch, null, null, null, cancellationToken);
             if (result.Value is null)
                 return StaffAccessFilter.Failure(result.StatusCode);
             found = result.Value;

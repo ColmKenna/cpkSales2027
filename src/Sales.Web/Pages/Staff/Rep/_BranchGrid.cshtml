@@ -78,8 +78,7 @@
         </tr>
     }
 
-    // The first product that "Show more products" adds is found by its place in the list.
-    private async Task WriteRowsAsync(ChainBranchDto[] branches, RepProductDto[] all, bool hasMore, string idPrefix, string? rangeName = null)
+    private async Task WriteRowsAsync(ChainBranchDto[] branches, RepProductDto[] all, string? next, string idPrefix, string? rangeName = null)
     {
         for (int i = 0; i < all.Length; i++)
         {
@@ -88,12 +87,20 @@
                 await WriteRowAsync(branches, all[i], null, $"{idPrefix}-{i}");
             }
         }
-        if (hasMore && Model.Pages < CallLimits.MaxProductPages)
+        if (Model.Cursor is not null || next is not null)
         {
             <tr>
                 <td colspan="@(branches.Length + 3)" class="grid-more">
-                    <a class="btn btn-secondary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
-                       asp-fragment="@idPrefix-@all.Length" aria-label="@(rangeName is null ? null : $"Show more products in {rangeName}")">Show more products</a>
+                    <nav class="pagination" aria-label="@(rangeName is null ? "Product pages" : $"{rangeName} pages")">
+                        @if (Model.Cursor is not null)
+                        {
+                            <a asp-page="./MultiBranchOrder" asp-all-route-data="Model.HereAt(null)">First page</a>
+                        }
+                        @if (next is not null)
+                        {
+                            <a asp-page="./MultiBranchOrder" asp-all-route-data="Model.HereAt(next)">Next page</a>
+                        }
+                    </nav>
                 </td>
             </tr>
         }
@@ -153,7 +160,7 @@
                                 WriteHeading(columns, range.Name, NotOnOrder(range.Items).Length == 0
                                     ? "Agreed Range. Its products are listed above or can't be ordered now."
                                     : "Agreed Range");
-                                await WriteRowsAsync(branches, range.Items, range.HasMore, $"grid-agreed-{range.RangeId}", range.Name);
+                                await WriteRowsAsync(branches, range.Items, range.Next, $"grid-agreed-{range.RangeId}", range.Name);
                             }
                         </tbody>
                     }
@@ -163,7 +170,7 @@
                                 : found.Items.Length > 0 ? "All listed above"
                                 : Model.IsNarrowed ? "None match" : "None";
                             WriteHeading(columns, Model.AgreedSections.Length > 0 || order.Lines.Length > 0 ? "Other products" : "Products", none);
-                            await WriteRowsAsync(branches, found.Items, found.HasMore, "grid-found");
+                            await WriteRowsAsync(branches, found.Items, found.Next, "grid-found");
                         }
                     </tbody>
                     <tfoot>

@@ -37,7 +37,4 @@ internal static class CallLimits
 
     /// <summary>The most that a manager can let a rep give free of charge in a month. It catches typing mistakes.</summary>
     public const int MaxFreePerMonth = 99_999;
-
-    /// <summary>How many times a rep can ask for more of the products that a search or a category lists.</summary>
-    public const int MaxProductPages = 50;
 }

@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -63,8 +65,8 @@ internal sealed record RepProduct(
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
 }
 
-/// <summary>The first products that match a search. HasMore says that others match too.</summary>
-internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool HasMore)
+/// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
+internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string? Next)
 {
     /// <summary>
     ///     What matches in each range that was agreed for the chain of a branch, when that was asked for. The range agreed
@@ -74,10 +76,10 @@ internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool H
 }
 
 /// <summary>
-///     The first products that match a search in an agreed range. Items can be empty, for example when earlier ranges have
-///     all of its products. HasMore says that others match too.
+///     One page of products that match a search in an agreed range. Items can be empty, for example when earlier ranges have
+///     all of its products. Next is the opaque cursor for the following page, or null on the last page.
 /// </summary>
-internal sealed record AgreedProducts(int RangeId, string Name, IReadOnlyList<RepProduct> Items, bool HasMore);
+internal sealed record AgreedProducts(int RangeId, string Name, IReadOnlyList<RepProduct> Items, string? Next);
 
 /// <summary>An active range that a rep can look at on the order pad.</summary>
 internal sealed record RepRange(int Id, string Name);
@@ -93,6 +95,15 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     /// <summary>How many steps of a chain of replacements are read.</summary>
     public const int MaxReplacementSteps = 5;
 
+    private const int MinCursorPayloadLength = sizeof(ushort) + 2;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static readonly int MaxCursorByteLength =
+        1 + sizeof(ushort) +
+        StrictUtf8.GetMaxByteCount(CatalogLimits.MaxNameLength) +
+        StrictUtf8.GetMaxByteCount(CatalogLimits.MaxSkuLength);
+
     /// <summary>The products that the rep may see now: unrestricted ones, and those they have active permission for.</summary>
     public IQueryable<CatalogItem> VisibleTo(string repId) =>
         db.CatalogItems.AsNoTracking().Where(item => item.RestrictionGroupId == null ||
@@ -100,11 +111,11 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 p.IsActive && !p.RestrictionGroup.IsArchived));
 
     /// <summary>
-    ///     Lists products by name: those whose name and code together contain every word of the search, that are
-    ///     in the category or beneath it when one is given, that are
-    ///     in the active range when one is given, and that have the brand when one is given. The answer has every page up to the last one asked for,
-    ///     of each agreed range too.
+    ///     Lists one page of products by name and code: those whose name and code together contain every word of the search, that are
+    ///     in the category or beneath it when one is given, that are in the active range when one is given, and that have the brand when one is given,
+    ///     of each agreed range too when separated.
     /// </summary>
+    /// <param name="cursor">Opaque cursor from the previous page's <see cref="RepProductMatches.Next" />, or null for the first page.</param>
     /// <param name="excludeUnavailable">Whether to leave out unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location to read prices for, or null for base prices.</param>
     /// <param name="separateAgreed">
@@ -117,12 +128,20 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         int? categoryId = null,
         int? rangeId = null,
         int? brandId = null,
-        int pages = 1,
+        string? cursor = null,
         bool excludeUnavailable = false,
         int? locationId = null,
         bool separateAgreed = false,
         CancellationToken cancellationToken = default)
     {
+        RepProductCursor? after = null;
+        if (cursor is not null)
+        {
+            if (!TryParseCursor(cursor, out RepProductCursor parsed))
+                throw new ArgumentException("Cursor is invalid.", nameof(cursor));
+            after = parsed;
+        }
+
         IQueryable<CatalogItem> products = VisibleTo(repId);
         if (categoryId is { } id)
         {
@@ -132,6 +151,11 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 : [];
             products = products.Where(item => categoryIds.Contains(item.CategoryId));
         }
+
+        if (after is { } boundary)
+            products = products.Where(item =>
+                string.Compare(item.Name, boundary.Name) > 0 ||
+                (item.Name == boundary.Name && string.Compare(item.Sku, boundary.Sku) > 0));
 
         if (rangeId is { } range)
             products = products.Where(item => db.ProductRanges.Any(r =>
@@ -154,25 +178,25 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                      ? await ReadAgreedRangesAsync(repId, chainLocationId, cancellationToken)
                      : [])
         {
-            (IReadOnlyList<RepProduct> items, bool more) = await ReadPagesAsync(products.Where(item =>
+            (IReadOnlyList<RepProduct> items, string? nextAgreed) = await ReadPageAsync(products.Where(item =>
                 db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id))));
-            agreed.Add(new AgreedProducts(own.Id, own.Name, items, more));
+            agreed.Add(new AgreedProducts(own.Id, own.Name, items, nextAgreed));
             products = products.Where(item =>
                 !db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id)));
         }
 
-        (IReadOnlyList<RepProduct> others, bool hasMore) = await ReadPagesAsync(products);
-        return new RepProductMatches(others, hasMore) { Agreed = agreed };
+        (IReadOnlyList<RepProduct> others, string? next) = await ReadPageAsync(products);
+        return new RepProductMatches(others, next) { Agreed = agreed };
 
-        async Task<(IReadOnlyList<RepProduct> Items, bool HasMore)> ReadPagesAsync(IQueryable<CatalogItem> matching)
+        async Task<(IReadOnlyList<RepProduct> Items, string? Next)> ReadPageAsync(IQueryable<CatalogItem> matching)
         {
             List<RepProduct> rows = await DescribeAsync(
                 repId,
-                matching.OrderBy(item => item.Name).ThenBy(item => item.Sku).Take(pages * PageLimit + 1),
+                matching.OrderBy(item => item.Name).ThenBy(item => item.Sku).Take(PageLimit + 1),
                 locationId,
                 cancellationToken);
-            bool more = CursorPagination.TrimLookahead(rows, pages * PageLimit);
-            return (rows, more);
+            bool more = CursorPagination.TrimLookahead(rows, PageLimit);
+            return (rows, more ? EncodeCursor(rows[^1].Name, rows[^1].Sku) : null);
         }
     }
 
@@ -195,6 +219,56 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .Select(agreed => new RepRange(agreed.RangeId, agreed.Range.Name))
             .ToListAsync(cancellationToken);
     }
+
+    internal static bool TryParseCursor(string? cursor, out RepProductCursor parsed)
+    {
+        parsed = default;
+        Span<byte> buffer = stackalloc byte[MaxCursorByteLength];
+        if (!CursorPagination.TryDecodeVersionedPayload(
+                cursor, buffer, minPayloadLength: MinCursorPayloadLength, out ReadOnlySpan<byte> payload))
+            return false;
+
+        int nameByteLength = BinaryPrimitives.ReadUInt16LittleEndian(payload);
+        int skuByteLength = payload.Length - sizeof(ushort) - nameByteLength;
+        if (nameByteLength < 1 || skuByteLength < 1)
+            return false;
+
+        string name;
+        string sku;
+        try
+        {
+            name = StrictUtf8.GetString(payload.Slice(sizeof(ushort), nameByteLength));
+            sku = StrictUtf8.GetString(payload.Slice(sizeof(ushort) + nameByteLength, skuByteLength));
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(name) || name.Length > CatalogLimits.MaxNameLength ||
+            string.IsNullOrWhiteSpace(sku) || sku.Length > CatalogLimits.MaxSkuLength)
+            return false;
+
+        parsed = new RepProductCursor(name, sku);
+        return true;
+    }
+
+    private static string EncodeCursor(string name, string sku)
+    {
+        int nameByteLength = StrictUtf8.GetByteCount(name);
+        int skuByteLength = StrictUtf8.GetByteCount(sku);
+        return CursorPagination.EncodeVersionedPayload(
+            sizeof(ushort) + nameByteLength + skuByteLength,
+            (name, sku, nameByteLength),
+            static (payload, value) =>
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(payload, (ushort)value.nameByteLength);
+                StrictUtf8.GetBytes(value.name.AsSpan(), payload.Slice(sizeof(ushort), value.nameByteLength));
+                StrictUtf8.GetBytes(value.sku.AsSpan(), payload.Slice(sizeof(ushort) + value.nameByteLength));
+            });
+    }
+
+    internal readonly record struct RepProductCursor(string Name, string Sku);
 
     /// <summary>
     ///     Reads the products with these ids, at their base prices. It leaves out any that the rep may not see now.
