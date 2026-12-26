@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226052347_CoverRepOwnedLocations")]
-partial class _20261226052347_CoverRepOwnedLocations
+[Migration("20261226061801_CoverRepOwnedLocations")]
+partial class _20261226061801_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2206,8 +2206,15 @@ partial class _20261226052347_CoverRepOwnedLocations
                 b.Property<int>("RangeId")
                     .HasColumnType("int");
 
+                b.Property<bool?>("IsConfirmed")
+                    .HasColumnType("bit");
+
                 b.Property<int>("Kind")
                     .HasColumnType("int");
+
+                b.Property<string>("RejectionReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.HasKey("ProposalId", "RangeId");
 
@@ -2229,6 +2236,11 @@ partial class _20261226052347_CoverRepOwnedLocations
 
                 b.Property<DateTime?>("DecidedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.HasKey("Id");
 
@@ -3567,7 +3579,7 @@ partial class _20261226052347_CoverRepOwnedLocations
         modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
-                    .WithOne()
+                    .WithOne("RangeProposal")
                     .HasForeignKey("Sales.Api.Features.Visits.RangeProposal", "CallId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
@@ -3764,6 +3776,8 @@ partial class _20261226052347_CoverRepOwnedLocations
                 b.Navigation("Orders");
 
                 b.Navigation("Outcomes");
+
+                b.Navigation("RangeProposal");
 
                 b.Navigation("StockLines");
             });

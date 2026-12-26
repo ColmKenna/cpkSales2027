@@ -210,6 +210,10 @@ else if (!Model.Hub.IsAssigned)
                         {
                             <h3>@activity.CallText</h3>
                         }
+                        @if (activity.RangeReviewText is not null)
+                        {
+                            <p>@activity.RangeReviewText</p>
+                        }
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {
                             <partial name="_RecordedOrder"

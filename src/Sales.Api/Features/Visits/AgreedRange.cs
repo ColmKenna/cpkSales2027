@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 
@@ -18,10 +19,24 @@ internal sealed class AgreedRange
     public required DateTimeOffset AgreedAtUtc { get; init; }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<RangeChangeKind>))]
 internal enum RangeChangeKind
 {
     Assign = 1,
     Remove
+}
+
+/// <summary>What Head Office decided about a whole <see cref="RangeProposal" />.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RangeProposalStatus>))]
+internal enum RangeProposalStatus
+{
+    /// <summary>It waits for them.</summary>
+    Proposed = 1,
+    Confirmed,
+
+    /// <summary>They confirmed some of its changes and rejected the others.</summary>
+    PartlyConfirmed,
+    Rejected
 }
 
 /// <summary>
@@ -34,10 +49,23 @@ internal sealed class RangeProposal
     public required int CallId { get; init; }
     public Call Call { get; init; } = null!;
 
-    /// <summary>When Head Office decided it, or null while it waits for them.</summary>
+    /// <summary>
+    ///     When Head Office decided it, or null while it waits for them. Until then the rep can still take changes off it.
+    ///     Deciding it must raise the call's <see cref="Call.Revision" />, so that a correction made at the same time fails.
+    /// </summary>
     public DateTimeOffset? DecidedAtUtc { get; set; }
 
+    /// <summary>The Head Office user who decided it, or null while it waits.</summary>
+    public string? DecidedById { get; set; }
+
     public ICollection<ProposedRangeChange> Changes { get; init; } = [];
+
+    /// <param name="confirmed">Whether each change was confirmed. All are null while the proposal waits.</param>
+    public static RangeProposalStatus StatusOf(IReadOnlyCollection<bool?> confirmed) =>
+        confirmed.Contains(null) ? RangeProposalStatus.Proposed
+        : !confirmed.Contains(false) ? RangeProposalStatus.Confirmed
+        : confirmed.Contains(true) ? RangeProposalStatus.PartlyConfirmed
+        : RangeProposalStatus.Rejected;
 }
 
 /// <summary>One range of a <see cref="RangeProposal" />.</summary>
@@ -47,4 +75,10 @@ internal sealed class ProposedRangeChange
     public required int RangeId { get; init; }
     public ProductRange Range { get; init; } = null!;
     public required RangeChangeKind Kind { get; init; }
+
+    /// <summary>Whether Head Office confirmed it or rejected it. Null until they decide the proposal.</summary>
+    public bool? IsConfirmed { get; set; }
+
+    /// <summary>Why Head Office rejected it, which the rep reads on the call. Null unless they did.</summary>
+    public string? RejectionReason { get; set; }
 }

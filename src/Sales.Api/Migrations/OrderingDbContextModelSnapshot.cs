@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226052347_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261226061801_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2208,8 +2208,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("RangeId")
                     .HasColumnType("int");
 
+                b.Property<bool?>("IsConfirmed")
+                    .HasColumnType("bit");
+
                 b.Property<int>("Kind")
                     .HasColumnType("int");
+
+                b.Property<string>("RejectionReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.HasKey("ProposalId", "RangeId");
 
@@ -2231,6 +2238,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTime?>("DecidedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.HasKey("Id");
 
@@ -3569,7 +3581,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
-                    .WithOne()
+                    .WithOne("RangeProposal")
                     .HasForeignKey("Sales.Api.Features.Visits.RangeProposal", "CallId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
@@ -3766,6 +3778,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Orders");
 
                 b.Navigation("Outcomes");
+
+                b.Navigation("RangeProposal");
 
                 b.Navigation("StockLines");
             });

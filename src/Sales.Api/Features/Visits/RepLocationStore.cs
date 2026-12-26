@@ -26,7 +26,11 @@ internal sealed record LocationActivity(
     int? CallId,
     CallChannel? Channel,
     bool IsFollowUp,
-    IReadOnlyList<RecordedOrder> Orders);
+    IReadOnlyList<RecordedOrder> Orders)
+{
+    /// <summary>What Head Office decided about the range changes that the call proposed, or null when it proposed none.</summary>
+    public RangeProposalStatus? RangeReview { get; init; }
+}
 
 /// <summary>A location's main contact. One who is inactive needs a replacement.</summary>
 internal sealed record RepMainContact(string Name, bool IsActive);
@@ -317,6 +321,13 @@ internal sealed class RepLocationStore(
             .ThenBy(order => order.Id)
             .Select(order => new { order.CallId, Order = new RecordedOrder(order.Id, order.State, order.Despatched) })
             .ToListAsync(cancellationToken);
+        var reviews = await db.RangeProposals.AsNoTracking()
+            .Where(proposal => callIds.Contains(proposal.CallId))
+            .Select(proposal => new
+            {
+                proposal.CallId, Confirmed = proposal.Changes.Select(change => change.IsConfirmed).ToList()
+            })
+            .ToDictionaryAsync(proposal => proposal.CallId, proposal => proposal.Confirmed, cancellationToken);
         var onTheirOwn = await orders
             .Where(order => order.CallId == null)
             .OrderByDescending(order => order.CapturedAtUtc)
@@ -343,7 +354,12 @@ internal sealed class RepLocationStore(
                     call.Id,
                     call.Channel,
                     call.IsFollowUp,
-                    [.. ordersByCall[call.Id]]))
+                    [.. ordersByCall[call.Id]])
+                {
+                    RangeReview = reviews.TryGetValue(call.Id, out List<bool?>? confirmed)
+                        ? RangeProposal.StatusOf(confirmed)
+                        : null
+                })
                 .Concat(onTheirOwn.Select(order => new LocationActivity(
                     BusinessCalendar.ToLocal(order.CapturedAtUtc),
                     order.RepId == repId ? null : order.RepName,

@@ -21,6 +21,9 @@ internal sealed record CallCorrection(
     ///     there is none for its campaign.
     /// </summary>
     public IReadOnlyList<int> OutcomeIds { get; init; } = [];
+
+    /// <summary>The ranges whose proposed change stays on the call. One that is left out is no longer proposed.</summary>
+    public IReadOnlyList<int> RangeIds { get; init; } = [];
 }
 
 internal enum CorrectCallStatus
@@ -30,12 +33,15 @@ internal enum CorrectCallStatus
     /// <summary>The rep recorded no such call at the location.</summary>
     NotFound,
 
-    /// <summary>The call has been corrected since the rep opened it, or a count is not in the unit it was recorded in.</summary>
+    /// <summary>
+    ///     The call has been corrected since the rep opened it, a count is not in the unit it was recorded in, or Head Office
+    ///     has decided the range changes that the correction takes off.
+    /// </summary>
     Changed,
 
     /// <summary>
-    ///     The correction adds pitch notes, a competitor note, an outcome for another campaign, a product, or a count or low
-    ///     mark for one that was not checked.
+    ///     The correction adds pitch notes, a competitor note, an outcome for another campaign, a range change, a product, or
+    ///     a count or low mark for one that was not checked.
     /// </summary>
     AddsSomething,
 
@@ -67,9 +73,10 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
         while (true)
         {
             db.ChangeTracker.Clear();
-            // One query, so that the lines, notes and outcomes are the ones that the revision has.
+            // One query, so that the lines, notes, outcomes and range changes are the ones that the revision has.
             Call? call = await db.Calls.Include(c => c.StockLines).Include(c => c.CompetitorNotes)
-                .Include(c => c.Outcomes).ThenInclude(outcome => outcome.Outcome).AsSingleQuery()
+                .Include(c => c.Outcomes).ThenInclude(outcome => outcome.Outcome)
+                .Include(c => c.RangeProposal).ThenInclude(proposal => proposal!.Changes).AsSingleQuery()
                 .SingleOrDefaultAsync(
                     c => c.Id == callId && c.LocationId == locationId && c.RepId == repId, cancellationToken);
             if (call is null)
@@ -124,7 +131,11 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
             .ToHashSet().SetEquals(correction.Stock) &&
         call.CompetitorNotes.Select(note => new CompetitorNoteText(note.Number, note.Text))
             .ToHashSet().SetEquals(correction.CompetitorNotes) &&
-        call.Outcomes.Select(outcome => outcome.OutcomeId).ToHashSet().SetEquals(correction.OutcomeIds);
+        call.Outcomes.Select(outcome => outcome.OutcomeId).ToHashSet().SetEquals(correction.OutcomeIds) &&
+        ProposedRanges(call).SetEquals(correction.RangeIds);
+
+    private static HashSet<int> ProposedRanges(Call call) =>
+        [.. (call.RangeProposal?.Changes ?? []).Select(change => change.RangeId)];
 
     private async Task<CorrectCallStatus?> FindRefusalAsync(
         CallCorrection correction,
@@ -143,6 +154,12 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
         if (outcomes.Count != correction.OutcomeIds.Count || !outcomes.TrueForAll(outcome => campaigns.Remove(outcome.CampaignId)))
             return CorrectCallStatus.AddsSomething;
 
+        HashSet<int> proposed = ProposedRanges(call);
+        if (!proposed.IsSupersetOf(correction.RangeIds))
+            return CorrectCallStatus.AddsSomething;
+        if (call.RangeProposal?.DecidedAtUtc is not null && !proposed.SetEquals(correction.RangeIds))
+            return CorrectCallStatus.Changed;
+
         Dictionary<Guid, CallStockLine> saved = call.StockLines.ToDictionary(line => line.ProductId);
         List<Guid> changed = [];
         foreach (StockEntry entry in correction.Stock)
@@ -160,9 +177,10 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
 
         // Calls from before their contents were recorded have nothing to lose.
         bool hadSomething = call.PitchNotes is not null || call.CompetitorNotes.Count > 0 || call.Outcomes.Count > 0 ||
+            proposed.Count > 0 ||
             call.StockLines.Any(line => line is not { Count: null, IsLow: false });
         if (hadSomething && correction.PitchNotes is null && correction.CompetitorNotes.Count == 0 &&
-            outcomes.Count == 0 && correction.Stock.All(entry => entry is { Count: null, IsLow: false }))
+            outcomes.Count == 0 && correction.RangeIds.Count == 0 && correction.Stock.All(entry => entry is { Count: null, IsLow: false }))
             return CorrectCallStatus.NothingLeft;
 
         return (await products.ReadAsync(repId, changed, cancellationToken)).Count == changed.Count
@@ -170,7 +188,7 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
             : CorrectCallStatus.ProductUnavailable;
     }
 
-    private static void Apply(CallCorrection correction, Call call, List<CampaignOutcome> outcomes)
+    private void Apply(CallCorrection correction, Call call, List<CampaignOutcome> outcomes)
     {
         call.Channel = correction.Channel;
         call.PitchNotes = correction.PitchNotes;
@@ -198,6 +216,19 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
                 saved.OutcomeId = outcome.Id;
             else
                 call.Outcomes.Remove(saved);
+        }
+
+        if (call.RangeProposal is { } proposal)
+        {
+            // Head Office has nothing to decide once every change is taken off.
+            if (correction.RangeIds.Count == 0)
+                db.RangeProposals.Remove(proposal);
+            else
+                foreach (ProposedRangeChange change in proposal.Changes.ToArray())
+                {
+                    if (!correction.RangeIds.Contains(change.RangeId))
+                        proposal.Changes.Remove(change);
+                }
         }
 
         call.Revision++;
