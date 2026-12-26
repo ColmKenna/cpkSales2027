@@ -54,6 +54,9 @@ public sealed record ChainDto(
     bool IsOrderStarted,
     ChainOrderDto[] Orders)
 {
+    /// <summary>What a button says that opens the multi-branch order.</summary>
+    public string OrderAction => IsOrderStarted ? "Continue multi-branch order" : "Start multi-branch order";
+
     /// <summary>Such as "2 branches that are closed for good are not listed.", or null when there are none.</summary>
     public string? ClosedText => DescribeClosed(ClosedBranches);
 

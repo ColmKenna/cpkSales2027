@@ -97,7 +97,88 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.EndsWith($"#product-{products[0]}", order);
         Assert.Contains("On order (6)", await ReadAsync(browser, order));
 
-        Assert.DoesNotContain("agreed-products", await ReadAsync(browser, $"/rep/locations/{master}/orders"));
+        // The Master Location can be a shop too, and has the sections for its own Order.
+        Assert.Matches(
+            $"(?s)<h3>{word} everyday</h3>.*<h3>{word} Christmas</h3>.*<h3>Other products</h3>",
+            await ReadAsync(browser, $"/rep/locations/{master}/orders"));
+    }
+
+    [Fact]
+    public async Task Should_SaveItsOwnStockAndOrderAndGoOnToTheBranches_When_AMasterLocationIsAShopToo()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        string word = $"Flagship{Guid.NewGuid():N}";
+        Guid balm = Assert.Single(await site.AddProductsAsync($"{word} balm"));
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{master}", page = $"{hub}/calls/new", multiBranch = $"{hub}/multi-branch-order";
+        Assert.DoesNotContain("thenBranches", await ReadAsync(browser, page));
+
+        await AddBranchesAsync(master, "Arklow shop");
+        await AgreeAsync(master, $"{word} range", 1, balm);
+        int range;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            range = (await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().AgreedRanges.AsNoTracking()
+                .SingleAsync(agreed => agreed.MasterLocationId == master)).RangeId;
+        }
+
+        Assert.Contains(">New Order for this Location</a>", await ReadAsync(browser, hub));
+        string form = await ReadAsync(browser, page);
+        Assert.Contains("Only what Murphy's Pharmacy has itself, not its branches.", form);
+        Assert.Matches(@"class=""btn btn-secondary phone-only""[^>]*name=""thenBranches""", form);
+
+        // One in-person Call has its own Stock Check and Order and the chain's Range Review.
+        (string, string)[] call =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "InPerson"), ("AsksRanges", "true"),
+            ("RemovedRanges", $"{range}"), ("Stock[0].ProductId", $"{balm}"), ("Stock[0].Count", "2"),
+            ("Stock[0].Unit", "Each"), ("Order[0].ProductId", $"{balm}"), ("Order[0].Quantity", "6"),
+            ("Order[0].Unit", "Each"), ("thenBranches", "true")
+        ];
+        string summary = await PostPageAsync(browser, page, form, call);
+        Assert.Contains("Save Call, then start multi-branch order", summary);
+        Assert.Contains(@"name=""confirmed"" value=""true""", summary);
+        using (HttpResponseMessage saved = await PostAsync(browser, page, summary, [.. call, ("confirmed", "true")]))
+            Assert.Equal(multiBranch, saved.Headers.Location?.OriginalString);
+
+        string start = await ReadAsync(browser, multiBranch);
+        Assert.Contains("saved. Its Order is a Draft. Its Range changes wait for Head Office.", start);
+        Assert.Contains("Which branches is it for?", start);
+        Assert.Contains($@"href=""{hub}/orders"">take its own Order</a>", start);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            LocationOrder order = await db.LocationOrders.AsNoTracking().SingleAsync(o => o.LocationId == master);
+            Assert.Equal((LocationOrderState.Draft, (int?)null), (order.State, order.OrderedById));
+            Call recorded = await db.Calls.AsNoTracking().Include(c => c.StockLines).SingleAsync(c => c.LocationId == master);
+            Assert.Equal(2m, Assert.Single(recorded.StockLines).Count);
+            Assert.Equal(recorded.Id, order.CallId);
+            Assert.True(await db.RangeProposals.AnyAsync(proposal => proposal.CallId == recorded.Id));
+        }
+
+        // The message about the Call isn't lost when the Location closes for good on the way.
+        (string, string)[] phone =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "Phone"), ("PitchNotes", "Rang"),
+            ("thenBranches", "true")
+        ];
+        using (HttpResponseMessage saved = await PostAsync(browser, page, form, phone))
+            Assert.Equal(multiBranch, saved.Headers.Location?.OriginalString);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            db.PermanentClosures.Add(new PermanentClosure
+            {
+                LocationId = master, ClosedById = "office", ClosedAtUtc = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using (HttpResponseMessage left = await browser.GetAsync(multiBranch))
+            Assert.Equal(hub, left.Headers.Location?.OriginalString);
+        string closed = await ReadAsync(browser, hub);
+        Assert.Contains("Phone Call saved.", closed);
+        Assert.Contains("because this Location is closed for good", closed);
     }
 
     [Fact]
