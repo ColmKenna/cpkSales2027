@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226185745_CoverLocationHistoryQueries")]
-partial class _20261226185745_CoverLocationHistoryQueries
+[Migration("20261226185801_AddRepRangeTargets")]
+partial class _20261226185801_AddRepRangeTargets
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2005,6 +2005,60 @@ partial class _20261226185745_CoverLocationHistoryQueries
                     });
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
+            {
+                b.Property<string>("RepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodKind")
+                    .HasColumnType("int");
+
+                b.Property<int>("Year")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodNumber")
+                    .HasColumnType("int");
+
+                b.Property<decimal?>("UnitsTarget")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal?>("ValueTarget")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("RepId", "RangeId", "PeriodKind", "Year", "PeriodNumber");
+
+                b.HasIndex("PeriodKind", "Year", "PeriodNumber");
+
+                b.HasIndex("RangeId", "PeriodKind", "Year", "PeriodNumber");
+
+                b.ToTable("RepRangeTargets", t =>
+                    {
+                        t.HasCheckConstraint("CK_RepRangeTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_RepRangeTargets_Period", "(PeriodKind = 1 AND PeriodNumber >= 1 AND PeriodNumber <= 4) OR (PeriodKind = 2 AND PeriodNumber >= 1 AND PeriodNumber <= 12)");
+
+                        t.HasCheckConstraint("CK_RepRangeTargets_Positive", "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
+
+                        t.HasCheckConstraint("CK_RepRangeTargets_Year", "Year >= 2000 AND Year <= 2100");
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Targets.RepTarget", b =>
             {
                 b.Property<string>("RepId")
@@ -2164,16 +2218,14 @@ partial class _20261226185745_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2510,6 +2562,8 @@ partial class _20261226185745_CoverLocationHistoryQueries
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2520,10 +2574,6 @@ partial class _20261226185745_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });
@@ -4120,6 +4170,25 @@ partial class _20261226185745_CoverLocationHistoryQueries
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Range");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.RepTarget", b =>

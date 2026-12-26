@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Targets;
@@ -85,7 +84,7 @@ internal sealed record CarryForwardResult(
 /// </summary>
 internal sealed class RepTargetStore(
     OrderingDbContext db,
-    ManagedAreaStore areas,
+    TargetRepFilter repFilter,
     RepStore repStore,
     BusinessCalendar calendar,
     TimeProvider timeProvider)
@@ -102,9 +101,8 @@ internal sealed class RepTargetStore(
         DateOnly today = calendar.Today;
         TargetPeriod period = requestedPeriod ?? TargetPeriod.CurrentQuarter(today);
         TargetPeriod? prior = period.Previous();
-        IReadOnlyList<ScopeArea> area = await areas.ListAsync(managerId, cancellationToken);
-        bool isLimited = area.Count > 0 && !everywhere;
-        List<StaffMember> reps = await FilterRepsAsync(managerId, currentReps, isLimited, cancellationToken);
+        (IReadOnlyList<ScopeArea> area, List<StaffMember> reps) =
+            await repFilter.ReadScopeAsync(managerId, currentReps, everywhere, cancellationToken);
         string[] repIds = [.. reps.Select(rep => rep.Id)];
 
         Dictionary<string, StoredTarget> currentMap = [];
@@ -250,25 +248,10 @@ internal sealed class RepTargetStore(
         if (period.Previous() is not { } prior)
             return new CarryForwardResult(CarryForwardStatus.NoPriorTargets);
 
-        List<StaffMember> targets;
-        if (repIds is { Count: > 0 })
-        {
-            Dictionary<string, StaffMember> membersById = currentReps.ToDictionary(r => r.Id, StringComparer.Ordinal);
-            targets = [];
-            foreach (string id in repIds.Distinct(StringComparer.Ordinal))
-            {
-                if (!membersById.TryGetValue(id, out StaffMember? member))
-                    return new CarryForwardResult(CarryForwardStatus.UnknownRep);
-                targets.Add(member);
-            }
-        }
-        else
-        {
-            IReadOnlyList<ScopeArea> area = await areas.ListAsync(managerId, cancellationToken);
-            bool isLimited = area.Count > 0 && !everywhere;
-            targets = await FilterRepsAsync(managerId, currentReps, isLimited, cancellationToken);
-        }
-
+        (bool ok, List<StaffMember> targets) =
+            await repFilter.ResolveTargetsAsync(managerId, currentReps, repIds, everywhere, cancellationToken);
+        if (!ok)
+            return new CarryForwardResult(CarryForwardStatus.UnknownRep);
         if (targets.Count == 0)
             return new CarryForwardResult(CarryForwardStatus.NoPriorTargets);
 
@@ -336,36 +319,5 @@ internal sealed class RepTargetStore(
             await db.SaveChangesAsync(cancellation);
             return new CarryForwardResult(CarryForwardStatus.Copied, prior.Code, prior.Title, priorMap.Count);
         }, cancellationToken);
-    }
-
-    private async Task<List<StaffMember>> FilterRepsAsync(
-        string managerId,
-        IReadOnlyList<StaffMember> currentReps,
-        bool isLimited,
-        CancellationToken cancellationToken)
-    {
-        IEnumerable<StaffMember> filtered = currentReps;
-        if (isLimited)
-        {
-            IQueryable<Location> own = areas.In(
-                managerId,
-                db.Locations.AsNoTracking().Where(l => !l.Customer.IsProspect).NotClosedForGood());
-            HashSet<string> ownRepIds =
-            [
-                .. (await db.OwnersNow()
-                    .Where(owner => owner.RepId != null && own.Any(l => l.Id == owner.Location.Id))
-                    .Select(owner => owner.RepId!)
-                    .Distinct()
-                    .ToListAsync(cancellationToken))
-            ];
-            filtered = filtered.Where(rep => ownRepIds.Contains(rep.Id));
-        }
-
-        return
-        [
-            .. filtered
-                .OrderBy(rep => rep.Name, StringComparer.CurrentCultureIgnoreCase)
-                .ThenBy(rep => rep.Id, StringComparer.Ordinal)
-        ];
     }
 }
