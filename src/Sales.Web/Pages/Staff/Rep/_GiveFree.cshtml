@@ -1,0 +1,43 @@
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.OrderEntryModel
+@{
+    FreePopover free = Model.Free!;
+    MeasureDto measure = free.Product.Measure;
+    bool isInvalid = ViewData.ModelState.GetFieldValidationState(QuantityPopover.FieldName) == ModelValidationState.Invalid;
+}
+<dialog open class="popover" id="popover" aria-labelledby="free-title">
+    <form method="post" asp-page="./OrderEntry" asp-page-handler="Free" asp-all-route-data="Model.Here()"
+          asp-route-freeFor="@free.Product.Id">
+        <input type="hidden" asp-for="SubmissionId" />
+        <input type="hidden" name="WasPending" value="@(Model.Order.IsPending ? "true" : "false")" />
+        <input type="hidden" name="@QuantityPopover.UnitFieldName" value="@measure.Unit" />
+        <h2 id="free-title">Free of charge: @free.Product.Name</h2>
+        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(free.Product)" />
+        @if (free.Product.IsDiscontinuing)
+        {
+            <p id="free-most">You can give up to <strong>@free.MostText</strong> on this Order. You have @Units.Format(Model.Order.FreeRemaining) of your @Model.Order.FreePerMonth left this month.</p>
+        }
+        else
+        {
+            <p id="free-most">You can lower this or remove it, but not give more, because the product isn't being discontinued now.</p>
+        }
+        <div class="field">
+            <label for="free-quantity">Free quantity@(Units.LabelSuffix(measure.Unit))</label>
+            <input name="@QuantityPopover.FieldName" id="free-quantity" value="@free.Quantity" type="text"
+                   inputmode="@Units.InputMode(measure.Unit)" autocomplete="off" autofocus
+                   aria-describedby="free-most @(measure.IsEach ? null : "free-rule ")free-quantity-error"
+                   aria-invalid="@(isInvalid ? "true" : null)" />
+            @if (!measure.IsEach)
+            {
+                <span id="free-rule" class="source">Sold @measure.RuleText</span>
+            }
+            <span id="free-quantity-error">@Html.ValidationMessage(QuantityPopover.FieldName)</span>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">@(free.IsOnOrder ? "Change quantity" : "Give free")</button>
+            <a class="btn btn-secondary" id="popover-close" asp-page="./OrderEntry" asp-all-route-data="Model.Here()"
+               asp-fragment="product-@free.Product.Id">Cancel</a>
+        </div>
+    </form>
+</dialog>
+<script src="~/js/popover.js" asp-append-version="true" defer></script>

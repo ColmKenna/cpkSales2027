@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     Archives a category. When it holds subcategories or products, the reader either moves them first with the
 ///     pages for that, or archives everything at once: they choose where the products go and type the category's name.
 /// </summary>
-public sealed class ArchiveCategoryModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class ArchiveCategoryModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 
@@ -104,23 +104,32 @@ public sealed class ArchiveCategoryModel(SalesAuthorizedApiClient api) : StaffDa
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryArchiveDto> archive = await ReadAccessAsync(
-            api.PreviewCategoryArchiveAsync(CategoryId, DestinationId, cancellationToken));
+        Task<ApiCallResult<CategoryArchiveDto>> archiveTask =
+            api.PreviewCategoryArchiveAsync(CategoryId, DestinationId, cancellationToken);
+        Task<ApiCallResult<CategoryPageDto>> contentsTask =
+            api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken);
+        Task<ApiCallResult<CategoryMatchesDto>>? matchesTask = string.IsNullOrWhiteSpace(Search)
+            ? null
+            : api.SearchCategoriesAsync(Search, cancellationToken);
+
+        await (matchesTask is null
+            ? Task.WhenAll(archiveTask, contentsTask)
+            : Task.WhenAll(archiveTask, contentsTask, matchesTask));
+
+        ApiCallResult<CategoryArchiveDto> archive = RecordAccess(await archiveTask);
         if (archive.Value is null)
             return StaffAccessFilter.Failure(archive.StatusCode);
 
-        ApiCallResult<CategoryPageDto> contents = await ReadAccessAsync(
-            api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken));
+        ApiCallResult<CategoryPageDto> contents = RecordAccess(await contentsTask);
         if (contents.Value is null)
             return StaffAccessFilter.Failure(contents.StatusCode);
 
         Archive = archive.Value;
         Contents = contents.Value;
-        if (string.IsNullOrWhiteSpace(Search))
+        if (matchesTask is null)
             return Page();
 
-        ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken));
+        ApiCallResult<CategoryMatchesDto> matches = RecordAccess(await matchesTask);
         if (matches.Value is null)
             return StaffAccessFilter.Failure(matches.StatusCode);
 

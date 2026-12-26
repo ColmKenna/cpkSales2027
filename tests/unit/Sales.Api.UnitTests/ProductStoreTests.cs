@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 
@@ -257,10 +258,39 @@ public sealed class ProductStoreTests : IAsyncLifetime
             (await ReadAsync(product)).Prices.Select(entry => (entry.Price, entry.Unit)));
     }
 
-    private ProductStore StoreAt(DateTimeOffset now) => new(_db, new FixedTimeProvider(now));
+    [Fact]
+    public async Task Should_SaveAndClearWatchedFlagAndNote_When_Toggled()
+    {
+        Guid product = await AddProductAsync(12m);
+        ProductStore store = StoreAt(Changed);
+
+        ProductRecord initial = await ReadAsync(product);
+        Assert.False(initial.IsWatched);
+        Assert.Null(initial.WatchedNote);
+
+        Assert.True(await store.SetWatchedAsync(product, isWatched: true, "  Controlled batch  "));
+        ProductRecord watched = await ReadAsync(product);
+        Assert.True(watched.IsWatched);
+        Assert.Equal("Controlled batch", watched.WatchedNote);
+
+        Assert.True(await store.SetWatchedAsync(product, isWatched: true, "   "));
+        ProductRecord withoutNote = await ReadAsync(product);
+        Assert.True(withoutNote.IsWatched);
+        Assert.Null(withoutNote.WatchedNote);
+
+        Assert.True(await store.SetWatchedAsync(product, isWatched: true, "Recheck lot 42"));
+        Assert.True(await store.SetWatchedAsync(product, isWatched: false, "Ignored when unwatching"));
+        ProductRecord unmarked = await ReadAsync(product);
+        Assert.False(unmarked.IsWatched);
+        Assert.Null(unmarked.WatchedNote);
+
+        Assert.False(await store.SetWatchedAsync(Guid.NewGuid(), isWatched: true, "Missing"));
+    }
+
+    private ProductStore StoreAt(DateTimeOffset now) => new(_db, new FakeTimeProvider(now));
 
     private async Task<Guid> AddProductAsync(decimal price, string code = "SUN-200") =>
-        (await new CatalogStore(_db, new FixedTimeProvider(Added)).TryAddAsync(code, "SPF30", price)).Item!.Id;
+        (await new CatalogStore(_db, new FakeTimeProvider(Added)).TryAddAsync(code, "SPF30", price)).Item!.Id;
 
     private async Task<ProductRecord> ReadAsync(Guid product)
     {
@@ -274,10 +304,5 @@ public sealed class ProductStoreTests : IAsyncLifetime
         ProductRecord saved = await ReadAsync(product);
         Assert.Equal(expected, saved.Prices.Select(entry => entry.Price));
         Assert.Equal(expected[0], saved.Item.UnitPrice);
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

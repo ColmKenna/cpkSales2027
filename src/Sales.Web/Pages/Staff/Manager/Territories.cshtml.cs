@@ -5,7 +5,7 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.Manager;
 
 /// <summary>Who owns each region, county, town and location. A town's id alone lists its locations.</summary>
-public sealed class TerritoriesModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class TerritoriesModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int? RegionId { get; set; }
     [BindProperty(SupportsGet = true)] public int? CountyId { get; set; }

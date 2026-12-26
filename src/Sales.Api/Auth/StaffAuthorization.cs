@@ -23,9 +23,14 @@ internal static class StaffAuthorization
             if (!result.IsConfirmed)
                 return Results.StatusCode(result.StatusCode);
 
+            context.Features.Set(result.Member);
             context.Response.Headers[StaffRoles.HeaderName] = string.Join(',', result.Roles);
             return result.Roles.Contains(role, StringComparer.Ordinal) ? await next(invocation) : Results.Forbid();
         });
+
+    /// <summary>The caller of an endpoint that <see cref="RequireStaffRole" /> let them use.</summary>
+    public static StaffMember GetStaffMember(this HttpContext context) =>
+        context.Features.Get<StaffMember>()!;
 
     /// <summary>
     ///     Lists the current reps on behalf of a caller in the <see cref="StaffRoles.Manager" /> role. Returns

@@ -1,0 +1,89 @@
+@page "/head-office/promotions/new-bundle"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.CreateBundleModel
+@{
+    ViewData["Title"] = "Create a Bundle";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Promotions">Promotions</a>
+    <span aria-current="page">Create a Bundle</span>
+</nav>
+<h1>Create a Bundle promotion</h1>
+<partial name="_PromotionOverlaps" model="Model.Overlaps" />
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>What is in the Bundle?</h2>
+    @if (Model.Chosen.Length > 0)
+    {
+        <ul class="products" role="list">
+            @foreach (CatalogItemDto product in Model.Chosen)
+            {
+                <li>
+                    <div>
+                        <strong>@product.Name</strong> @product.Sku
+                        <div class="source">Base Price @product.PriceText</div>
+                    </div>
+                    <a class="btn btn-secondary" asp-page="./CreateBundle" asp-all-route-data="Model.RouteWithout(product.Id)"
+                       aria-label="Take @product.Name out">Take out</a>
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.IsFull)
+    {
+        <p>A Bundle can have up to @PromotionRules.MaxBundleProducts products.</p>
+    }
+    else
+    {
+        <p>@(Model.HasEnough ? "Add another product, or set the offer below." : $"Choose at least {PromotionRules.MinBundleProducts} products.")</p>
+        <partial name="_PromotionProductSearch" model="Model.Search" />
+    }
+</section>
+@if (Model.HasEnough)
+{
+    <section class="card">
+        <h2>The offer</h2>
+        <form method="post" class="promotion-form" asp-page="./CreateBundle" asp-all-route-data="Model.RouteWithout()">
+            <div class="field">
+                <label for="name">Promotion name</label>
+                <input id="name" name="Name" value="@Model.Name" required maxlength="@PromotionRules.MaxNameLength"
+                       autocomplete="off" aria-describedby="name-help name-error" aria-invalid="@InvalidField("Name")" />
+                <span id="name-help" class="source">Reps see it on the Order, such as "Summer Starter".</span>
+                <span id="name-error" asp-validation-for="Name"></span>
+            </div>
+            <fieldset class="bundle-items">
+                <legend>How much of each is in one set?</legend>
+                @for (int i = 0; i < Model.Chosen.Length; i++)
+                {
+                    CatalogItemDto product = Model.Chosen[i];
+                    string field = $"Items[{i}].Quantity";
+                    <div class="field">
+                        <label for="quantity-@i">@product.Name@(Units.LabelSuffix(product.Measure.Unit))</label>
+                        <input type="hidden" name="Items[@i].ProductId" value="@product.Id" />
+                        <input type="hidden" name="Items[@i].Unit" value="@product.Measure.Unit" />
+                        <input id="quantity-@i" name="@field" value="@Model.QuantityOf(product)" type="text" required
+                               inputmode="@Units.InputMode(product.Measure.Unit)" autocomplete="off"
+                               aria-describedby="quantity-@i-error" aria-invalid="@InvalidField(field)" />
+                        <span id="quantity-@i-error">@Html.ValidationMessage(field)</span>
+                    </div>
+                }
+            </fieldset>
+            <div class="field">
+                <label for="price">Price of one set, without tax</label>
+                <input id="price" name="Price" value="@Model.Price" type="text" required inputmode="decimal"
+                       autocomplete="off" aria-describedby="price-help price-error" aria-invalid="@InvalidField("Price")" />
+                <span id="price-help" class="source">An Order with two full sets gets this price twice, and so on.</span>
+                <span id="price-error" asp-validation-for="Price"></span>
+            </div>
+            <partial name="_PromotionReach" model="Model.ReachFields" />
+            <partial name="_PromotionSubmit" model='new PromotionSubmit("Create Bundle", Model.Overlaps)' />
+        </form>
+    </section>
+}

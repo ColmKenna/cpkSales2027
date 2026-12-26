@@ -6,10 +6,13 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class RestrictionPermissionTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class RestrictionPermissionTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string Permissions = "/api/v1/staff/manager/restriction-permissions";
     private const string Page = "/manager/rep-permissions";
+
+    [GeneratedRegex(@"<nav class=""path"" aria-label=""Breadcrumb"">([\s\S]*?)</nav>")]
+    private static partial Regex BreadcrumbNav();
 
     [Fact]
     public async Task Should_GrantThenRemoveOnlyAfterTheWarning_When_FollowingThePages()
@@ -134,6 +137,23 @@ public sealed class RestrictionPermissionTests(StaffSite site) : IClassFixture<S
         await SetArchivedAsync(group.Id, true);
         await AssertStatusAsync(HttpStatusCode.Conflict, GrantAsync(api, rep, group.Id));
         Assert.Equal(0, (await FindGroupAsync(group.Id)).RepCount);
+    }
+
+    [Fact]
+    public async Task Should_LabelTheVisitsBreadcrumbConsistently_When_ViewingRepPermissionPages()
+    {
+        StaffSite.Account rep = CreateRep("Colm Walsh");
+        using HttpClient browser = Manager();
+
+        string list = await browser.GetStringAsync(Page);
+        string details = await browser.GetStringAsync($"{Page}/{rep.Subject}");
+
+        foreach (string html in new[] { list, details })
+        {
+            Match breadcrumb = BreadcrumbNav().Match(html);
+            Assert.True(breadcrumb.Success);
+            Assert.Contains(@"<a href=""/manager/visits"">Visit planning</a>", breadcrumb.Groups[1].Value);
+        }
     }
 
     private HttpClient Manager() => site.Browser(site.CreateAccount([StaffRoles.Manager]));

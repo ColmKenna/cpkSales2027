@@ -9,7 +9,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     Corrects a call that the signed-in rep recorded. The rep can change or remove what is there, but not add to
 ///     it. Nothing is stored until they save.
 /// </summary>
-public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class EditCallModel(RepClient api) : StaffDataPageModel
 {
     /// <summary>A product on the call. Only its id and Remove are sent for one whose values cannot be changed.</summary>
     public sealed class StockLine
@@ -49,6 +49,13 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
 
     [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
 
+    /// <summary>The outcome that each campaign on the call should have, by the campaign's id. Null removes it.</summary>
+    // Without a name, a form that has no campaigns would not bind.
+    [BindProperty(Name = nameof(Outcomes))] public Dictionary<int, int?> Outcomes { get; set; } = [];
+
+    /// <summary>The Ranges whose proposed change the rep takes off the call.</summary>
+    [BindProperty] public List<int> TakenOffRanges { get; set; } = [];
+
     /// <summary>Shown on the call's own page, which reads the same entry.</summary>
     [TempData] public string? StatusMessage { get; set; }
 
@@ -56,6 +63,9 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
 
     /// <summary>The call as it is saved now.</summary>
     public SavedCallRecordDto Call { get; private set; } = null!;
+
+    /// <summary>The low-stock levels that apply at the location now to the products on the call.</summary>
+    public Dictionary<Guid, LowStockLevelDto> LowStockLevels { get; private set; } = [];
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -89,7 +99,9 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
             LocationId,
             CallId,
             new CorrectCallDto(Revision, Channel!, PitchNotes, [.. Kept.Select(ToEntry)],
-                [.. KeptNotes.Select(note => new CompetitorNoteTextDto(note.Number, note.Text))]),
+                [.. KeptNotes.Select(note => new CompetitorNoteTextDto(note.Number, note.Text))],
+                [.. Outcomes.Values.OfType<int>()],
+                [.. KeptRanges]),
             cancellationToken));
         if (result.Value is not null)
         {
@@ -151,6 +163,9 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
 
     private IEnumerable<CompetitorNote> KeptNotes => CompetitorNotes.Where(note => !note.Remove);
 
+    private IEnumerable<int> KeptRanges =>
+        (Call.RangeReview?.Changes ?? []).Select(change => change.RangeId).Except(TakenOffRanges);
+
     private StockEntryDto ToEntry(StockLine line)
     {
         SavedStockLineDto? saved = FindSaved(line);
@@ -186,11 +201,13 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         }
 
         // Calls from before their contents were recorded have nothing to lose.
-        bool hadSomething = Call.PitchNotes is not null || Call.CompetitorNotes.Length > 0 || Call.Stock.Any(line => !line.IsNotChecked);
+        bool hadSomething = Call.PitchNotes is not null || Call.CompetitorNotes.Length > 0 ||
+            Call.Outcomes.Length > 0 || Call.RangeReview is not null || Call.Stock.Any(line => !line.IsNotChecked);
         if (ModelState.IsValid && hadSomething && string.IsNullOrWhiteSpace(PitchNotes) && !KeptNotes.Any() &&
+            !Outcomes.Values.OfType<int>().Any() && !KeptRanges.Any() &&
             kept.Select(ToEntry).All(entry => entry is { Count: null, IsLow: false }))
             ErrorMessage = "Nothing is saved yet. A saved Call cannot be deleted, so keep at least one thing that " +
-                "you recorded: pitch notes, a competitor note, a count or a Low mark.";
+                "you recorded: pitch notes, a competitor note, a campaign outcome, a Range change, a count or a Low mark.";
     }
 
     private string? FindCountProblem(StockLine line, string unit)
@@ -209,7 +226,18 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Call = result.Value;
-        return Call.CanEdit ? null : RedirectToPage("./SavedCall", new { LocationId, CallId });
+        if (!Call.CanEdit)
+            return RedirectToPage("./SavedCall", new { LocationId, CallId });
+
+        if (Call.Stock.Any(CanChange))
+        {
+            // The hint is only a help, so the rep can carry on without it.
+            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
+                LocationId, Call.Stock.Where(CanChange).Select(line => line.ProductId), cancellationToken);
+            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
+        }
+
+        return null;
     }
 
     /// <summary>Fills the form with the call as it is saved now.</summary>
@@ -233,6 +261,8 @@ public sealed class EditCallModel(SalesAuthorizedApiClient api) : StaffDataPageM
         [
             .. Call.CompetitorNotes.Select(note => new CompetitorNote { Number = note.Number, Text = note.Text })
         ];
+        Outcomes = Call.Outcomes.ToDictionary(saved => saved.Campaign.Id, saved => (int?)saved.OutcomeId);
+        TakenOffRanges = [];
     }
 
     private PageResult ShowChanged()

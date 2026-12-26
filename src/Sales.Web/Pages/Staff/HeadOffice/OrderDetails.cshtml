@@ -4,6 +4,8 @@
 @{
     HeadOfficeOrderDetailsDto order = Model.Order;
     LocationDto location = order.Location;
+    HashSet<Guid> shortProducts = [.. order.StockShortfalls.Select(s => s.ProductId)];
+    Dictionary<Guid, decimal> queuedReleases = order.WarehouseReleases.ToDictionary(r => r.ProductId, r => r.ReleasedQuantity);
     ViewData["Title"] = $"Order {order.Id} for {location.Name}";
 }
 
@@ -30,21 +32,63 @@
 }
 <section class="card">
     <h2>@order.StateName</h2>
-    <p>@HeadOfficeOrderDetailsDto.DescribeState(order.State)</p>
-    @if (order.DespatchWindow is not null)
+    <p>@order.StateText</p>
+    @foreach (string annotation in order.Annotations)
+    {
+        <div class="notice"><span><strong>@annotation</strong></span></div>
+    }
+    @if (order is { IsProspect: true, State: "Cancelled" or "Rejected" })
+    {
+        <p>This is still a Prospect.</p>
+    }
+    @if (order.DespatchWindow is not null || order is { State: "Accepted", StockShortfalls.Length: > 0 })
     {
         <div class="actions despatch">
-            <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+            @if (order.DespatchWindow is not null)
+            {
+                <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+            }
+            @if (order is { State: "Accepted", StockShortfalls.Length: > 0 })
+            {
+                <a class="btn btn-secondary" asp-page="./ShortProducts">Open Short Products</a>
+            }
         </div>
     }
     <dl class="summary">
         <dt>Location</dt>
         <dd>
-            <a asp-page="./LocationDetails" asp-route-customerId="@order.Customer.Id" asp-route-locationId="@location.Id">@location.Name</a>,
+            @if (order.IsProspect)
+            {
+                @:@location.Name,
+            }
+            else
+            {
+                <a asp-page="./LocationDetails" asp-route-customerId="@order.Customer.Id" asp-route-locationId="@location.Id">@location.Name</a>@:,
+            }
             @location.Town.Name, @location.Town.County
         </dd>
-        <dt>Customer</dt>
-        <dd><a asp-page="./CustomerDetails" asp-route-customerId="@order.Customer.Id">@order.Customer.Name</a></dd>
+        @if (order.Prospect is { } prospect)
+        {
+            <dt>Address</dt>
+            <dd class="typed">@(prospect.Address ?? "Not entered yet")</dd>
+        }
+        @if (order is { IsProspect: true, Prospect: { } details })
+        {
+            <dt>Main Contact</dt>
+            <dd>@(details.MainContact ?? "Not entered yet")</dd>
+            <dt>Location Type</dt>
+            <dd>@(details.LocationType ?? "Not entered yet")</dd>
+        }
+        else
+        {
+            <dt>Customer</dt>
+            <dd><a asp-page="./CustomerDetails" asp-route-customerId="@order.Customer.Id">@order.Customer.Name</a></dd>
+        }
+        @if (order.OrderedBy is { } master)
+        {
+            <dt>Ordered by</dt>
+            <dd>@master, for this branch</dd>
+        }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @order.RepName</dd>
         <dt>Submitted</dt>
@@ -59,24 +103,128 @@
             <dt>Accepted</dt>
             <dd>@{ WriteTime(acceptedAt); }</dd>
         }
+        @if (order.HeldAt is { } heldAt)
+        {
+            <dt>Held</dt>
+            <dd>@{ WriteTime(heldAt); }</dd>
+            @if (order.HoldNote is { } holdNote)
+            {
+                <dt>Hold note (internal)</dt>
+                <dd class="typed">@holdNote</dd>
+            }
+        }
+        @if (order.RejectedAt is { } rejectedAt)
+        {
+            <dt>Rejected</dt>
+            <dd>@{ WriteTime(rejectedAt); }</dd>
+            @if (order.RejectionReason is { } rejectionReason)
+            {
+                <dt>Rejection reason</dt>
+                <dd class="typed">@rejectionReason</dd>
+            }
+        }
     </dl>
 </section>
-<section class="card">
-    <h2>Products</h2>
-    <ul class="products" role="list">
-        @foreach (SavedOrderLineDto line in order.Lines)
-        {
-            <li>
-                <div>
-                    <strong>@line.Product!.Name</strong> @line.Product.Sku
-                    @if (order.State == "Accepted")
-                    {
-                        <div class="source"><partial name="_DespatchProgress" model="line" /></div>
-                    }
-                </div>
-                <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
-            </li>
-        }
-    </ul>
-    <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
-</section>
+@if (order.State == "Pending")
+{
+    <section class="card" id="order-actions">
+        <h2>Hold or Reject</h2>
+        <p>Pending Orders accept automatically at the order cut-off. Hold stops auto-acceptance with an internal note hidden from reps and customers. Reject closes the Order with a reason shown to them.</p>
+        <form method="post" class="form-row" asp-page-handler="Hold" asp-route-orderId="@order.Id">
+            <input type="hidden" name="Revision" value="@order.Revision" />
+            <div class="field">
+                <label asp-for="HoldNote">Internal hold note</label>
+                <input asp-for="HoldNote" type="text" required autocomplete="off" maxlength="@CallLimits.MaxHoldNoteLength"
+                       aria-describedby="hold-note-hint hold-note-error" />
+                <small id="hold-note-hint">Hidden from reps and customers, e.g. "Credit limit query".</small>
+                <span id="hold-note-error" asp-validation-for="HoldNote"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Hold Order</button>
+        </form>
+        <form method="post" class="form-row" asp-page-handler="Reject" asp-route-orderId="@order.Id">
+            <input type="hidden" name="Revision" value="@order.Revision" />
+            <div class="field">
+                <label asp-for="RejectionReason">Rejection reason</label>
+                <input asp-for="RejectionReason" type="text" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
+                       aria-describedby="reject-reason-hint reject-reason-error" />
+                <small id="reject-reason-hint">Shown to the rep and customer.</small>
+                <span id="reject-reason-error" asp-validation-for="RejectionReason"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Reject Order</button>
+        </form>
+    </section>
+}
+else if (order.State == "Held")
+{
+    <section class="card" id="order-actions">
+        <h2>Release or Reject</h2>
+        <p>Release accepts this Order immediately and sends it to the warehouse. Reject closes it with a reason shown to the rep and customer.</p>
+        <form method="post" class="actions" asp-page-handler="Release" asp-route-orderId="@order.Id">
+            <input type="hidden" name="Revision" value="@order.Revision" />
+            <button class="btn btn-primary" type="submit">Release Order</button>
+            <a class="btn btn-secondary" asp-page="./HeldOrders">Back to Held Orders</a>
+        </form>
+        <form method="post" class="form-row" asp-page-handler="Reject" asp-route-orderId="@order.Id">
+            <input type="hidden" name="Revision" value="@order.Revision" />
+            <div class="field">
+                <label asp-for="RejectionReason">Rejection reason</label>
+                <input asp-for="RejectionReason" type="text" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
+                       aria-describedby="reject-reason-hint reject-reason-error" />
+                <small id="reject-reason-hint">Shown to the rep and customer.</small>
+                <span id="reject-reason-error" asp-validation-for="RejectionReason"></span>
+            </div>
+            <button class="btn btn-secondary" type="submit">Reject Order</button>
+        </form>
+    </section>
+}
+@if (order.NotSupplied.Length > 0)
+{
+    <section class="card">
+        <h2>Not supplied</h2>
+        <p>Taken off at the order cut-off, because the product was Unavailable by then.</p>
+        <ul class="products" role="list">
+            @foreach (NotSuppliedLineDto line in order.NotSupplied)
+            {
+                <li>
+                    <div><strong>@line.Product!.Name</strong> @line.Product.Sku</div>
+                    <span>@line.Text</span>
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (order.Lines.Length > 0)
+{
+    <section class="card">
+        <h2>Products</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOrderLineDto line in order.Lines)
+            {
+                <li>
+                    <div>
+                        <strong>@line.Product!.Name</strong> @line.Product.Sku
+                        @if (line.Override?.Reason is { } reason)
+                        {
+                            <div class="source override-reason">Reason for @line.UnitPrice.ToString("C"): @reason</div>
+                        }
+                        @if (order.State == "Accepted")
+                        {
+                            <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                            @if (line.Outstanding > 0 && queuedReleases.TryGetValue(line.ProductId, out decimal queued))
+                            {
+                                <div class="source">@Units.Describe(queued, line.Unit) queued to warehouse</div>
+                            }
+                            @if (line.Outstanding > 0 && shortProducts.Contains(line.ProductId))
+                            {
+                                <div class="source">Shortfall — routed to Stock Allocation as Outstanding</div>
+                            }
+                        }
+                    </div>
+                    <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
+                </li>
+            }
+        </ul>
+        <partial name="_OrderOffers" model="order.Offers" />
+        <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+    </section>
+}

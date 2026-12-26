@@ -10,7 +10,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     shows the top of the tree, where a category in any branch can be found by name. After a subcategory is
 ///     added, the page asks which of the category's own products belong in it.
 /// </summary>
-public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class CategoriesModel(HeadOfficeCatalogClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
 
@@ -156,18 +156,25 @@ public sealed class CategoriesModel(SalesAuthorizedApiClient api) : StaffDataPag
 
     private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<CategoryPageDto> category = await ReadAccessAsync(
-            api.GetCategoryAsync(CategoryId, After, cancellationToken));
+        Task<ApiCallResult<CategoryPageDto>> categoryTask =
+            api.GetCategoryAsync(CategoryId, After, cancellationToken);
+        Task<ApiCallResult<CategoryMatchesDto>>? matchesTask = string.IsNullOrWhiteSpace(Search)
+            ? null
+            : api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true);
+
+        if (matchesTask is not null)
+            await Task.WhenAll(categoryTask, matchesTask);
+
+        ApiCallResult<CategoryPageDto> category = RecordAccess(await categoryTask);
         if (category.Value is null)
             return StaffAccessFilter.Failure(category.StatusCode);
 
         Category = category.Value;
         NewName ??= Current?.Name;
-        if (string.IsNullOrWhiteSpace(Search))
+        if (matchesTask is null)
             return Page();
 
-        ApiCallResult<CategoryMatchesDto> matches = await ReadAccessAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true));
+        ApiCallResult<CategoryMatchesDto> matches = RecordAccess(await matchesTask);
         if (matches.Value is null)
             return StaffAccessFilter.Failure(matches.StatusCode);
 

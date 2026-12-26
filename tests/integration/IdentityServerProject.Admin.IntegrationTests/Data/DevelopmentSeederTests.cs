@@ -1,6 +1,8 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Options;
+using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
+using IdentityServerProject.Services.Validation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -57,6 +59,43 @@ public class DevelopmentSeederTests
         await Assert.ThrowsAnyAsync<Exception>(() =>
             DevelopmentSeeder.ApplyDevelopmentMigrationsAsync(
                 environment, contexts.Identity, contexts.Configuration, contexts.Operational));
+    }
+
+    [Fact]
+    public async Task Should_ThrowOperationCanceledException_When_ApplyingMigrationsWithPreCancelledToken()
+    {
+        IHostEnvironment environment = FakeEnvironment(Environments.Development);
+        using UnreachableContexts contexts = CreateUnreachableContexts();
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DevelopmentSeeder.ApplyDevelopmentMigrationsAsync(
+                environment, contexts.Identity, contexts.Configuration, contexts.Operational, cts.Token));
+    }
+
+    [Fact]
+    public async Task Should_ThrowOperationCanceledException_When_SeedingClientsAndResourcesWithPreCancelledToken()
+    {
+        using var factory = new AdminWebFactory();
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        List<SeedClientSpec> clients =
+        [
+            new("razorclient", "Example Razor Client", AbsoluteHttpUri.Create("https://localhost:5001"), "secret")
+        ];
+
+        await factory.RunInScopeAsync(async sp =>
+        {
+            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                SeedData.SeedClientsAndResourcesAsync(configDb, clients, TokenLifetimes.Default, cts.Token));
+
+            Assert.Equal(0, await configDb.Clients.CountAsync());
+            Assert.Equal(0, await configDb.IdentityResources.CountAsync());
+        });
     }
 
     private static IHostEnvironment FakeEnvironment(string environmentName)

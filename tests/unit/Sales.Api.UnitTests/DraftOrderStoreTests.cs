@@ -178,6 +178,38 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_RememberWhatALowProductWasReplacedWith_While_ThatIsOnTheOrder()
+    {
+        await AddCallAsync(DateTimeOffset.UtcNow, (_plasters, true));
+        await MakeUnavailableAsync(_plasters);
+        Guid submission = Guid.NewGuid();
+        int order = 0;
+        for (int i = 0; i < 2; i++)
+            order = (await _store.StartAsync(_shop, Colm, submission, new OrderEntry(_gauze, 2), _plasters)).OrderId!.Value;
+        Assert.Equal([_gauze], await ReadReplacementsAsync());
+
+        // Changing the quantity on its own keeps it, and taking the replacement off forgets it.
+        await SetAsync(order, _gauze, 3);
+        Assert.Equal([_gauze], await ReadReplacementsAsync());
+        await _store.RemoveLineAsync(_shop, Colm, order, _gauze);
+        Assert.Empty(await ReadReplacementsAsync());
+        await SetAsync(order, _gauze, 3);
+        Assert.Empty(await ReadReplacementsAsync());
+
+        // A product does not replace itself, or one that does not exist.
+        foreach (Guid replaced in new[] { _gauze, Guid.NewGuid(), _plasters })
+            Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(
+                _shop, Colm, order, new OrderEntry(_gauze, 4), replaces: replaced)).Status);
+        Assert.Equal([_gauze], await ReadReplacementsAsync());
+        Assert.Equal(1, await _db.OrderReplacements.CountAsync());
+        await _store.DeleteAsync(_shop, Colm, order);
+        Assert.Equal(0, await _db.OrderReplacements.CountAsync());
+
+        async Task<IReadOnlyList<Guid>> ReadReplacementsAsync() =>
+            Assert.Single((await ReadAsync(order)).Low!.Items).ReplacementIds;
+    }
+
+    [Fact]
     public async Task Should_TakeLowProductsFromTheRightCall_When_ThereAreSeveral()
     {
         Assert.Null((await ReadAsync(null)).Low);
@@ -515,7 +547,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         // A corrected quantity keeps what was ordered. Leaving run-out and starting again does not.
         await SetRunOutAsync(15);
         await AssertRemainingAsync(5m, ProductAvailability.RunOut);
-        Assert.True(await products.MarkAsync(_plasters, ProductAvailability.Active));
+        Assert.Equal(MarkProductStatus.Marked, await products.MarkAsync(_plasters, ProductAvailability.Active));
         Assert.Null((await products.FindAsync(_plasters))!.RunOut);
         await Task.Delay(20);
         await SetRunOutAsync(15);
@@ -566,7 +598,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     {
         ProductRecord read = (await new ProductStore(_db, TimeProvider.System).FindAsync(_plasters))!;
         Assert.Equal((remaining, availability), (read.RunOut!.Remaining, read.Availability));
-        RepProduct seen = Assert.Single(await new RepProductStore(_db).ReadAsync(Colm, [_plasters]));
+        RepProduct seen = Assert.Single(await new RepProductStore(_db, TimeProvider.System).ReadAsync(Colm, [_plasters]));
         Assert.Equal((remaining, availability), (seen.RunOutRemaining!.Value, seen.Availability));
         PublicCatalogItem? listed = await new CatalogStore(_db, TimeProvider.System).FindByIdAsync(_plasters);
         Assert.Equal(remaining > 0m ? remaining : null, listed?.RunOutRemaining);
@@ -587,7 +619,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private DraftOrderStore StoreOn(OrderingDbContext db) => new(
         db,
         new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System),
-        new RepProductStore(db),
+        new RepProductStore(db, TimeProvider.System),
         TestCutOff.FarAway(),
         TimeProvider.System);
 
@@ -628,6 +660,51 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
 
     private Task MakeUnavailableAsync(Guid product) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true));
+
+    [Fact]
+    public async Task Should_SaveUpdateAndClearOrderFlag_Until_CutOff()
+    {
+        int order = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        DraftOrder initial = await ReadAsync(order);
+        Assert.False(initial.IsFlagged);
+        Assert.Null(initial.FlagNote);
+
+        // Flag draft with trimmed note, then clear by unflagging.
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "  Urgent delivery  ")).Status);
+        DraftOrder flagged = await ReadAsync(order);
+        Assert.True(flagged.IsFlagged);
+        Assert.Equal("Urgent delivery", flagged.FlagNote);
+
+        Assert.Equal(DraftOrderStatus.NotFound,
+            (await _store.SetFlagAsync(_shop, Aoife, order, isFlagged: false, null)).Status);
+        Assert.Equal(DraftOrderStatus.Closed,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "Wrong state", LocationOrderState.Pending)).Status);
+
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, "Ignored")).Status);
+        DraftOrder unflagged = await ReadAsync(order);
+        Assert.False(unflagged.IsFlagged);
+        Assert.Null(unflagged.FlagNote);
+
+        // Flag pending order and update note to blank.
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_plasters, 6, 2m)]));
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "Check credit", LocationOrderState.Pending)).Status);
+        DraftOrder pendingFlagged = await ReadAsync(order);
+        Assert.True(pendingFlagged.IsFlagged);
+        Assert.Equal("Check credit", pendingFlagged.FlagNote);
+
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "   ", LocationOrderState.Pending)).Status);
+        Assert.Null((await ReadAsync(order)).FlagNote);
+
+        // Once accepted (or past cut-off), flagging is refused.
+        await _db.LocationOrders.Where(o => o.Id == order)
+            .ExecuteUpdateAsync(o => o.SetProperty(x => x.State, LocationOrderState.Accepted));
+        Assert.Equal(DraftOrderStatus.Closed,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, null, LocationOrderState.Pending)).Status);
+    }
 
     private Task SetPriceAsync(Guid product, decimal price) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.UnitPrice, price));

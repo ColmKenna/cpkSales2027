@@ -2,25 +2,16 @@ using IdentityServerProject.Configuration;
 using IdentityServerProject.Services;
 using IdentityServerProject.Services.Users;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
 namespace IdentityServerProject.Pages.Admin.Users;
 
-public sealed class IndexModel : PageModel
+public sealed class IndexModel(IUserListService userListService, IOptions<AdminConsoleOptions> options)
+    : PaginatedAdminIndexPageModel(options)
 {
-    private readonly AdminConsoleOptions _options;
-    private readonly IUserListService _userListService;
-
-    public IndexModel(IUserListService userListService, IOptions<AdminConsoleOptions> options)
-    {
-        _userListService = userListService;
-        _options = options.Value;
-    }
+    private readonly IUserListService _userListService = userListService;
 
     [BindProperty(SupportsGet = true)] public string? Filter { get; set; }
-
-    [BindProperty(SupportsGet = true)] public int PageNumber { get; set; } = 1;
 
     public ListResult<UserListItem> Users { get; private set; } = default!;
 
@@ -31,8 +22,7 @@ public sealed class IndexModel : PageModel
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
-        PageNumber = pagination.PageNumber;
+        Pagination pagination = ResolvePagination();
 
         Users = await _userListService.GetUsersAsync(new ListQuery(Filter, pagination), cancellationToken);
     }

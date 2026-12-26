@@ -1,0 +1,12 @@
+@model Sales.Web.Pages.Staff.HeadOffice.LocationImpact
+@if (Model.HasChanged)
+{
+    <div class="alert alert-error" role="alert">The Locations or their defaults changed while you had this page open, so
+        nothing was saved. Check the new numbers.</div>
+}
+<div class="alert alert-warning" role="alert">
+    <strong>@Model.HeadingText</strong><br />
+    @Model.DetailText
+</div>
+<input type="hidden" name="ExpectedLocations" value="@Model.Impact.Locations" />
+<input type="hidden" name="ExpectedAffected" value="@Model.Impact.Affected" />

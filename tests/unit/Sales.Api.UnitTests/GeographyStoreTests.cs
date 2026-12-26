@@ -125,6 +125,71 @@ public sealed class GeographyStoreTests : IAsyncLifetime
         Assert.True(found.HasMore);
     }
 
+    [Fact]
+    public async Task Should_KeepLocationsButTakeNoNewOnes_When_TownIsArchived()
+    {
+        Place region = await AddAsync("Leinster");
+        Place county = await AddAsync("Wicklow", region.Id);
+        Place town = await AddAsync("Arklow", region.Id, county.Id);
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        LocationSummary shop = (await customers.AddLocationAsync(customer, "Shop", town.Id)).Location!;
+
+        TownDetails archived = (await _store.SetTownArchivedAsync(town.Id, true))!;
+
+        Assert.Equal((true, 1, false), (archived.IsArchived, archived.LocationCount, archived.CanDelete));
+        Assert.Empty((await _store.FindTownsAsync("Arklow")).Items);
+        Assert.Equal(
+            AddLocationStatus.TownNotFound, (await customers.AddLocationAsync(customer, "Other", town.Id)).Status);
+        Assert.Equal([shop], (await customers.FindAsync(customer, null))!.Locations);
+        Assert.True(Assert.Single((await _store.ListAsync(region.Id, county.Id, null))!.Items).IsArchived);
+        Assert.Equal(AddPlaceStatus.DuplicateName, (await _store.AddAsync("Arklow", region.Id, county.Id)).Status);
+
+        Assert.False((await _store.SetTownArchivedAsync(town.Id, false))!.IsArchived);
+        Assert.Equal(
+            AddLocationStatus.Added, (await customers.AddLocationAsync(customer, "Other", town.Id)).Status);
+        Assert.Null(await _store.SetTownArchivedAsync(town.Id + 100, true));
+    }
+
+    [Fact]
+    public async Task Should_DeleteOnlyTowns_When_NothingDependsOnThem()
+    {
+        Place region = await AddAsync("Leinster");
+        Place county = await AddAsync("Wicklow", region.Id);
+        Place unused = await AddAsync("Arklow", region.Id, county.Id);
+        Place used = await AddAsync("Rathdrum", region.Id, county.Id);
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        await customers.AddLocationAsync(customer, "Shop", used.Id);
+
+        Assert.True((await _store.FindTownAsync(unused.Id))!.CanDelete);
+        Assert.Equal(DeleteTownStatus.InUse, (await _store.DeleteTownAsync(used.Id)).Status);
+        DeleteTownResult deleted = await _store.DeleteTownAsync(unused.Id);
+
+        Assert.Equal((DeleteTownStatus.Deleted, "Arklow"), (deleted.Status, deleted.Town!.Town.Name));
+        Assert.Equal(DeleteTownStatus.NotFound, (await _store.DeleteTownAsync(unused.Id)).Status);
+        Assert.Equal([used], (await _store.ListAsync(region.Id, county.Id, null))!.Items);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheTown_When_ALocationIsAddedWhileItIsDeleted()
+    {
+        Place region = await AddAsync("Leinster");
+        Place county = await AddAsync("Wicklow", region.Id);
+        Place town = await AddAsync("Arklow", region.Id, county.Id);
+        int customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
+        await using OrderingDbContext db = _database.CreateContext(new BeforeSaveInterceptor(async () =>
+        {
+            await using OrderingDbContext other = _database.CreateContext();
+            await new CustomerStore(other).AddLocationAsync(customer, "Shop", town.Id);
+        }));
+
+        DeleteTownResult result = await new GeographyStore(db).DeleteTownAsync(town.Id);
+
+        Assert.Equal(DeleteTownStatus.InUse, result.Status);
+        Assert.Equal(1, (await _store.FindTownAsync(town.Id))!.LocationCount);
+    }
+
     private async Task<Place> AddAsync(string name, int? regionId = null, int? countyId = null)
     {
         AddPlaceResult result = await _store.AddAsync(name, regionId, countyId);

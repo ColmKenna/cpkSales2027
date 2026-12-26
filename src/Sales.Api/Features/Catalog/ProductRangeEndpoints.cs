@@ -37,8 +37,10 @@ internal static class ProductRangeEndpoints
         ranges.MapPost("/{rangeId:int}/unarchive", UnarchiveAsync);
     }
 
-    private static async Task<IResult> ListAsync(ProductRangeStore store, CancellationToken cancellationToken) =>
-        Results.Ok(await store.ListAsync(cancellationToken));
+    /// <param name="archived">Whether to list the archived ranges instead of the active ones.</param>
+    private static async Task<IResult> ListAsync(
+        ProductRangeStore store, CancellationToken cancellationToken, bool archived = false) =>
+        Results.Ok(await store.ListAsync(archived, cancellationToken));
 
     /// <param name="after">The SKU to list the range's products after.</param>
     private static async Task<IResult> FindAsync(
@@ -59,7 +61,7 @@ internal static class ProductRangeEndpoints
             await products.SearchAsync(
                 new ProductSearch(InRangeId: rangeId, IncludeUnavailable: true),
                 after,
-                await categories.LoadTreeAsync(cancellationToken),
+                await categories.LoadHierarchyAsync(cancellationToken),
                 cancellationToken: cancellationToken)));
     }
 
@@ -177,10 +179,8 @@ internal static class ProductRangeEndpoints
     private static IResult? CheckProducts(Guid[]? productIds) =>
         productIds is { Length: > 0 and <= CatalogLimits.MaxRangeSelection }
             ? null
-            : Problem($"Choose 1 to {CatalogLimits.MaxRangeSelection} products.");
+            : ValidationProblems.SingleField("ProductIds", $"Choose 1 to {CatalogLimits.MaxRangeSelection} products.");
 
-    private static IResult UnknownProduct() => Problem("One of the products does not exist.");
-
-    private static IResult Problem(string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { ["ProductIds"] = [message] });
+    private static IResult UnknownProduct() =>
+        ValidationProblems.SingleField("ProductIds", "One of the products does not exist.");
 }

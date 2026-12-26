@@ -28,15 +28,6 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
 
     }
 
-    private static async Task SeedApiScopeAsync(AdminWebFactory factory, ApiScope scope)
-    {
-        await factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.ApiScopes.Add(scope);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     // ---------- Name field immutability ----------
 
@@ -47,7 +38,7 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(factory, new ApiScope { Name = name, DisplayName = "Display" });
+        await factory.SeedApiScopesAsync(new ApiScope { Name = name, DisplayName = "Display" });
 
         using HttpResponseMessage response = await client.GetAsync($"/Admin/ApiScopes/Edit?name={name}");
         IDocument document = await GetDocumentAsync(response);
@@ -75,7 +66,7 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         using HttpClient client = CreateClient(false);
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(factory, new ApiScope { Name = name, DisplayName = "Old", Description = "Old desc" });
+        await factory.SeedApiScopesAsync(new ApiScope { Name = name, DisplayName = "Old", Description = "Old desc" });
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/ApiScopes/Edit?name={name}");
@@ -117,8 +108,8 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         string tag = Guid.NewGuid().ToString("N");
         string targetName = $"{tag}-target";
         string otherName = $"{tag}-other";
-        await SeedApiScopeAsync(factory, new ApiScope { Name = targetName, DisplayName = "Target Old" });
-        await SeedApiScopeAsync(factory, new ApiScope { Name = otherName, DisplayName = "Other Old" });
+        await factory.SeedApiScopesAsync(new ApiScope { Name = targetName, DisplayName = "Target Old" });
+        await factory.SeedApiScopesAsync(new ApiScope { Name = otherName, DisplayName = "Other Old" });
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/ApiScopes/Edit?name={targetName}");
@@ -157,7 +148,7 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         string tag = Guid.NewGuid().ToString("N");
         string existingName = $"{tag}-existing";
         string missingName = $"{tag}-missing";
-        await SeedApiScopeAsync(factory, new ApiScope { Name = existingName });
+        await factory.SeedApiScopesAsync(new ApiScope { Name = existingName });
 
         // The editor GET for a non-existent name 404s too, so the antiforgery token/cookie is
         // pulled from a real scope's editor page instead (tokens aren't tied to route data).
@@ -185,7 +176,7 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(factory,
+        await factory.SeedApiScopesAsync(
             new ApiScope { Name = name, UserClaims = new List<ApiScopeClaim> { new() { Type = "email" } } });
 
         using HttpResponseMessage response = await client.GetAsync($"/Admin/ApiScopes/Edit?name={name}");
@@ -203,7 +194,7 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(factory, new ApiScope { Name = name });
+        await factory.SeedApiScopesAsync(new ApiScope { Name = name });
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/ApiScopes/Edit?name={name}");
@@ -232,7 +223,7 @@ public class ApiScopesEditIntegrationTests(AdminWebFactory fixture) : IClassFixt
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-scope";
-        await SeedApiScopeAsync(factory,
+        await factory.SeedApiScopesAsync(
             new ApiScope { Name = name, UserClaims = new List<ApiScopeClaim> { new() { Type = "sub" } } });
 
         (string token, string cookie) =

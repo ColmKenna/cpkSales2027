@@ -20,14 +20,6 @@ public class IdentityResourcesIndexIntegrationTests(AdminPageFactory<IIdentityRe
         return mock.Object;
     }
 
-    private static ListResult<IdentityResourceListItem> EmptyResult(int pageNumber = 1, int pageSize = 10) => new()
-    {
-        Items = [],
-        TotalCount = 0,
-        PageNumber = pageNumber,
-        PageSize = pageSize
-    };
-
     private static IdentityResourceListItem MakeItem(string name, string displayName, bool enabled = true,
         int claimsCount = 1, int refCount = 0) => new()
     {
@@ -77,7 +69,7 @@ public class IdentityResourcesIndexIntegrationTests(AdminPageFactory<IIdentityRe
     [Fact]
     public async Task Should_RenderEmptyState_When_GetIndexWithNoItems()
     {
-        IIdentityResourceListService service = MockService(EmptyResult());
+        IIdentityResourceListService service = MockService(ListResultTestHelpers.EmptyListResult<IdentityResourceListItem>());
         using HttpClient client = CreateClient(service);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/IdentityResources");
@@ -93,7 +85,7 @@ public class IdentityResourcesIndexIntegrationTests(AdminPageFactory<IIdentityRe
     [Fact]
     public async Task Should_RenderPageHeaderAndSearchInput_When_GetIndex()
     {
-        IIdentityResourceListService service = MockService(EmptyResult());
+        IIdentityResourceListService service = MockService(ListResultTestHelpers.EmptyListResult<IdentityResourceListItem>());
         using HttpClient client = CreateClient(service);
 
         using HttpResponseMessage response = await client.GetAsync("/Admin/IdentityResources");

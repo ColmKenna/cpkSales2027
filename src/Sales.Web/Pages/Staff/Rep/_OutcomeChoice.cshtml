@@ -1,0 +1,16 @@
+@model OutcomeChoice
+<fieldset class="choices outcome-choice">
+    <legend>What was the outcome of "@Model.Campaign.Name"?</legend>
+    <div class="about">
+        <partial name="_Campaign" model="Model.Campaign" />
+        <p class="source">@Model.Note</p>
+    </div>
+    <label><input type="radio" name="@Model.Field" value="" checked="@(Model.ChosenId is null)" /> No outcome</label>
+    @foreach (CampaignOutcomeDto outcome in Model.Outcomes)
+    {
+        <label>
+            <input type="radio" name="@Model.Field" value="@outcome.Id" checked="@(outcome.Id == Model.ChosenId)" />
+            <span>@outcome.Name <small class="in-person-only">@outcome.EffectText</small></span>
+        </label>
+    }
+</fieldset>

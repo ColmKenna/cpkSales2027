@@ -30,15 +30,6 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
 
     }
 
-    private static async Task SeedApiResourceAsync(AdminWebFactory factory, ApiResource resource)
-    {
-        await factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.ApiResources.Add(resource);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     // ---------- Tab switching via query string ----------
 
@@ -49,7 +40,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         using HttpResponseMessage response = await client.GetAsync($"/Admin/Apis/Editor?name={name}");
         IDocument document = await GetDocumentAsync(response);
@@ -66,7 +57,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         using HttpResponseMessage response = await client.GetAsync($"/Admin/Apis/Editor?name={name}&tab=secrets");
         IDocument document = await GetDocumentAsync(response);
@@ -98,7 +89,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         string name = $"{Guid.NewGuid():N}-api";
         string attachedScopeName = $"{Guid.NewGuid():N}-attached";
         string attachableScopeName = $"{Guid.NewGuid():N}-attachable";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         await factory.RunInScopeAsync(async sp =>
         {
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
@@ -136,7 +127,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/Apis/Editor?name={name}&tab=secrets");
@@ -166,7 +157,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         var factory = fixture;
         using HttpClient client = CreateClient(false);
         string name = $"{Guid.NewGuid():N}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
             client,
             $"/Admin/Apis/Editor?name={name}&tab=secrets");
@@ -202,7 +193,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/Apis/Editor?name={name}&tab=secrets");
@@ -236,7 +227,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         using HttpResponseMessage response = await client.GetAsync($"/Admin/Apis/Editor?name={name}");
         IDocument document = await GetDocumentAsync(response);
@@ -258,7 +249,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient(false);
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/Apis/Editor?name={name}");
@@ -290,7 +281,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         var factory = fixture;
         using HttpClient client = CreateClient(false);
         string name = $"{Guid.NewGuid():N}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         (string token, string cookie) =
             await ExtractAntiForgeryTokenAndCookieAsync(client, $"/Admin/Apis/Editor?name={name}");
 
@@ -321,7 +312,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         string tag = Guid.NewGuid().ToString("N");
         string existingName = $"{tag}-api";
         string missingName = $"{tag}-missing";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = existingName, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = existingName, Enabled = true });
 
         // The editor GET for a non-existent name 404s too, so the antiforgery token/cookie is
         // pulled from a real resource's editor page instead (tokens aren't tied to route data).
@@ -361,7 +352,7 @@ public class ApisEditorIntegrationTests(AdminWebFactory fixture) : IClassFixture
         using HttpClient client = CreateClient();
         string tag = Guid.NewGuid().ToString("N");
         string name = $"{tag}-api";
-        await SeedApiResourceAsync(factory, new ApiResource { Name = name, Enabled = true });
+        await factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         using HttpResponseMessage response = await client.GetAsync($"/Admin/Apis/Editor?name={name}");
         IDocument document = await GetDocumentAsync(response);

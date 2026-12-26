@@ -31,15 +31,7 @@ public sealed class EditModel(IApiScopeEditorService apiScopeEditorService) : Pa
         if (string.IsNullOrWhiteSpace(Name))
             return NotFound();
 
-        ApiScopeEditorModel? editor =
-            await _apiScopeEditorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
-        if (editor is null)
-            return NotFound();
-
-        Editor = editor;
-        Input = CreateInputModel(editor);
-
-        return Page();
+        return await RedisplayAsync(cancellationToken);
     }
 
     public async Task<IActionResult> OnPostSaveAsync(CancellationToken cancellationToken)
@@ -48,14 +40,7 @@ public sealed class EditModel(IApiScopeEditorService apiScopeEditorService) : Pa
             return NotFound();
 
         if (!ModelState.IsValid)
-        {
-            ApiScopeEditorModel? editor =
-                await _apiScopeEditorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
-            if (editor is null)
-                return NotFound();
-            Editor = editor;
-            return Page();
-        }
+            return await TryLoadEditorAsync(cancellationToken) ? Page() : NotFound();
 
         bool success = await _apiScopeEditorService.UpdateBasicsAsync(
             new UpdateApiScopeBasicsCommand(
@@ -106,15 +91,23 @@ public sealed class EditModel(IApiScopeEditorService apiScopeEditorService) : Pa
         return RedirectToPage(new { name });
     }
 
-    private async Task<IActionResult> RedisplayAsync(CancellationToken cancellationToken)
+    private async Task<bool> TryLoadEditorAsync(CancellationToken cancellationToken)
     {
         ApiScopeEditorModel? editor =
             await _apiScopeEditorService.GetForEditAsync(ScopeName.Create(Name), cancellationToken);
         if (editor is null)
-            return NotFound();
+            return false;
 
         Editor = editor;
-        Input = CreateInputModel(editor);
+        return true;
+    }
+
+    private async Task<IActionResult> RedisplayAsync(CancellationToken cancellationToken)
+    {
+        if (!await TryLoadEditorAsync(cancellationToken))
+            return NotFound();
+
+        Input = CreateInputModel(Editor);
         return Page();
     }
 

@@ -22,8 +22,6 @@ public readonly record struct UserId(string Value) : IComparable<UserId>, IEquat
 
     public static implicit operator string(UserId id) => id.Value;
 
-    public static explicit operator UserId(string? value) => Create(value);
-
     public bool Equals(UserId other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

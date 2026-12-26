@@ -22,8 +22,6 @@ public readonly record struct ClaimType(string Value) : IComparable<ClaimType>, 
 
     public static implicit operator string(ClaimType claimType) => claimType.Value;
 
-    public static explicit operator ClaimType(string? value) => Create(value);
-
     public bool Equals(ClaimType other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
 
     public override int GetHashCode() => Value.GetHashCode(StringComparison.Ordinal);

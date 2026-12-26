@@ -1,0 +1,116 @@
+@page "/manager/territories/unassigned"
+@model Sales.Web.Pages.Staff.Manager.UnassignedLocationsModel
+@{
+    ViewData["Title"] = "Unassigned Locations";
+    UnassignedLocationPageDto listed = Model.Listed;
+    bool hasArea = listed.Area.Length > 0;
+    string? everywhere = Model.Everywhere ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <span aria-current="page">Unassigned Locations</span>
+</nav>
+<h1>Unassigned Locations</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null && Model.Assigning is null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (hasArea)
+{
+    <p>Your area: <strong>@string.Join("; ", listed.Area.Select(area => area.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
+    <nav class="tabs" aria-label="Area">
+        <a asp-page="./UnassignedLocations" asp-route-everywhere="" asp-route-after="" asp-route-assign=""
+           aria-current="@(Model.Everywhere ? null : "page")">My area (@listed.InArea)</a>
+        <a asp-page="./UnassignedLocations" asp-route-everywhere="true" asp-route-after="" asp-route-assign=""
+           aria-current="@(Model.Everywhere ? "page" : null)">Everywhere (@listed.Everywhere)</a>
+    </nav>
+}
+else
+{
+    <p>You have not chosen your area, so this lists @(listed.Everywhere == 1 ? "the 1 Location" : $"all {listed.Everywhere} Locations")
+        without a rep. <a asp-page="./MyArea">Choose your area</a></p>
+}
+@if (listed.Towns.Length == 0)
+{
+    <section class="card">
+        <p>@(Model.After is not null ? "There are no more Locations without a rep."
+               : hasArea && !Model.Everywhere ? "Every Location in your area has a rep."
+               : "Every Location has a rep.")</p>
+    </section>
+}
+@foreach (UnassignedTownDto town in listed.Towns)
+{
+    var townKey = new PlaceKeyDto("Town", town.Town.Id);
+    bool isTownOpen = Model.Assigning == townKey;
+    string headingId = $"town-{town.Town.Id}";
+    <section class="card" aria-labelledby="@headingId">
+        <div class="town-heading" id="@(isTownOpen ? "assign" : null)">
+            <h2 id="@headingId">@town.Town.Name, @town.Town.County</h2>
+            @if (!isTownOpen)
+            {
+                <a class="btn btn-secondary" asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere"
+                   asp-route-after="@Model.After" asp-route-assign="@townKey" asp-fragment="assign">Assign whole Town<span class="sr-only">: @town.Town.Name, @town.Town.County</span></a>
+            }
+        </div>
+        @if (isTownOpen)
+        {
+            <div class="fix">
+                <partial name="_AssignUnassigned" model="Model" view-data='new ViewDataDictionary(ViewData) { ["Count"] = town.Moving, ["Label"] = $"Rep for {town.Town.Name}" }' />
+                <p>
+                    Locations added to @town.Town.Name later go to this rep too. Locations with a rep of their own keep that rep.
+                    @if (town.Closed > 0)
+                    {
+                        <text>The number includes @TransferAreasModel.CountLocations(town.Closed) closed for good, which this page does not list.</text>
+                    }
+                </p>
+            </div>
+        }
+        <p>@TransferAreasModel.CountLocations(town.Count) without a rep@(town.Locations.Length < town.Count ? $", {town.Locations.Length} of them on this page" : null)</p>
+        <ul class="places">
+            @foreach (BatchLocationDto item in town.Locations)
+            {
+                LocationDto location = item.Location;
+                var key = new PlaceKeyDto("Location", location.Id);
+                bool isOpen = Model.Assigning == key;
+                <li id="@(isOpen ? "assign" : null)">
+                    <div>
+                        <span>
+                            <a asp-page="./LocationCoverage" asp-route-id="@location.Id">@location.Name</a>
+                            <span class="gap-detail">@item.Customer.Name</span>
+                        </span>
+                        @if (!isOpen)
+                        {
+                            <a class="btn btn-secondary" asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere"
+                               asp-route-after="@Model.After" asp-route-assign="@key" asp-fragment="assign">Assign<span class="sr-only">: @location.FullName</span></a>
+                        }
+                    </div>
+                    @if (isOpen)
+                    {
+                        <div class="fix">
+                            <partial name="_AssignUnassigned" model="Model" view-data='new ViewDataDictionary(ViewData) { ["Count"] = 1, ["Label"] = "Rep for this Location" }' />
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (Model.After is not null || listed.Next is not null)
+{
+    <nav class="pagination" aria-label="Unassigned Location pages">
+        @if (Model.After is not null)
+        {
+            <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere" asp-route-after="" asp-route-assign="">First page</a>
+        }
+        @if (listed.Next is not null)
+        {
+            <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere" asp-route-after="@listed.Next" asp-route-assign="">Next page</a>
+        }
+    </nav>
+}

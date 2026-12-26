@@ -1,5 +1,5 @@
-using System.IO.Compression;
 using System.Net;
+using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.FileProviders;
@@ -51,7 +51,7 @@ public sealed class StaticAssetCompressionTests : IAsyncLifetime
             Assert.Equal([expected], response.Content.Headers.ContentEncoding);
             Assert.Equal("text/css", response.Content.Headers.ContentType?.MediaType);
             Assert.Contains("Accept-Encoding", response.Headers.Vary);
-            Assert.Equal(Css, await DecompressAsync(response));
+            Assert.Equal(Css, await CompressionTestHelpers.DecompressAsync(response));
         }
 
         Assert.Equal(1, _files.Reads);
@@ -65,7 +65,7 @@ public sealed class StaticAssetCompressionTests : IAsyncLifetime
 
         using HttpResponseMessage after = await GetAsync("/site.css", "br");
 
-        Assert.EndsWith("/* changed */", await DecompressAsync(after));
+        Assert.EndsWith("/* changed */", await CompressionTestHelpers.DecompressAsync(after));
         Assert.NotEqual(before.Headers.ETag, after.Headers.ETag);
     }
 
@@ -99,16 +99,6 @@ public sealed class StaticAssetCompressionTests : IAsyncLifetime
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("http://localhost" + path));
         request.Headers.AcceptEncoding.ParseAdd(acceptEncoding);
         return await _client.SendAsync(request);
-    }
-
-    private static async Task<string> DecompressAsync(HttpResponseMessage response)
-    {
-        Stream body = await response.Content.ReadAsStreamAsync();
-        await using Stream decompressed = response.Content.Headers.ContentEncoding.Single() == "br"
-            ? new BrotliStream(body, CompressionMode.Decompress)
-            : new GZipStream(body, CompressionMode.Decompress);
-        using var reader = new StreamReader(decompressed);
-        return await reader.ReadToEndAsync();
     }
 
     private sealed class CountingFileProvider(PhysicalFileProvider inner) : IFileProvider, IDisposable

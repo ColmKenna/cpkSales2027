@@ -58,7 +58,13 @@ public sealed class IndexModel(
 
             // The API checks the quantity against the item's minimum and step but does not say more than that.
             PublicCatalogItemDto? item = CatalogItems.FirstOrDefault(i => i.Id == SelectedCatalogItemId);
-            if (createResult.StatusCode == HttpStatusCode.BadRequest &&
+            if (createResult.StatusCode == HttpStatusCode.BadRequest && item is { IsOrderable: false })
+            {
+                ErrorMessage = null;
+                ModelState.AddModelError(
+                    nameof(SelectedCatalogItemId), $"{item.Label} can't be ordered now. Choose another item.");
+            }
+            else if (createResult.StatusCode == HttpStatusCode.BadRequest &&
                 item?.Measure.FindProblem(Quantity) is { } problem)
             {
                 ErrorMessage = null;
@@ -96,7 +102,8 @@ public sealed class IndexModel(
         bool hasCatalogItemError = ModelState.TryGetValue(nameof(SelectedCatalogItemId), out var catalogItemState)
             && catalogItemState.Errors.Count > 0;
 
-        if (!hasCatalogItemError && SelectedCatalogItemId == Guid.Empty && CatalogItems.Count > 0)
-            SelectedCatalogItemId = CatalogItems[0].Id;
+        if (!hasCatalogItemError && SelectedCatalogItemId == Guid.Empty &&
+            CatalogItems.FirstOrDefault(item => item.IsOrderable) is { } first)
+            SelectedCatalogItemId = first.Id;
     }
 }

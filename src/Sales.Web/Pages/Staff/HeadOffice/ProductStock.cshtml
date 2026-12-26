@@ -1,0 +1,127 @@
+@page "/head-office/products/{productId:guid}/stock"
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.HeadOffice.ProductStockModel
+@{
+    ProductStockStateDto stock = Model.Stock;
+    string unit = stock.Unit;
+    ViewData["Title"] = $"Stock for {stock.Name}";
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./ShortProducts">Short Products</a>
+    <span aria-current="page">@stock.Name</span>
+</nav>
+<h1>Stock: @stock.Name</h1>
+<p>@stock.Sku · Unit: @unit · <a asp-page="./ProductDetails" asp-route-productId="@stock.ProductId">Product details</a></p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-warning" role="alert">@Model.ProblemMessage</div>
+}
+<section class="card" id="stock-pool">
+    <h2>Allocation pool</h2>
+    @if (stock.IsRunOut)
+    {
+        <div class="notice"><span><strong>Run-out product</strong></span></div>
+    }
+    @if (stock.ShortBy > 0m)
+    {
+        <div class="alert alert-warning">
+            Short by @Units.Describe(stock.ShortBy, unit) against @stock.WaitingOrdersText.
+        </div>
+        <div class="actions">
+            <a class="btn btn-primary" asp-page="./AllocateProduct" asp-route-productId="@stock.ProductId">Allocate stock</a>
+        </div>
+    }
+    <dl class="summary">
+        <dt>On Hand</dt>
+        <dd>@(stock.OnHand is { } onHand ? Units.Describe(onHand, unit) : "Not recorded yet")</dd>
+        <dt>Incoming</dt>
+        <dd>@Units.Describe(stock.TotalIncoming, unit)</dd>
+        <dt>Available with Incoming</dt>
+        <dd>@Units.Describe(stock.AvailableWithIncoming, unit)</dd>
+        <dt>Outstanding (Accepted Orders)</dt>
+        <dd>@Units.Describe(stock.TotalOutstanding, unit) (@stock.WaitingOrdersText)</dd>
+        @if (stock.UpdatedAt is { } updatedAt)
+        {
+            <dt>On Hand last updated</dt>
+            <dd><time datetime="@updatedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@updatedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></dd>
+        }
+    </dl>
+</section>
+<section class="card" id="on-hand">
+    <h2>On Hand stock</h2>
+    <p>Changes update Short Products and Stock Allocation immediately. Products with no recorded On Hand figure are not flagged short unless oversold in Run-out.</p>
+    <form method="post" class="form-row" asp-page-handler="OnHand" asp-route-productId="@stock.ProductId">
+        <div class="field">
+            <label for="OnHand">On Hand@(Units.LabelSuffix(unit))</label>
+            <input name="@nameof(Model.OnHand)" id="OnHand" value="@Model.OnHand" type="text" required
+                   inputmode="@Units.InputMode(unit)" autocomplete="off"
+                   aria-describedby="on-hand-hint on-hand-error" aria-invalid="@InvalidField(nameof(Model.OnHand))" />
+            <small id="on-hand-hint">@(unit == Units.Each ? "Whole numbers only." : "Up to 3 decimal places.")</small>
+            <span id="on-hand-error" asp-validation-for="OnHand"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Save On Hand</button>
+    </form>
+</section>
+<section class="card" id="incoming">
+    <h2>Incoming deliveries (@stock.Incoming.Length)</h2>
+    <p>Record dated deliveries expected at the warehouse. They update the available allocation pool live.</p>
+    <form method="post" class="form-row" asp-page-handler="AddIncoming" asp-route-productId="@stock.ProductId">
+        <div class="field">
+            <label for="IncomingQuantity">Quantity@(Units.LabelSuffix(unit))</label>
+            <input name="@nameof(Model.IncomingQuantity)" id="IncomingQuantity" value="@Model.IncomingQuantity" type="text" required
+                   inputmode="@Units.InputMode(unit)" autocomplete="off"
+                   aria-describedby="incoming-qty-error" aria-invalid="@InvalidField(nameof(Model.IncomingQuantity))" />
+            <span id="incoming-qty-error" asp-validation-for="IncomingQuantity"></span>
+        </div>
+        <div class="field">
+            <label asp-for="ExpectedOn">Expected arrival date</label>
+            <input name="@nameof(Model.ExpectedOn)" id="ExpectedOn" type="date" required
+                   value="@(Model.ExpectedOn is { } day ? day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null)"
+                   aria-describedby="incoming-date-error" aria-invalid="@InvalidField(nameof(Model.ExpectedOn))" />
+            <span id="incoming-date-error" asp-validation-for="ExpectedOn"></span>
+        </div>
+        <div class="field">
+            <label asp-for="IncomingNote">Note (optional)</label>
+            <input asp-for="IncomingNote" type="text" autocomplete="off" maxlength="@StockLimits.MaxIncomingNoteLength"
+                   aria-describedby="incoming-note-hint incoming-note-error" aria-invalid="@InvalidField(nameof(Model.IncomingNote))" />
+            <small id="incoming-note-hint">Such as "PO-101".</small>
+            <span id="incoming-note-error" asp-validation-for="IncomingNote"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Add incoming</button>
+    </form>
+    @if (stock.Incoming.Length == 0)
+    {
+        <p>No incoming deliveries recorded.</p>
+    }
+    else
+    {
+        <ul class="visits" role="list">
+            @foreach (IncomingDeliveryDto delivery in stock.Incoming)
+            {
+                <li id="incoming-@delivery.Id">
+                    <div>
+                        <strong>@Units.Describe(delivery.Quantity, delivery.Unit)</strong> arriving
+                        <time datetime="@delivery.ExpectedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@delivery.ExpectedOn.ToString("d MMM yyyy", CultureInfo.InvariantCulture)</time>
+                    </div>
+                    @if (delivery.Note is { } note)
+                    {
+                        <div class="source typed">@note</div>
+                    }
+                    <form method="post" class="actions" asp-page-handler="RemoveIncoming" asp-route-productId="@stock.ProductId">
+                        <input type="hidden" name="incomingId" value="@delivery.Id" />
+                        <button class="btn btn-secondary" type="submit" aria-label="Remove incoming delivery of @Units.Describe(delivery.Quantity, delivery.Unit) arriving @delivery.ExpectedOn.ToString("d MMM yyyy", CultureInfo.InvariantCulture)">Remove</button>
+                    </form>
+                </li>
+            }
+        </ul>
+    }
+</section>

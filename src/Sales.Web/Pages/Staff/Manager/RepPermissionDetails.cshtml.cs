@@ -8,7 +8,7 @@ namespace Sales.Web.Pages.Staff.Manager;
 ///     One rep's permissions for restriction groups. Granting saves at once. Removing takes two steps: choosing a
 ///     group opens this page with a warning about it, and only the answer changes anything.
 /// </summary>
-public sealed class RepPermissionDetailsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RepPermissionDetailsModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public string RepId { get; set; } = string.Empty;
 

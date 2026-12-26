@@ -28,8 +28,8 @@ export interface Measure {
   step: number;
 }
 
-/** Only products that can be ordered are in the public catalog. */
-export type Availability = 'Active' | 'Discontinuing' | 'RunOut';
+/** An unavailable product is not in the public catalog. One that is only temporarily unavailable is, but cannot be ordered. */
+export type Availability = 'Active' | 'Discontinuing' | 'RunOut' | 'TemporarilyUnavailable';
 
 export interface CatalogItem {
   id: string;
@@ -40,6 +40,10 @@ export interface CatalogItem {
   availability: Availability;
   /** How much is left of an item in run-out, in its unit. Null for any other. */
   runOutRemaining: number | null;
+  /** The day, such as 2027-10-25, around which a temporarily unavailable item should be back, when that is known. */
+  expectedBack: string | null;
+  /** The names of the items that replace this one. Empty while it is active. */
+  replacedBy: string[];
 }
 
 export interface OrderSummary {

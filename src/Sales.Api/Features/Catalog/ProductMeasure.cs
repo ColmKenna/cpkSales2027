@@ -16,6 +16,10 @@ public sealed record ProductMeasure(UnitOfMeasure Unit, decimal Minimum, decimal
         unit == UnitOfMeasure.Each ? Each : new ProductMeasure(unit, Quantities.Smallest, Quantities.Smallest);
 
     public bool Allows(decimal quantity) => Quantities.Fits(quantity, Minimum, Step);
+
+    /// <summary>The least that can be ordered to have this quantity.</summary>
+    public decimal AtLeast(decimal quantity) =>
+        quantity <= Minimum ? Minimum : Minimum + Math.Ceiling((quantity - Minimum) / Step) * Step;
 }
 
 /// <summary>A measure as Head Office enters it. Each needs no minimum or step, and any that are sent are ignored.</summary>

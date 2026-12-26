@@ -1,0 +1,107 @@
+@page "/rep/cycle-end"
+@model Sales.Web.Pages.Staff.Rep.CycleEndModel
+@{
+    ViewData["Title"] = "Cycle End Digest";
+    CycleEndDigestDto digest = Model.Digest;
+    int index = 0;
+    (string Heading, EndedVisitDto[] Visits)[] groups =
+    [
+        ("Ended this week", [.. Model.Shown.Intersect(digest.New)]),
+        ("Still open", [.. Model.Shown.Intersect(digest.StillOpen)])
+    ];
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Planner">Planner</a>
+    <span aria-current="page">Cycle End Digest</span>
+</nav>
+<h1>Cycle End Digest</h1>
+<p>Week to @VisitDueDto.Format(digest.Day). These are the visits that nobody made in time. A new digest comes out every Sunday.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.Problem is not null)
+{
+    <div class="alert alert-error" id="problem" role="alert">@Model.Problem</div>
+}
+@if (digest.Waiting.Length == 0)
+{
+    <section class="card">
+        <h2>Nothing to decide</h2>
+        <p>No visits are waiting for your decision.</p>
+    </section>
+}
+else
+{
+    <form method="post" class="card missed-visits" asp-page="./CycleEnd">
+        <ul class="counts">
+            <li><strong>Keep overdue:</strong> you still mean to visit. It stays in your Planner.</li>
+            <li><strong>Missed:</strong> nobody will make this visit. The Location's next visit stays as planned.</li>
+        </ul>
+        @if (digest.Waiting.Length > Model.Shown.Count)
+        {
+            <p>Showing @Model.Shown.Count of @CycleEndModel.CountVisits(digest.Waiting.Length). The rest follow when you have decided about these.</p>
+        }
+        @foreach ((string heading, EndedVisitDto[] visits) in groups.Where(group => group.Visits.Length > 0))
+        {
+            <h2>@heading</h2>
+            <ul class="products" role="list">
+                @foreach (EndedVisitDto visit in visits)
+                {
+                    int i = index++;
+                    CycleEndChoice? choice = Model.ChoiceFor(visit.Id);
+                    <li id="visit-@visit.Id">
+                        <partial name="_EndedVisit" model="new EndedVisitRow(visit, digest.Today)" />
+                        <input type="hidden" name="Choices[@i].VisitId" value="@visit.Id" />
+                        <fieldset class="choices">
+                            <legend class="sr-only">What happens to the visit at @visit.Location.FullName, due by @VisitDueDto.Format(visit.EndsOn)</legend>
+                            <label><input type="radio" name="Choices[@i].Decision" value="KeepOverdue" checked="@(choice?.Decision == "KeepOverdue")" /> Keep overdue</label>
+                            <label><input type="radio" name="Choices[@i].Decision" value="Missed" checked="@(choice?.Decision == "Missed")" /> Missed</label>
+                        </fieldset>
+                        <div class="field missed-only">
+                            <label for="reason-@visit.Id">Reason (optional)</label>
+                            <input id="reason-@visit.Id" name="Choices[@i].Reason" value="@choice?.Reason" maxlength="@CycleEndRules.MaxReasonLength" autocomplete="off" />
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+        @* Enter in a reason presses the first button, which only saves what the rep chose. *@
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Save decisions</button>
+            <button class="btn btn-secondary" type="submit" asp-page="./CycleEnd" asp-page-handler="All" name="all" value="KeepOverdue">Keep all @Model.Shown.Count overdue</button>
+            <button class="btn btn-secondary" type="submit" asp-page="./CycleEnd" asp-page-handler="All" name="all" value="Missed">Mark all @Model.Shown.Count as missed</button>
+        </div>
+    </form>
+}
+@if (digest.Decided.Length > 0)
+{
+    <section class="card" id="decided">
+        <h2>Already decided</h2>
+        <p>You can change a missed visit until the next digest, and an overdue one until somebody visits.</p>
+        <ul class="products" role="list">
+            @foreach (EndedVisitDto visit in digest.Decided)
+            {
+                <li>
+                    <partial name="_EndedVisit" model="new EndedVisitRow(visit, digest.Today)" />
+                    <form method="post" class="decision-form" asp-page="./CycleEnd" asp-page-handler="Change">
+                        <input type="hidden" name="visitId" value="@visit.Id" />
+                        <input type="hidden" name="decision" value="@(visit.IsMissed ? "KeepOverdue" : "Missed")" />
+                        <div class="form-row">
+                            @if (!visit.IsMissed)
+                            {
+                                <div class="field">
+                                    <label for="reason-@visit.Id">Reason (optional)</label>
+                                    <input id="reason-@visit.Id" name="reason" maxlength="@CycleEndRules.MaxReasonLength" autocomplete="off" />
+                                </div>
+                            }
+                            <button class="btn btn-secondary" type="submit">@(visit.IsMissed ? "Keep overdue instead" : "Mark as missed")<span class="sr-only"> at @visit.Location.FullName</span></button>
+                        </div>
+                    </form>
+                </li>
+            }
+        </ul>
+    </section>
+}

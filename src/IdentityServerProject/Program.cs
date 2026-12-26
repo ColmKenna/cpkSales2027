@@ -165,7 +165,8 @@ builder.Services.ConfigureApplicationCookie(options =>
 });
 
 // The short-lived cookies that carry a sign-in between its steps.
-foreach (string scheme in new[] { IdentityConstants.ExternalScheme, IdentityConstants.TwoFactorUserIdScheme })
+ReadOnlySpan<string> shortLivedSchemes = [IdentityConstants.ExternalScheme, IdentityConstants.TwoFactorUserIdScheme];
+foreach (string scheme in shortLivedSchemes)
     builder.Services.Configure<CookieAuthenticationOptions>(scheme, options =>
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always);
 
@@ -313,7 +314,8 @@ await using (AsyncServiceScope migrationScope = app.Services.CreateAsyncScope())
         app.Environment,
         migrationScope.ServiceProvider.GetRequiredService<ApplicationDbContext>(),
         migrationScope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(),
-        migrationScope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>());
+        migrationScope.ServiceProvider.GetRequiredService<PersistedGrantDbContext>(),
+        app.Lifetime.ApplicationStopping);
 }
 
 await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
@@ -324,10 +326,14 @@ await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
     // Development exercises the same gate Production relies on.
     await scope.ServiceProvider
         .GetRequiredService<IDatabaseSchemaReadinessValidator>()
-        .EnsureReadyAsync();
+        .EnsureReadyAsync(app.Lifetime.ApplicationStopping);
 }
 
-await DevelopmentSeeder.SeedDevelopmentDataAsync(app.Environment, app.Services, app.Configuration);
+await DevelopmentSeeder.SeedDevelopmentDataAsync(
+    app.Environment,
+    app.Services,
+    app.Configuration,
+    app.Lifetime.ApplicationStopping);
 
 if (!app.Environment.IsDevelopment())
 {

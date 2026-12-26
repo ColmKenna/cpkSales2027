@@ -8,7 +8,7 @@
 }
 
 <nav class="path" aria-label="Breadcrumb">
-    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Visits">Visit planning</a>
     <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo([])"
        aria-current="@(path.Length == 0 ? "page" : null)">Territories</a>
     @for (int i = 0; i < path.Length; i++)
@@ -24,6 +24,11 @@
     }
 </nav>
 <h1>@heading</h1>
+<p><a asp-page="./UnassignedLocations">Find Locations without a rep</a></p>
+<p><a asp-page="./Reps">See what a rep covers, and what they gained and lost</a></p>
+<p><a asp-page="./TransferAreas">Transfer areas from one rep to another</a></p>
+<p><a asp-page="./Batches">Reassign Locations as a named batch</a></p>
+<p><a asp-page="./Specialists">Attach Specialists to Locations</a></p>
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -63,7 +68,7 @@
                             <td class="cell-wrap">
                                 @if (item.IsLocation)
                                 {
-                                    <text>@item.Name (@item.Customer)</text>
+                                    <a asp-page="./LocationCoverage" asp-route-id="@item.Id">@item.Name</a> <text>(@item.Customer)</text>
                                 }
                                 else
                                 {

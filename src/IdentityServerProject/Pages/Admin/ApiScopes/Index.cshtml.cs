@@ -2,23 +2,14 @@ using IdentityServerProject.Configuration;
 using IdentityServerProject.Services;
 using IdentityServerProject.Services.ApiScopes;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
 namespace IdentityServerProject.Pages.Admin.ApiScopes;
 
-public sealed class IndexModel : PageModel
+public sealed class IndexModel(IApiScopeListService apiScopeListService, IOptions<AdminConsoleOptions> options)
+    : PaginatedAdminIndexPageModel(options)
 {
-    private readonly IApiScopeListService _apiScopeListService;
-    private readonly AdminConsoleOptions _options;
-
-    public IndexModel(IApiScopeListService apiScopeListService, IOptions<AdminConsoleOptions> options)
-    {
-        _apiScopeListService = apiScopeListService;
-        _options = options.Value;
-    }
-
-    [BindProperty(SupportsGet = true)] public int PageNumber { get; set; } = 1;
+    private readonly IApiScopeListService _apiScopeListService = apiScopeListService;
 
     [BindProperty(SupportsGet = true)] public string? Filter { get; set; }
 
@@ -28,8 +19,7 @@ public sealed class IndexModel : PageModel
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        var pagination = Pagination.From(PageNumber, _options.DefaultPageSize);
-        PageNumber = pagination.PageNumber;
+        Pagination pagination = ResolvePagination();
 
         ApiScopes = await _apiScopeListService.GetApiScopesAsync(new ListQuery(Filter, pagination), cancellationToken);
     }

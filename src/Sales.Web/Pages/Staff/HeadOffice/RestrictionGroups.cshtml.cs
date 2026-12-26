@@ -10,7 +10,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     archived. Both take two steps: choosing a group opens this page with a question about it, and only the
 ///     answer changes anything.
 /// </summary>
-public sealed class RestrictionGroupsModel(SalesAuthorizedApiClient api) : StaffDataPageModel
+public sealed class RestrictionGroupsModel(HeadOfficeRestrictionGroupClient api) : StaffDataPageModel
 {
     /// <summary>The group to ask about.</summary>
     [BindProperty(SupportsGet = true)] public int? ConfirmId { get; set; }

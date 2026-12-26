@@ -70,3 +70,20 @@ internal sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInte
         return result;
     }
 }
+
+/// <summary>
+///     Runs an action just before each transaction, to stand in for another request that saves first. SQLite allows one
+///     transaction at a time, so the other request can't come later than that.
+/// </summary>
+internal sealed class BeforeTransactionInterceptor(Func<Task> action) : DbTransactionInterceptor
+{
+    public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+        DbConnection connection,
+        TransactionStartingEventData eventData,
+        InterceptionResult<DbTransaction> result,
+        CancellationToken cancellationToken = default)
+    {
+        await action();
+        return result;
+    }
+}

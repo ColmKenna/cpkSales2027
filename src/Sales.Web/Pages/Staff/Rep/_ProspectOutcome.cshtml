@@ -1,0 +1,11 @@
+@model Sales.Web.Services.ProspectOutcomeDto
+<div><strong>@Model.Text</strong></div>
+@if (Model.Location is { } location)
+{
+    <div><a asp-page="./LocationHub" asp-route-locationId="@location.Id">@Model.Customer!.Name: @location.FullName</a></div>
+}
+else if (Model is { IsOwn: true, MergedInto: { } kept })
+{
+    <div><a asp-page="./ProspectDetails" asp-route-prospectId="@kept.Id">@kept.Text</a></div>
+}
+<div>@Model.DecidedText</div>
