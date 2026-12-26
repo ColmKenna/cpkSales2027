@@ -2247,7 +2247,18 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(order.Lines, line => Assert.Equal(new BranchQuantity(bray, 12m), Assert.Single(line.Adjustments)));
         Assert.Equal(1, await db.MultiBranchOrders.CountAsync());
 
-        await StoreOn(db).DeleteAsync(master, colm.Id);
+        // Copies of the request that saves the split make one draft for each branch between them.
+        var reviewed = new ReviewedSplit(order.Id!.Value, order.Revision, order.ChosenIds);
+        Assert.All(
+            await Task.WhenAll(Enumerable.Range(0, 3).Select(async _ =>
+            {
+                await using OrderingDbContext own = CreateContext();
+                return await StoreOn(own).SplitAsync(master, colm.Id, reviewed);
+            })),
+            result => Assert.Equal((MultiBranchStatus.Done, 2), result));
+        Assert.Equal(
+            [arklow, bray], await db.LocationOrders.OrderBy(o => o.LocationId).Select(o => o.LocationId).ToListAsync());
+        Assert.False(await db.MultiBranchOrders.AnyAsync());
         Assert.False(await db.Set<MultiBranchOrderAdjustment>().AnyAsync());
 
         async Task AssertDoneAsync(IEnumerable<Func<MultiBranchOrderStore, Task<MultiBranchStatus>>> changes) =>
@@ -2986,6 +2997,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         var recentCallsCommand = Assert.Single(capture.Commands, command =>
             command.Sql.Contains("FROM [Calls]", StringComparison.OrdinalIgnoreCase) &&
+            !command.Sql.Contains("FROM [LocationOrders]", StringComparison.OrdinalIgnoreCase) &&
             command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
         await AssertCoveringIndexSeekAsync(
             "RepLocationStore recent calls",

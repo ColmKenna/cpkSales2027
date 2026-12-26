@@ -10,11 +10,20 @@ public sealed record RecordedOrderDto(int Id, string State, string Despatched)
 
     public bool IsSubmitted => State != "Draft";
 
+    /// <summary>The name of the Master Location that ordered it for this branch, or null when the location did.</summary>
+    public string? OrderedBy { get; init; }
+
+    /// <summary>
+    ///     Whether the rep can change it as a draft wherever it is for, because they work at the Master Location that
+    ///     ordered it.
+    /// </summary>
+    public bool CanDraftForChain { get; init; }
+
     /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
     /// <param name="canDraft">Whether the location is the rep's now, and open. A draft elsewhere can only be deleted.</param>
     public string? DescribeAction(bool canDraft) => State switch
     {
-        "Draft" => canDraft ? "Continue" : "Delete",
+        "Draft" => canDraft || CanDraftForChain ? "Continue" : "Delete",
         "Pending" => "Edit",
         _ => null
     };
@@ -327,6 +336,10 @@ public sealed record RepLocationDto(
 {
     /// <summary>Whether the rep can record new Calls and take new Orders there.</summary>
     public bool CanRecord => IsAssigned && !Location.IsClosed;
+
+    /// <summary>Whether the rep took Orders for it at its Master Location.</summary>
+    public bool HasChainOrders => Recent.Any(activity =>
+        activity.RepName is null && Array.Exists(activity.Orders, order => order.OrderedBy is not null));
 }
 
 /// <summary>The price of one unit on a line with at least this quantity.</summary>
@@ -653,6 +666,9 @@ public sealed record DraftOrderDto(
 {
     public bool IsPending => State == "Pending";
 
+    /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
+    public OrderingMasterDto? OrderedBy { get; init; }
+
     /// <summary>How many % the rep may take off a price now. It is 0 when they cannot lower any.</summary>
     public decimal DiscountPercent { get; init; }
 
@@ -674,6 +690,9 @@ public sealed record DraftOrderDto(
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
+
+/// <param name="CanOpen">Whether the rep may work there now.</param>
+public sealed record OrderingMasterDto(int Id, string Name, string Town, bool CanOpen);
 
 /// <summary>An order as a page showed it. The change is refused if the order has been submitted or closed since.</summary>
 internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
@@ -850,6 +869,7 @@ public sealed record SavedNotSuppliedDto(DateTimeOffset? ToldAt, DateTimeOffset?
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
 /// <param name="CutOffAt">When a pending order is accepted. Null for any other.</param>
 /// <param name="RepName">Who took it, or null when the signed-in rep did.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the location did.</param>
 /// <param name="Call">Null when the order was taken without a call.</param>
 /// <param name="NotSupplied">Null when the order lost nothing at its cut-off.</param>
 public sealed record SavedOrderRecordDto(
@@ -862,6 +882,7 @@ public sealed record SavedOrderRecordDto(
     DateTimeOffset? AcceptedAt,
     DateTimeOffset? CutOffAt,
     string? RepName,
+    string? OrderedBy,
     OrderCallDto? Call,
     SavedNotSuppliedDto? NotSupplied,
     SavedOrderLineDto[] Lines,

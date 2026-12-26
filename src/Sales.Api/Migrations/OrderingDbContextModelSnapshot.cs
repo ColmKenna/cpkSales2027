@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226071538_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261226081940_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1915,6 +1915,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
+                b.Property<int?>("OrderedById")
+                    .HasColumnType("int");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -1923,6 +1926,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("Revision")
                     .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
 
                 b.Property<int>("State")
@@ -1938,6 +1944,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("OrderedById", "RepId")
+                    .HasFilter("OrderedById IS NOT NULL");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1948,7 +1957,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });
@@ -3524,6 +3533,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Directory.Location", "OrderedBy")
+                    .WithMany()
+                    .HasForeignKey("OrderedById")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
@@ -3533,6 +3547,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Call");
 
                 b.Navigation("Location");
+
+                b.Navigation("OrderedBy");
 
                 b.Navigation("Rep");
             });

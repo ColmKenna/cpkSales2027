@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Sales.Api.Migrations;
 
 /// <inheritdoc />
-public partial class _20261226071538_CoverLocationHistoryQueries : Migration
+public partial class _20261226081940_CoverLocationHistoryQueries : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -22,7 +22,7 @@ public partial class _20261226071538_CoverLocationHistoryQueries : Migration
             name: "IX_LocationOrders_LocationId_CapturedAtUtc_Id",
             table: "LocationOrders",
             columns: new[] { "LocationId", "CapturedAtUtc", "Id" })
-            .Annotation("SqlServer:Include", new[] { "CallId", "State", "Despatched", "RepId" });
+            .Annotation("SqlServer:Include", new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
         migrationBuilder.CreateIndex(
             name: "IX_Calls_LocationId_CapturedAtUtc_Id",

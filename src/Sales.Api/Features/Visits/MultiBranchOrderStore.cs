@@ -22,7 +22,12 @@ internal sealed record MultiBranchLine(
     IReadOnlyList<BranchQuantity> Adjustments,
     bool NeedsNewQuantity);
 
+/// <summary>Says which multi-branch order the rep reviewed, and how it was then.</summary>
+/// <param name="BranchIds">Every branch that the order was for, also those that get nothing.</param>
+internal sealed record ReviewedSplit(int Id, int Revision, IReadOnlyCollection<int> BranchIds);
+
 /// <summary>What a rep needs to start a multi-branch order at a Master Location, or to go on with it.</summary>
+/// <param name="Id">Null when the rep has none there. It goes with Revision into a <see cref="ReviewedSplit" />.</param>
 /// <param name="IsStarted">Whether the rep has one there. Without one, nothing is chosen.</param>
 /// <param name="Branches">Every branch that is not closed for good, chosen or not.</param>
 /// <param name="ClosedBranches">How many branches are left out of Branches.</param>
@@ -30,6 +35,8 @@ internal sealed record MultiBranchLine(
 /// <param name="Dropped">How many that the rep chose have closed for good or left the chain since.</param>
 /// <param name="Lines">By name.</param>
 internal sealed record OpenMultiBranchOrder(
+    int? Id,
+    int Revision,
     LocationSummary Location,
     DateOnly Today,
     bool IsStarted,
@@ -48,6 +55,12 @@ internal enum MultiBranchStatus
 
     /// <summary>The Master Location is closed for good, or there is no order to change.</summary>
     Closed,
+
+    /// <summary>The order is not what the rep reviewed any more.</summary>
+    Changed,
+
+    /// <summary>A product on it can't be ordered as it is, or no branch gets anything.</summary>
+    NotReady,
 
     /// <summary>One of the branches is not one that the order can be for, or is for, any more.</summary>
     BranchesChanged,
@@ -97,6 +110,8 @@ internal sealed class MultiBranchOrderStore(
         HashSet<int> stored = [.. order?.Branches.Select(branch => branch.LocationId) ?? []];
         int[] chosen = [.. branches.Select(branch => branch.Id).Where(stored.Contains)];
         return (MultiBranchStatus.Done, new OpenMultiBranchOrder(
+            order?.Id,
+            order?.Revision ?? 0,
             location,
             calendar.Today,
             order is not null,
@@ -203,6 +218,72 @@ internal sealed class MultiBranchOrderStore(
                 order.Lines.Remove(line);
             return Task.FromResult(MultiBranchStatus.Done);
         }, cancellationToken);
+
+    /// <summary>
+    ///     Turns the order into a draft for each branch that gets anything, and deletes it. The drafts are ordered by the
+    ///     Master Location. Each is an ordinary order from then on, with the prices and offers of its own branch. Doing it
+    ///     again changes nothing, and finds the same drafts.
+    /// </summary>
+    /// <param name="reviewed">The order as the rep reviewed it. Any other is refused.</param>
+    /// <returns>How many orders there are now that were made from it. It is zero unless Status is Done.</returns>
+    public async Task<(MultiBranchStatus Status, int Orders)> SplitAsync(
+        int masterLocationId, string repId, ReviewedSplit reviewed, CancellationToken cancellationToken = default)
+    {
+        int made = 0;
+        MultiBranchStatus status = await ChangeAsync(masterLocationId, repId, async order =>
+        {
+            if (order.Id != reviewed.Id)
+                return MultiBranchStatus.Closed;
+
+            HashSet<int> open = await OpenBranches(masterLocationId).Select(l => l.Id).ToHashSetAsync(cancellationToken);
+            int[] chosen = [.. order.Branches.Select(branch => branch.LocationId).Where(open.Contains).Order()];
+            if (order.Revision != reviewed.Revision || !reviewed.BranchIds.ToHashSet().SetEquals(chosen))
+                return MultiBranchStatus.Changed;
+            if ((await DescribeLinesAsync(order, chosen, cancellationToken))
+                .Any(line => line is not { Product.IsOrderable: true, NeedsNewQuantity: false }))
+                return MultiBranchStatus.NotReady;
+
+            DateTimeOffset now = timeProvider.GetUtcNow();
+            LocationOrder[] drafts =
+            [
+                .. chosen.Select(branchId => new LocationOrder
+                {
+                    LocationId = branchId,
+                    OrderedById = masterLocationId,
+                    SplitFromId = order.Id,
+                    RepId = repId,
+                    State = LocationOrderState.Draft,
+                    CapturedAtUtc = now,
+                    Lines =
+                    [
+                        .. order.Lines
+                            .Select(line => new LocationOrderLine
+                            {
+                                ProductId = line.ProductId,
+                                Quantity = line.Adjustments.SingleOrDefault(a => a.LocationId == branchId)?.Quantity ??
+                                    line.Quantity,
+                                Unit = line.Unit
+                            })
+                            .Where(line => line.Quantity > 0m)
+                    ]
+                }).Where(draft => draft.Lines.Count > 0)
+            ];
+            if (drafts.Length == 0)
+                return MultiBranchStatus.NotReady;
+
+            db.LocationOrders.AddRange(drafts);
+            db.MultiBranchOrders.Remove(order);
+            made = drafts.Length;
+            return MultiBranchStatus.Done;
+        }, cancellationToken);
+        if (status != MultiBranchStatus.Closed)
+            return (status, status == MultiBranchStatus.Done ? made : 0);
+
+        // A second copy of the request finds what the first one made.
+        made = await db.LocationOrders.CountAsync(
+            o => o.OrderedById == masterLocationId && o.RepId == repId && o.SplitFromId == reviewed.Id, cancellationToken);
+        return (made > 0 ? MultiBranchStatus.Done : status, made);
+    }
 
     /// <summary>Deletes the rep's order at the Master Location, if there is one, whoever that belongs to now.</summary>
     public Task DeleteAsync(int masterLocationId, string repId, CancellationToken cancellationToken = default) =>

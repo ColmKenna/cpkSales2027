@@ -15,7 +15,11 @@ internal static class MultiBranchOrderEndpoints
     private sealed record SetQuantities(
         decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each, BranchQuantity[]? Adjustments = null);
 
+    private sealed record ReviewedOrder(int Id, int Revision, int[]? BranchIds);
+
     private sealed record ChangedMultiBranchOrder(int LocationId);
+
+    private sealed record SavedSplit(int Orders);
 
     public static void MapMultiBranchOrderEndpoints(this RouteGroupBuilder rep)
     {
@@ -24,6 +28,7 @@ internal static class MultiBranchOrderEndpoints
         order.MapPut("/branches", SetBranchesAsync);
         order.MapPut("/lines/{productId:guid}", SetLineAsync);
         order.MapDelete("/lines/{productId:guid}", RemoveLineAsync);
+        order.MapPost("/split", SplitAsync);
         order.MapDelete("/", DeleteAsync);
     }
 
@@ -77,6 +82,21 @@ internal static class MultiBranchOrderEndpoints
         Describe(locationId, await store.RemoveLineAsync(
             locationId, user.FindFirstValue("sub")!, productId, cancellationToken));
 
+    private static async Task<IResult> SplitAsync(
+        int locationId,
+        ReviewedOrder request,
+        ClaimsPrincipal user,
+        MultiBranchOrderStore store,
+        CancellationToken cancellationToken)
+    {
+        (MultiBranchStatus status, int orders) = await store.SplitAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            new ReviewedSplit(request.Id, request.Revision, request.BranchIds ?? []),
+            cancellationToken);
+        return status == MultiBranchStatus.Done ? Results.Ok(new SavedSplit(orders)) : Describe(locationId, status);
+    }
+
     private static async Task<IResult> DeleteAsync(
         int locationId, ClaimsPrincipal user, MultiBranchOrderStore store, CancellationToken cancellationToken)
     {
@@ -92,7 +112,7 @@ internal static class MultiBranchOrderEndpoints
         MultiBranchStatus.Done => Results.Ok(new ChangedMultiBranchOrder(locationId)),
         MultiBranchStatus.NotFound => Results.NotFound(),
         MultiBranchStatus.Closed => Results.Conflict(),
-        MultiBranchStatus.BranchesChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+        MultiBranchStatus.BranchesChanged or MultiBranchStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
         MultiBranchStatus.QuantityNotAllowed => Problem(
             nameof(SetQuantities.Quantity),
             $"Enter quantities up to {CallLimits.MaxOrderQuantity} that fit the product's minimum and step, for at least one branch."),
