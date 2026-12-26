@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226042846_CoverRepOwnedLocations")]
-partial class _20261226042846_CoverRepOwnedLocations
+[Migration("20261226043226_AddDueReasonTypeArchiving")]
+partial class _20261226043226_AddDueReasonTypeArchiving
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -754,10 +754,7 @@ partial class _20261226042846_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -938,16 +935,14 @@ partial class _20261226042846_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -1815,12 +1810,24 @@ partial class _20261226042846_CoverRepOwnedLocations
                 b.Property<int>("Icon")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(50)
                     .HasColumnType("nvarchar(50)");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
 
                 b.ToTable("DueReasonTypes");
 
@@ -1830,28 +1837,36 @@ partial class _20261226042846_CoverRepOwnedLocations
                         Id = 1,
                         Colour = 1,
                         Icon = 1,
-                        Name = "Order deadline"
+                        IsArchived = false,
+                        Name = "Order deadline",
+                        NormalizedName = "ORDER DEADLINE"
                     },
                     new
                     {
                         Id = 2,
                         Colour = 4,
                         Icon = 2,
-                        Name = "Range launch"
+                        IsArchived = false,
+                        Name = "Range launch",
+                        NormalizedName = "RANGE LAUNCH"
                     },
                     new
                     {
                         Id = 3,
                         Colour = 3,
                         Icon = 3,
-                        Name = "Promotion"
+                        IsArchived = false,
+                        Name = "Promotion",
+                        NormalizedName = "PROMOTION"
                     },
                     new
                     {
                         Id = 4,
                         Colour = 2,
                         Icon = 4,
-                        Name = "Problem to solve"
+                        IsArchived = false,
+                        Name = "Problem to solve",
+                        NormalizedName = "PROBLEM TO SOLVE"
                     });
             });
 

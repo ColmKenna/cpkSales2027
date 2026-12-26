@@ -38,6 +38,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<AlternativeBrand> AlternativeBrands => Set<AlternativeBrand>();
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
+    public DbSet<AgreedRange> AgreedRanges => Set<AgreedRange>();
+    public DbSet<RangeProposal> RangeProposals => Set<RangeProposal>();
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
     public DbSet<PriceTier> PriceTiers => Set<PriceTier>();
     public DbSet<PriceTierProduct> PriceTierProducts => Set<PriceTierProduct>();
@@ -298,7 +300,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<DueReasonType>(type =>
         {
-            type.Property(t => t.Name).HasMaxLength(DueReasonType.MaxNameLength);
+            type.Property(t => t.Name).HasMaxLength(CampaignRules.MaxReasonTypeNameLength);
+            UseCaseSensitiveCollation(
+                type.Property(t => t.NormalizedName).HasMaxLength(CampaignRules.MaxReasonTypeNameLength));
+            type.HasIndex(t => t.NormalizedName).IsUnique();
             type.HasData(DueReasonType.Initial);
         });
 
@@ -634,6 +639,32 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             link.HasKey(l => new { l.RangeId, l.ProductId });
             link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AgreedRange>(agreed =>
+        {
+            agreed.HasKey(a => new { a.MasterLocationId, a.RangeId });
+            agreed.HasOne(a => a.MasterLocation).WithMany().HasForeignKey(a => a.MasterLocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            agreed.HasOne(a => a.Range).WithMany().HasForeignKey(a => a.RangeId).OnDelete(DeleteBehavior.Restrict);
+            agreed.Property(a => a.AgreedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<RangeProposal>(proposal =>
+        {
+            // A call has one proposal at most.
+            proposal.HasOne(p => p.Call).WithOne().HasForeignKey<RangeProposal>(p => p.CallId)
+                .OnDelete(DeleteBehavior.Restrict);
+            proposal.Property(p => p.DecidedAtUtc).HasConversion(UtcDateTime);
+            proposal.HasMany(p => p.Changes).WithOne().HasForeignKey(c => c.ProposalId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ProposedRangeChange>(change =>
+        {
+            change.ToTable("ProposedRangeChanges");
+            change.HasKey(c => new { c.ProposalId, c.RangeId });
+            change.HasOne(c => c.Range).WithMany().HasForeignKey(c => c.RangeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<ProductReplacement>(link =>

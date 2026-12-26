@@ -8,6 +8,9 @@ internal static class CampaignRules
     /// <summary>For the Due Reason.</summary>
     public const int MaxReasonLength = 200;
 
+    /// <summary>For the name of a Due Reason Type.</summary>
+    public const int MaxReasonTypeNameLength = 50;
+
     public const int MaxOutcomes = 6;
     public const int MaxOutcomeLength = 60;
 
