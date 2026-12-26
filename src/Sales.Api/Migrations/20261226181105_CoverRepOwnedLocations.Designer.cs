@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226161753_CoverRepOwnedLocations")]
-partial class _20261226161753_CoverRepOwnedLocations
+[Migration("20261226181105_CoverRepOwnedLocations")]
+partial class _20261226181105_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1817,6 +1817,62 @@ partial class _20261226161753_CoverRepOwnedLocations
                 b.HasIndex("ProspectId");
 
                 b.ToTable("ProspectSusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime>("ReleasedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ReleasedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProductId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("AllocationReleases");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationReleaseLine", b =>
+            {
+                b.Property<int>("ReleaseId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("ReleasedQuantity")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.HasKey("ReleaseId", "OrderId");
+
+                b.HasIndex("OrderId");
+
+                b.ToTable("AllocationReleaseLines", t =>
+                    {
+                        t.HasCheckConstraint("CK_AllocationReleaseLines_NonNegative", "ReleasedQuantity >= 0");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.IncomingStock", b =>
@@ -3863,6 +3919,34 @@ partial class _20261226161753_CoverRepOwnedLocations
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationReleaseLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", "Order")
+                    .WithMany()
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.StockAllocation.AllocationRelease", null)
+                    .WithMany("Lines")
+                    .HasForeignKey("ReleaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Order");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.IncomingStock", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4511,6 +4595,11 @@ partial class _20261226161753_CoverRepOwnedLocations
         modelBuilder.Entity("Sales.Api.Features.Prospecting.SellingNote", b =>
             {
                 b.Navigation("Products");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationRelease", b =>
+            {
+                b.Navigation("Lines");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>

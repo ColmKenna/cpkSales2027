@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -106,6 +107,66 @@ internal enum SetOnHandStatus
 }
 
 internal sealed record SetOnHandResult(SetOnHandStatus Status, ProductStockState? Stock = null);
+
+internal sealed record ReleaseAllocationEntry(int OrderId, decimal Quantity);
+
+[JsonConverter(typeof(JsonStringEnumConverter<ReleaseExceptionKind>))]
+internal enum ReleaseExceptionKind
+{
+    OverAllocated,
+    RunOutCapExceeded,
+    LocationClosed,
+    ExceedsWaiting,
+    NothingToRelease
+}
+
+internal sealed record ReleaseException(ReleaseExceptionKind Kind, string Message, int? OrderId = null);
+
+internal sealed record ReleasePreviewLine(
+    int OrderId,
+    string Customer,
+    string Location,
+    string Town,
+    decimal Waiting,
+    decimal ToRelease,
+    decimal RemainingWaiting,
+    bool IsLocationClosed,
+    bool WillBePassedOver);
+
+internal sealed record ReleaseAllocationPreview(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    UnitOfMeasure Unit,
+    bool IsRunOut,
+    decimal? RunOutRemainingCap,
+    decimal PoolAvailable,
+    decimal TotalReleasing,
+    decimal PoolRemaining,
+    int CompletingCount,
+    int PartialCount,
+    int PassedOverCount,
+    IReadOnlyList<int> IncludedIncomingIds,
+    int? SingleOrderId,
+    IReadOnlyList<ReleasePreviewLine> Lines,
+    IReadOnlyList<ReleaseException> Exceptions)
+{
+    public bool CanRelease => Exceptions.Count == 0 && TotalReleasing > 0m;
+}
+
+internal enum ReleaseAllocationStatus
+{
+    Released,
+    NotFound,
+    Blocked,
+    NotWhole
+}
+
+internal sealed record ReleaseAllocationResult(
+    ReleaseAllocationStatus Status,
+    int? ReleaseId = null,
+    decimal TotalReleased = 0m,
+    ReleaseAllocationPreview? Preview = null);
 
 /// <summary>
 ///     Tracks Head Office's recorded warehouse stock and computes the live Stock Allocation shortfall pool across
@@ -378,12 +439,17 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                 despatched[key] = despatched.GetValueOrDefault(key) + line.Quantity;
             }
 
+            Dictionary<(int OrderId, Guid ProductId), decimal> released =
+                await ReadReleasedAsync(db, orderIds, null, cancellationToken);
+
             Dictionary<int, List<Guid>> otherOutstandingByOrder = [];
             foreach (var ((orderId, otherProductId), qty) in ordered)
             {
                 if (otherProductId == productId)
                     continue;
-                decimal remaining = qty - despatched.GetValueOrDefault((orderId, otherProductId));
+                decimal remaining = qty - Math.Max(
+                    despatched.GetValueOrDefault((orderId, otherProductId)),
+                    released.GetValueOrDefault((orderId, otherProductId)));
                 if (remaining <= 0m)
                     continue;
                 if (!otherOutstandingByOrder.TryGetValue(orderId, out List<Guid>? list))
@@ -404,7 +470,9 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             foreach (var header in headers)
             {
                 decimal outstanding = ordered.GetValueOrDefault((header.Id, productId)) -
-                    despatched.GetValueOrDefault((header.Id, productId));
+                    Math.Max(
+                        despatched.GetValueOrDefault((header.Id, productId)),
+                        released.GetValueOrDefault((header.Id, productId)));
                 if (outstanding <= 0m)
                     continue;
 
@@ -422,6 +490,21 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                     isSoleBlocker,
                     header.IsLocationClosed));
             }
+        }
+
+        Dictionary<int, bool> wasPassedOver = [];
+        if (waiting.Count > 0)
+        {
+            int[] waitingIds = [.. waiting.Select(w => w.OrderId)];
+            var history = await (
+                    from line in db.AllocationReleaseLines.AsNoTracking()
+                    join release in db.AllocationReleases.AsNoTracking() on line.ReleaseId equals release.Id
+                    where release.ProductId == productId && waitingIds.Contains(line.OrderId)
+                    select new { line.OrderId, line.ReleaseId, line.ReleasedQuantity })
+                .ToListAsync(cancellationToken);
+            wasPassedOver = history
+                .GroupBy(r => r.OrderId)
+                .ToDictionary(g => g.Key, g => g.MaxBy(r => r.ReleaseId)!.ReleasedQuantity == 0m);
         }
 
         decimal totalOutstanding = waiting.Sum(w => w.Outstanding);
@@ -470,7 +553,7 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                 w.Outstanding,
                 proposed.GetValueOrDefault(w.OrderId),
                 w.IsSoleBlocker,
-                WasPassedOver: false,
+                wasPassedOver.GetValueOrDefault(w.OrderId),
                 w.IsLocationClosed))
         ];
 
@@ -642,10 +725,14 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
 
         if (state == LocationOrderState.Accepted)
         {
+            Dictionary<(int OrderId, Guid ProductId), decimal> released =
+                await ReadReleasedAsync(db, [orderId], null, cancellationToken);
             matchingProducts =
             [
                 .. matchingProducts.Where(p =>
-                    p.Ordered - despatches[p.ProductId].Sum(d => d.Quantity) > 0m)
+                    p.Ordered - Math.Max(
+                        despatches[p.ProductId].Sum(d => d.Quantity),
+                        released.GetValueOrDefault((orderId, p.ProductId))) > 0m)
             ];
             if (matchingProducts.Count == 0)
                 return [];
@@ -812,6 +899,9 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             despatched[key] = despatched.GetValueOrDefault(key) + row.Quantity;
         }
 
+        Dictionary<(int OrderId, Guid ProductId), decimal> released =
+            await ReadReleasedAsync(db, orderIds, ids, cancellationToken);
+
         Dictionary<(int OrderId, Guid ProductId), (decimal Ordered, DateTimeOffset WaitingAt)> perOrderProduct = [];
         foreach (var row in matching)
         {
@@ -825,7 +915,9 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
         Dictionary<Guid, (decimal Total, int OrderCount, DateTimeOffset Oldest)> totals = [];
         foreach (var ((orderId, productId), (ordered, waitingAt)) in perOrderProduct)
         {
-            decimal outstanding = ordered - despatched.GetValueOrDefault((orderId, productId));
+            decimal outstanding = ordered - Math.Max(
+                despatched.GetValueOrDefault((orderId, productId)),
+                released.GetValueOrDefault((orderId, productId)));
             if (outstanding <= 0m)
                 continue;
 
@@ -897,5 +989,347 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
         }
 
         return oversold;
+    }
+
+    public async Task<ReleaseAllocationPreview?> PreviewReleaseAsync(
+        Guid productId,
+        IReadOnlyCollection<ReleaseAllocationEntry> entries,
+        IReadOnlyCollection<int>? includeIncomingIds = null,
+        int? singleOrderId = null,
+        CancellationToken cancellationToken = default)
+    {
+        AllocationView? view = await ReadAllocationViewAsync(productId, includeIncomingIds, cancellationToken);
+        if (view is null)
+            return null;
+
+        Dictionary<int, decimal> requested = entries
+            .GroupBy(e => e.OrderId)
+            .ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity));
+
+        List<ReleasePreviewLine> lines = [];
+        List<ReleaseException> exceptions = [];
+
+        if (singleOrderId is { } onlyId)
+        {
+            decimal qty = requested.GetValueOrDefault(onlyId);
+            AllocationWaitingOrder? target = view.Orders.FirstOrDefault(o => o.OrderId == onlyId);
+            if (target is null)
+            {
+                exceptions.Add(new ReleaseException(
+                    ReleaseExceptionKind.ExceedsWaiting,
+                    $"Order {onlyId} is no longer waiting for {view.Name}.",
+                    onlyId));
+            }
+            else
+            {
+                lines.Add(new ReleasePreviewLine(
+                    target.OrderId,
+                    target.Customer,
+                    target.Location,
+                    target.Town,
+                    target.Outstanding,
+                    qty,
+                    Math.Max(0m, target.Outstanding - qty),
+                    target.IsLocationClosed,
+                    WillBePassedOver: false));
+                if (qty > target.Outstanding)
+                    exceptions.Add(new ReleaseException(
+                        ReleaseExceptionKind.ExceedsWaiting,
+                        $"Order {target.OrderId} only has {target.Outstanding:0.###} waiting for {view.Name}.",
+                        target.OrderId));
+                if (qty > 0m && target.IsLocationClosed)
+                    exceptions.Add(new ReleaseException(
+                        ReleaseExceptionKind.LocationClosed,
+                        $"Order {target.OrderId} ({target.Location}) is permanently closed. Set its allocation to 0 to skip it.",
+                        target.OrderId));
+            }
+        }
+        else
+        {
+            HashSet<int> waitingIds = [.. view.Orders.Select(o => o.OrderId)];
+            foreach (var (orderId, qty) in requested.Where(p => p.Value > 0m && !waitingIds.Contains(p.Key)))
+            {
+                exceptions.Add(new ReleaseException(
+                    ReleaseExceptionKind.ExceedsWaiting,
+                    $"Order {orderId} is no longer waiting for {view.Name}.",
+                    orderId));
+            }
+
+            foreach (AllocationWaitingOrder order in view.Orders)
+            {
+                decimal qty = requested.GetValueOrDefault(order.OrderId);
+                bool willPassOver = qty == 0m;
+                lines.Add(new ReleasePreviewLine(
+                    order.OrderId,
+                    order.Customer,
+                    order.Location,
+                    order.Town,
+                    order.Outstanding,
+                    qty,
+                    Math.Max(0m, order.Outstanding - qty),
+                    order.IsLocationClosed,
+                    willPassOver));
+                if (qty > order.Outstanding)
+                    exceptions.Add(new ReleaseException(
+                        ReleaseExceptionKind.ExceedsWaiting,
+                        $"Order {order.OrderId} only has {order.Outstanding:0.###} waiting for {view.Name}.",
+                        order.OrderId));
+                if (qty > 0m && order.IsLocationClosed)
+                    exceptions.Add(new ReleaseException(
+                        ReleaseExceptionKind.LocationClosed,
+                        $"Order {order.OrderId} ({order.Location}) is permanently closed. Set its allocation to 0 to release other Orders.",
+                        order.OrderId));
+            }
+        }
+
+        decimal totalReleasing = lines.Sum(l => l.ToRelease);
+        if (totalReleasing <= 0m)
+            exceptions.Add(new ReleaseException(
+                ReleaseExceptionKind.NothingToRelease,
+                "Enter a quantity above 0 for at least one Order to release."));
+        if (totalReleasing > view.PoolAvailable)
+            exceptions.Add(new ReleaseException(
+                ReleaseExceptionKind.OverAllocated,
+                $"Over-allocated: releasing {totalReleasing:0.###} exceeds the available pool of {view.PoolAvailable:0.###}."));
+
+        decimal? runOutCap = null;
+        if (view.IsRunOut)
+        {
+            var runOut = await db.CatalogItems.AsNoTracking()
+                .Where(i => i.Id == productId && i.RunOutQuantity != null)
+                .Select(i => new { i.Id, i.Unit, i.RunOutQuantity, i.RunOutSinceUtc })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (runOut is not null)
+            {
+                runOutCap = await ReadRunOutRemainingCapAsync(
+                    db,
+                    new RunOutCandidate(runOut.Id, runOut.Unit, runOut.RunOutQuantity!.Value, runOut.RunOutSinceUtc),
+                    cancellationToken);
+                if (totalReleasing > runOutCap.Value)
+                    exceptions.Add(new ReleaseException(
+                        ReleaseExceptionKind.RunOutCapExceeded,
+                        $"Run-out cap exceeded: only {runOutCap.Value:0.###} remains to release for {view.Name}."));
+            }
+        }
+
+        return new ReleaseAllocationPreview(
+            view.ProductId,
+            view.Sku,
+            view.Name,
+            view.Unit,
+            view.IsRunOut,
+            runOutCap,
+            view.PoolAvailable,
+            totalReleasing,
+            view.PoolAvailable - totalReleasing,
+            lines.Count(l => l.ToRelease > 0m && l.RemainingWaiting == 0m),
+            lines.Count(l => l.ToRelease > 0m && l.RemainingWaiting > 0m),
+            lines.Count(l => l.WillBePassedOver),
+            view.IncludedIncomingIds,
+            singleOrderId,
+            lines,
+            exceptions);
+    }
+
+    public async Task<ReleaseAllocationResult> ReleaseAsync(
+        Guid productId,
+        Guid submissionId,
+        string userId,
+        IReadOnlyCollection<ReleaseAllocationEntry> entries,
+        IReadOnlyCollection<int>? includeIncomingIds = null,
+        int? singleOrderId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = await db.AllocationReleases.AsNoTracking()
+            .Where(r => r.ProductId == productId && r.SubmissionId == submissionId)
+            .Select(r => new { r.Id, Quantities = r.Lines.Select(l => l.ReleasedQuantity).ToList() })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (existing is not null)
+            return new ReleaseAllocationResult(
+                ReleaseAllocationStatus.Released, existing.Id, existing.Quantities.Sum(), null);
+
+        var item = await db.CatalogItems.AsNoTracking()
+            .Where(i => i.Id == productId)
+            .Select(i => new { i.Id, i.Unit })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+            return new ReleaseAllocationResult(ReleaseAllocationStatus.NotFound);
+
+        if (item.Unit == UnitOfMeasure.Each && entries.Any(e => !decimal.IsInteger(e.Quantity)))
+            return new ReleaseAllocationResult(ReleaseAllocationStatus.NotWhole);
+
+        ReleaseAllocationPreview? preview = await PreviewReleaseAsync(
+            productId, entries, includeIncomingIds, singleOrderId, cancellationToken);
+        if (preview is null)
+            return new ReleaseAllocationResult(ReleaseAllocationStatus.NotFound);
+        if (!preview.CanRelease)
+            return new ReleaseAllocationResult(ReleaseAllocationStatus.Blocked, Preview: preview);
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        decimal remainingToConsume = preview.TotalReleasing;
+
+        ProductStock? stock = await db.ProductStocks.SingleOrDefaultAsync(
+            s => s.ProductId == productId, cancellationToken);
+        if (stock is not null)
+        {
+            decimal fromOnHand = Math.Min(stock.OnHand, remainingToConsume);
+            if (fromOnHand > 0m)
+            {
+                stock.OnHand -= fromOnHand;
+                stock.UpdatedAtUtc = now;
+                stock.UpdatedById = userId;
+                stock.Revision++;
+                remainingToConsume -= fromOnHand;
+            }
+        }
+
+        if (remainingToConsume > 0m && preview.IncludedIncomingIds.Count > 0)
+        {
+            int[] incIds = [.. preview.IncludedIncomingIds];
+            List<IncomingStock> incoming = await db.IncomingStocks
+                .Where(i => i.ProductId == productId && i.RemovedAtUtc == null && incIds.Contains(i.Id))
+                .OrderBy(i => i.ExpectedOn)
+                .ThenBy(i => i.Id)
+                .ToListAsync(cancellationToken);
+            foreach (IncomingStock delivery in incoming)
+            {
+                if (remainingToConsume <= 0m)
+                    break;
+                decimal take = Math.Min(delivery.Quantity, remainingToConsume);
+                delivery.Quantity -= take;
+                remainingToConsume -= take;
+                if (delivery.Quantity == 0m)
+                    delivery.RemovedAtUtc = now;
+            }
+        }
+
+        var release = new AllocationRelease
+        {
+            SubmissionId = submissionId,
+            ProductId = productId,
+            Unit = item.Unit,
+            ReleasedAtUtc = now,
+            ReleasedById = userId,
+            Lines =
+            [
+                .. preview.Lines.Select(line => new AllocationReleaseLine
+                {
+                    OrderId = line.OrderId,
+                    ReleasedQuantity = line.ToRelease
+                })
+            ]
+        };
+        db.AllocationReleases.Add(release);
+        await db.SaveChangesAsync(cancellationToken);
+        return new ReleaseAllocationResult(
+            ReleaseAllocationStatus.Released, release.Id, preview.TotalReleasing, preview);
+    }
+
+    public static async Task<Dictionary<Guid, decimal>> ReadOrderWarehouseReleasesAsync(
+        OrderingDbContext db,
+        int orderId,
+        ILookup<Guid, LineDespatch> despatches,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await (
+                from line in db.AllocationReleaseLines.AsNoTracking()
+                join release in db.AllocationReleases.AsNoTracking() on line.ReleaseId equals release.Id
+                where line.OrderId == orderId
+                select new { release.ProductId, line.ReleasedQuantity })
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+            return [];
+
+        Dictionary<Guid, decimal> unshipped = [];
+        foreach (var group in rows.GroupBy(r => r.ProductId))
+        {
+            decimal released = group.Sum(r => r.ReleasedQuantity);
+            decimal shipped = despatches[group.Key].Sum(d => d.Quantity);
+            decimal queued = released - shipped;
+            if (queued > 0m)
+                unshipped[group.Key] = queued;
+        }
+
+        return unshipped;
+    }
+
+    private static async Task<Dictionary<(int OrderId, Guid ProductId), decimal>> ReadReleasedAsync(
+        OrderingDbContext db,
+        IReadOnlyCollection<int> orderIds,
+        IReadOnlyCollection<Guid>? productIds,
+        CancellationToken cancellationToken)
+    {
+        if (orderIds.Count == 0)
+            return [];
+
+        var query =
+            from line in db.AllocationReleaseLines.AsNoTracking()
+            join release in db.AllocationReleases.AsNoTracking() on line.ReleaseId equals release.Id
+            where orderIds.Contains(line.OrderId)
+            select new { line.OrderId, release.ProductId, line.ReleasedQuantity };
+        if (productIds is { Count: > 0 })
+            query = query.Where(x => productIds.Contains(x.ProductId));
+
+        var rows = await query.ToListAsync(cancellationToken);
+        Dictionary<(int OrderId, Guid ProductId), decimal> totals = [];
+        foreach (var row in rows)
+        {
+            var key = (row.OrderId, row.ProductId);
+            totals[key] = totals.GetValueOrDefault(key) + row.ReleasedQuantity;
+        }
+
+        return totals;
+    }
+
+    private static async Task<decimal> ReadRunOutRemainingCapAsync(
+        OrderingDbContext db,
+        RunOutCandidate candidate,
+        CancellationToken cancellationToken)
+    {
+        var acceptedLines = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.State == LocationOrderState.Accepted)
+            .SelectMany(
+                order => order.Lines.Where(line => line.ProductId == candidate.ProductId),
+                (order, line) => new { order.Id, line.Unit, line.QuantityBeforeRunOut })
+            .ToListAsync(cancellationToken);
+
+        Dictionary<int, decimal> beforeByOrder = [];
+        foreach (var line in acceptedLines.Where(l => l.Unit == candidate.Unit))
+            beforeByOrder[line.Id] = beforeByOrder.GetValueOrDefault(line.Id) + line.QuantityBeforeRunOut;
+
+        int[] orderIds = [.. beforeByOrder.Keys];
+        Dictionary<int, decimal> despatchedByOrder = [];
+        Dictionary<(int OrderId, Guid ProductId), decimal> releasedByOrder = [];
+        if (orderIds.Length > 0)
+        {
+            var despatchedRows = await db.Despatches.AsNoTracking()
+                .Where(d => orderIds.Contains(d.OrderId))
+                .SelectMany(
+                    d => d.Lines.Where(line => line.ProductId == candidate.ProductId),
+                    (d, line) => new { d.OrderId, line.Quantity })
+                .ToListAsync(cancellationToken);
+            foreach (var row in despatchedRows)
+                despatchedByOrder[row.OrderId] = despatchedByOrder.GetValueOrDefault(row.OrderId) + row.Quantity;
+
+            releasedByOrder = await ReadReleasedAsync(db, orderIds, [candidate.ProductId], cancellationToken);
+        }
+
+        decimal acceptedConsumed = 0m;
+        foreach (var (orderId, qtyBefore) in beforeByOrder)
+        {
+            decimal despatchedSince = Math.Max(0m, despatchedByOrder.GetValueOrDefault(orderId) - qtyBefore);
+            decimal released = releasedByOrder.GetValueOrDefault((orderId, candidate.ProductId));
+            acceptedConsumed += Math.Max(despatchedSince, released);
+        }
+
+        var publicOrders = await db.Orders.AsNoTracking()
+            .Where(order => order.CatalogItemId == candidate.ProductId)
+            .Select(order => new { order.Unit, order.Quantity, order.CreatedAtUtc })
+            .ToListAsync(cancellationToken);
+        decimal publicDemand = publicOrders
+            .Where(o => o.Unit == candidate.Unit && candidate.RunOutSinceUtc is { } since && o.CreatedAtUtc >= since)
+            .Sum(o => o.Quantity);
+
+        return Math.Max(0m, candidate.RunOutQuantity - publicDemand - acceptedConsumed);
     }
 }
