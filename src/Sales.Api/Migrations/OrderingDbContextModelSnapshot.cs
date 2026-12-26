@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226055642_AddRangeDecisions";
+    public override string LastMigrationId => "20261226064720_AddMultiBranchOrders";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2073,6 +2073,99 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("LocationPositions");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("StartedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId");
+
+                b.HasIndex("MasterLocationId", "RepId")
+                    .IsUnique();
+
+                b.ToTable("MultiBranchOrders");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderAdjustment", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.HasKey("OrderId", "ProductId", "LocationId");
+
+                b.HasIndex("LocationId");
+
+                b.ToTable("MultiBranchOrderAdjustments");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderBranch", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.HasKey("OrderId", "LocationId");
+
+                b.HasIndex("LocationId");
+
+                b.ToTable("MultiBranchOrderBranches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderLine", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("OrderId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("MultiBranchOrderLines");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
             {
                 b.Property<int>("OrderId")
@@ -3492,6 +3585,76 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("MasterLocation");
+
+                b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderAdjustment", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.MultiBranchOrderLine", null)
+                    .WithMany("Adjustments")
+                    .HasForeignKey("OrderId", "ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Location");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderBranch", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.MultiBranchOrder", null)
+                    .WithMany("Branches")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Location");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderLine", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.MultiBranchOrder", null)
+                    .WithMany("Lines")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.NotSuppliedLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -3807,6 +3970,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
             {
                 b.Navigation("Matches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
+            {
+                b.Navigation("Branches");
+
+                b.Navigation("Lines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderLine", b =>
+            {
+                b.Navigation("Adjustments");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>

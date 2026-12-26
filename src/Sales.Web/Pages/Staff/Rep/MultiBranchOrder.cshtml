@@ -1,0 +1,343 @@
+@page "/rep/locations/{locationId:int}/multi-branch-order"
+@model Sales.Web.Pages.Staff.Rep.MultiBranchOrderModel
+@{
+    LocationDto location = Model.Order.Location;
+    MultiBranchOrderDto order = Model.Order;
+    ViewData["Title"] = $"Multi-branch order for {location.Name}";
+    (string Id, string Text)[] steps =
+    [
+        (MultiBranchOrderModel.BranchesStep, $"Branches ({order.ChosenIds.Length})"),
+        (MultiBranchOrderModel.ProductsStep, $"Products ({order.Lines.Length})"),
+        (MultiBranchOrderModel.ReviewStep, "Split Review")
+    ];
+}
+
+@functions {
+    // One product in a list, with what is on the order of it.
+    private async Task WriteProductAsync(RepProductDto? product, MultiBranchLineDto? line, string? id, string? place)
+    {
+        string name = product?.Name ?? line!.Name;
+        Guid productId = product?.Id ?? line!.ProductId;
+        <li id="@id">
+            <div id="@place">
+                <strong>@name</strong> @product?.Sku
+                @if (line is not null)
+                {
+                    <div class="branch-summary">@Model.Order.Summarize(line)</div>
+                }
+                @if (product is not null)
+                {
+                    <partial name="_LinePrice" model="new LinePrice(product)" />
+                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
+                }
+                @if (line?.Problem is { } problem)
+                {
+                    <div class="field-validation-error">@problem</div>
+                }
+            </div>
+            <div class="actions">
+                @if (product is { IsOrderable: true })
+                {
+                    <a class="btn btn-secondary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.Here(productId)"
+                       aria-label="@(line is null ? $"Add for all branches: {name}" : $"Change quantities: {name}")">@(line is null ? "Add for all" : "Change")</a>
+                }
+                @if (line is not null)
+                {
+                    <form method="post" asp-page="./MultiBranchOrder" asp-page-handler="Remove" asp-all-route-data="Model.Here(productId)">
+                        <button class="btn btn-secondary" type="submit" aria-label="Remove for every branch: @name">Remove</button>
+                    </form>
+                }
+            </div>
+        </li>
+    }
+
+    // The first product that "Show more products" adds is found by its place in the list.
+    private async Task WriteProductsAsync(RepProductDto[] products, bool hasMore, string idPrefix, string? rangeName = null)
+    {
+        <ul class="products" role="list">
+            @for (int i = 0; i < products.Length; i++)
+            {
+                await WriteProductAsync(products[i], Model.FindLine(products[i].Id), $"product-{products[i].Id}", $"{idPrefix}-{i}");
+            }
+        </ul>
+        @if (hasMore && Model.Pages < CallLimits.MaxProductPages)
+        {
+            <a class="btn btn-secondary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
+               asp-fragment="@idPrefix-@products.Length" aria-label="@(rangeName is null ? null : $"Show more products in {rangeName}")">Show more products</a>
+        }
+    }
+
+    private static string CountProducts(int count, bool hasMore) =>
+        hasMore ? $"Showing the first {count} products" : count == 1 ? "1 product" : $"{count} products";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Locations">Find a Location</a>
+    <a asp-page="./LocationHub" asp-route-locationId="@location.Id">@location.Name</a>
+    <span aria-current="page">Multi-branch order</span>
+</nav>
+<h1>Multi-branch order</h1>
+<p>@location.Name, @location.Town.Name</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (order.Dropped > 0)
+{
+    <div class="alert alert-warning">@(order.Dropped == 1 ? "1 branch that you chose was closed for good or left the chain, so it is" : $"{order.Dropped} branches that you chose were closed for good or left the chain, so they are") not on this order any more.</div>
+}
+@if (order.IsStarted && Model.Confirm)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Delete this multi-branch order?</h2>
+        <p>It has @(order.Lines.Length == 1 ? "1 product" : $"{order.Lines.Length} products"). Orders that were taken before stay as they are. You can't undo this.</p>
+        <form method="post" class="actions" asp-page="./MultiBranchOrder" asp-page-handler="Delete" asp-all-route-data="Model.AtStep(Model.Step!)">
+            <button class="btn btn-primary" type="submit">Delete multi-branch order</button>
+            <a class="btn btn-secondary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(Model.Step!)">Keep it</a>
+        </form>
+    </section>
+}
+@if (order.ChosenIds.Length > 0)
+{
+    <nav class="tabs" aria-label="Multi-branch order">
+        @foreach ((string id, string text) in steps)
+        {
+            <a asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(id)"
+               aria-current="@(Model.Step == id ? "page" : null)">@text</a>
+        }
+    </nav>
+}
+@if (Model.Step == MultiBranchOrderModel.BranchesStep)
+{
+    <section class="card">
+        <h2>Which branches is it for?</h2>
+        @if (order.Branches.Length == 0)
+        {
+            <p>Every branch of this chain is closed for good, so there is nothing to order for.</p>
+        }
+        else
+        {
+            <form method="post" asp-page="./MultiBranchOrder" asp-page-handler="Branches" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.BranchesStep)">
+                <p>@(order.Lines.Length == 0
+                        ? "Every open branch is ticked at first. You can change this later."
+                        : "A branch that you add gets the quantity for all branches of each product. One that you take off loses the quantities that you adjusted for it.")</p>
+                <fieldset class="choices branch-choices">
+                    <legend class="sr-only">Branches</legend>
+                    @foreach (ChainBranchDto branch in order.Branches)
+                    {
+                        <label>
+                            <input type="checkbox" name="BranchIds" value="@branch.Id" checked="@Model.BranchIds.Contains(branch.Id)" />
+                            <span>
+                                <strong>@branch.Name, @branch.Town</strong>
+                                <small>@branch.RepText</small>
+                                @if (branch.DescribeClosure(order.Today) is { } closed)
+                                {
+                                    <span class="notice">@closed</span>
+                                }
+                            </span>
+                        </label>
+                    }
+                </fieldset>
+                @if (ChainDto.DescribeClosed(order.ClosedBranches) is { } left)
+                {
+                    <p>@left</p>
+                }
+                <button class="btn btn-primary" type="submit">@(order.IsStarted ? "Save branches" : "Choose products")</button>
+            </form>
+        }
+    </section>
+}
+else if (Model.Product is { } product)
+{
+    MeasureDto measure = product.Measure;
+    string rule = measure.IsEach ? "" : "quantity-rule ";
+    <form method="post" class="card branch-quantities" asp-page="./MultiBranchOrder" asp-page-handler="Set" asp-all-route-data="Model.Here(product.Id)"
+          data-minimum="@Units.Format(measure.Minimum)" data-step="@Units.Format(measure.Step)" data-maximum="@CallLimits.MaxOrderQuantity"
+          data-one="@Units.Suffix(1m, measure.Unit)" data-many="@Units.Suffix(2m, measure.Unit)">
+        <h2>@product.Name</h2>
+        <p>@product.Sku</p>
+        <partial name="_LinePrice" model="new LinePrice(product)" />
+        @if (product.Breaks.Length > 0)
+        {
+            <p>Quantity breaks: @product.BreaksText. Each branch's own quantity counts.</p>
+        }
+        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
+        <input type="hidden" name="OrderUnit" value="@measure.Unit" />
+        <div class="field">
+            <label for="all-quantity">Quantity for every branch@(Units.LabelSuffix(measure.Unit))</label>
+            <input id="all-quantity" name="AllQuantity" value="@Model.AllQuantity" type="text" inputmode="@Units.InputMode(measure.Unit)"
+                   autocomplete="off" autofocus aria-describedby="@(rule)all-quantity-error" />
+            @if (!measure.IsEach)
+            {
+                <span id="quantity-rule" class="source">Sold @measure.RuleText</span>
+            }
+            <span id="all-quantity-error">@Html.ValidationMessage("AllQuantity")</span>
+        </div>
+        <p id="branch-summary" class="branch-summary" role="status">@(Model.SummarizeEntries() ?? $"For {QuantitySummary.Branches(order.ChosenIds.Length)}")</p>
+        <h3>Adjust a branch</h3>
+        <p>Leave a branch empty to give it the quantity for every branch. Enter 0 to give it none.</p>
+        <ul class="products" role="list">
+            @{ int index = 0; }
+            @foreach (ChainBranchDto branch in order.ChosenBranches)
+            {
+                string name = MultiBranchOrderModel.EntryName(branch.Id);
+                <li>
+                    <div>
+                        <label for="@name">@branch.Name, @branch.Town</label>
+                        @if (branch.DescribeClosure(order.Today) is { } closed)
+                        {
+                            <span class="notice">@closed</span>
+                        }
+                    </div>
+                    <input type="hidden" name="Entries[@index].BranchId" value="@branch.Id" />
+                    <input id="@name" class="branch-quantity" name="Entries[@index].Quantity" value="@Model.EntryFor(branch.Id)" type="text" inputmode="@Units.InputMode(measure.Unit)"
+                           autocomplete="off" placeholder="@(string.IsNullOrWhiteSpace(Model.AllQuantity) ? "Same" : Model.AllQuantity)" aria-describedby="@(rule)@name-error" />
+                    <span id="@name-error" class="branch-error">@Html.ValidationMessage(name)</span>
+                </li>
+                index++;
+            }
+        </ul>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">@(Model.FindLine(product.Id) is null ? "Add to order" : "Save quantities")</button>
+            <a class="btn btn-secondary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.Here()" asp-fragment="product-@product.Id">Cancel</a>
+        </div>
+    </form>
+    <script src="~/js/multi-branch-order.js" asp-append-version="true" defer></script>
+}
+else if (Model.Found is { } found)
+{
+    <section class="card">
+        <h2>Products for @QuantitySummary.Branches(order.ChosenIds.Length)</h2>
+        <p>Every change is saved at once, so you can stop here and go on later.</p>
+        @if (order.Lines.Length > 0)
+        {
+            <details class="agreed-products" id="on-order" open="@order.Lines.Any(line => line.Problem is not null)">
+                <summary><h3>On this order</h3> <span>@order.TotalText</span></summary>
+                <ul class="products" role="list">
+                    @foreach (MultiBranchLineDto line in order.Lines)
+                    {
+                        await WriteProductAsync(line.Product, line, null, null);
+                    }
+                </ul>
+            </details>
+        }
+        <form method="get" role="search" class="form-row" asp-page="./MultiBranchOrder" asp-route-locationId="@location.Id">
+            <input type="hidden" name="step" value="@MultiBranchOrderModel.ProductsStep" />
+            <div class="field">
+                <label asp-for="Search">Product name or code</label>
+                <input asp-for="Search" name="search" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+            </div>
+            @if (Model.Categories.Length > 0)
+            {
+                <div class="field">
+                    <label asp-for="CategoryId">Category</label>
+                    <select asp-for="CategoryId" name="categoryId">
+                        <option value="">All categories</option>
+                        @foreach (RepCategoryDto category in Model.Categories)
+                        {
+                            <option value="@category.Id">@string.Join(" > ", category.Path)</option>
+                        }
+                    </select>
+                </div>
+            }
+            @if (Model.Ranges.Length > 0)
+            {
+                <div class="field">
+                    <label asp-for="RangeId">Range</label>
+                    <select asp-for="RangeId" name="rangeId">
+                        <option value="">All products</option>
+                        @foreach (RepRangeDto range in Model.Ranges)
+                        {
+                            <option value="@range.Id">@range.Name</option>
+                        }
+                    </select>
+                </div>
+            }
+            <button class="btn btn-secondary" type="submit">Search</button>
+        </form>
+        @foreach (AgreedProductsDto range in Model.AgreedSections)
+        {
+            <details class="agreed-products" id="agreed-@range.RangeId" open>
+                <summary>
+                    <h3>@range.Name</h3>
+                    <span>Agreed Range · @CountProducts(range.Items.Length, range.HasMore)</span>
+                </summary>
+                @if (range.Items.Length == 0)
+                {
+                    <p>Its products are listed above or can't be ordered now.</p>
+                }
+                else
+                {
+                    await WriteProductsAsync(range.Items, range.HasMore, $"agreed-{range.RangeId}", range.Name);
+                }
+            </details>
+        }
+        @if (Model.AgreedSections.Length > 0)
+        {
+            <h3>Other products</h3>
+        }
+        <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.HasMore)
+            : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
+            : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
+        @{ await WriteProductsAsync(found.Items, found.HasMore, "found"); }
+    </section>
+    @if (order.Lines.Length > 0)
+    {
+        <p class="actions"><a class="btn btn-primary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.ReviewStep)">Split Review</a></p>
+    }
+}
+else
+{
+    <section class="card">
+        <h2>Split Review</h2>
+        @if (order.Lines.Length == 0)
+        {
+            <p>There are no products on this order yet.</p>
+        }
+        else
+        {
+            <p>@order.TotalText for @QuantitySummary.Branches(order.ChosenIds.Length). Open a branch to see what it gets.</p>
+            @if (order.Lines.Any(line => line.Problem is not null))
+            {
+                <div class="alert alert-warning">
+                    Some products need your attention first: @string.Join(", ", order.Lines.Where(line => line.Problem is not null).Select(line => line.Name)).
+                    <a asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(MultiBranchOrderModel.ProductsStep)">Go to Products</a>
+                </div>
+            }
+            @foreach (ChainBranchDto branch in order.ChosenBranches)
+            {
+                (MultiBranchLineDto Line, decimal Quantity)[] parts = order.SplitFor(branch.Id);
+                <details class="agreed-products" id="split-@branch.Id">
+                    <summary>
+                        <h3>@branch.Name, @branch.Town</h3>
+                        <span>@order.DescribeSplit(branch.Id)</span>
+                    </summary>
+                    @if (branch.DescribeClosure(order.Today) is { } closed)
+                    {
+                        <p class="notice">@closed</p>
+                    }
+                    @if (parts.Length == 0)
+                    {
+                        <p>This branch gets nothing.</p>
+                    }
+                    else
+                    {
+                        <ul class="products" role="list">
+                            @foreach ((MultiBranchLineDto line, decimal quantity) in parts)
+                            {
+                                <li><span>@line.Name</span> <strong>@Units.Describe(quantity, line.Unit)</strong></li>
+                            }
+                        </ul>
+                    }
+                </details>
+            }
+            <p>You can't turn this into Orders yet. It is kept here for you until then.</p>
+        }
+    </section>
+}
+@if (order.IsStarted && !Model.Confirm && Model.Product is null)
+{
+    <p class="give-up"><a class="btn btn-secondary" asp-page="./MultiBranchOrder" asp-all-route-data="Model.AtStep(Model.Step!)"
+          asp-route-confirm="true">Delete multi-branch order</a></p>
+}

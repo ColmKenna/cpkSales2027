@@ -29,6 +29,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<OneOffStore>();
         services.AddScoped<DueReasonTypeStore>();
         services.AddScoped<ChainStore>();
+        services.AddScoped<MultiBranchOrderStore>();
         services.AddScoped<RangeProposalStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();

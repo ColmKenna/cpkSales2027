@@ -69,14 +69,16 @@ else if (Model.Hub.Closure is { Text: { } closed })
 }
 @if (Model.Hub.CanRecord)
 {
+    // A chain without an open branch is ordered for like any other Location.
+    ChainDto? orderable = Model.Hub.Chain is { Branches.Length: > 0 } withBranches ? withBranches : null;
     <p class="actions">
-        <a class="btn @(Model.Hub.Chain is null ? "btn-primary" : "btn-secondary")" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
+        @if (orderable is not null)
+        {
+            <a class="btn btn-primary" asp-page="./MultiBranchOrder" asp-route-locationId="@location.Id">@(orderable.IsOrderStarted ? "Continue multi-branch order" : "Start multi-branch order")</a>
+        }
+        <a class="btn @(orderable is null ? "btn-primary" : "btn-secondary")" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
         <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
     </p>
-    @if (Model.Hub.Chain is not null)
-    {
-        <p>You can't start a multi-branch order yet. Open a branch to take its Order.</p>
-    }
 }
 else if (!Model.Hub.IsAssigned)
 {

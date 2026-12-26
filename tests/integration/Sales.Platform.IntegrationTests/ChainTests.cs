@@ -66,8 +66,8 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         await site.AssignAsync(branch, rep.Subject);
         string word = $"Pad{Guid.NewGuid():N}";
         Guid[] products = await site.AddProductsAsync($"{word} balm", $"{word} gift", $"{word} tape");
-        await AgreeAsync($"{word} Christmas", 9, products[0], products[1]);
-        await AgreeAsync($"{word} everyday", 1, products[0]);
+        await AgreeAsync(master, $"{word} Christmas", 9, products[0], products[1]);
+        await AgreeAsync(master, $"{word} everyday", 1, products[0]);
         using HttpClient browser = site.Browser(rep);
         string page = $"/rep/locations/{branch}/orders";
 
@@ -97,25 +97,125 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("On order (6)", await ReadAsync(browser, order));
 
         Assert.DoesNotContain("agreed-products", await ReadAsync(browser, $"/rep/locations/{master}/orders"));
+    }
 
-        async Task AgreeAsync(string name, int month, params Guid[] items)
+    [Fact]
+    public async Task Should_SplitOneOrderOverBranches_When_ARepOrdersForAChain()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        int[] branches = await AddBranchesAsync(master, "Arklow shop", "Bray shop", "Carlow shop", "Dalkey shop");
+        string word = $"Chain{Guid.NewGuid():N}";
+        Guid balm = Assert.Single(await site.AddProductsAsync($"{word} balm"));
+        await AgreeAsync(master, $"{word} range", 1, balm);
+        await CloseAsync(branches[3]);
+        using HttpClient browser = site.Browser(rep);
+        string hub = $"/rep/locations/{master}", page = $"{hub}/multi-branch-order";
+        Assert.Matches(@"class=""btn btn-primary""[^>]*>Start multi-branch order<", await ReadAsync(browser, hub));
+
+        // Every open branch is ticked, and the one that is closed for good isn't there.
+        string start = await ReadAsync(browser, page);
+        foreach (int branch in branches[..3])
+            Assert.Matches($@"name=""BranchIds"" value=""{branch}"" checked", start);
+        Assert.DoesNotContain("Dalkey shop", start);
+        Assert.Contains("1 branch that is closed for good is not listed.", start);
+        Assert.Contains("Choose at least one branch.", await PostPageAsync(browser, $"{page}?handler=Branches", start));
+
+        string list = await FollowAsync(await PostAsync(browser, $"{page}?handler=Branches", start,
+            [.. branches[..3].Select(id => ("BranchIds", $"{id}"))]));
+        Assert.Contains("Products for 3 branches", list);
+        Assert.Matches($"(?s)<h3>{word} range</h3>.*id=\"product-{balm}\".*<h3>Other products</h3>", list);
+
+        string open = $"{page}?step=products&search={word}&productId={balm}";
+        string form = await ReadAsync(browser, open);
+        Assert.Contains("Quantity for every branch", form);
+        Assert.Contains("multi-branch-order.js", form);
+        string set = open + "&handler=Set";
+        string wrong = await PostPageAsync(browser, set, form, Quantities("24", ["", "x", ""]));
+        Assert.Contains("Enter a whole number, 1 or more", wrong);
+        Assert.Contains("value=\"x\"", wrong);
+        Assert.Contains(
+            "Enter a quantity here, or for at least one branch",
+            await PostPageAsync(browser, set, form, Quantities("", ["", "", ""])));
+
+        string added = await FollowAsync(await PostAsync(browser, set, form, Quantities("24", ["", "12", ""])));
+        Assert.Contains("24 × 2 branches, 1 adjusted", added);
+        Assert.Contains("1 product, 60 units", added);
+        string change = await ReadAsync(browser, open);
+        Assert.Contains("name=\"AllQuantity\" value=\"24\"", change);
+        Assert.Contains("24 × 2 branches, 1 adjusted", change);
+        Assert.Contains("value=\"12\"", change);
+        Assert.Contains("placeholder=\"24\"", change);
+
+        await FollowAsync(await PostAsync(browser, set, change, Quantities("24", ["", "12", "0"])));
+        string review = await ReadAsync(browser, $"{page}?step=review");
+        Assert.Matches("(?s)Arklow shop, Rathdrum</h3>.*1 line, 24 units.*Bray shop.*1 line, 12 units.*Carlow shop.*No order", review);
+        Assert.Contains(">Continue multi-branch order<", await ReadAsync(browser, hub));
+
+        // A branch that closes meanwhile drops off, and what was typed for it is refused.
+        await CloseAsync(branches[1]);
+        Assert.Contains("1 branch that you chose was closed for good or left the chain", await ReadAsync(browser, page));
+        Assert.Contains(
+            "Check the branches now", await PostPageAsync(browser, set, change, Quantities("24", ["", "12", ""])));
+
+        using HttpClient other = site.Browser(site.CreateAccount(["Field Salesperson"]));
+        await AssertStatusAsync(HttpStatusCode.NotFound, other.GetAsync(page));
+
+        string removed = await FollowAsync(await PostAsync(browser, $"{open}&handler=Remove", change));
+        Assert.DoesNotContain("On this order", removed);
+        Assert.Contains("Delete this multi-branch order?", await ReadAsync(browser, $"{page}?confirm=true"));
+        Assert.Contains(
+            "Multi-branch order deleted.",
+            await FollowAsync(await PostAsync(browser, $"{page}?handler=Delete", change)));
+        using HttpResponseMessage late = await PostAsync(browser, set, change, Quantities("24", ["", "", ""]));
+        Assert.EndsWith(hub, late.Headers.Location!.OriginalString);
+
+        async Task<string> FollowAsync(HttpResponseMessage response)
+        {
+            using (response)
+            {
+                Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+                return await ReadAsync(browser, response.Headers.Location!.OriginalString);
+            }
+        }
+
+        (string, string)[] Quantities(string all, string[] each) =>
+        [
+            ("OrderUnit", "Each"), ("AllQuantity", all),
+            .. each.SelectMany((text, i) => new[]
+            {
+                ($"Entries[{i}].BranchId", $"{branches[i]}"), ($"Entries[{i}].Quantity", text)
+            })
+        ];
+
+        async Task CloseAsync(int branch)
         {
             await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
             OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
-            db.AgreedRanges.Add(new AgreedRange
+            db.PermanentClosures.Add(new PermanentClosure
             {
-                MasterLocationId = master,
-                RangeId = 0,
-                Range = new ProductRange
-                {
-                    Name = name,
-                    NormalizedName = name.ToUpperInvariant(),
-                    Products = [.. items.Select(item => new RangeProduct { ProductId = item })]
-                },
-                AgreedAtUtc = new DateTimeOffset(2026, month, 5, 9, 0, 0, TimeSpan.Zero)
+                LocationId = branch, ClosedById = "office", ClosedAtUtc = DateTimeOffset.UtcNow
             });
             await db.SaveChangesAsync();
         }
+    }
+
+    private async Task AgreeAsync(int master, string name, int month, params Guid[] items)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        db.AgreedRanges.Add(new AgreedRange
+        {
+            MasterLocationId = master,
+            RangeId = 0,
+            Range = new ProductRange
+            {
+                Name = name,
+                NormalizedName = name.ToUpperInvariant(),
+                Products = [.. items.Select(item => new RangeProduct { ProductId = item })]
+            },
+            AgreedAtUtc = new DateTimeOffset(2026, month, 5, 9, 0, 0, TimeSpan.Zero)
+        });
+        await db.SaveChangesAsync();
     }
 
     private async Task<int[]> AddBranchesAsync(int master, params string[] names)
