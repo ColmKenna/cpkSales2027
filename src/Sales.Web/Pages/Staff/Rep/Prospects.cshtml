@@ -1,0 +1,45 @@
+@page "/rep/prospects"
+@model Sales.Web.Pages.Staff.Rep.ProspectsModel
+@{
+    ViewData["Title"] = "My Prospects";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <span aria-current="page">My Prospects</span>
+</nav>
+<h1>My Prospects</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<p class="actions">
+    <a class="btn btn-primary" asp-page="./NewProspect">New Prospect</a>
+</p>
+@if (Model.ToFinish.Length == 0 && Model.Complete.Length == 0)
+{
+    <section class="card">
+        <p>You have no Prospects. Add one when you visit a shop that is not a customer.</p>
+    </section>
+}
+else
+{
+    <section class="card" id="to-finish">
+        <h2>To finish (@Model.ToFinish.Length)</h2>
+        @if (Model.ToFinish.Length == 0)
+        {
+            <p>All your Prospects are complete.</p>
+        }
+        else
+        {
+            <partial name="_Prospects" model="Model.ToFinish" />
+        }
+    </section>
+    @if (Model.Complete.Length > 0)
+    {
+        <section class="card" id="complete">
+            <h2>Complete (@Model.Complete.Length)</h2>
+            <partial name="_Prospects" model="Model.Complete" />
+        </section>
+    }
+}

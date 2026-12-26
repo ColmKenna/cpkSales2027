@@ -229,6 +229,15 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         ];
     }
 
+    /// <summary>Whether the rep may link new notes to all the categories that these have.</summary>
+    public async Task<bool> CanSeeCategoriesAsync(
+        string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
+    {
+        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        return categoryIds.Length == 0 ||
+            !categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
+    }
+
     /// <summary>
     ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
     ///     products is left out, because its name could give them away. Every rep has every active range.
@@ -303,6 +312,33 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .Where(path => path.All(step =>
                 all.CountBeneath(step) == 0 || visible.CountBeneath(visible.Find(step.Id)!) > 0))
             .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
+    }
+
+    /// <summary>
+    ///     Names what saved notes are linked to, as far as the rep may see it now. Retired products and archived
+    ///     categories keep their names.
+    /// </summary>
+    public async Task<IReadOnlyList<SavedCompetitorNote>> DescribeNotesAsync(
+        string repId, IReadOnlyList<LinkedNote> notes, CancellationToken cancellationToken = default)
+    {
+        Guid[] productIds = [.. notes.SelectMany(note => note.ProductIds).Distinct()];
+        Dictionary<Guid, SavedProduct> visible = productIds.Length == 0
+            ? []
+            : await VisibleTo(repId)
+                .Where(item => productIds.Contains(item.Id))
+                .Select(item => new { item.Id, item.Sku, item.Name })
+                .ToDictionaryAsync(item => item.Id, item => new SavedProduct(item.Sku, item.Name), cancellationToken);
+        IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await ReadCategoryPathsAsync(
+            repId, [.. notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+        return
+        [
+            .. notes.Select(note => new SavedCompetitorNote(
+                note.Number,
+                note.Text,
+                note.Link,
+                [.. SavedProduct.InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
+                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
+        ];
     }
 
     private async Task<List<RepProduct>> DescribeAsync(

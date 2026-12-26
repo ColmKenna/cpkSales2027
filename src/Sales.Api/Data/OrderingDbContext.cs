@@ -96,6 +96,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
     public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<Prospect> Prospects => Set<Prospect>();
+    public DbSet<DuplicateMatch> DuplicateMatches => Set<DuplicateMatch>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -635,6 +637,65 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             lead.Property(l => l.FollowedUpAtUtc).HasConversion(UtcDateTime);
             lead.Property(l => l.ClosedAtUtc).HasConversion(UtcDateTime);
             lead.Property(l => l.ClosedReason).HasMaxLength(LeadRules.MaxTextLength);
+            lead.Property(l => l.ConvertedAtUtc).HasConversion(UtcDateTime);
+            lead.HasOne(l => l.Prospect).WithOne().HasForeignKey<Prospect>(p => p.LeadId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Prospect>(prospect =>
+        {
+            UseCaseSensitiveCollation(prospect.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            prospect.HasIndex(p => new { p.RepId, p.SubmissionId }).IsUnique();
+            prospect.Property(p => p.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            prospect.HasOne(p => p.Town).WithMany().HasForeignKey(p => p.TownId).OnDelete(DeleteBehavior.Restrict);
+            prospect.Property(p => p.Notes).HasMaxLength(ProspectRules.MaxNotesLength);
+            prospect.Property(p => p.CreatedAtUtc).HasConversion(UtcDateTime);
+            prospect.Ignore(p => p.Position);
+            prospect.Property(p => p.Address).HasMaxLength(ProspectRules.MaxAddressLength);
+            prospect.Property(p => p.MainContact).HasMaxLength(CustomerDirectory.MaxNameLength);
+            prospect.HasOne(p => p.LocationType).WithMany().HasForeignKey(p => p.LocationTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            prospect.HasMany(p => p.SellingNotes).WithOne().HasForeignKey(n => n.ProspectId)
+                .OnDelete(DeleteBehavior.Cascade);
+            prospect.HasMany(p => p.SusceptibilityRatings).WithOne().HasForeignKey(r => r.ProspectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SellingNote>(note =>
+        {
+            note.ToTable("ProspectSellingNotes");
+            note.HasKey(n => new { n.ProspectId, n.Number });
+            note.Property(n => n.Number).ValueGeneratedNever();
+            note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
+            note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.ProspectId, p.NoteNumber })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SellingNoteProduct>(link =>
+        {
+            link.ToTable("ProspectSellingNoteProducts");
+            link.HasKey(p => new { p.ProspectId, p.NoteNumber, p.ProductId });
+            link.HasOne(p => p.Product).WithMany().HasForeignKey(p => p.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SusceptibilityRating>(rating =>
+        {
+            rating.ToTable("ProspectSusceptibilityRatings");
+            rating.Property(r => r.Notes).HasMaxLength(ProspectRules.MaxSusceptibilityNotesLength);
+            rating.Property(r => r.RatedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<DuplicateMatch>(match =>
+        {
+            match.HasOne(m => m.Prospect).WithMany().HasForeignKey(m => m.ProspectId).OnDelete(DeleteBehavior.Restrict);
+            match.HasOne(m => m.Location).WithMany().HasForeignKey(m => m.LocationId).OnDelete(DeleteBehavior.Restrict);
+            match.HasOne(m => m.EarlierProspect).WithMany().HasForeignKey(m => m.EarlierProspectId)
+                .OnDelete(DeleteBehavior.Restrict);
+            match.Property(m => m.FoundAtUtc).HasConversion(UtcDateTime);
+            match.ToTable(table => table.HasCheckConstraint(
+                "CK_DuplicateMatches_OneKind",
+                "(LocationId IS NULL AND EarlierProspectId IS NOT NULL) OR (LocationId IS NOT NULL AND EarlierProspectId IS NULL)"));
         });
 
         modelBuilder.Entity<DespatchLine>(line =>

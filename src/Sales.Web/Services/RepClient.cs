@@ -10,6 +10,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
     private const string RepLeadsPath = "/api/v1/staff/rep/leads";
+    private const string RepProspectsPath = "/api/v1/staff/rep/prospects";
+    private const string RepTownsPath = "/api/v1/staff/rep/towns";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
@@ -383,10 +385,10 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
-    /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
     /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of the location's chain by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
-        int locationId,
+        int? locationId,
         string? search,
         int? categoryId,
         int? rangeId,
@@ -400,7 +402,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 RepProductsPath,
                 new Dictionary<string, string?>
                 {
-                    ["locationId"] = locationId.ToString(CultureInfo.InvariantCulture),
+                    ["locationId"] = locationId?.ToString(CultureInfo.InvariantCulture),
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
@@ -420,13 +422,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
-    /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
-        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        int? locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepProductDto[]>(
             QueryHelpers.AddQueryString(
-                string.Create(CultureInfo.InvariantCulture, $"{RepProductsPath}/named?locationId={locationId}"),
-                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+                $"{RepProductsPath}/named",
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))
+                    .Append(KeyValuePair.Create("locationId", locationId?.ToString(CultureInfo.InvariantCulture)))),
             cancellationToken);
 
     /// <summary>
@@ -453,15 +456,67 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<LeadDto>> CaptureLeadAsync(CaptureLeadDto lead, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<LeadDto>(RepLeadsPath, lead, cancellationToken);
 
-    /// <summary>Records that the rep followed up a lead today. It is a conflict when the lead is scheduled or dead.</summary>
+    /// <summary>Records that the rep followed up a lead today. It is a conflict unless the lead is active or stale.</summary>
     internal Task<ApiCallResult<LeadDto>> FollowUpLeadAsync(int id, CancellationToken cancellationToken) =>
         _sender.PostAsync<LeadDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/follow-up"), cancellationToken);
 
-    /// <summary>Marks a lead dead. It is a conflict when it was closed before with another reason.</summary>
+    /// <summary>Marks a lead dead. It is a conflict when it was closed before with another reason, or converted.</summary>
     internal Task<ApiCallResult<LeadDto>> CloseLeadAsync(int id, string reason, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<LeadDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/closure"), new { reason }, cancellationToken);
+
+    /// <summary>Reads what a new prospect starts from when the rep visits a lead.</summary>
+    internal Task<ApiCallResult<ProspectStartDto>> StartProspectAsync(int leadId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProspectStartDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{leadId}/prospect"), cancellationToken);
+
+    /// <summary>Reads the prospects of the signed-in rep, newest first.</summary>
+    internal Task<ApiCallResult<RepProspectDto[]>> GetProspectsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepProspectDto[]>(RepProspectsPath, cancellationToken);
+
+    /// <summary>
+    ///     Saves a prospect for the signed-in rep, which converts its lead. Sending the same one again is safe: it is
+    ///     saved once. It is a conflict when the lead can't be visited, or when the submission id belongs to a prospect
+    ///     that says something else.
+    /// </summary>
+    internal Task<ApiCallResult<ProspectDto>> CreateProspectAsync(
+        CreateProspectDto prospect, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ProspectDto>(RepProspectsPath, prospect, cancellationToken);
+
+    /// <summary>Reads all that the signed-in rep saved about one of their prospects.</summary>
+    internal Task<ApiCallResult<ProspectRecordDto>> FindProspectAsync(int prospectId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProspectRecordDto>(ProspectPath(prospectId), cancellationToken);
+
+    /// <summary>
+    ///     Replaces the details that the signed-in rep adds to a prospect after the visit. Sending it again is safe. It
+    ///     is a conflict when they were changed since that revision, and refused when the location type can't be chosen.
+    /// </summary>
+    internal Task<ApiCallResult<ProspectProgressDto>> CompleteProspectAsync(
+        int prospectId, int revision, ProspectDetailsDto details, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ProspectProgressDto>(
+            ProspectPath(prospectId) + "/details",
+            new { revision, details.Address, details.MainContact, details.LocationTypeId },
+            cancellationToken);
+
+    /// <summary>
+    ///     Records what the signed-in rep thinks of a prospect now, which keeps what they thought before. Sending it
+    ///     again is safe.
+    /// </summary>
+    /// <param name="susceptibility">"High", "Medium" or "Low".</param>
+    /// <param name="notes">Why, or null.</param>
+    internal Task<ApiCallResult<ProspectRatingDto>> RateProspectAsync(
+        int prospectId, string susceptibility, string? notes, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ProspectRatingDto>(
+            ProspectPath(prospectId) + "/susceptibility", new { susceptibility, notes }, cancellationToken);
+
+    /// <summary>Finds active towns in any county, whether or not the rep covers them.</summary>
+    internal Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TownMatchesDto>(
+            QueryHelpers.AddQueryString(RepTownsPath, "startsWith", startsWith), cancellationToken);
+
+    private static string ProspectPath(int prospectId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepProspectsPath}/{prospectId}");
 
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Prospecting;
@@ -13,6 +14,8 @@ internal sealed record LeadEntry(Guid SubmissionId, string Description, string S
 /// <param name="WeeksQuiet">How many whole weeks nothing has happened for. Null unless it is stale.</param>
 /// <param name="ClosedOn">The day in Ireland on which the rep closed it. Null unless it is dead.</param>
 /// <param name="ClosedReason">Why the rep closed it. Null unless it is dead.</param>
+/// <param name="ConvertedOn">The day in Ireland on which the rep saved the prospect. Null unless it is converted.</param>
+/// <param name="Prospect">What it became. Null unless it is converted.</param>
 internal sealed record LeadSummary(
     int Id,
     string Description,
@@ -23,7 +26,9 @@ internal sealed record LeadSummary(
     DateOnly? FollowedUpOn,
     int? WeeksQuiet,
     DateOnly? ClosedOn,
-    string? ClosedReason);
+    string? ClosedReason,
+    DateOnly? ConvertedOn,
+    ProspectSummary? Prospect);
 
 /// <param name="Lead">The lead as it is now, or null when the rep has no such lead.</param>
 /// <param name="IsSaved">False when the lead's state doesn't allow the change.</param>
@@ -41,7 +46,7 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
     public async Task<RepLeads> ListAsync(string repId, CancellationToken cancellationToken = default)
     {
         DateOnly today = _calendar.Today;
-        List<Lead> leads = await db.Leads.AsNoTracking()
+        List<Lead> leads = await WithProspects()
             .Where(lead => lead.RepId == repId)
             .OrderByDescending(lead => lead.Id)
             .ToListAsync(cancellationToken);
@@ -77,7 +82,7 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
             ? Summarize(lead, _calendar.Today)
             : null;
 
-        Task<Lead?> FindAsync() => db.Leads.AsNoTracking()
+        Task<Lead?> FindAsync() => WithProspects()
             .SingleOrDefaultAsync(l => l.RepId == repId && l.SubmissionId == entry.SubmissionId, cancellationToken);
     }
 
@@ -86,8 +91,7 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
     {
         DateOnly today = _calendar.Today;
         DateTimeOffset now = timeProvider.GetUtcNow();
-        bool isSaved = await Open(repId, id)
-            .Where(lead => lead.ActionableFrom == null || lead.ActionableFrom <= today)
+        bool isSaved = await Actionable(repId, id, today)
             .ExecuteUpdateAsync(lead => lead.SetProperty(l => l.FollowedUpAtUtc, now), cancellationToken) > 0;
         return new LeadChange(await FindAsync(repId, id, cancellationToken), isSaved);
     }
@@ -107,14 +111,32 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
         return new LeadChange(closed, closed?.ClosedReason == reason);
     }
 
-    private IQueryable<Lead> Open(string repId, int id) =>
-        db.Leads.Where(lead => lead.RepId == repId && lead.Id == id && lead.ClosedAtUtc == null);
+    /// <summary>
+    ///     Marks an active or stale lead as converted. The caller saves its <see cref="Prospect" /> in the same
+    ///     transaction. Returns false when the rep has no such lead.
+    /// </summary>
+    public async Task<bool> ConvertAsync(
+        string repId, int id, DateTimeOffset now, CancellationToken cancellationToken = default) =>
+        await Actionable(repId, id, BusinessCalendar.DayOf(now))
+            .ExecuteUpdateAsync(lead => lead.SetProperty(l => l.ConvertedAtUtc, now), cancellationToken) > 0;
 
-    private async Task<LeadSummary?> FindAsync(string repId, int id, CancellationToken cancellationToken) =>
-        await db.Leads.AsNoTracking().SingleOrDefaultAsync(l => l.RepId == repId && l.Id == id, cancellationToken)
+    /// <summary>Returns null when the rep has no such lead.</summary>
+    public async Task<LeadSummary?> FindAsync(string repId, int id, CancellationToken cancellationToken = default) =>
+        await WithProspects().SingleOrDefaultAsync(l => l.RepId == repId && l.Id == id, cancellationToken)
             is { } lead
             ? Summarize(lead, _calendar.Today)
             : null;
+
+    private IQueryable<Lead> Open(string repId, int id) =>
+        db.Leads.Where(lead =>
+            lead.RepId == repId && lead.Id == id && lead.ClosedAtUtc == null && lead.ConvertedAtUtc == null);
+
+    /// <summary>The lead if it is active or stale.</summary>
+    private IQueryable<Lead> Actionable(string repId, int id, DateOnly today) =>
+        Open(repId, id).Where(lead => lead.ActionableFrom == null || lead.ActionableFrom <= today);
+
+    private IQueryable<Lead> WithProspects() =>
+        db.Leads.AsNoTracking().Include(lead => lead.Prospect!.Town.County.Region);
 
     private LeadSummary Summarize(Lead lead, DateOnly today)
     {
@@ -129,6 +151,13 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
             lead.FollowedUpAtUtc is { } followedUpAt ? BusinessCalendar.DayOf(followedUpAt) : null,
             state == LeadState.Stale ? lead.WeeksQuietOn(today) : null,
             lead.ClosedAtUtc is { } closedAt ? BusinessCalendar.DayOf(closedAt) : null,
-            lead.ClosedReason);
+            lead.ClosedReason,
+            lead.ConvertedAtUtc is { } convertedAt ? BusinessCalendar.DayOf(convertedAt) : null,
+            lead.Prospect is { Town: var town } prospect
+                ? new ProspectSummary(
+                    prospect.Id,
+                    prospect.Name,
+                    new TownSummary(town.Id, town.Name, town.County.Name, town.County.Region.Name))
+                : null);
     }
 }

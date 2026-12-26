@@ -1,0 +1,149 @@
+@page "/rep/prospects/{prospectId:int}"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.ProspectDetailsModel
+@{
+    ProspectRecordDto prospect = Model.Prospect;
+    ViewData["Title"] = prospect.Name;
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <a asp-page="./Prospects">My Prospects</a>
+    <span aria-current="page">@prospect.Name</span>
+</nav>
+<h1>@prospect.Name</h1>
+<p>@prospect.Town.Name, @prospect.Town.County · Saved @VisitDueDto.Format(prospect.SavedOn)</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<form method="post" class="card" id="details" asp-page="./ProspectDetails" asp-route-prospectId="@prospect.Id">
+    <h2>Details</h2>
+    @if (prospect.ToComplete.Length > 0)
+    {
+        <p><strong>To complete:</strong> @prospect.ToCompleteText. You can save some now and the rest later.</p>
+    }
+    <input type="hidden" asp-for="Revision" />
+    <div class="form-row">
+        <div class="field">
+            <label asp-for="Address">Address</label>
+            <textarea asp-for="Address" rows="3" maxlength="@ProspectRules.MaxAddressLength"
+                      aria-describedby="address-hint address-error" aria-invalid="@Invalid(nameof(Model.Address))"></textarea>
+            <small id="address-hint">Such as the street and the Eircode. The town is saved already.</small>
+            <span id="address-error" asp-validation-for="Address"></span>
+        </div>
+    </div>
+    <div class="form-row">
+        <div class="field">
+            <label asp-for="MainContact">Main Contact</label>
+            <input asp-for="MainContact" autocomplete="off" maxlength="@CustomerDirectory.MaxNameLength"
+                   aria-describedby="contact-hint contact-error" aria-invalid="@Invalid(nameof(Model.MainContact))" />
+            <small id="contact-hint">The name of the person to deal with.</small>
+            <span id="contact-error" asp-validation-for="MainContact"></span>
+        </div>
+    </div>
+    <div class="form-row">
+        <div class="field">
+            <label asp-for="LocationTypeId">Location Type</label>
+            <select asp-for="LocationTypeId" aria-describedby="@(prospect.LocationTypes.Length == 0 ? "type-hint type-error" : "type-error")" aria-invalid="@Invalid(nameof(Model.LocationTypeId))">
+                <option value="">Not chosen</option>
+                @foreach (TypeChoiceDto type in prospect.LocationTypes)
+                {
+                    <option value="@type.Id">@type.Label</option>
+                }
+            </select>
+            @if (prospect.LocationTypes.Length == 0)
+            {
+                <small id="type-hint">There are no Location Types to choose. Ask Head Office to add them.</small>
+            }
+            <span id="type-error" asp-validation-for="LocationTypeId"></span>
+        </div>
+    </div>
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Save details</button>
+        <a class="btn btn-secondary" asp-page="./Prospects">Back to My Prospects</a>
+    </div>
+</form>
+<section class="card" id="susceptibility">
+    <h2>Susceptibility</h2>
+    @if (prospect.Ratings.Length == 0)
+    {
+        <p>You have not said how open they are to buying from us.</p>
+    }
+    else
+    {
+        <ol class="visits" role="list" aria-label="Susceptibility history, latest first">
+            @for (int i = 0; i < prospect.Ratings.Length; i++)
+            {
+                ProspectRatingDto rating = prospect.Ratings[i];
+                <li>
+                    <strong>@rating.Susceptibility</strong> · @(i == 0 ? "Since" : "From") @VisitDueDto.Format(rating.RatedOn)
+                    @if (rating.Notes is not null)
+                    {
+                        <div class="typed">@rating.Notes</div>
+                    }
+                </li>
+            }
+        </ol>
+    }
+    <details class="revert" open="@Model.IsRating">
+        <summary>Change Susceptibility</summary>
+        <form method="post" asp-page="./ProspectDetails" asp-page-handler="Rate" asp-route-prospectId="@prospect.Id" asp-fragment="susceptibility">
+            <fieldset class="choices" aria-describedby="susceptibility-error">
+                <legend>How open are they to buying from us now?</legend>
+                @foreach (string level in NewProspectModel.Levels)
+                {
+                    <label><input type="radio" asp-for="Susceptibility" id="susceptibility-@level.ToLowerInvariant()" value="@level" required /> @level</label>
+                }
+                <span id="susceptibility-error" asp-validation-for="Susceptibility"></span>
+            </fieldset>
+            <div class="form-row">
+                <div class="field">
+                    <label asp-for="SusceptibilityNotes">Why (optional)</label>
+                    <textarea asp-for="SusceptibilityNotes" rows="2" maxlength="@ProspectRules.MaxSusceptibilityNotesLength"
+                              aria-describedby="why-error" aria-invalid="@Invalid(nameof(Model.SusceptibilityNotes))"></textarea>
+                    <span id="why-error" asp-validation-for="SusceptibilityNotes"></span>
+                </div>
+            </div>
+            <div class="actions">
+                <button class="btn btn-secondary" type="submit">Save Susceptibility</button>
+            </div>
+        </form>
+    </details>
+</section>
+<section class="card">
+    <h2>From the visit</h2>
+    <dl class="summary">
+        <dt>What they sell</dt>
+        <dd>
+            @if (prospect.Sells.Length == 0)
+            {
+                <text>Nothing was written down.</text>
+            }
+            else
+            {
+                <ul class="products" role="list">
+                    @foreach (SavedCompetitorNoteDto note in prospect.Sells)
+                    {
+                        <li>
+                            <div>
+                                <div class="typed">@note.Text</div>
+                                <partial name="_CompetitorNoteLink" model="note" />
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+        </dd>
+        <dt>Notes</dt>
+        <dd class="typed">@(prospect.Notes ?? "None")</dd>
+        <dt>Position</dt>
+        <dd>@(prospect.Position?.Text ?? "Not read")</dd>
+    </dl>
+</section>

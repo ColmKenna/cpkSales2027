@@ -1281,6 +1281,90 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_SaveOneProspectOrCloseTheLead_When_TheRequestsRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        LeadSummary lead = await CaptureAsync(), contested = await CaptureAsync();
+        Assert.Equal(arklow, Assert.Single((await Prospects(db).StartAsync("colm", lead.Id))!.Towns.Items).Id);
+
+        var entry = new ProspectEntry(
+            Guid.NewGuid(), lead.Id, "Main Street Pharmacy", arklow, Susceptibility.High, null, null)
+        {
+            Position = new PositionReading(new GeoPosition(52.79413333333333, -6.164912345678901), 12.345678)
+        };
+        CreateProspectResult[] saved = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CreateAsync("colm", entry);
+        }));
+        Assert.All(saved, one => Assert.Equal((CreateProspectStatus.Created, saved[0].Prospect), (one.Status, one.Prospect)));
+        Assert.Equal(1, await db.Prospects.CountAsync());
+
+        // Without a lead nothing but the submission id keeps the copies apart, and two reps can save one shop at once.
+        ProspectEntry walkIn = entry with { SubmissionId = Guid.NewGuid(), LeadId = null, Name = "Harbour Chemist" };
+        CreateProspectResult[] both = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CreateAsync(i % 2 == 0 ? "colm" : "aoife", walkIn);
+        }));
+        Assert.All(both, one => Assert.Equal(CreateProspectStatus.Created, one.Status));
+        Assert.Equal(3, await db.Prospects.CountAsync());
+        DuplicateMatch match = await db.DuplicateMatches.SingleAsync();
+        Assert.Equal(
+            both.Select(one => one.Prospect!.Id).Distinct().Order(), [match.EarlierProspectId!.Value, match.ProspectId]);
+
+        // Copies of one change to the susceptibility add it once, and of two different completions one is saved.
+        int walkedIn = both[0].Prospect!.Id;
+        ProspectRating?[] ratings = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).RateAsync("colm", walkedIn, Susceptibility.Low, "Owner changed");
+        }));
+        Assert.All(ratings, rating => Assert.Equal(Susceptibility.Low, rating!.Susceptibility));
+        CompleteProspectResult[] completions = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await Prospects(own).CompleteAsync("colm", walkedIn, 0, new ProspectDetails($"{i % 2} Main Street", null, null));
+        }));
+        Assert.Equal(3, completions.Count(completion => completion.Status == CompleteProspectStatus.Saved));
+        Assert.Equal(3, completions.Count(completion => completion.Status == CompleteProspectStatus.DetailsChanged));
+        ProspectRecord completed = (await Prospects(db).FindAsync("colm", walkedIn))!;
+        Assert.Equal((1, 2), (completed.Revision, completed.Ratings.Count));
+
+        // Only one of these can have the lead: two different prospects, or closing it.
+        bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return i % 2 == 0
+                ? (await Leads(own).CloseAsync("colm", contested.Id, $"Reason {i}")).IsSaved
+                : (await Prospects(own).CreateAsync(
+                    "colm", entry with { SubmissionId = Guid.NewGuid(), LeadId = contested.Id })).Prospect is not null;
+        }));
+        Assert.Single(won, isWinner => isWinner);
+        LeadSummary after = (await Leads(db).FindAsync("colm", contested.Id))!;
+        Assert.Equal(after.Prospect is null, after.State == LeadState.Dead);
+
+        async Task<LeadSummary> CaptureAsync() => (await Leads(db).CaptureAsync(
+            "colm", new LeadEntry(Guid.NewGuid(), "New chemist, Main Street Arklow", "Seen from the car", null)))!;
+
+        OrderingDbContext CreateRetryingContext() => new(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+            .Options);
+
+        static LeadStore Leads(OrderingDbContext db) =>
+            new(db, TimeProvider.System, Options.Create(new LeadOptions()));
+
+        static ProspectStore Prospects(OrderingDbContext db) =>
+            new(
+                db, TimeProvider.System, Leads(db), new GeographyStore(db), new RepProductStore(db, TimeProvider.System));
+    }
+
+    [Fact]
     public async Task Should_KeepOneAreaAndPageByTown_When_AManagerSavesTheirAreaTwiceAtOnce()
     {
         await MigrateAsync();
