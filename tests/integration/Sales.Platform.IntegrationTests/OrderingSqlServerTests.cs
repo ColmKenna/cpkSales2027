@@ -900,7 +900,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(await db.VisitDues.AsNoTracking().ToListAsync(), due => Assert.Null(due.ScheduledOn));
 
         // Two managers decide about the visits that were on the day, at the same time.
-        var visits = new AbsenceVisitStore(db, CoverageOn(db), new RepStore(db), TimeProvider.System);
+        var visits = new AbsenceVisitStore(db, new RepStore(db), TimeProvider.System);
         AbsenceDecisions affected = (await visits.FindAsync(saved.Id))!;
         int[] ids = [.. affected.Visits.Select(visit => visit.Id)];
         Assert.True(ids.Length >= 2);
@@ -981,7 +981,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         async Task<DecideVisitsResult> DecideAsync(VisitDecision decision)
         {
             await using OrderingDbContext own = CreateRetryingContext();
-            return await new AbsenceVisitStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System)
+            return await new AbsenceVisitStore(own, new RepStore(own), TimeProvider.System)
                 .DecideAsync(affected.Id, affected.Days, ids, decision, onlyUndecided: false, "manager");
         }
 
@@ -991,10 +991,9 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             var reps = new RepStore(own);
             return await new PlannedAbsenceStore(
                     own,
-                    CoverageOn(own),
                     reps,
                     new RepWorkingDayStore(own, reps),
-                    new AbsenceVisitStore(own, CoverageOn(own), reps, TimeProvider.System),
+                    new AbsenceVisitStore(own, reps, TimeProvider.System),
                     TimeProvider.System)
                 .RecordAsync(rep, new AbsentDays(today.AddDays(first), today.AddDays(last), null), extended, "manager");
         }
@@ -1872,7 +1871,10 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             ExpectedMove[] agreed = [new(holder, 1)];
             AssignStatus[] results = await Task.WhenAll(Enumerable.Range(0, rivalCount).Select(async rival =>
             {
-                await using OrderingDbContext own = CreateContext();
+                // As in production, where rivals that block each other start again.
+                await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                    .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                    .Options);
                 return await StoreOn(own).AssignAsync(
                     wicklow, new StaffMember($"rep-{round}-{rival}", $"Rep {rival}", null), "manager", agreed);
             }));
@@ -1965,13 +1967,24 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
             new PlaceKey(CoverageLevel.Location, shops[0]), colm, "manager", []));
 
+        // Each has an open visit, and Colm finishes half of them.
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        db.VisitDues.AddRange(shops.Select(id => new VisitDue
+        {
+            LocationId = id, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(5), State = VisitDueState.Open,
+            ScheduledOn = today.AddDays(1)
+        }));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        HashSet<int> left = [.. shops.Where((_, i) => i % 2 == 0)];
+
         int?[] results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async rival =>
         {
             await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
                 .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
                 .Options);
             return await new BatchStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System).ReassignAsync(
-                "Paternity cover", "colm", new StaffMember($"rep-{rival}", $"Rep {rival}", null), shops, "manager");
+                "Paternity cover", "colm", new StaffMember($"rep-{rival}", $"Rep {rival}", null), shops, "manager", left);
         }));
 
         int saved = Assert.Single(results, id => id is not null)!.Value;
@@ -1990,6 +2003,20 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         ReassignableLocations found = await store.FindLocationsAsync(
             batch.ToRepId, new LocationFilter("murphy’s 0999", county, town, null, null));
         Assert.Equal((shops.Length, 1), (found.Owned, found.Matching));
+        Assert.Null(Assert.Single(found.OpenVisits).HeldBy);
+
+        VisitDue[] visits = await db.VisitDues.AsNoTracking().ToArrayAsync();
+        Assert.All(visits, due => Assert.Equal(
+            left.Contains(due.LocationId)
+                ? ("colm", null, today.AddDays(1))
+                : ((string?)null, "colm", (DateOnly?)null),
+            (due.LeftWithId, due.InheritedFromId, due.ScheduledOn)));
+        IReadOnlyList<LeftVisit> toFinish =
+            await new RepHomeStore(db, new BusinessCalendar(TimeProvider.System)).ReadLeftAsync("colm");
+        Assert.Equal(left.Order(), toFinish.Select(visit => visit.LocationId).Order());
+        Assert.All(toFinish, visit => Assert.Equal(details.Batch.ToRep, visit.OwnerName));
+        Assert.True(await coverage.IsAssignedAsync(shops[0], "colm"));
+        Assert.False(await coverage.IsAssignedAsync(shops[1], "colm"));
 
         // Managers race to reverse it as well.
         HashSet<string> reps = ["colm", batch.ToRepId];
@@ -2012,6 +2039,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(shops[0], (await db.TerritoryAssignments.AsNoTracking()
             .SingleAsync(a => a.LocationId != null && a.EndedAtUtc == null)).LocationId);
         Assert.Equal(shops.Length, (await db.BatchReversals.AsNoTracking().SingleAsync()).LocationCount);
+        Assert.Equal(0, await db.VisitDues.CountAsync(due => due.LeftWithId != null));
+        Assert.Equal(left.Count, await db.VisitDues.CountAsync(due => due.ScheduledOn != null));
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
@@ -2536,7 +2565,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
 
         var lastCheckCommand = Assert.Single(capture.Commands, command =>
             command.Sql.Contains("FROM [Calls]", StringComparison.OrdinalIgnoreCase) &&
-            command.Sql.Contains("TOP(1)", StringComparison.OrdinalIgnoreCase));
+            command.Sql.Contains("TOP(1)", StringComparison.OrdinalIgnoreCase) &&
+            command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase));
         await AssertCoveringIndexSeekAsync(
             "StockSuggestionStore last in-person stock check",
             lastCheckCommand,

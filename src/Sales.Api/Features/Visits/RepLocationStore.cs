@@ -8,8 +8,10 @@ namespace Sales.Api.Features.Visits;
 /// <param name="IsClosed">Whether it is closed for good.</param>
 /// <param name="IsSpecialist">Whether the rep is only a specialist there, and not its owner.</param>
 /// <param name="CoveringFor">The owner that the rep covers a visit for, or null.</param>
+/// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
 internal sealed record RepLocationMatch(
-    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor);
+    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
+    bool IsFinishing);
 
 /// <summary>One page of locations. Next is the id of the last one shown, or null on the last page.</summary>
 internal sealed record RepLocationMatches(IReadOnlyList<RepLocationMatch> Items, int? Next);
@@ -35,9 +37,15 @@ internal sealed record RepMainContact(string Name, bool IsActive);
 /// <param name="IsPrimaryRep">Whether they own it themselves.</param>
 internal sealed record SpecialistRole(IReadOnlyList<RepBrand> Brands, string? PrimaryRep, bool IsPrimaryRep);
 
+/// <summary>A rep's part at a location that went to somebody else, where a visit was left with them to finish.</summary>
+/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
+/// <param name="IsVisitOpen">Whether they have still to make the visit.</param>
+internal sealed record RepHandover(string? OwnerName, bool IsVisitOpen);
+
 /// <summary>
 ///     What a rep sees when they open a location. Recent is latest first. IsAssigned is false when the location
-///     was theirs before but is not now. Specialist is null unless they are one there, and Cover unless they cover a visit there. Positions has the location's position and then the one before it, as far as
+///     was theirs before but is not now. Specialist is null unless they are one there, and Cover unless they cover a visit there. Handover
+///     is null unless a visit there was left with them. Positions has the location's position and then the one before it, as far as
 ///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
 ///     location is closed for good, in the reps' local time, or null while it is open. VisitsDue has the visits that it is
 ///     waiting for now, first deadline first, and nothing for a former owner.
@@ -49,6 +57,7 @@ internal sealed record RepLocation(
     bool IsAssigned,
     SpecialistRole? Specialist,
     RepCover? Cover,
+    RepHandover? Handover,
     IReadOnlyList<RepPosition> Positions,
     ClosureState? Closure,
     DateTimeOffset? ClosedAt,
@@ -79,6 +88,7 @@ internal sealed class RepLocationStore(
         IQueryable<Location> assigned = coverage.AssignedTo(repId);
         IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
         IQueryable<VisitCover> covers = db.CoversNow(calendar.Today).Where(cover => cover.RepId == repId);
+        IQueryable<VisitDue> left = db.LeftVisits(repId, calendar.Today);
         IQueryable<Location> locations = assigned;
         foreach (string word in NameRules.SplitWords(search))
             locations = locations.Where(l =>
@@ -99,7 +109,8 @@ internal sealed class RepLocationStore(
                 l.Town.Name,
                 l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
                 !owned.Any(own => own.Id == l.Id) && matches.Any(match => match.LocationId == l.Id),
-                covers.Where(cover => cover.LocationId == l.Id).Select(cover => cover.AbsentRepName).FirstOrDefault()))
+                covers.Where(cover => cover.LocationId == l.Id).Select(cover => cover.AbsentRepName).FirstOrDefault(),
+                left.Any(due => due.LocationId == l.Id)))
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -119,17 +130,25 @@ internal sealed class RepLocationStore(
         RepCover? cover = PlannerStore.Describe(await db.CoversNow(calendar.Today)
             .Where(c => c.RepId == repId && c.LocationId == locationId)
             .ToListAsync(cancellationToken));
-        bool isAssigned = isSpecialist || cover is not null || ownership == RepOwnership.Current;
+        VisitDueState[] left = await db.LeftVisits(repId, calendar.Today)
+            .Where(due => due.LocationId == locationId)
+            .Select(due => due.State)
+            .ToArrayAsync(cancellationToken);
+        bool isAssigned =
+            isSpecialist || cover is not null || left.Length > 0 || ownership == RepOwnership.Current;
         IReadOnlyList<LocationActivity> recent =
             await ReadRecentAsync(locationId, repId, isAssigned, cancellationToken);
         if (ownership == RepOwnership.Never && !isAssigned && recent.Count == 0)
             return null;
 
+        EffectiveOwner? owner = isSpecialist || left.Length > 0
+            ? (await coverage.FindAsync(new PlaceKey(CoverageLevel.Location, locationId), cancellationToken))?[^1].Owner
+            : null;
+        RepHandover? handover =
+            left.Length == 0 ? null : new RepHandover(owner?.RepName, left.Contains(VisitDueState.Open));
         SpecialistRole? specialist = null;
         if (isSpecialist)
         {
-            EffectiveOwner? owner = (await coverage.FindAsync(
-                new PlaceKey(CoverageLevel.Location, locationId), cancellationToken))?[^1].Owner;
             specialist = new SpecialistRole(
                 await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken),
                 owner?.RepName,
@@ -144,7 +163,7 @@ internal sealed class RepLocationStore(
             ? []
             : await db.OpenVisitDues(locationId, closure.Today).AsNoTracking()
                 .OrderBy(due => due.StartsOn)
-                .Select(due => new VisitDueSummary(due.StartsOn, due.EndsOn, due.State, due.EndsOn < closure.Today))
+                .Summarize(closure.Today, repId)
                 .ToListAsync(cancellationToken);
         DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
             .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
@@ -164,6 +183,7 @@ internal sealed class RepLocationStore(
                 isAssigned,
                 specialist,
                 cover,
+                handover,
                 taken,
                 closure,
                 closedAt,

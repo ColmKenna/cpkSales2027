@@ -3,6 +3,7 @@ namespace Sales.Web.Services;
 /// <summary>A visit that nobody made by its last day.</summary>
 /// <param name="ScheduledOn">The day that the rep plans to make it on, or null when they have none.</param>
 /// <param name="CoveringFor">The location's owner, when the rep covers the visit for them.</param>
+/// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="Decision">KeepOverdue, Missed, or null while the rep has not decided.</param>
 /// <param name="Reason">Why it was missed, when the rep said so.</param>
 public sealed record EndedVisitDto(
@@ -12,6 +13,7 @@ public sealed record EndedVisitDto(
     DateOnly EndsOn,
     DateOnly? ScheduledOn,
     string? CoveringFor,
+    bool IsLeft,
     string? Decision,
     string? Reason)
 {

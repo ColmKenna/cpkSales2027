@@ -10,7 +10,7 @@ internal enum ScheduleVisitStatus
     /// <summary>The visit is on the day now, or has no day any more.</summary>
     Saved,
 
-    /// <summary>The location is not the rep's, and they don't cover a visit there.</summary>
+    /// <summary>The location is not the rep's, and they neither cover nor finish a visit there.</summary>
     NotFound,
 
     /// <summary>The visit can't be made on that day. See <see cref="VisitDayRules" />.</summary>
@@ -140,14 +140,16 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
         }, cancellationToken);
 
-    /// <summary>Returns the location's name, or null when the rep neither owns it nor covers a visit there.</summary>
+    /// <summary>Returns the location's name, or null when the rep has no visits to make there.</summary>
     private Task<string?> FindNameAsync(int locationId, string repId, CancellationToken cancellationToken)
     {
         IQueryable<Location> owned = coverage.OwnedBy(repId);
         IQueryable<VisitCover> covers = db.CoversNow(_calendar.Today).Where(cover => cover.RepId == repId);
+        IQueryable<VisitDue> left = db.LeftVisits(repId, _calendar.Today);
         return db.Locations
             .Where(l => l.Id == locationId &&
-                (owned.Any(own => own.Id == l.Id) || covers.Any(cover => cover.LocationId == l.Id)))
+                (owned.Any(own => own.Id == l.Id) || covers.Any(cover => cover.LocationId == l.Id) ||
+                    left.Any(due => due.LocationId == l.Id)))
             .Select(l => l.Name)
             .SingleOrDefaultAsync(cancellationToken);
     }
