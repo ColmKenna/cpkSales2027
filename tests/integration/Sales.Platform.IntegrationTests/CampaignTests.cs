@@ -59,7 +59,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         string address = confirmed.Headers.Location!.ToString();
         string details = await ReadAsync(browser, address);
         Assert.Contains("Created 2 visits. The reps can see them now.", details);
-        Assert.Contains("Accepted: completes the visit", Text(details));
+        Assert.Contains("Accepted Completes the visit 0", Text(details));
         Assert.Contains($@"href=""{address}""", await ReadAsync(browser, ListPage));
 
         // Sending the same form twice leads to the same campaign.
@@ -172,6 +172,120 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
     }
 
     [Fact]
+    public async Task Should_ShowHowFarItIsAndChangeIt_When_TheManagerFollowsACampaign()
+    {
+        Area area = await AddAreaAsync();
+        StaffSite.Account aoife = await AddSpecialistAsync(area, "Aoife");
+        using HttpClient browser = Manager(), specialist = site.Browser(aoife);
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm), (area.Unassigned, aoife)]);
+        await WithDbAsync(async db =>
+        {
+            // What recording an outcome on a Call will do.
+            VisitDue visit = await db.VisitDues.SingleAsync(due => due.LocationId == area.Owned);
+            visit.State = VisitDueState.Done;
+            visit.OutcomeId = await db.VisitCampaigns.Where(campaign => campaign.Id == visit.CampaignId)
+                .SelectMany(campaign => campaign.Outcomes)
+                .Where(outcome => outcome.CompletesVisit)
+                .Select(outcome => outcome.Id)
+                .SingleAsync();
+            return await db.SaveChangesAsync();
+        });
+        int open = await VisitIdAsync(area.Unassigned), done = await VisitIdAsync(area.Owned);
+
+        string page = await ReadAsync(browser, address);
+        string text = Text(page);
+        Assert.Contains("1 of 2 done · 1 to do", text);
+        Assert.Contains("Accepted Completes the visit 1", text);
+        Assert.Contains("Closed The visit stays due 0", text);
+        Assert.Contains("No outcome yet 1", text);
+        Assert.Contains("Aoife : 0 of 1 done · 1 to do", text);
+        Assert.Contains("Colm : 1 of 1 done", text);
+        Assert.Contains("Outcome: Accepted", text);
+        Assert.Contains($@"name=""VisitIds"" value=""{open}""", page);
+        Assert.DoesNotContain($@"name=""VisitIds"" value=""{done}""", page);
+        Assert.Contains("1 of 2 done", await ReadAsync(browser, ListPage));
+
+        // A later due date.
+        string longer = Iso(Today.AddDays(20));
+        Assert.Contains("must be later than the one now", await PostPageAsync(
+            browser, $"{address}?handler=PreviewExtend", page, ("EndsOn", Iso(Today.AddDays(10)))));
+        Assert.Contains("Enter the new due date.", await PostPageAsync(
+            browser, $"{address}?handler=PreviewExtend", page, ("EndsOn", "soon")));
+        string extend = await PostPageAsync(browser, $"{address}?handler=PreviewExtend", page, ("EndsOn", longer));
+        Assert.Contains("1 open visit gets until then", Text(extend));
+        Assert.Equal(Today.AddDays(10), await DueByAsync());
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{address}?handler=Extend", extend, ("seen", Iso(Today.AddDays(10))), ("EndsOn", longer)));
+        Assert.Equal(Today.AddDays(20), await DueByAsync());
+        Assert.Contains("Extended the due date to", await ReadAsync(browser, address));
+        Assert.Contains("this campaign has changed", await PostPageAsync(
+            browser, $"{address}?handler=Extend", page, ("seen", Iso(Today.AddDays(10))), ("EndsOn", Iso(Today.AddDays(30)))));
+
+        // Cancelling a visit.
+        Assert.Contains("Tick at least one visit.", await PostPageAsync(browser, $"{address}?handler=PreviewCancel", page));
+        Assert.Contains("there is nothing to cancel", await PostPageAsync(
+            browser, $"{address}?handler=PreviewCancel", page, ("VisitIds", $"{done}")));
+        string cancel = await PostPageAsync(browser, $"{address}?handler=PreviewCancel", page, ("VisitIds", $"{open}"));
+        Assert.Contains("Cancel 1 visit?", cancel);
+        Assert.Contains("Autumn range launch", await ReadAsync(specialist, "/rep/planner"));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{address}?handler=Cancel", cancel, ("VisitIds", $"{open}"), ("VisitIds", $"{done}")));
+        string after = await ReadAsync(browser, address);
+        Assert.Contains("Cancelled 1 visit. The reps don't have to make it any more. 1 visit left unchanged", after);
+        Assert.Contains("1 of 1 done · 1 cancelled", Text(after));
+        Assert.Contains("Cancelled by a manager", after);
+        Assert.DoesNotContain("Extend the due date</h3>", after);
+        Assert.DoesNotContain("Autumn range launch", await ReadAsync(specialist, "/rep/planner"));
+
+        Task<int> VisitIdAsync(int shop) => WithDbAsync(db =>
+            db.VisitDues.Where(due => due.LocationId == shop).Select(due => due.Id).SingleAsync());
+
+        Task<DateOnly> DueByAsync() => WithDbAsync(db =>
+            db.VisitDues.Where(due => due.Id == open).Select(due => due.EndsOn).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Should_ReadEveryTick_When_AllVisitsOfAFullCampaignAreTicked()
+    {
+        Area area = await AddAreaAsync();
+        using HttpClient browser = Manager();
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm)]);
+
+        // None of these is the campaign's, which the page can only say once it has read them all.
+        string html = await PostPageAsync(
+            browser, $"{address}?handler=PreviewCancel", await ReadAsync(browser, address),
+            [.. Enumerable.Range(1_000_000, CampaignRules.MaxLocations).Select(id => ("VisitIds", $"{id}"))]);
+
+        Assert.Contains("there is nothing to cancel", html);
+    }
+
+    [Fact]
+    public async Task Should_RefuseTheChange_When_ItIsNotAManagersOrIsUnusable()
+    {
+        Area area = await AddAreaAsync();
+        StaffSite.Account fiona = site.CreateAccount([StaffRoles.Manager]);
+        using HttpClient browser = Manager(), api = site.Api(fiona), rep = site.Api(area.Colm);
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm)]);
+        string campaign = $"{Endpoint}/{address.Split('/')[^1]}", unknown = $"{Endpoint}/999999";
+        var valid = new { seen = Today.AddDays(10), endsOn = Today.AddDays(12) };
+
+        await AssertStatusAsync(HttpStatusCode.Forbidden, rep.PutAsJsonAsync($"{campaign}/deadline", valid));
+        await AssertStatusAsync(
+            HttpStatusCode.Forbidden, rep.PostAsJsonAsync($"{campaign}/cancelled-visits", new { visitIds = new[] { 1 } }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PutAsJsonAsync($"{unknown}/deadline", valid));
+        await AssertStatusAsync(
+            HttpStatusCode.NotFound, api.PostAsJsonAsync($"{unknown}/cancelled-visits", new { visitIds = new[] { 1 } }));
+        foreach (object unusable in new object[]
+                     { new { valid.endsOn }, new { valid.seen }, new { valid.seen, endsOn = Today.AddDays(400) } })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"{campaign}/deadline", unusable));
+        await AssertStatusAsync(
+            HttpStatusCode.Conflict, api.PutAsJsonAsync($"{campaign}/deadline", valid with { seen = Today.AddDays(9) }));
+        foreach (object unusable in new object[] { new { }, new { visitIds = Array.Empty<int>() } })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync($"{campaign}/cancelled-visits", unusable));
+        Assert.Equal(1, await CountVisitsAsync(area));
+    }
+
+    [Fact]
     public async Task Should_RefuseTheRequest_When_ItIsNotAManagersOrIsUnusable()
     {
         Area area = await AddAreaAsync();
@@ -214,6 +328,21 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.NotFound, manager.GetAsync($"{ListPage}/999999"));
         await AssertStatusAsync(HttpStatusCode.BadRequest, manager.GetAsync($"{Page}?area=Town-1"));
         Assert.Equal(0, await CountVisitsAsync(area));
+    }
+
+    /// <summary>Creates a campaign for visits by specialists or owners, and returns the address of its page.</summary>
+    private static async Task<string> CreateAsync(
+        HttpClient browser, Area area, (int Shop, StaffSite.Account Rep)[] visits)
+    {
+        string form = await ReadAsync(browser, Address(area));
+        string preview = await PreviewAsync(browser, form, area,
+        [
+            .. visits.Select(visit => ("LocationIds", $"{visit.Shop}")),
+            .. visits.Select(visit => ($"RepIds[{visit.Shop}]", visit.Rep.Subject))
+        ]);
+        using HttpResponseMessage created = await PostAsync(browser, Page, preview, Hidden(preview));
+        Assert.Equal(HttpStatusCode.Redirect, created.StatusCode);
+        return created.Headers.Location!.ToString();
     }
 
     private HttpClient Manager() => site.Browser(site.CreateAccount([StaffRoles.Manager]));

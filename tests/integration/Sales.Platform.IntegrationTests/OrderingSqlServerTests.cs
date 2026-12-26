@@ -2131,7 +2131,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(CreateCampaignStatus.Created, first.Status);
         Assert.All(results, result => Assert.Equal(first, result));
         CampaignDetails details = (await StoreOn(db).FindAsync(first.Id!.Value))!;
-        Assert.Equal((shops.Length, shops.Length), (details.Campaign.Visits, details.Visits.Count));
+        Assert.Equal((shops.Length, shops.Length), (details.Campaign.Progress.Visits, details.Visits.Count));
         Assert.Single(details.Visits, visit => visit.RepName == "Aoife");
         Assert.Equal(shops.Length, await coverage.OwnedBy(colm.Id).CountAsync());
         Assert.Equal(shops.Length, await db.TerritoryAssignments.CountAsync());
@@ -2150,6 +2150,19 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Single((await new PlannerStore(db, new LocationSetupStore(db), workingDays, calendar)
             .ReadAsync(aoife.Id, null)).Locations);
         Assert.Empty((await new CycleEndStore(db, TimeProvider.System).ReadAsync(aoife.Id)).Waiting);
+
+        // A manager extends all of it, and cancels all but one visit.
+        db.ChangeTracker.Clear();
+        var changes = new CampaignChangeStore(db, TimeProvider.System);
+        Assert.Equal(
+            new ExtendCampaignResult(ExtendCampaignStatus.Extended, shops.Length),
+            await changes.ExtendAsync(first.Id.Value, today.AddDays(14), today.AddDays(21)));
+        Assert.Equal(
+            new CancelledVisits(shops.Length - 1, 0),
+            await changes.CancelAsync(first.Id.Value, [.. details.Visits.Skip(1).Select(visit => visit.Id)], "manager"));
+        Assert.Equal(
+            (today.AddDays(21), new CampaignProgress(1, 0, 0, 0, shops.Length - 1)),
+            Assert.Single((await StoreOn(db).ListAsync(null)).Items) is var item ? (item.EndsOn, item.Progress) : default);
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>
             new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);

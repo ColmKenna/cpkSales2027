@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226021737_AddVisitCampaigns";
+    public override string LastMigrationId => "20261226025405_AddCampaignChanges";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2249,6 +2249,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("CampaignId")
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("CancelledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CancelledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<DateOnly>("EndsOn")
                     .HasColumnType("date");
 
@@ -2280,6 +2288,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("MissedReason")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("OutcomeId")
+                    .HasColumnType("int");
 
                 b.Property<string>("RoutedToId")
                     .HasMaxLength(200)
@@ -2316,6 +2327,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("InheritedFromId");
 
                 b.HasIndex("LeftWithId");
+
+                b.HasIndex("OutcomeId");
 
                 b.HasIndex("RoutedToId");
 
@@ -3417,6 +3430,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "RoutedTo")
                     .WithMany()
                     .HasForeignKey("RoutedToId")
@@ -3425,6 +3443,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("InheritedFrom");
 
                 b.Navigation("LeftWith");
+
+                b.Navigation("Outcome");
 
                 b.Navigation("RoutedTo");
             });
