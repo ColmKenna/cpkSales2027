@@ -1,0 +1,17 @@
+@model UpcomingVisitDto[]
+<ul class="visits" role="list">
+    @foreach (UpcomingVisitDto visit in Model)
+    {
+        <li>
+            <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+            <div>@visit.Customer, @visit.Town</div>
+            @if (visit.Due.HandoverText is { } handover)
+            {
+                <div><strong>@handover</strong></div>
+            }
+            <div>@visit.DueText · @visit.DayText</div>
+            <partial name="_Campaign" model="visit.Due.Campaign" />
+            <partial name="_OneOff" model="visit.Due.OneOff" />
+        </li>
+    }
+</ul>

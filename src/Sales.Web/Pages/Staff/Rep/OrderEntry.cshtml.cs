@@ -53,6 +53,12 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>Null until the first product starts the order.</summary>
     [BindProperty(SupportsGet = true)] public int? OrderId { get; set; }
 
+    /// <summary>
+    ///     The Master Location that ordered it, when the rep can go back there to the Orders for its other branches. The page
+    ///     sends it along, because an order that is gone can no longer say.
+    /// </summary>
+    [BindProperty] public int? MasterId { get; set; }
+
     [BindProperty(SupportsGet = true)] public string? Tab { get; set; }
     [BindProperty(SupportsGet = true)] public string? Search { get; set; }
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
@@ -115,6 +121,9 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>Shown on the location's page, or on the order's own when that can no longer be changed.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 
+    /// <summary>What to say about the offers that the rep's last change took off the order.</summary>
+    [TempData] public string[]? LostOffers { get; set; }
+
     public string? ErrorMessage { get; private set; }
     public DraftOrderDto Order { get; private set; } = null!;
     public RepCategoryDto[] Categories { get; private set; } = [];
@@ -125,6 +134,17 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     ///     products, so that the rep learns why. Those that are coming back are always listed.
     /// </summary>
     public RepProductMatchesDto? Found { get; private set; }
+
+    /// <summary>Whether the order pad lists only the products that match what the rep chose or typed.</summary>
+    internal bool IsNarrowed =>
+        !string.IsNullOrWhiteSpace(Search) || CategoryId is not null || RangeId is not null || BrandId is not null;
+
+    /// <summary>
+    ///     The Agreed Ranges to list above the other products. While the rep narrows the order pad, those without a match
+    ///     are left out.
+    /// </summary>
+    internal AgreedProductsDto[] AgreedSections =>
+        [.. (Found?.Agreed ?? []).Where(range => !IsNarrowed || range.Items.Length > 0)];
 
     /// <summary>The open popover, or null when it is closed.</summary>
     public QuantityPopover? Popover { get; private set; }
@@ -169,7 +189,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 new SeenOrder(LocationId, orderId, WasPending), line, ReadSeenPrice(quantity), Replaces, cancellationToken)
             : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken));
         if (result.Value is { } changed)
-            return ShowAgain(changed.Id, Replaces ?? productId);
+            return ShowAgain(changed, Replaces ?? productId);
 
         // Trying again from the same popover sends the same submission id, so it cannot start a second order.
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
@@ -206,7 +226,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         return result.Value is null
             ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
-            : ShowAgain(orderId, productId);
+            : ShowAgain(result.Value, productId);
     }
 
     /// <summary>Gives the popover's product free of charge, or changes how much. It applies at once.</summary>
@@ -222,7 +242,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ? api.SetFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), line, cancellationToken)
             : api.StartFreeOrderAsync(LocationId, SubmissionId, line, cancellationToken));
         if (result.Value is { } changed)
-            return ShowAgain(changed.Id, productId, isFree: true);
+            return ShowAgain(changed, productId, isFree: true);
 
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
         {
@@ -256,7 +276,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             api.RemoveFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
         return result.Value is null
             ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
-            : ShowAgain(orderId, productId);
+            : ShowAgain(result.Value, productId);
     }
 
     /// <summary>Gives a product on the order the lower price that the rep entered. It applies at once.</summary>
@@ -272,8 +292,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(api.OverridePriceAsync(
             new SeenOrder(LocationId, orderId, WasPending), productId, price, reason, cancellationToken));
-        if (result.Value is not null)
-            return ShowAgain(orderId, productId);
+        if (result.Value is { } changed)
+            return ShowAgain(changed, productId);
 
         // The API compares the price with what the line costs and with the allowance now, and so does the page.
         if (result.StatusCode == HttpStatusCode.BadRequest &&
@@ -296,7 +316,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
         return result.Value is null
             ? await ShowFailureAsync(result.StatusCode, "The Price Override was not removed.", cancellationToken)
-            : ShowAgain(orderId, productId);
+            : ShowAgain(result.Value, productId);
     }
 
     /// <summary>Submits the order as the rep reviewed it. Submitting it twice is safe.</summary>
@@ -325,7 +345,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (result.Value is not null)
         {
             StatusMessage = $"Order {orderId} submitted. It is Pending until the next order cut-off, and you can edit or cancel it until then.";
-            return RedirectToPage("./LocationHub", new { LocationId });
+            return GoBack();
         }
 
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
@@ -390,7 +410,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// </summary>
     internal LinePrice PriceDraftLine(RepProductDto product) =>
         !Order.IsPending && FindLine(product.Id) is { } line && line.Unit == product.Measure.Unit
-            ? new LinePrice(ApplyOverride(product, line), line.Quantity)
+            ? new LinePrice(ApplyOverride(product, line), line.Quantity) { Offers = DescribeOffers(line) }
             : new LinePrice(product);
 
     /// <summary>
@@ -400,10 +420,33 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     internal LinePrice PriceOnOrder(RepProductDto product) => FindLine(product.Id) switch
     {
         { Total: { } total } line when Order.IsPending =>
-            new LinePrice(product, line.Quantity, total) { FixedText = DescribeFixedPrice(line) },
-        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.ActiveOverride?.Price),
+            new LinePrice(product, line.Quantity, total)
+            {
+                FixedText = DescribeFixedPrice(line), Offers = DescribeOffers(line)
+            },
+        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.ActiveOverride?.Price)
+        {
+            Offers = DescribeOffers(line)
+        },
         _ => new LinePrice(product)
     };
+
+    /// <summary>Says which offers use a line, and how much of it when that is not everything.</summary>
+    internal LineOfferNote[] DescribeOffers(DraftOrderLineDto line)
+    {
+        const string unnamed = "Part of an offer on this Order";
+        if (line is { IsInOffer: true, Offers.Length: 0 })
+            return [new LineOfferNote(unnamed, null)];
+
+        return Array.ConvertAll(line.Offers, used =>
+        {
+            PromotionTermsDto? terms = Array.Find(Order.Offers, offer => offer.PromotionId == used.PromotionId)?.Terms;
+            string text = terms is null ? unnamed : $"Offer: {terms.Name}";
+            return new LineOfferNote(
+                used.Quantity < line.Quantity ? $"{text}, on {Units.Format(used.Quantity)} of {line.QuantityText}" : text,
+                terms);
+        });
+    }
 
     /// <summary>Says what a line on a submitted order costs for one, such as "12 at €2.00 each (fixed price)".</summary>
     internal static string DescribeFixedPrice(DraftOrderLineDto line)
@@ -457,6 +500,22 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             values["productId"] = id.ToString();
         if (replaces is { } originalId)
             values["replaces"] = originalId.ToString();
+        return values;
+    }
+
+    /// <summary>
+    ///     The route values that open the popover for a product that an offer still needs. One that is not on the order is
+    ///     found on the order pad by its code.
+    /// </summary>
+    internal Dictionary<string, string> At(MissingProductDto missing)
+    {
+        NamedProductDto product = missing.Product!;
+        if (missing.IsOnOrder)
+            return Here(product.Id);
+
+        Dictionary<string, string> values = AtTab(PadTab);
+        values["search"] = product.Sku;
+        values["productId"] = product.Id.ToString();
         return values;
     }
 
@@ -538,13 +597,21 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     private RedirectToPageResult Leave(string message)
     {
         StatusMessage = message;
-        return RedirectToPage("./LocationHub", new { LocationId });
+        return GoBack();
     }
 
-    // The rep comes back to the product that they changed.
-    private RedirectToPageResult ShowAgain(int orderId, Guid productId, bool isFree = false)
+    private RedirectToPageResult GoBack() => RedirectToPage("./LocationHub", new { LocationId = MasterId ?? LocationId });
+
+    // The rep comes back to the product that they changed, or to the offers when the change took any away.
+    private RedirectToPageResult ShowAgain(ChangedOrderDto changed, Guid productId, bool isFree = false)
     {
-        OrderId = orderId;
+        OrderId = changed.Id;
+        if (changed.LostOffers is { Length: > 0 } lost)
+        {
+            LostOffers = Array.ConvertAll(lost, offer => offer.LostText);
+            return RedirectToPage(null, null, Here(), "offers");
+        }
+
         return RedirectToPage(null, null, Here(), $"{(isFree && Tab == ReviewTab ? "free" : "product")}-{productId}");
     }
 
@@ -612,6 +679,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (order.Value is null)
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
+        MasterId = Order.OrderedBy is { CanOpen: true } master ? master.Id : null;
 
         // The rep may have stopped being a Specialist for the brand since the page opened.
         if (!Order.SpecialistBrands.Any(brand => brand.Id == BrandId))
@@ -639,7 +707,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 Pages,
                 cancellationToken,
                 excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-                brandId: BrandId);
+                brandId: BrandId,
+                separateAgreed: true);
             if (categories.Value is null)
                 return StaffAccessFilter.Failure(categories.StatusCode);
             if (ranges.Value is null)
@@ -674,7 +743,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                         : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
                     original,
                     !Order.IsPending && priced.UnitPrice < product.UnitPrice ? priced.UnitPrice : null,
-                    Order.IsPending && line is not null);
+                    Order.IsPending && line is not null)
+                {
+                    IsInOffer = line is { IsInOffer: true }
+                };
             }
         }
         else if (PriceFor is { } priceFor && Tab == ReviewTab && FindLine(priceFor) is { CanOverride: true } priceLine)
@@ -703,6 +775,6 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         RepProductDto? FindShown(Guid id) =>
             FindLine(id)?.Product ??
             Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == id)?.Product ??
-            Array.Find(Found?.Items ?? [], item => item.Id == id);
+            Array.Find([.. (Found?.Agreed ?? []).SelectMany(range => range.Items), .. Found?.Items ?? []], item => item.Id == id);
     }
 }

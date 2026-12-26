@@ -52,7 +52,8 @@
             {
                 <p>@town.Name has its own Primary Rep, who keeps it in any county.</p>
             }
-            <p>Calls and Orders already recorded stay with the rep who recorded them.</p>
+            <p>Calls and Orders already recorded stay with the rep who recorded them. Open visits go to the rep who gets the
+                Location, without the days planned for them.</p>
             <form method="post" class="actions" asp-page="./MoveTown" asp-route-townId="@Model.TownId">
                 <input type="hidden" name="CountyId" value="@county.Id" />
                 <input type="hidden" name="Agreed.FromCountyId" value="@details.CountyId" />

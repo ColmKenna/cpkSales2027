@@ -1,7 +1,10 @@
 @page "/head-office/promotions"
 @model Sales.Web.Pages.Staff.HeadOffice.PromotionsModel
 @{
-    ViewData["Title"] = "Promotions";
+    string current = Model.Status!;
+    bool isLive = current == PromotionStatusNames.Live, isEnded = current == PromotionStatusNames.Ended;
+    ListedPromotionDto[] promotions = Model.Promotions.Items;
+    ViewData["Title"] = $"{current} promotions";
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -13,44 +16,103 @@
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
-<p>A promotion counts for every Customer from the moment you create it until you end it. Reps see it on the
-    Orders that earn it.</p>
-<section class="card">
-    <h2>Live promotions</h2>
-    <div class="actions">
-        <a class="btn btn-primary" asp-page="./CreatePromotion">Create a Buy X Get Y promotion</a>
-    </div>
-    @if (Model.Promotions.Length == 0)
+<p>A promotion counts for its Customers from the start of its first day to the end of its last one. Reps see it on
+    the Orders that earn it.</p>
+<div class="actions">
+    <a class="btn btn-primary" asp-page="./CreatePromotion">Create a Buy X Get Y promotion</a>
+    <a class="btn btn-secondary" asp-page="./CreateBundle">Create a Bundle</a>
+    <a class="btn btn-secondary" asp-page="./CreateMixAndMatch">Create a Mix and Match</a>
+    <a class="btn btn-secondary" asp-page="./CreateSpendThreshold">Create a Spend Threshold</a>
+</div>
+<nav class="tabs" aria-label="Promotion status">
+    @foreach (string status in PromotionStatusNames.All)
     {
-        <p>No promotions are live.</p>
+        <a asp-page="./Promotions" asp-route-status="@status" aria-current="@(current == status ? "page" : null)">@status</a>
+    }
+</nav>
+<section class="card">
+    <h2>@current promotions</h2>
+    @if (promotions.Length == 0)
+    {
+        <p>@(isLive ? "No promotions are live." : isEnded ? "No promotions have ended." : "No promotions are waiting for their first day.")</p>
     }
     else
     {
+        @if (promotions.Any(listed => listed.Obstacle is not null))
+        {
+            <p><strong>Cannot apply</strong> means that no new Order can earn the promotion with what can be ordered today.
+                It works again by itself once that changes.</p>
+        }
         <ul class="products" role="list">
-            @foreach (PromotionDto promotion in Model.Promotions)
+            @foreach (ListedPromotionDto listed in promotions)
             {
+                PromotionDto promotion = listed.Promotion;
                 <li>
                     <div>
                         <strong>@promotion.Terms.Name</strong>
+                        <div class="source">@listed.ShapeText</div>
+                        @if (listed.Obstacle is { } obstacle)
+                        {
+                            <div class="notice">
+                                <span>
+                                <strong>Cannot apply:</strong>
+                                @for (int i = 0; i < obstacle.Products.Length; i++)
+                                {
+                                    ObstacleProductDto product = obstacle.Products[i];
+                                    @(i == 0 ? null : i == obstacle.Products.Length - 1 ? " and " : ", ")<a asp-page="./ProductDetails" asp-route-productId="@product.Id">@product.Name</a>
+                                }
+                                @obstacle.Text
+                                </span>
+                            </div>
+                        }
                         <div class="source">@promotion.Terms.Text</div>
                         <div class="source">@promotion.Terms.RepeatText</div>
+                        <div class="source">@listed.PeriodText</div>
+                        @if (promotion.Customers.Length > 1)
+                        {
+                            <details class="source">
+                                <summary>@promotion.AudienceText</summary>
+                                @string.Join(", ", promotion.Customers)
+                            </details>
+                        }
+                        else
+                        {
+                            <div class="source">@promotion.AudienceText</div>
+                        }
                     </div>
-                    @if (Model.End == promotion.Id)
+                    @if (isEnded)
                     {
-                        <form method="post" asp-page-handler="End" class="actions">
+                        // Nothing is left to do with it.
+                    }
+                    else if (Model.End == promotion.Id)
+                    {
+                        <form method="post" asp-page-handler="End" asp-route-status="@current" class="actions">
                             <input type="hidden" name="End" value="@promotion.Id" />
-                            <span>Draft Orders lose it at once. Submitted Orders keep it. You can't undo this.</span>
-                            <button class="btn btn-primary" type="submit" aria-label="End @promotion.Terms.Name now">End it now</button>
-                            <a class="btn btn-secondary" asp-page="./Promotions">Keep it</a>
+                            <span>@(isLive ? "Draft Orders lose it at once. Submitted Orders keep it." : "It will never start.") You can't undo this.</span>
+                            <button class="btn btn-primary" type="submit" aria-label="@(isLive ? $"End {promotion.Terms.Name} now" : $"Cancel {promotion.Terms.Name} now")">@(isLive ? "End it now" : "Cancel it now")</button>
+                            <a class="btn btn-secondary" asp-page="./Promotions" asp-route-status="@current">Keep it</a>
                         </form>
                     }
                     else
                     {
-                        <a class="btn btn-secondary" asp-page="./Promotions" asp-route-end="@promotion.Id"
-                           aria-label="End @promotion.Terms.Name">End</a>
+                        <a class="btn btn-secondary" asp-page="./Promotions" asp-route-status="@current" asp-route-end="@promotion.Id"
+                           aria-label="@(isLive ? $"End {promotion.Terms.Name} early" : $"Cancel {promotion.Terms.Name}")">@(isLive ? "End early" : "Cancel")</a>
                     }
                 </li>
             }
         </ul>
+    }
+    @if (Model.After is not null || Model.Promotions.Next is not null)
+    {
+        <nav class="pagination" aria-label="Promotion pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Promotions" asp-route-status="@current">First page</a>
+            }
+            @if (Model.Promotions.Next is not null)
+            {
+                <a asp-page="./Promotions" asp-route-status="@current" asp-route-after="@Model.Promotions.Next">Next page</a>
+            }
+        </nav>
     }
 </section>

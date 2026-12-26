@@ -32,7 +32,7 @@ internal sealed record NotSuppliedOrderLine(
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
 ///     is for. The times are in the reps' local time. CutOffAt is when a pending order is accepted, and null for any
-///     other. DespatchWindow is null when there is nothing to despatch.
+///     other. OrderedBy is the Master Location that ordered it for this branch, or null. DespatchWindow is null when there is nothing to despatch.
 /// </summary>
 internal sealed record HeadOfficeOrderDetails(
     int Id,
@@ -42,6 +42,7 @@ internal sealed record HeadOfficeOrderDetails(
     LocationOrderState State,
     DespatchProgress Despatched,
     string RepName,
+    string? OrderedBy,
     DateTimeOffset TakenAt,
     DateTimeOffset SubmittedAt,
     DateTimeOffset? AcceptedAt,
@@ -130,6 +131,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         o.Location.Town.County.Region.Name),
                     o.Location.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
                 RepName = o.Rep.Name,
+                OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 o.CapturedAtUtc,
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
@@ -174,6 +176,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             order.State,
             order.Despatched,
             order.RepName,
+            order.OrderedBy,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             BusinessCalendar.ToLocal(submittedAt),
             order.AcceptedAtUtc is { } acceptedAt ? BusinessCalendar.ToLocal(acceptedAt) : null,
@@ -199,7 +202,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .ThenBy(line => line.IsFree)
                     .ThenBy(line => line.IsReward)
             ],
-            offers.ConvertAll(offer => SavedOffer.From(offer, maySee: _ => true)));
+            SavedOffer.FromAll(offers, maySee: _ => true, [.. order.Lines.Select(line => line.Ordered)]));
     }
 
     private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()

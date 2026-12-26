@@ -6,6 +6,9 @@
     LocationDto location = Model.Hub.Location;
     string callName = Model.FollowUpOf is null ? "Call" : "follow-up Call";
     ViewData["Title"] = $"{(Model.IsReview ? "Check" : "Record")} a {callName} at {location.Name}";
+    string? saveAndOrder = Model.Hub.OrderableChain is { } orderable
+        ? $"Save Call, then {orderable.OrderAction.ToLowerInvariant()}"
+        : null;
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -57,14 +60,73 @@ else if (location.IsClosed)
         <input type="hidden" asp-for="FollowUpOf" />
         <input type="hidden" asp-for="Channel" />
         <input type="hidden" asp-for="PitchNotes" />
+        <input type="hidden" asp-for="VisitFor" />
+        <input type="hidden" asp-for="AsksVisitFor" />
+        @foreach (int id in Model.AddedRanges)
+        {
+            <input type="hidden" name="AddedRanges" value="@id" />
+        }
+        @foreach (int id in Model.RemovedRanges)
+        {
+            <input type="hidden" name="RemovedRanges" value="@id" />
+        }
         <p>The Call is not saved yet.</p>
         <dl class="summary">
             <dt>Channel</dt>
             <dd>In person</dd>
+            @if (Model.OneOffs.Length > 0)
+            {
+                <dt>What this visit was for</dt>
+                <dd>
+                    @if (Model.ChosenOneOff is { } visited)
+                    {
+                        <partial name="_OneOff" model="visited.OneOff" />
+                        <p class="source">Completes the one-off visit. The usual visit stays due.</p>
+                    }
+                    else
+                    {
+                        @:The usual visit
+                        <p class="source">@(Model.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</p>
+                    }
+                </dd>
+            }
             @if (!string.IsNullOrWhiteSpace(Model.PitchNotes))
             {
                 <dt>Pitch notes</dt>
                 <dd class="typed">@Model.PitchNotes.Trim()</dd>
+            }
+            @if (Model.Campaigns.Length > 0)
+            {
+                <dt>Campaign outcomes</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (CallCampaignDto campaign in Model.Campaigns)
+                        {
+                            CampaignOutcomeDto? outcome = Model.FindOutcome(campaign);
+                            <li>
+                                @campaign.Campaign.Name: <strong>@(outcome?.Name ?? "No outcome")</strong>
+                                <p class="source">@(outcome?.EffectText ?? "The visit stays due")</p>
+                            </li>
+                        }
+                    </ul>
+                </dd>
+            }
+            @if (Model.HasRangeChanges)
+            {
+                <dt>Range Review</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (int id in Model.AddedRanges)
+                        {
+                            <li>Add: <strong>@Model.DescribeRange(id)</strong></li>
+                        }
+                        @foreach (int id in Model.RemovedRanges)
+                        {
+                            <li>Remove: <strong>@Model.DescribeRange(id)</strong></li>
+                        }
+                    </ul>
+                    <p class="source">Subject to Head Office confirmation</p>
+                </dd>
             }
             @if (Model.Recorded.Any())
             {
@@ -146,8 +208,17 @@ else if (location.IsClosed)
                 <input type="hidden" name="@RecordCallModel.NoteField(i, nameof(RecordCallModel.CompetitorNote.ProductIds))" value="@productId" />
             }
         }
+        @foreach ((int campaignId, int? outcomeId) in Model.Outcomes)
+        {
+            <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
+        <input type="hidden" name="confirmed" value="true" />
         <div class="actions">
-            <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
+            <button class="btn btn-primary" type="submit">Save Call</button>
+            @if (saveAndOrder is not null)
+            {
+                <button class="btn btn-secondary" type="submit" name="thenBranches" value="true">@saveAndOrder</button>
+            }
             <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
                     asp-route-locationId="@location.Id">Change</button>
         </div>
@@ -187,12 +258,57 @@ else
                 <span id="pitch-error" asp-validation-for="PitchNotes"></span>
             </div>
         </section>
+        @if (Model.OneOffs.Length > 0)
+        {
+            <section class="card" id="visit-for">
+                <input type="hidden" name="AsksVisitFor" value="true" />
+                <fieldset class="choices outcome-choice" aria-describedby="visit-for-error" aria-invalid="@Invalid(nameof(Model.VisitFor))">
+                    <legend>What is this Call for?</legend>
+                    <span id="visit-for-error" asp-validation-for="VisitFor"></span>
+                    <p class="phone-only">A phone Call is not a visit, so every visit stays due.</p>
+                    @foreach (CallOneOffDto item in Model.OneOffs)
+                    {
+                        <label>
+                            <input type="radio" name="VisitFor" value="@item.OneOff.Id" checked="@(item.OneOff.Id == Model.OneOffId)" />
+                            <span>One-off visit@(item.OneOff.ReasonText is { } why ? $": {why}" : null) <small>@item.DueText<span class="in-person-only"> Only this visit is completed.</span></small></span>
+                        </label>
+                    }
+                    <label>
+                        <input type="radio" name="VisitFor" value="@RecordCallModel.UsualVisit" checked="@(Model.VisitFor == RecordCallModel.UsualVisit)" />
+                        <span>The usual visit <small class="in-person-only">@(Model.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</small></span>
+                    </label>
+                </fieldset>
+            </section>
+        }
+        @if (Model.Campaigns.Length > 0)
+        {
+            <section class="card" id="campaigns">
+                <h2>@(Model.Campaigns.Length == 1 ? "Campaign" : "Campaigns")</h2>
+                <p class="phone-only">A phone Call is not a visit, so the visit stays due whatever the outcome.</p>
+                @foreach (CallCampaignDto campaign in Model.Campaigns)
+                {
+                    <partial name="_OutcomeChoice" model="new OutcomeChoice(campaign.Campaign, campaign.DueText, campaign.Outcomes, Model.FindOutcome(campaign)?.Id)" />
+                }
+            </section>
+        }
+        @foreach ((int campaignId, int? outcomeId) in Model.Outcomes.Where(chosen => Model.Campaigns.All(campaign => campaign.Campaign.Id != chosen.Key)))
+        {
+            <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
+        @if (Model.ShowsRangeReview)
+        {
+            <partial name="_RangeReview" model="Model" />
+        }
         @* What the rep has recorded about a product stays in sight when they switch channel. *@
         <section class="card stock" id="stock">
             <h2>
                 <span class="in-person-only">Stock Check</span>
                 <span class="phone-only">Stock mentioned</span>
             </h2>
+            @if (Model.Hub.Chain is not null)
+            {
+                <p>Only what @location.Name has itself, not its branches.</p>
+            }
             <div class="in-person-only">
                 @if (Model.LastCheckedAt is { } checkedAt)
                 {
@@ -363,6 +479,10 @@ else
             <section class="card stock" id="draft-order">
                 <h2>Draft Order</h2>
                 <p>It is saved with the Call. Clearing Low or removing a product from the list above does not change it.</p>
+                @if (Model.Hub.Chain is not null)
+                {
+                    <p>It is for @location.Name itself, not for its branches.</p>
+                }
                 <ul class="products" role="list">
                     @for (int i = 0; i < Model.Order.Count; i++)
                     {
@@ -461,8 +581,15 @@ else
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
         }
-        <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
-        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
+        <p class="in-person-only">You check a summary before an in-person Call is saved.@(saveAndOrder is null ? null : " From there you can also go on to an order for the branches.")</p>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
+            @if (saveAndOrder is not null)
+            {
+                <button class="btn btn-secondary phone-only" type="submit" name="thenBranches" value="true"
+                        disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">@saveAndOrder</button>
+            }
+        </div>
     </form>
     <script src="~/js/low-stock.js" asp-append-version="true" defer></script>
 }

@@ -41,7 +41,7 @@ internal static class DraftOrderEndpoints
     // Lines leaves out the free rewards of offers, which Offers says.
     private sealed record SubmitOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
 
-    private sealed record ChangedOrder(int Id);
+    private sealed record ChangedOrder(int Id, IReadOnlyList<DraftOrderOffer> LostOffers);
 
     public static void MapDraftOrderEndpoints(this RouteGroupBuilder rep)
     {
@@ -212,7 +212,7 @@ internal static class DraftOrderEndpoints
 
     private static IResult Describe(DraftOrderResult result) => result.Status switch
     {
-        DraftOrderStatus.Done => Results.Ok(new ChangedOrder(result.OrderId!.Value)),
+        DraftOrderStatus.Done => Results.Ok(new ChangedOrder(result.OrderId!.Value, result.LostOffers ?? [])),
         DraftOrderStatus.NotFound => Results.NotFound(),
         DraftOrderStatus.Closed => Results.Conflict(),
         DraftOrderStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),

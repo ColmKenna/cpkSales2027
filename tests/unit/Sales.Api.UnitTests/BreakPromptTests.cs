@@ -63,7 +63,7 @@ public sealed class BreakPromptTests
         {
             decimal quantity = decimal.Parse(text, CultureInfo.InvariantCulture);
             return BreakPrompt.Find(product, quantity) is { } prompt
-                ? $"{prompt.MoreText(quantity)} {prompt.OfferText}"
+                ? $"{prompt.MoreText(quantity)} {prompt.OfferText(isInOffer: false)}"
                 : null;
         }
         finally

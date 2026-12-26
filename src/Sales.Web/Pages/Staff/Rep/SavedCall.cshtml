@@ -66,6 +66,35 @@
         }
     </section>
 }
+@if (call.RangeReview is { } review)
+{
+    <section class="card">
+        <h2>Range Review</h2>
+        @if (review.IsWaiting)
+        {
+            <p>Waiting for Head Office. Nothing changes for the chain until they confirm it.</p>
+        }
+        else
+        {
+            <p><strong>@review.StatusText</strong> by Head Office on @WaitingRangeProposalDto.Format(review.DecidedAt!.Value)</p>
+        }
+        <ul class="products" role="list">
+            @foreach (SavedRangeChangeDto change in review.Changes)
+            {
+                <li>
+                    <div>
+                        <div>@change.NameText</div>
+                        @if (change.RejectionReason is not null)
+                        {
+                            <div class="source">Reason: @change.RejectionReason</div>
+                        }
+                    </div>
+                    <strong>@change.OutcomeText</strong>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>@call.StockHeading</h2>
     @if (call.Stock.Length == 0)
@@ -106,6 +135,31 @@
         </ul>
     }
 </section>
+@if (call.OneOff is not null)
+{
+    <section class="card">
+        <h2>What this Call was for</h2>
+        <partial name="_OneOff" model="call.OneOff" />
+    </section>
+}
+@if (call.Outcomes.Length > 0)
+{
+    <section class="card">
+        <h2>Campaign outcomes</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOutcomeDto outcome in call.Outcomes)
+            {
+                <li>
+                    <div>
+                        <partial name="_Campaign" model="outcome.Campaign" />
+                        <div class="source">@outcome.EffectText</div>
+                    </div>
+                    <strong>@outcome.Name</strong>
+                </li>
+            }
+        </ul>
+    </section>
+}
 <section class="card">
     <h2>Order</h2>
     @if (call.Orders.Length == 0)

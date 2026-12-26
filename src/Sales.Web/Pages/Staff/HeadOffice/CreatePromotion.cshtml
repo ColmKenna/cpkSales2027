@@ -13,6 +13,7 @@
     <span aria-current="page">Create a promotion</span>
 </nav>
 <h1>Create a Buy X Get Y promotion</h1>
+<partial name="_PromotionOverlaps" model="Model.Overlaps" />
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -119,8 +120,8 @@
                 <span id="max-repeats-help" class="source">Without a limit, twice the quantity to buy gets twice the reward, and so on.</span>
                 <span id="max-repeats-error" asp-validation-for="MaxRepeats"></span>
             </div>
-            <p>It is live for every Customer as soon as you create it, until you end it. Its terms can't be changed afterwards.</p>
-            <button class="btn btn-primary" type="submit">Create promotion</button>
+            <partial name="_PromotionReach" model="Model.ReachFields" />
+            <partial name="_PromotionSubmit" model='new PromotionSubmit("Create promotion", Model.Overlaps)' />
         </form>
     </section>
 }

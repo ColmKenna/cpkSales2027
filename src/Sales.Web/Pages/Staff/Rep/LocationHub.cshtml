@@ -46,12 +46,45 @@ else if (Model.Hub.Closure is { Text: { } closed })
         @(specialist.IsPrimaryRep ? "You are also its Primary Rep." : $"Primary Rep: {specialist.PrimaryRep ?? "nobody yet"}.")
     </p>
 }
+@if (Model.Hub.Cover is { } cover)
+{
+    <div class="notice"><span><strong>@cover.FullText.</strong> Finish Draft Orders by then. The Location stays theirs.</span></div>
+}
+@if (Model.Hub.Handover is { } handover)
+{
+    <div class="notice">
+        <span>
+            @if (handover.IsVisitOpen)
+            {
+                <strong>@RepHandoverDto.FinishVisit.</strong>
+                @:@handover.OwnerText You can work here until you have made the visit.
+            }
+            else
+            {
+                <strong>You have made your last visit here.</strong>
+                @:@handover.OwnerText Finish Draft Orders today.
+            }
+        </span>
+    </div>
+}
 @if (Model.Hub.CanRecord)
 {
+    ChainDto? orderable = Model.Hub.OrderableChain;
     <p class="actions">
-        <a class="btn btn-primary" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
-        <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
+        @if (orderable is not null)
+        {
+            <a class="btn btn-primary" asp-page="./MultiBranchOrder" asp-route-locationId="@location.Id">@orderable.OrderAction</a>
+        }
+        <a class="btn @(orderable is null ? "btn-primary" : "btn-secondary")" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
+        <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">@(orderable is null ? "New Order" : "New Order for this Location")</a>
     </p>
+}
+else if (Model.Hub is { IsAssigned: false, HasChainOrders: true })
+{
+    <div class="alert alert-warning">
+        <strong>Not assigned to you</strong><br />
+        You can see what you recorded here, such as the Orders that you took for this branch at its Master Location.
+    </div>
 }
 else if (!Model.Hub.IsAssigned)
 {
@@ -59,6 +92,10 @@ else if (!Model.Hub.IsAssigned)
         <strong>No longer assigned to you</strong><br />
         You can still see the Calls and Orders that you recorded here.
     </div>
+}
+@if (Model.Hub.Chain is { } chain)
+{
+    <partial name="_Chain" model="chain" />
 }
 <section class="card">
     <h2>Details</h2>
@@ -74,6 +111,17 @@ else if (!Model.Hub.IsAssigned)
     else
     {
         <p>Main contact: <strong>None yet</strong></p>
+    }
+    @foreach (VisitDueDto due in Model.Hub.VisitsDue)
+    {
+        <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
+        <partial name="_Campaign" model="due.Campaign" />
+        <partial name="_OneOff" model="due.OneOff" />
+        @if (due.OneOff is { } oneOff && Model.Hub.CanRecord)
+        {
+            <p><a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-visitFor="@oneOff.Id"
+                  aria-label="Record Call for the one-off visit, @due.DeadlineText">Record Call for this visit</a></p>
+        }
     }
 </section>
 @if (Model.Hub.IsAssigned)
@@ -142,6 +190,7 @@ else if (!Model.Hub.IsAssigned)
                         </form>
                     </details>
                 }
+                <script src="~/js/read-position.js" asp-append-version="true" defer></script>
                 <script src="~/js/set-position.js" asp-append-version="true" defer></script>
             }
         }
@@ -169,6 +218,10 @@ else if (!Model.Hub.IsAssigned)
                         @if (activity.CallText is not null)
                         {
                             <h3>@activity.CallText</h3>
+                        }
+                        @if (activity.RangeReviewText is not null)
+                        {
+                            <p>@activity.RangeReviewText</p>
                         }
                         @foreach (RecordedOrderDto order in activity.Orders)
                         {

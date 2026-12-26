@@ -45,6 +45,11 @@
         </dd>
         <dt>Customer</dt>
         <dd><a asp-page="./CustomerDetails" asp-route-customerId="@order.Customer.Id">@order.Customer.Name</a></dd>
+        @if (order.OrderedBy is { } master)
+        {
+            <dt>Ordered by</dt>
+            <dd>@master, for this branch</dd>
+        }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @order.RepName</dd>
         <dt>Submitted</dt>
