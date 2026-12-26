@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226032336_AddCallOutcomes";
+    public override string LastMigrationId => "20261226035632_AddOneOffVisits";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1590,6 +1590,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
 
+                b.Property<int?>("OneOffVisitId")
+                    .HasColumnType("int");
+
                 b.Property<string>("PitchNotes")
                     .HasMaxLength(2000)
                     .HasColumnType("nvarchar(2000)");
@@ -1612,6 +1615,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("FollowUpOfId");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
@@ -2356,6 +2361,46 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("IsOneOff = 0");
 
                 b.ToTable("VisitDues");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
+            {
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("Key")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("ReasonTypeId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("SuggestedOn")
+                    .HasColumnType("date");
+
+                b.HasKey("VisitDueId");
+
+                b.HasIndex("Key")
+                    .IsUnique();
+
+                b.HasIndex("ReasonTypeId");
+
+                b.ToTable("VisitRequests");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>
@@ -3134,6 +3179,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("OneOffVisitId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
@@ -3478,6 +3528,24 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("LeftWith");
 
                 b.Navigation("RoutedTo");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.DueReasonType", "ReasonType")
+                    .WithMany()
+                    .HasForeignKey("ReasonTypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", "Visit")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Visits.VisitRequest", "VisitDueId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("ReasonType");
+
+                b.Navigation("Visit");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>

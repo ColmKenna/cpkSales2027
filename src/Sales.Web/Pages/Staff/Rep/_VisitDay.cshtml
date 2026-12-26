@@ -10,10 +10,14 @@
     @if (days.Length > 0)
     {
         <form method="post" asp-page-handler="Schedule" asp-route-week="@week" asp-route-view="@Model.Page.View">
-            <input type="hidden" name="locationId" value="@location.Location.Id" />
+            <input type="hidden" name="stop" value="@location.Stop" />
             <input type="hidden" name="from" value="@PlannerModel.Iso(Model.From)" />
             <label>
                 @(Model.From is null ? "Schedule on…" : "Move to…")
+                @if (location.OneOff is { SuggestedText: { } suggested })
+                {
+                    <small>@suggested</small>
+                }
                 <select name="day" required>
                     <option value="">Choose a day</option>
                     @foreach (DateOnly day in days)
@@ -24,7 +28,7 @@
                 </select>
             </label>
             <button class="btn btn-primary" type="submit"
-                    aria-label="@(Model.From is null ? "Schedule" : "Move") @location.Location.Name">@(Model.From is null ? "Schedule" : "Move")</button>
+                    aria-label="@(Model.From is null ? "Schedule" : "Move") @location.Name">@(Model.From is null ? "Schedule" : "Move")</button>
         </form>
     }
     else if (Model.From is null)
@@ -34,7 +38,7 @@
     @if (Model.From is { } scheduled)
     {
         <form method="post" asp-page-handler="Duration" asp-route-week="@week" asp-route-view="@Model.Page.View">
-            <input type="hidden" name="locationId" value="@location.Location.Id" />
+            <input type="hidden" name="stop" value="@location.Stop" />
             <input type="hidden" name="day" value="@PlannerModel.Iso(scheduled)" />
             <label>
                 Minutes for this visit@(location.Minutes is { } usual ? $" (usually {usual})" : null)
@@ -42,13 +46,13 @@
                        min="@LocationProfileRules.MinVisitMinutes" max="@LocationProfileRules.MaxVisitMinutes" />
             </label>
             <button class="btn btn-secondary" type="submit"
-                    aria-label="Save the minutes for @location.Location.Name">Save</button>
+                    aria-label="Save the minutes for @location.Name">Save</button>
         </form>
         <form method="post" asp-page-handler="Unschedule" asp-route-week="@week" asp-route-view="@Model.Page.View">
-            <input type="hidden" name="locationId" value="@location.Location.Id" />
+            <input type="hidden" name="stop" value="@location.Stop" />
             <input type="hidden" name="from" value="@PlannerModel.Iso(scheduled)" />
             <button class="btn btn-secondary" type="submit"
-                    aria-label="Take @location.Location.Name off this day">Take off this day</button>
+                    aria-label="Take @location.Name off this day">Take off this day</button>
         </form>
     }
 </div>

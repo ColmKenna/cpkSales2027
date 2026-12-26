@@ -106,6 +106,13 @@
         </ul>
     }
 </section>
+@if (call.OneOff is not null)
+{
+    <section class="card">
+        <h2>What this Call was for</h2>
+        <partial name="_OneOff" model="call.OneOff" />
+    </section>
+}
 @if (call.Outcomes.Length > 0)
 {
     <section class="card">
