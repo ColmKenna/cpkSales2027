@@ -107,14 +107,6 @@ internal sealed class VisitDue
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
 
-    /// <summary>
-    ///     The latest result of a campaign's visit from its Outcome List, or null while a rep has not recorded one. With an
-    ///     outcome that doesn't complete the visit, it is still open.
-    /// </summary>
-    public int? OutcomeId { get; set; }
-
-    public CampaignOutcome? Outcome { get; init; }
-
     /// <summary>The manager who cancelled this one-off, or null when it was cancelled because the location closed.</summary>
     public string? CancelledById { get; set; }
 
@@ -198,9 +190,28 @@ internal static class VisitDueQueries
     /// <summary>
     ///     The recurring visits that a visit to a location on a day completes: those that were open, and one that was
     ///     marked as missed too early, because its last day had not passed. A one-off needs more than that: a campaign's
-    ///     asks for an outcome.
+    ///     asks for an outcome, see <see cref="CampaignVisitsOn" />.
     /// </summary>
     public static IQueryable<VisitDue> VisitDuesMadeOn(this OrderingDbContext db, int locationId, DateOnly day) =>
-        db.VisitDues.Where(due => due.LocationId == locationId && !due.IsOneOff && due.StartsOn <= day &&
+        db.VisitDues.Where(due => due.LocationId == locationId && !due.IsOneOff).WaitingOn(day);
+
+    /// <summary>
+    ///     The visits of campaigns that a call to a location on a day can have an outcome for, whoever makes them. A visit
+    ///     to the location completes those that get an outcome which does that.
+    /// </summary>
+    public static IQueryable<VisitDue> CampaignVisitsOn(this OrderingDbContext db, int locationId, DateOnly day) =>
+        db.VisitDues.Where(due => due.LocationId == locationId && due.CampaignId != null).WaitingOn(day);
+
+    /// <summary>Marks visits as made on a call, those that were marked as missed too early included.</summary>
+    public static Task<int> CompleteAsync(
+        this IQueryable<VisitDue> visits, int callId, CancellationToken cancellationToken) =>
+        visits.ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.State, VisitDueState.Done)
+                .SetProperty(d => d.CallId, callId)
+                .SetProperty(d => d.MissedReason, (string?)null),
+            cancellationToken);
+
+    private static IQueryable<VisitDue> WaitingOn(this IQueryable<VisitDue> visits, DateOnly day) =>
+        visits.Where(due => due.StartsOn <= day &&
             (due.State == VisitDueState.Open || (due.State == VisitDueState.Missed && due.EndsOn >= day)));
 }

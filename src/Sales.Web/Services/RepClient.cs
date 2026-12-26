@@ -282,6 +282,19 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
 
+    /// <summary>
+    ///     Reads the campaigns that a call can have an outcome for today, at a location that the signed-in rep has now.
+    /// </summary>
+    /// <param name="chosenIds">The outcomes that the rep chose. The answer has their campaigns even if the visit is not waiting.</param>
+    internal Task<ApiCallResult<CallCampaignDto[]>> GetCallCampaignsAsync(
+        int locationId, IEnumerable<int> chosenIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CallCampaignDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/campaigns"),
+                chosenIds.Select(id => KeyValuePair.Create(
+                    "outcomeId", (string?)id.ToString(CultureInfo.InvariantCulture)))),
+            cancellationToken);
+
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
         int locationId, int callId, CancellationToken cancellationToken) =>

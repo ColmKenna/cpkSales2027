@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Sales.Web.Services;
 
 /// <summary>A kind of reason for asking for a visit.</summary>
@@ -67,6 +69,36 @@ public sealed record CampaignFilterDto(
 public sealed record CampaignOutcomeDto(string Name, bool CompletesVisit, int? Id = null)
 {
     public string EffectText => CompletesVisit ? "Completes the visit" : "The visit stays due";
+}
+
+/// <summary>A campaign that a call to a location can have an outcome for.</summary>
+/// <param name="EndsOn">When its visit there is due.</param>
+/// <param name="RoutedTo">Who makes the visit instead of the location's rep. Null when that is the location's rep or the reader.</param>
+/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't have an outcome for it any more.</param>
+public sealed record CallCampaignDto(
+    CampaignDto Campaign,
+    DateOnly EndsOn,
+    bool IsOverdue,
+    string? RoutedTo,
+    bool IsWaiting,
+    CampaignOutcomeDto[] Outcomes)
+{
+    /// <summary>Such as "Due by Fri 16 Oct 2026. Aoife makes this visit."</summary>
+    public string DueText =>
+        $"{(IsOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(EndsOn)}." +
+        (RoutedTo is null ? null : $" {RoutedTo} makes this visit.");
+}
+
+/// <summary>The outcomes of one campaign to choose from on a call.</summary>
+/// <param name="Note">What to know about the campaign's visit.</param>
+/// <param name="ChosenId">Null for no outcome.</param>
+public sealed record OutcomeChoice(CampaignDto Campaign, string Note, CampaignOutcomeDto[] Outcomes, int? ChosenId)
+{
+    /// <summary>The name of the form field that has the choice.</summary>
+    public string Field => FieldFor(Campaign.Id);
+
+    public static string FieldFor(int campaignId) =>
+        string.Create(CultureInfo.InvariantCulture, $"Outcomes[{campaignId}]");
 }
 
 /// <param name="AssignsLocation">Whether the rep becomes the location's Primary Rep, because it has none.</param>

@@ -273,6 +273,10 @@ internal sealed class CampaignStore(
             .Select(due => new
             {
                 Due = due,
+                OutcomeId = db.CallOutcomes.Where(outcome => outcome.VisitDueId == due.Id)
+                    .OrderByDescending(outcome => outcome.CallId)
+                    .Select(outcome => (int?)outcome.OutcomeId)
+                    .FirstOrDefault(),
                 CallRepId = db.Calls.Where(call => call.Id == due.CallId).Select(call => call.RepId).FirstOrDefault(),
 
                 // As VisitCovers.VisitsOf says.
@@ -282,7 +286,7 @@ internal sealed class CampaignStore(
             })
             .ToDictionaryAsync(
                 visit => visit.Due.LocationId,
-                visit => (visit.Due, RepId: visit.Due.State switch
+                visit => (visit.Due, visit.OutcomeId, RepId: visit.Due.State switch
                 {
                     VisitDueState.Done => visit.CallRepId ?? visit.MakerId,
                     VisitDueState.Missed => visit.Due.SettledById ?? visit.MakerId,
@@ -309,7 +313,7 @@ internal sealed class CampaignStore(
                 .ToListAsync(cancellationToken),
             locations.ConvertAll(row =>
             {
-                (VisitDue due, string? repId) = visits[row.Location.Id];
+                (VisitDue due, int? outcomeId, string? repId) = visits[row.Location.Id];
                 return new CampaignVisit(
                     due.Id,
                     row.Customer,
@@ -320,7 +324,7 @@ internal sealed class CampaignStore(
                     due.State,
                     due.State == VisitDueState.Open && due.EndsOn < today,
                     due.State == VisitDueState.Open && due.ScheduledOn >= today ? due.ScheduledOn : null,
-                    due.OutcomeId,
+                    outcomeId,
                     due.MissedReason,
                     due.CancelledById is not null);
             }));

@@ -27,6 +27,12 @@ internal sealed record SavedCompetitorNote(
     IReadOnlyList<SavedProduct?> Products,
     IReadOnlyList<string>? CategoryPath);
 
+/// <summary>What a rep recorded on a call about a campaign.</summary>
+/// <param name="CompletedVisit">Whether the campaign's visit was made on this call. A correction keeps it that way.</param>
+/// <param name="Choices">The campaign's Outcome List, which a correction can choose from.</param>
+internal sealed record SavedOutcome(
+    CampaignSummary Campaign, int OutcomeId, bool CompletedVisit, IReadOnlyList<CampaignOutcomeSummary> Choices);
+
 /// <summary>
 ///     A call that another one is linked to. RepName is who recorded it, or null when the reader did. At is in the
 ///     reps' local time.
@@ -51,6 +57,7 @@ internal sealed record SavedCallRecord(
     string? PitchNotes,
     IReadOnlyList<SavedStockLine> Stock,
     IReadOnlyList<SavedCompetitorNote> CompetitorNotes,
+    IReadOnlyList<SavedOutcome> Outcomes,
     IReadOnlyList<RecordedOrder> Orders,
     bool IsFollowUp,
     LinkedCall? Original,
@@ -255,6 +262,21 @@ internal sealed class SavedRecordStore(
             .OrderBy(order => order.Id)
             .Select(order => new RecordedOrder(order.Id, order.State, order.Despatched))
             .ToListAsync(cancellationToken);
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        List<SavedOutcome> outcomes = await (
+                from outcome in db.CallOutcomes.AsNoTracking()
+                where outcome.CallId == callId
+                join due in db.VisitDues on outcome.VisitDueId equals due.Id
+                orderby due.EndsOn, due.Id
+                select new SavedOutcome(
+                    campaigns.First(campaign => campaign.Id == due.CampaignId),
+                    outcome.OutcomeId,
+                    due.CallId == callId,
+                    db.CampaignOutcomes.Where(choice => choice.CampaignId == due.CampaignId)
+                        .OrderBy(choice => choice.Position)
+                        .Select(choice => new CampaignOutcomeSummary(choice.Id, choice.Name, choice.CompletesVisit))
+                        .ToList()))
+            .ToListAsync(cancellationToken);
         var linked = await db.Calls.AsNoTracking()
             .Where(c => (c.Id == call.FollowUpOfId || c.FollowUpOfId == callId) && (isAssigned || c.RepId == repId))
             .OrderBy(c => c.CapturedAtUtc)
@@ -298,6 +320,7 @@ internal sealed class SavedRecordStore(
                     [.. InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
                     note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
             ],
+            outcomes,
             orders,
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),

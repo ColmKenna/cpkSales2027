@@ -1250,6 +1250,20 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     color: #6b3fa0;
 }
 
+/* What a rep records for a campaign on a Call, one outcome to a line. */
+.outcome-choice {
+    flex-direction: column;
+    gap: 0;
+}
+
+.outcome-choice .about {
+    margin-bottom: .5rem;
+}
+
+.outcome-choice small {
+    display: block;
+}
+
 /* The locations of a new campaign, with who visits each at the end of its line. */
 .campaign-locations .choices + .choices {
     margin-top: 1.5rem;

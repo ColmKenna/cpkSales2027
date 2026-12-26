@@ -90,6 +90,18 @@ internal sealed class CampaignOutcome
     public required bool CompletesVisit { get; init; }
 }
 
+/// <summary>What a rep recorded on a call about the visit of a campaign. The visit can be open still.</summary>
+internal sealed class CallOutcome
+{
+    public int CallId { get; init; }
+    public required int VisitDueId { get; init; }
+
+    /// <summary>One of the campaign's.</summary>
+    public required int OutcomeId { get; set; }
+
+    public CampaignOutcome Outcome { get; init; } = null!;
+}
+
 /// <summary>A Due Reason Type to choose, or to show with a reason.</summary>
 internal sealed record DueReasonTypeSummary(int Id, string Name, DueReasonIcon Icon, DueReasonColour Colour);
 

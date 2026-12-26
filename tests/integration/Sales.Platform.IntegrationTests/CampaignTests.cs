@@ -178,18 +178,14 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         StaffSite.Account aoife = await AddSpecialistAsync(area, "Aoife");
         using HttpClient browser = Manager(), specialist = site.Browser(aoife);
         string address = await CreateAsync(browser, area, [(area.Owned, area.Colm), (area.Unassigned, aoife)]);
-        await WithDbAsync(async db =>
-        {
-            // What recording an outcome on a Call will do.
-            VisitDue visit = await db.VisitDues.SingleAsync(due => due.LocationId == area.Owned);
-            visit.State = VisitDueState.Done;
-            visit.OutcomeId = await db.VisitCampaigns.Where(campaign => campaign.Id == visit.CampaignId)
-                .SelectMany(campaign => campaign.Outcomes)
-                .Where(outcome => outcome.CompletesVisit)
-                .Select(outcome => outcome.Id)
-                .SingleAsync();
-            return await db.SaveChangesAsync();
-        });
+        using (HttpClient colm = site.Api(area.Colm))
+            await AssertStatusAsync(HttpStatusCode.OK, colm.PostAsJsonAsync(
+                $"/api/v1/staff/rep/locations/{area.Owned}/calls",
+                new
+                {
+                    submissionId = Guid.NewGuid(), channel = "InPerson",
+                    outcomeIds = new[] { await OutcomeAsync(area.Owned, "Accepted") }
+                }));
         int open = await VisitIdAsync(area.Unassigned), done = await VisitIdAsync(area.Owned);
 
         string page = await ReadAsync(browser, address);
@@ -242,6 +238,76 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
 
         Task<DateOnly> DueByAsync() => WithDbAsync(db =>
             db.VisitDues.Where(due => due.Id == open).Select(due => due.EndsOn).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Should_AskForTheOutcome_When_TheRepRecordsACall()
+    {
+        Area area = await AddAreaAsync();
+        using HttpClient browser = Manager(), rep = site.Browser(area.Colm), api = site.Api(area.Colm);
+        string address = await CreateAsync(browser, area, [(area.Owned, area.Colm)]);
+        int campaign = int.Parse(address.Split('/')[^1], CultureInfo.InvariantCulture);
+        int accepted = await OutcomeAsync(area.Owned, "Accepted"), closed = await OutcomeAsync(area.Owned, "Closed");
+        string location = $"/rep/locations/{area.Owned}", page = $"{location}/calls/new", field = $"Outcomes[{campaign}]";
+        string form = await ReadAsync(rep, page);
+        Assert.Contains(@"What was the outcome of ""Autumn range launch""?", form);
+        Assert.Contains("Range launch: New sun care", form);
+        Assert.Contains($@"name=""{field}"" value="""" checked", form);
+        Assert.Contains("Accepted Completes the visit", Text(form));
+        Assert.Contains("Closed The visit stays due", Text(form));
+
+        // Without an outcome the summary says what that means, and with one it is enough to save.
+        string[] ids = [$"{Guid.NewGuid()}", $"{Guid.NewGuid()}"];
+        Assert.Contains("A campaign outcome is enough too.", await PostPageAsync(rep, page, form, Call(ids[0], "InPerson", "")));
+        Assert.Contains("Autumn range launch: No outcome The visit stays due", Text(await PostPageAsync(
+            rep, page, form, [.. Call(ids[0], "InPerson", ""), ("PitchNotes", "Pitched")])));
+        string summary = await PostPageAsync(rep, page, form, Call(ids[0], "InPerson", $"{closed}"));
+        Assert.Contains("Autumn range launch: Closed The visit stays due", Text(summary));
+        Assert.Contains($@"name=""{field}"" value=""{closed}""", summary);
+        string changing = await PostPageAsync(rep, $"{page}?handler=Edit", summary, Call(ids[0], "InPerson", $"{closed}"));
+        Assert.Contains($@"name=""{field}"" value=""{closed}"" checked", changing);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            rep, page, summary, [.. Call(ids[0], "InPerson", $"{closed}"), ("confirmed", "true")]));
+        Assert.Contains("0 of 1 done", await ReadAsync(browser, address));
+        Assert.Contains("Outcome: Closed", Text(await ReadAsync(browser, address)));
+
+        // The rep corrects it, which completes the visit while another form is still open.
+        string saved = $"{location}/calls/{await WithDbAsync(db => db.Calls.Where(call => call.LocationId == area.Owned).Select(call => call.Id).SingleAsync())}";
+        Assert.Contains("Closed", await ReadAsync(rep, saved));
+        Assert.Contains("This Call did not complete the visit.", await ReadAsync(rep, saved));
+        string edit = await ReadAsync(rep, $"{saved}/edit");
+        Assert.Contains($@"name=""{field}"" value=""{closed}"" checked", edit);
+        Assert.Contains("A saved Call cannot be deleted", await PostPageAsync(
+            rep, $"{saved}/edit", edit, ("Revision", "0"), ("Channel", "InPerson"), (field, "")));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            rep, $"{saved}/edit", edit, ("Revision", "0"), ("Channel", "InPerson"), (field, $"{accepted}")));
+        Assert.Contains("This Call completed the visit.", await ReadAsync(rep, saved));
+        Assert.Contains("It stays done, whatever you choose here.", await ReadAsync(rep, $"{saved}/edit"));
+        Assert.Contains("1 of 1 done", await ReadAsync(browser, address));
+
+        string refused = await PostPageAsync(
+            rep, page, summary, [.. Call(ids[1], "InPerson", $"{accepted}"), ("confirmed", "true"), ("PitchNotes", "Pitched")]);
+        Assert.Contains(@"The visit for ""Autumn range launch"" was made or cancelled since", refused);
+        Assert.DoesNotContain(field, refused);
+        Assert.Contains("Pitched</textarea>", refused);
+        Assert.DoesNotContain("What was the outcome of", await ReadAsync(rep, page));
+
+        // The API holds to the same rules.
+        string calls = $"/api/v1/staff{location}/calls";
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, api.PostAsJsonAsync(
+            calls, new { submissionId = Guid.NewGuid(), channel = "Phone", outcomeIds = new[] { accepted } }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+            calls, new { submissionId = Guid.NewGuid(), channel = "Phone", outcomeIds = new[] { accepted, accepted } }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"/api/v1/staff{saved}", new
+        {
+            revision = 1, channel = "InPerson", pitchNotes = (string?)null, stock = Array.Empty<object>(),
+            competitorNotes = Array.Empty<object>()
+        }));
+        using HttpClient other = site.Api(AddRep("Aoife"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, other.GetAsync($"/api/v1/staff{location}/campaigns"));
+
+        (string, string)[] Call(string id, string channel, string outcome) =>
+            [("SubmissionId", id), ("Channel", channel), (field, outcome)];
     }
 
     [Fact]
@@ -387,6 +453,12 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
             .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
             .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
     ];
+
+    private Task<int> OutcomeAsync(int shop, string name) => WithDbAsync(db => db.CampaignOutcomes
+        .Where(outcome => outcome.Name == name &&
+            db.VisitDues.Any(due => due.LocationId == shop && due.CampaignId == outcome.CampaignId))
+        .Select(outcome => outcome.Id)
+        .SingleAsync());
 
     private Task<int> CountVisitsAsync(Area area) => WithDbAsync(db =>
         db.VisitDues.CountAsync(due => due.LocationId == area.Owned || due.LocationId == area.Unassigned));
