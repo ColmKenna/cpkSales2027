@@ -36,7 +36,8 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
                 PendingOrders = db.LocationOrders.Count(
                     order => order.LocationId == l.Id && order.State == LocationOrderState.Pending),
                 OpenVisits = db.VisitDues.Count(
-                    due => due.LocationId == l.Id && due.State == VisitDueState.Open && due.StartsOn <= today)
+                    due => due.LocationId == l.Id && due.State == VisitDueState.Open &&
+                        (due.StartsOn <= today || due.IsOneOff))
             })
             .SingleOrDefaultAsync(cancellationToken);
         return state is null
@@ -74,13 +75,13 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
                     .ExecuteUpdateAsync(
                         order => order.SetProperty(o => o.Revision, o => o.Revision + 1), cancellation);
 
-                // A visit whose period has not begun was never due, so nothing is left of it.
+                // A recurring visit whose period has not begun was never due, so nothing is left of it.
                 DateOnly today = _calendar.Today;
                 await db.VisitDues
                     .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open &&
-                        due.StartsOn > today)
+                        !due.IsOneOff && due.StartsOn > today)
                     .ExecuteDeleteAsync(cancellation);
-                await db.OpenVisitDues(locationId, today)
+                await db.VisitDues.Where(due => due.LocationId == locationId && due.State == VisitDueState.Open)
                     .ExecuteUpdateAsync(
                         due => due.SetProperty(d => d.State, VisitDueState.Cancelled), cancellation);
             }

@@ -4,7 +4,7 @@ using Sales.Api.Data;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     Keeps the visits that are due in step with how often each location should be visited. Visits that are done,
+///     Keeps the recurring visits in step with how often each location should be visited. Those that are done,
 ///     cancelled, missed or overdue stay as they are, and no visit is made for a period that has already ended.
 /// </summary>
 internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvider)
@@ -21,7 +21,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         return await db.VisitDues.AsNoTracking()
             .Where(due => due.LocationId == locationId && (due.State == VisitDueState.Open || due.EndsOn >= today))
             .OrderBy(due => due.StartsOn)
-            .Summarize(today, readerId: null)
+            .Summarize(db, today, readerId: null)
             .ToListAsync(cancellationToken);
     }
 
@@ -115,7 +115,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         planned.RemoveAll(visit => visit.Day < _calendar.Today);
         if (planned.Count > 0)
         {
-            await db.VisitDues.Where(due => due.LocationId == locationId).LoadAsync(cancellationToken);
+            await db.VisitDues.Where(due => due.LocationId == locationId && !due.IsOneOff).LoadAsync(cancellationToken);
             foreach ((DateOnly day, DateTimeOffset? setAtUtc, int? sequenceNumber, int? minutes) in planned)
                 if (db.VisitDues.Local.SingleOrDefault(due =>
                         due.LocationId == locationId && due.StartsOn <= day && due.PeriodEndsOn >= day &&
@@ -169,7 +169,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         DateOnly earliest = today.AddDays(-LocationProfileRules.MaxVisitEveryWeeks * 7);
         ILookup<int, VisitDue> dues = (await db.VisitDues
                 .Where(due => due.LocationId >= firstLocationId && due.LocationId <= lastLocationId &&
-                    due.StartsOn >= earliest)
+                    !due.IsOneOff && due.StartsOn >= earliest)
                 .ToListAsync(cancellationToken))
             .ToLookup(due => due.LocationId);
 

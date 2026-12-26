@@ -18,7 +18,7 @@ internal sealed class VisitCover
     public required string RepId { get; init; }
     public required string RepName { get; init; }
 
-    /// <summary>The rep who has the visit and is off: the owner, or the one it was left with.</summary>
+    /// <summary>The rep who has the visit and is off: the owner, or the one it was left with or routed to.</summary>
     public required string AbsentRepId { get; init; }
     public required string AbsentRepName { get; init; }
 
@@ -67,13 +67,13 @@ internal static class VisitCovers
 
     /// <summary>
     ///     The visits that a rep has, whoever covers them: those at the locations that they own, without the ones that were
-    ///     left with an earlier owner, and those that were left with them.
+    ///     left with an earlier owner or routed to somebody else, and those that were left with them or routed to them.
     /// </summary>
     public static IQueryable<VisitDue> VisitsHeldBy(this OrderingDbContext db, string repId)
     {
         IQueryable<LocationOwner> owned = db.OwnersNow().Where(owner => owner.RepId == repId);
-        return db.VisitDues.AsNoTracking().Where(due => due.LeftWithId == repId ||
-            (due.LeftWithId == null && owned.Any(own => own.Location.Id == due.LocationId)));
+        return db.VisitDues.AsNoTracking().Where(due => due.LeftWithId == repId || due.RoutedToId == repId ||
+            (due.LeftWithId == null && due.RoutedToId == null && owned.Any(own => own.Location.Id == due.LocationId)));
     }
 
     /// <summary>
@@ -85,8 +85,8 @@ internal static class VisitCovers
         where visit.Decision == AbsenceDecision.Cover
         join due in db.VisitDues on visit.VisitDueId equals due.Id
         where due.State != VisitDueState.Cancelled &&
-            (due.LeftWithId == visit.Absence.RepId ||
-                (due.LeftWithId == null && db.OwnersNow().Any(owner =>
+            (due.LeftWithId == visit.Absence.RepId || due.RoutedToId == visit.Absence.RepId ||
+                (due.LeftWithId == null && due.RoutedToId == null && db.OwnersNow().Any(owner =>
                     owner.Location.Id == due.LocationId && owner.RepId == visit.Absence.RepId)))
         select new VisitCover
         {

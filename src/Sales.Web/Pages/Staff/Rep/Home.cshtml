@@ -109,6 +109,10 @@
                         {
                             <div>Visit due: @visit.Due.DeadlineText</div>
                         }
+                        @foreach (CampaignDto campaign in visit.Campaigns)
+                        {
+                            <partial name="_Campaign" model="campaign" />
+                        }
                         @if (visit.Activity is { } activity)
                         {
                             <partial name="_RecordedActivity" model="activity" />
@@ -168,6 +172,7 @@
                     <div>@visit.Customer, @visit.Town</div>
                     <div><strong>@RepCoverDto.Describe(visit.ForRepName)</strong> until @VisitDueDto.Format(visit.CoverEndsOn)</div>
                     <div>Visit due: @visit.Due.DeadlineText · @visit.DayText</div>
+                    <partial name="_Campaign" model="visit.Due.Campaign" />
                 </li>
             }
         </ul>
@@ -186,6 +191,7 @@
                     <div>@visit.Customer, @visit.Town</div>
                     <div>@RepHandoverDto.DescribeOwner(visit.OwnerName)</div>
                     <div>Visit due: @visit.Due.DeadlineText · @visit.DayText</div>
+                    <partial name="_Campaign" model="visit.Due.Campaign" />
                 </li>
             }
         </ul>

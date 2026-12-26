@@ -24,6 +24,10 @@
     <div class="alert alert-warning" id="late-visit" role="alert">
         <strong>@late.Location @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
         @PlannerDto.Name(late.Day) is after that. Nothing is saved yet.
+        @foreach (CampaignDto campaign in late.LateFor)
+        {
+            <partial name="_Campaign" model="campaign" />
+        }
     </div>
     <form method="post" class="actions" asp-page-handler="Schedule" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View">
         <input type="hidden" name="locationId" value="@late.LocationId" />
@@ -66,7 +70,7 @@
                         }
                         else if (visit.MissedDeadline is { } deadline)
                         {
-                            <br /><small>@(deadline < planner.Today ? "Was due" : "Due") by @VisitDueDto.Format(deadline). The new day is after that.</small>
+                            <br /><small>@(deadline < planner.Today ? "Was due" : "Due") by @VisitDueDto.Format(deadline). The new day is after that.@(string.Concat(visit.LateFor.Select(campaign => $" {campaign.Name}{(campaign.ReasonText is { } reason ? $" ({reason})" : "")} is late then.")))</small>
                         }</span>
                     </label>
                     @if (visit is { CanMove: true, MissedDeadline: not null })
@@ -127,6 +131,10 @@
                                     @foreach (string handover in location.HandoverTexts)
                                     {
                                         <div><strong>@handover</strong></div>
+                                    }
+                                    @foreach (CampaignDto campaign in location.CampaignsOn(day))
+                                    {
+                                        <partial name="_Campaign" model="campaign" />
                                     }
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
                                        aria-label="Open @location.Location.Name">Open Location</a>

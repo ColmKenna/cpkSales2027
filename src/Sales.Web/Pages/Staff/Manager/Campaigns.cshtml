@@ -1,0 +1,59 @@
+@page "/manager/campaigns"
+@model Sales.Web.Pages.Staff.Manager.CampaignsModel
+@{
+    ViewData["Title"] = "Visit campaigns";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <span aria-current="page">Campaigns</span>
+</nav>
+<h1>Visit campaigns</h1>
+<p>A campaign asks for a visit at many Locations at once, such as for a range launch.</p>
+<section class="card">
+    <h2 id="campaigns-heading">Campaigns</h2>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./NewCampaign">Create a campaign</a>
+    </div>
+    @if (Model.Listed.Items.Length == 0)
+    {
+        <p>There are no campaigns @(Model.After is null ? "yet" : "before these").</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="campaigns-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Campaign</th>
+                        <th scope="col">Due Window</th>
+                        <th scope="col">Visits</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (CampaignListItemDto campaign in Model.Listed.Items)
+                    {
+                        <tr>
+                            <td class="cell-wrap"><a asp-page="./CampaignDetails" asp-route-id="@campaign.Id">@campaign.Name</a></td>
+                            <td>@campaign.WindowText</td>
+                            <td>@campaign.Visits</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Model.After is not null || Model.Listed.Next is not null)
+    {
+        <nav class="pagination" aria-label="Campaign pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./Campaigns">First page</a>
+            }
+            @if (Model.Listed.Next is not null)
+            {
+                <a asp-page="./Campaigns" asp-route-after="@Model.Listed.Next">Next page</a>
+            }
+        </nav>
+    }
+</section>

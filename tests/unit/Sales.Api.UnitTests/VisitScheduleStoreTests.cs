@@ -53,7 +53,8 @@ public sealed class VisitScheduleStoreTests : IAsyncLifetime
         // The second visit has begun by then, and the third has not.
         ScheduleVisitResult late = await SetDayAsync(null, 20);
         Assert.Equal(
-            new ScheduleVisitResult(ScheduleVisitStatus.Late, "Murphy's", Oct(18)), late);
+            new ScheduleVisitResult(ScheduleVisitStatus.Late, "Murphy's", Oct(18)), late with { Campaigns = null });
+        Assert.Empty(late.Campaigns!);
         Assert.Equal([null, null, null], await DaysAsync());
 
         Assert.Equal(ScheduleVisitStatus.Saved, (await SetDayAsync(null, 20, isLateConfirmed: true)).Status);

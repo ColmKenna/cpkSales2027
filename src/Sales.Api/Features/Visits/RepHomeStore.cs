@@ -25,8 +25,8 @@ internal sealed record RecordedActivity(
     IReadOnlyList<RecordedOrder> Orders);
 
 /// <summary>
-///     A location that the rep planned to visit today. One Call completes everything that is open there, so it is one
-///     visit however many visits due that is.
+///     A location that the rep planned to visit today. They go there once, so it is one visit however many visits due that
+///     is.
 /// </summary>
 /// <param name="Due">The one with the first deadline.</param>
 /// <param name="CoverForRepName">Who has the visit and is off, when the rep covers it. Otherwise null.</param>
@@ -34,6 +34,7 @@ internal sealed record RecordedActivity(
 /// <param name="MadeAt">When the visit was made, in the reps' local time, or null while it is still to be made.</param>
 /// <param name="MadeBy">Who made it, or null when the rep did or nobody has.</param>
 /// <param name="Activity">The rep's own call that completed it, with its orders. Otherwise null.</param>
+/// <param name="Campaigns">The campaigns that the rep has still to visit for, first deadline first.</param>
 internal sealed record TodaysVisit(
     int LocationId,
     string Location,
@@ -44,15 +45,16 @@ internal sealed record TodaysVisit(
     bool IsLeft,
     DateTimeOffset? MadeAt,
     string? MadeBy,
-    RecordedActivity? Activity);
+    RecordedActivity? Activity,
+    IReadOnlyList<CampaignSummary> Campaigns);
 
 /// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
 /// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
 internal sealed record RepDay(
     DateOnly Date, IReadOnlyList<TodaysVisit> Visits, IReadOnlyList<RecordedActivity> Activities);
 
-/// <summary>A location of the rep's own with a visit that is overdue or due soon.</summary>
-/// <param name="Due">The one with the first deadline. One Call completes them all.</param>
+/// <summary>A visit of the rep's that is overdue or due soon: a location's recurring visits together, or one of a campaign.</summary>
+/// <param name="Due">The one with the first deadline. One Call completes all the recurring ones.</param>
 /// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
 internal sealed record UpcomingVisit(
     int LocationId,
@@ -103,6 +105,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
         DateTimeOffset end = BusinessCalendar.StartOf(today.AddDays(1));
 
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         var visits = await (
                 from due in db.VisitsToday(repId, today)
                 join location in db.Locations on due.LocationId equals location.Id
@@ -123,7 +126,9 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                         due.State,
                         due.State == VisitDueState.Open && due.EndsOn < today,
                         null,
-                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null),
+                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
+                        null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)),
                     CoverForRepName = covers.Where(cover => cover.VisitDueId == due.Id)
                         .Select(cover => cover.AbsentRepName).FirstOrDefault(),
                     IsLeft = due.LeftWithId == repId,
@@ -224,15 +229,20 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                     visit.IsLeft,
                     visit.Made is { } made ? BusinessCalendar.ToLocal(made.CapturedAtUtc) : null,
                     visit.Made?.RepId == repId ? null : visit.Made?.RepName,
-                    activities[true].FirstOrDefault(activity => activity.CallId == visit.CallId)))
+                    activities[true].FirstOrDefault(activity => activity.CallId == visit.CallId),
+                    [
+                        .. visits.Where(other =>
+                                other.LocationId == visit.LocationId && other.Due.State == VisitDueState.Open)
+                            .Select(other => other.Due.Campaign).OfType<CampaignSummary>()
+                    ]))
             ],
             [.. activities[false].OrderBy(activity => activity.At)]);
     }
 
     /// <summary>
-    ///     Lists the rep's own locations with a visit that is overdue, or due soon and can be made already, first deadline
-    ///     first. Those that they cover or that were left with them have lists of their own, and those that they visit
-    ///     today are in <see cref="ReadTodayAsync" />.
+    ///     Lists the rep's visits that are overdue, or due soon and can be made already, first deadline first. Those that
+    ///     they cover or that were left with them have lists of their own, and those that they make today are in
+    ///     <see cref="ReadTodayAsync" />. Recurring visits at one location are one line, and each campaign has its own.
     /// </summary>
     public async Task<IReadOnlyList<UpcomingVisit>> ReadUpcomingAsync(
         string repId, CancellationToken cancellationToken = default)
@@ -240,11 +250,13 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
         DateOnly today = calendar.Today, last = today.AddDays(VisitPlanRules.DueSoonDays);
         IQueryable<VisitDue> visits = db.VisitsOf(repId, today);
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         List<UpcomingVisit> upcoming = await (
                 from due in visits
                 where due.State == VisitDueState.Open && due.StartsOn <= today && due.EndsOn <= last &&
                     due.LeftWithId == null && !covers.Any(cover => cover.VisitDueId == due.Id) &&
                     !visits.Any(planned => planned.LocationId == due.LocationId &&
+                        (!due.IsOneOff || planned.Id == due.Id) &&
                         planned.State == VisitDueState.Open && planned.ScheduledOn == today)
                 join location in db.Locations on due.LocationId equals location.Id
                 orderby due.EndsOn, location.Name, due.Id
@@ -254,13 +266,14 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                     location.Customer.Name,
                     location.Town.Name,
                     new VisitDueSummary(
-                        due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, due.InheritedFrom!.Name),
+                        due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, due.InheritedFrom!.Name, null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)),
                     due.ScheduledOn >= today ? due.ScheduledOn : null))
             .ToListAsync(cancellationToken);
         return
         [
-            .. upcoming.GroupBy(visit => visit.LocationId)
-                .Select(location => location.First() with { ScheduledOn = location.Min(visit => visit.ScheduledOn) })
+            .. upcoming.GroupBy(visit => (visit.LocationId, visit.Due.Campaign?.Id))
+                .Select(visits => visits.First() with { ScheduledOn = visits.Min(visit => visit.ScheduledOn) })
         ];
     }
 
@@ -272,6 +285,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
         string repId, CancellationToken cancellationToken = default)
     {
         DateOnly today = calendar.Today;
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         return await (
                 from cover in db.CoversNow(today)
                 where cover.RepId == repId && cover.IsOpen
@@ -285,7 +299,9 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                     location.Customer.Name,
                     location.Town.Name,
                     cover.AbsentRepName,
-                    new VisitDueSummary(due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, null),
+                    new VisitDueSummary(
+                        due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, null, null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)),
                     due.ScheduledOn >= today ? due.ScheduledOn : null,
                     cover.EndsOn))
             .ToListAsync(cancellationToken);
@@ -300,6 +316,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
     {
         DateOnly today = calendar.Today;
         IQueryable<LocationOwner> owners = db.OwnersNow();
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         return await (
                 from due in db.VisitsOf(repId, today)
                 where due.LeftWithId == repId && due.State == VisitDueState.Open && due.ScheduledOn != today
@@ -314,7 +331,9 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                         .Where(rep => owners.Any(owner => owner.Location.Id == location.Id && owner.RepId == rep.Id))
                         .Select(rep => rep.Name)
                         .FirstOrDefault(),
-                    new VisitDueSummary(due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, null),
+                    new VisitDueSummary(
+                        due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, null, null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId)),
                     due.ScheduledOn >= today ? due.ScheduledOn : null))
             .ToListAsync(cancellationToken);
     }

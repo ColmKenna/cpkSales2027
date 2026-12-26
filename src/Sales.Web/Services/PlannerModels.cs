@@ -11,6 +11,7 @@ namespace Sales.Web.Services;
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 /// <param name="ScheduledAtUtc">When it got its day, or null when that is not known.</param>
 /// <param name="SequenceNumber">Where the rep put it in the sequence of its day, or null.</param>
+/// <param name="Campaign">The campaign that it is for, or null.</param>
 public sealed record PlannedVisitDto(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -22,7 +23,8 @@ public sealed record PlannedVisitDto(
     bool IsLeft = false,
     string? InheritedFrom = null,
     DateTimeOffset? ScheduledAtUtc = null,
-    int? SequenceNumber = null)
+    int? SequenceNumber = null,
+    CampaignDto? Campaign = null)
 {
     public bool IsDone => State == "Done";
 }
@@ -52,12 +54,16 @@ public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDura
 /// <summary>What became of a visit that the rep scheduled.</summary>
 /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
 /// <param name="TownId">The location's town, when the day was saved.</param>
-public sealed record ScheduledVisitDto(string Location, DateOnly? DueBy, int? TownId = null);
+/// <param name="Campaigns">Those that the rep would be late for.</param>
+public sealed record ScheduledVisitDto(
+    string Location, DateOnly? DueBy, int? TownId = null, CampaignDto[]? Campaigns = null);
 
 /// <summary>Another visit in a town where the rep has just moved one.</summary>
 /// <param name="MissedDeadline">The deadline that the new day is after, or null.</param>
 /// <param name="Problem">Why it can't move to the new day, or null when it can.</param>
-public sealed record TownMoveVisit(PlannedLocationDto Location, DateOnly? MissedDeadline, string? Problem)
+/// <param name="LateFor">The campaigns whose deadline the new day is after.</param>
+public sealed record TownMoveVisit(
+    PlannedLocationDto Location, DateOnly? MissedDeadline, string? Problem, IReadOnlyList<CampaignDto> LateFor)
 {
     public bool CanMove => Problem is null;
 }
@@ -132,6 +138,17 @@ public sealed record PlannedLocationDto(
             .Select(VisitDueDto.DescribeInherited)
     ];
 
+    /// <summary>The campaigns that the rep has still to visit for, first deadline first.</summary>
+    public IEnumerable<CampaignDto> Campaigns =>
+        CampaignsOf(Visits);
+
+    /// <summary>Those of them that the visit on a day is for.</summary>
+    public IEnumerable<CampaignDto> CampaignsOn(DateOnly day) =>
+        CampaignsOf(Visits.Where(visit => visit.ScheduledOn == day));
+
+    private static IEnumerable<CampaignDto> CampaignsOf(IEnumerable<PlannedVisitDto> visits) =>
+        visits.Where(visit => visit.State == "Open").Select(visit => visit.Campaign).OfType<CampaignDto>();
+
     /// <summary>The visits that need a day, first deadline first.</summary>
     public IEnumerable<PlannedVisitDto> Unscheduled => Visits.Where(visit => visit.NeedsDay);
 
@@ -178,24 +195,30 @@ public sealed record PlannedLocationDto(
     /// <summary>The first deadline that a visit misses when it moves to a day, or null when it is still in time.</summary>
     /// <param name="from">The day that it is moved from. One Call completes what needs a day as well.</param>
     public DateOnly? FindMissedDeadline(DateOnly day, DateOnly from) =>
+        FindLate(day, from).Min(visit => (DateOnly?)visit.EndsOn);
+
+    /// <summary>The visits whose deadline such a move misses.</summary>
+    internal IEnumerable<PlannedVisitDto> FindLate(DateOnly day, DateOnly from) =>
         Visits.Where(visit => visit.State == "Open" && visit.StartsOn <= day && visit.EndsOn < day &&
-                (visit.NeedsDay || visit.ScheduledOn == from))
-            .Min(visit => (DateOnly?)visit.EndsOn);
+            (visit.NeedsDay || visit.ScheduledOn == from));
 
     /// <summary>
     ///     The deadlines of the visits that need a day, such as "Overdue since Sun 1 Nov 2026 (3 visits)" and
-    ///     "By Sun 29 Nov 2026". One Call completes all the overdue ones, so they share a line.
+    ///     "By Sun 29 Nov 2026". One Call completes all the overdue recurring ones, so they share a line. A campaign has its
+    ///     own, such as "By Fri 30 Oct 2026 for Autumn range launch".
     /// </summary>
     public IEnumerable<string> DescribeDeadlines(DateOnly today)
     {
-        PlannedVisitDto[] overdue = [.. Unscheduled.Where(visit => visit.IsOverdue)];
+        PlannedVisitDto[] overdue = [.. Unscheduled.Where(visit => visit is { IsOverdue: true, Campaign: null })];
         if (overdue.Length > 0)
             yield return $"Overdue since {VisitDueDto.Format(overdue[0].EndsOn)}" +
                 (overdue.Length > 1 ? $" ({overdue.Length} visits)" : "");
-        foreach (PlannedVisitDto visit in Unscheduled.Where(visit => !visit.IsOverdue))
-            yield return visit.StartsOn > today
-                ? $"From {VisitDueDto.Format(visit.StartsOn)} to {VisitDueDto.Format(visit.EndsOn)}"
-                : $"By {VisitDueDto.Format(visit.EndsOn)}";
+        foreach (PlannedVisitDto visit in Unscheduled.Except(overdue))
+            yield return (visit.IsOverdue ? $"Overdue since {VisitDueDto.Format(visit.EndsOn)}"
+                    : visit.StartsOn > today
+                        ? $"From {VisitDueDto.Format(visit.StartsOn)} to {VisitDueDto.Format(visit.EndsOn)}"
+                    : $"By {VisitDueDto.Format(visit.EndsOn)}") +
+                (visit.Campaign is null ? "" : $" for {visit.Campaign.Name}");
     }
 
     /// <summary>What became of the visit on a day: "Visited", "Not visited", or null while it is still to come.</summary>
@@ -268,7 +291,8 @@ public sealed record PlannerDto(
                 .Select(location => new TownMoveVisit(
                     location,
                     location.FindMissedDeadline(to, from),
-                    location.FindProblem(to, Today, from, IsOff(to))))
+                    location.FindProblem(to, Today, from, IsOff(to)),
+                    [.. location.FindLate(to, from).Select(visit => visit.Campaign).OfType<CampaignDto>()]))
         ];
         return visits.Any(visit => visit.CanMove) ? new TownMove(visits[0].Location.Location.Town, from, to, visits) : null;
     }

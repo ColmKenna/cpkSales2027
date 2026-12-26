@@ -24,6 +24,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<AbsenceVisitStore>();
         services.AddScoped<TeamCoverStore>();
         services.AddScoped<TeamVisitStore>();
+        services.AddScoped<CampaignStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
         services.AddScoped<TemporaryClosureStore>();
@@ -64,7 +65,9 @@ internal static class RepHomeEndpoints
 
     /// <param name="DueBy">The deadline that the rep must confirm to be late for, or null when the day was saved.</param>
     /// <param name="TownId">The location's town, when the day was saved.</param>
-    private sealed record ScheduledVisit(string Location, DateOnly? DueBy, int? TownId);
+    /// <param name="Campaigns">Those that the rep would be late for.</param>
+    private sealed record ScheduledVisit(
+        string Location, DateOnly? DueBy, int? TownId, IReadOnlyList<CampaignSummary> Campaigns);
 
     /// <param name="Day">The day that the caller saw, which has to be today still.</param>
     /// <param name="BeforeId">The location to visit right after this one, or null to visit this one last.</param>
@@ -161,7 +164,7 @@ internal static class RepHomeEndpoints
         result.Status switch
         {
             ScheduleVisitStatus.Saved or ScheduleVisitStatus.Late =>
-                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy, result.TownId)),
+                Results.Ok(new ScheduledVisit(result.Location!, result.DueBy, result.TownId, result.Campaigns ?? [])),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
             ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
                 new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
