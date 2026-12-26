@@ -4,7 +4,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Prospecting;
 
-/// <summary>The endpoints a rep uses to save a prospect, from a lead or without one, and to list their own. The caller is always the rep.</summary>
+/// <summary>The endpoints a rep uses to save a prospect, from a lead or without one, to complete it later and to list their own. The caller is always the rep.</summary>
 internal static class ProspectEndpoints
 {
     /// <param name="SubmissionId">New for each prospect. Sending the same one again saves nothing more.</param>
@@ -13,6 +13,11 @@ internal static class ProspectEndpoints
         Guid SubmissionId, int? LeadId, string? Name, int TownId, Susceptibility? Susceptibility,
         string? SusceptibilityNotes, CompetitorNoteRequest[]? Sells, string? Notes, ReadPosition? Position);
 
+    /// <param name="Revision">The version of the details that the rep saw.</param>
+    private sealed record CompleteProspect(int Revision, string? Address, string? MainContact, int? LocationTypeId);
+
+    private sealed record RateProspect(Susceptibility? Susceptibility, string? Notes);
+
     private sealed record ReadPosition(double? Latitude, double? Longitude, double? AccuracyMetres);
 
     public static void MapProspectEndpoints(this RouteGroupBuilder rep)
@@ -20,6 +25,9 @@ internal static class ProspectEndpoints
         rep.MapGet("/leads/{id:int}/prospect", StartAsync);
         rep.MapGet("/prospects", ListAsync);
         rep.MapPost("/prospects", CreateAsync);
+        rep.MapGet("/prospects/{id:int}", FindAsync);
+        rep.MapPut("/prospects/{id:int}/details", CompleteAsync);
+        rep.MapPut("/prospects/{id:int}/susceptibility", RateAsync);
         rep.MapGet("/towns", FindTownsAsync);
     }
 
@@ -32,6 +40,53 @@ internal static class ProspectEndpoints
     private static async Task<IResult> ListAsync(
         ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken) =>
         Results.Ok(await store.ListAsync(user.FindFirstValue("sub")!, cancellationToken));
+
+    private static async Task<IResult> FindAsync(
+        int id, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken) =>
+        await store.FindAsync(user.FindFirstValue("sub")!, id, cancellationToken) is { } prospect
+            ? Results.Ok(prospect)
+            : Results.NotFound();
+
+    /// <summary>
+    ///     Answers 409 when the details were changed since the rep read them, and refuses a location type that can't be
+    ///     chosen. A detail that is blank is still missing.
+    /// </summary>
+    private static async Task<IResult> CompleteAsync(
+        int id, CompleteProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
+    {
+        string? address = CompetitorNoteRequest.CleanText(request.Address);
+        if (address?.Length > ProspectRules.MaxAddressLength)
+            return Refuse(nameof(request.Address), $"Use at most {ProspectRules.MaxAddressLength} characters.");
+        string? contact = CompetitorNoteRequest.CleanText(request.MainContact);
+        if (contact?.Length > CustomerDirectory.MaxNameLength)
+            return Refuse(nameof(request.MainContact), $"Use at most {CustomerDirectory.MaxNameLength} characters.");
+
+        CompleteProspectResult result = await store.CompleteAsync(
+            user.FindFirstValue("sub")!,
+            id,
+            request.Revision,
+            new ProspectDetails(address, contact, request.LocationTypeId),
+            cancellationToken);
+        return result.Status switch
+        {
+            CompleteProspectStatus.NotFound => Results.NotFound(),
+            CompleteProspectStatus.TypeNotAvailable => Refuse(nameof(request.LocationTypeId), "Choose another Location Type."),
+            CompleteProspectStatus.DetailsChanged => Results.Conflict(),
+            _ => Results.Ok(result.Progress)
+        };
+    }
+
+    private static async Task<IResult> RateAsync(
+        int id, RateProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
+    {
+        if (ReadRating(request.Susceptibility, request.Notes, nameof(request.Notes), out Susceptibility susceptibility, out string? why)
+            is { } problem)
+            return problem;
+
+        return await store.RateAsync(user.FindFirstValue("sub")!, id, susceptibility, why, cancellationToken) is { } rating
+            ? Results.Ok(rating)
+            : Results.NotFound();
+    }
 
     /// <summary>A rep can visit a business anywhere, so these are not only the towns that they cover.</summary>
     private static async Task<IResult> FindTownsAsync(
@@ -50,13 +105,10 @@ internal static class ProspectEndpoints
             return Refuse(nameof(request.SubmissionId), "Give a submission id.");
         if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
             return problem;
-        if (request.Susceptibility is not { } susceptibility || !Enum.IsDefined(susceptibility))
-            return Refuse(nameof(request.Susceptibility), "Choose High, Medium or Low.");
-        string? why = CompetitorNoteRequest.CleanText(request.SusceptibilityNotes);
-        if (why?.Length > ProspectRules.MaxSusceptibilityNotesLength)
-            return Refuse(
-                nameof(request.SusceptibilityNotes),
-                $"Use at most {ProspectRules.MaxSusceptibilityNotesLength} characters.");
+        if (ReadRating(
+                request.Susceptibility, request.SusceptibilityNotes, nameof(request.SusceptibilityNotes),
+                out Susceptibility susceptibility, out string? why) is { } ratingProblem)
+            return ratingProblem;
         if (CompetitorNoteRequest.Read(request.Sells, out CompetitorNoteEntry[] sells) is { } noteProblem)
             return Refuse(nameof(request.Sells), noteProblem);
         string? notes = CompetitorNoteRequest.CleanText(request.Notes);
@@ -87,6 +139,18 @@ internal static class ProspectEndpoints
             CreateProspectStatus.Refused => Results.Conflict(),
             _ => Results.Ok(result.Prospect)
         };
+    }
+
+    /// <summary>Returns the problem to send back when the rep chose nothing or wrote too much.</summary>
+    private static IResult? ReadRating(
+        Susceptibility? chosen, string? notes, string notesField, out Susceptibility susceptibility, out string? why)
+    {
+        susceptibility = chosen.GetValueOrDefault();
+        why = CompetitorNoteRequest.CleanText(notes);
+        return !Enum.IsDefined(susceptibility) ? Refuse("Susceptibility", "Choose High, Medium or Low.")
+            : why?.Length > ProspectRules.MaxSusceptibilityNotesLength
+                ? Refuse(notesField, $"Use at most {ProspectRules.MaxSusceptibilityNotesLength} characters.")
+                : null;
     }
 
     private static IResult Refuse(string field, string problem) =>

@@ -646,6 +646,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             prospect.Property(p => p.Notes).HasMaxLength(ProspectRules.MaxNotesLength);
             prospect.Property(p => p.CreatedAtUtc).HasConversion(UtcDateTime);
             prospect.Ignore(p => p.Position);
+            prospect.Property(p => p.Address).HasMaxLength(ProspectRules.MaxAddressLength);
+            prospect.Property(p => p.MainContact).HasMaxLength(CustomerDirectory.MaxNameLength);
+            prospect.HasOne(p => p.LocationType).WithMany().HasForeignKey(p => p.LocationTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
             prospect.HasMany(p => p.SellingNotes).WithOne().HasForeignKey(n => n.ProspectId)
                 .OnDelete(DeleteBehavior.Cascade);
             prospect.HasMany(p => p.SusceptibilityRatings).WithOne().HasForeignKey(r => r.ProspectId)

@@ -1,0 +1,15 @@
+@model Sales.Web.Services.RepProspectDto[]
+<ul class="visits" role="list">
+    @foreach (RepProspectDto prospect in Model)
+    {
+        <li>
+            <strong><a asp-page="./ProspectDetails" asp-route-prospectId="@prospect.Id">@prospect.Name</a></strong>
+            <div>@prospect.Town.Name, @prospect.Town.County</div>
+            <div>@(prospect.Susceptibility is { } level ? $"Susceptibility: {level} · " : null)Saved @VisitDueDto.Format(prospect.SavedOn)</div>
+            @if (prospect.ToComplete.Length > 0)
+            {
+                <div><strong>To complete:</strong> @prospect.ToCompleteText</div>
+            }
+        </li>
+    }
+</ul>

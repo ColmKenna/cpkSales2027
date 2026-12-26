@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226100740_AddProspectDetails";
+    public override string LastMigrationId => "20261226104321_AddProspectCompletion";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1621,6 +1621,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<double?>("AccuracyMetres")
                     .HasColumnType("float");
 
+                b.Property<string>("Address")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
                 b.Property<DateTime>("CreatedAtUtc")
                     .HasColumnType("datetime2");
 
@@ -1630,8 +1634,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("LeadId")
                     .HasColumnType("int");
 
+                b.Property<int?>("LocationTypeId")
+                    .HasColumnType("int");
+
                 b.Property<double?>("Longitude")
                     .HasColumnType("float");
+
+                b.Property<string>("MainContact")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1648,6 +1659,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int>("Revision")
+                    .HasColumnType("int");
+
                 b.Property<Guid>("SubmissionId")
                     .HasColumnType("uniqueidentifier");
 
@@ -1659,6 +1673,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LeadId")
                     .IsUnique()
                     .HasFilter("[LeadId] IS NOT NULL");
+
+                b.HasIndex("LocationTypeId");
 
                 b.HasIndex("TownId");
 
@@ -3584,11 +3600,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Directory.LocationType", "LocationType")
+                    .WithMany()
+                    .HasForeignKey("LocationTypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
                     .HasForeignKey("TownId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("LocationType");
 
                 b.Navigation("Town");
             });

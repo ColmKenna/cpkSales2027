@@ -127,6 +127,71 @@ public sealed class ProspectStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ClearWhatIsMissing_When_TheRepAddsItLater()
+    {
+        var types = new DirectoryTypeStore(_db);
+        int pharmacy = (await types.AddAsync(DirectoryTypeKind.Locations, "Pharmacy"))!.Id;
+        int vet = (await types.AddAsync(DirectoryTypeKind.Locations, "Vet"))!.Id;
+        int kiosk = (await types.AddAsync(DirectoryTypeKind.Locations, "Kiosk"))!.Id;
+        await types.SetArchivedAsync(DirectoryTypeKind.Locations, kiosk, true);
+        int id = (await _store.CreateAsync(Colm, Entry())).Prospect!.Id;
+        var address = new ProspectDetails("12 Main Street\nY14 AB12", null, null);
+        var all = new ProspectDetails("12 Main Street\nY14 AB12", "Mary Walsh", pharmacy);
+
+        Assert.Equal([ProspectDetail.ContactDetails, ProspectDetail.LocationType], await CompleteAsync(0, address));
+        Assert.Empty((await CompleteAsync(1, all))!);
+        Assert.Empty(Assert.Single(await _store.ListAsync(Colm)).ToComplete);
+
+        // A copy of a request that was saved is not a conflict, but an older page can't undo a later change.
+        Assert.Empty((await CompleteAsync(1, all))!);
+        Assert.Equal(CompleteProspectStatus.DetailsChanged, (await _store.CompleteAsync(Colm, id, 1, address)).Status);
+        Assert.Equal(CompleteProspectStatus.NotFound, (await _store.CompleteAsync("rep-aoife", id, 2, address)).Status);
+        foreach (int unusable in new[] { kiosk, 999 })
+            Assert.Equal(
+                CompleteProspectStatus.TypeNotAvailable,
+                (await _store.CompleteAsync(Colm, id, 2, all with { LocationTypeId = unusable })).Status);
+
+        // The type stays when Head Office archives it, and they can't delete it.
+        Assert.Equal(1, (await types.SetArchivedAsync(DirectoryTypeKind.Locations, pharmacy, true))!.UseCount);
+        Assert.Equal(DeleteTypeStatus.InUse, (await types.DeleteAsync(DirectoryTypeKind.Locations, pharmacy)).Status);
+        Assert.Empty((await CompleteAsync(2, all with { MainContact = "John Byrne" }))!);
+        ProspectRecord record = (await _store.FindAsync(Colm, id))!;
+        Assert.Equal((3, all with { MainContact = "John Byrne" }), (record.Revision, record.Details));
+        Assert.Equal([new TypeChoice(pharmacy, "Pharmacy", true), new TypeChoice(vet, "Vet", false)], record.LocationTypes);
+        Assert.Null(await _store.FindAsync("rep-aoife", id));
+
+        // A detail that the rep takes away is missing again.
+        Assert.Equal([ProspectDetail.Address], await CompleteAsync(3, record.Details with { Address = null }));
+
+        async Task<IReadOnlyList<ProspectDetail>?> CompleteAsync(int revision, ProspectDetails details) =>
+            (await _store.CompleteAsync(Colm, id, revision, details)).Progress?.ToComplete;
+    }
+
+    [Fact]
+    public async Task Should_KeepTheSusceptibilityHistory_When_TheRepChangesItOrCompletesTheProspect()
+    {
+        ProspectEntry entry = Entry();
+        int id = (await _store.CreateAsync(Colm, entry)).Prospect!.Id;
+        var first = new ProspectRating(Susceptibility.High, "Unhappy with their wholesaler", new DateOnly(2026, 10, 9));
+        _clock.Advance(TimeSpan.FromDays(7));
+
+        Assert.Equal(first, await _store.RateAsync(Colm, id, Susceptibility.High, first.Notes));
+        var second = new ProspectRating(Susceptibility.Low, null, new DateOnly(2026, 10, 16));
+        Assert.Equal(second, await _store.RateAsync(Colm, id, Susceptibility.Low, null));
+        Assert.Equal(second, await _store.RateAsync(Colm, id, Susceptibility.Low, null));
+        Assert.Null(await _store.RateAsync("rep-aoife", id, Susceptibility.Medium, null));
+        await _store.CompleteAsync(Colm, id, 0, new ProspectDetails("12 Main Street", "Mary Walsh", null));
+
+        ProspectRecord record = (await _store.FindAsync(Colm, id))!;
+        Assert.Equal([second, first], record.Ratings);
+        Assert.Equal((entry.Notes, entry.Position), (record.Notes, record.Position));
+        Assert.Equal(Susceptibility.Low, Assert.Single(await _store.ListAsync(Colm)).Susceptibility);
+
+        // The form that saved it can still be sent again.
+        Assert.Equal(id, (await _store.CreateAsync(Colm, entry)).Prospect!.Id);
+    }
+
+    [Fact]
     public async Task Should_SaveTheLikelyDuplicates_When_TheTownHasThem()
     {
         int wexford = await AddTownAsync("Wexford", _wicklow);

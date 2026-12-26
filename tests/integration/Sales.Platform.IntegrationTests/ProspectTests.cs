@@ -42,7 +42,7 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
 
         string mine = await ReadAsync(browser, Prospects);
         Assert.Contains($"Saved as a Prospect: Main Street Pharmacy in {town}, Wicklow. The Lead is Converted.", mine);
-        Assert.Contains("Saved Prospects (1)</h2>", mine);
+        Assert.Contains("To finish (1)</h2>", mine);
         string converted = await ReadAsync(browser, Leads + "?show=converted");
         Assert.Contains("Converted (1)</h2>", converted);
         Assert.Contains($"</strong> Main Street Pharmacy in {town}, Wicklow</div>", converted);
@@ -200,7 +200,8 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, NewProspect, form, [.. fields]));
         string mine = await ReadAsync(browser, Prospects);
         Assert.Contains($"Saved as a Prospect: Harbour Pharmacy in {town}, Wicklow.<", mine);
-        Assert.Contains("Saved Prospects (1)</h2>", mine);
+        Assert.Contains("To finish (1)</h2>", mine);
+        Assert.DoesNotContain("Complete (", mine);
         Assert.Contains("Susceptibility: High", mine);
         Assert.Contains("<strong>To complete:</strong> address, contact details, location type</div>", mine);
         Assert.DoesNotContain("Harbour Pharmacy", await ReadAsync(other, Prospects));
@@ -214,11 +215,114 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
         Assert.Equal(products[0], Assert.Single(Assert.Single(saved.SellingNotes).Products).ProductId);
         Assert.Equal(new PositionReading(new GeoPosition(52.7941, -6.1649), 11.2), saved.Position);
 
+        // The Prospect's page shows all of it, without a product that the rep may not see any more.
+        string page = $"{Prospects}/{saved.Id}";
+        Assert.Contains($@"href=""{page}""", mine);
+        string opened = await ReadAsync(browser, page);
+        Assert.Contains("Cheaper balm</div>", opened);
+        Assert.Contains("Products: Walk-in balm</p>", opened);
+        Assert.Contains("52.79410, -6.16490, to within about 12 m</dd>", opened);
+        Assert.Contains("Ask for Mary</dd>", opened);
+        await site.RestrictAsync(products[0]);
+        Assert.Contains("Products: Unavailable product</p>", await ReadAsync(browser, page));
+
         // Going back to the form and changing it saves another one, but only when the rep saves it again.
         fields[1] = ("Name", "Harbour Vet");
         string again = await PostPageAsync(browser, NewProspect, form, [.. fields]);
         Assert.Contains("You saved a Prospect from this form before", again);
         Assert.NotEqual(Id(form), Id(again));
+    }
+
+    [Fact]
+    public async Task Should_ClearTheChecklist_When_TheRepCompletesTheProspectLater()
+    {
+        (string town, int townId) = await AddTownAsync();
+        StaffSite.Account rep = site.CreateAccount([StaffRoles.Rep]);
+        using HttpClient browser = site.Browser(rep), other = site.Browser(site.CreateAccount([StaffRoles.Rep]));
+        int id, type;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            id = (await scope.ServiceProvider.GetRequiredService<ProspectStore>().CreateAsync(
+                rep.Subject,
+                new ProspectEntry(Guid.NewGuid(), null, "Harbour Pharmacy", townId, Susceptibility.High, "Keen", null)))
+                .Prospect!.Id;
+            type = (await scope.ServiceProvider.GetRequiredService<DirectoryTypeStore>().AddAsync(
+                DirectoryTypeKind.Locations, $"Harbour kind {town}"))!.Id;
+        }
+
+        string page = $"{Prospects}/{id}";
+        string form = await ReadAsync(browser, page);
+        Assert.Contains("<strong>To complete:</strong> address, contact details, location type.", form);
+        Assert.Contains("What they sell</dt>", form);
+        await AssertStatusAsync(HttpStatusCode.NotFound, other.GetAsync(page));
+
+        // Some of it now, and the rest later.
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, page, form, ("Revision", "0"), ("Address", "12 Main Street\r\nY14 AB12"), ("MainContact", " "), ("LocationTypeId", "")));
+        string partly = await ReadAsync(browser, page);
+        Assert.Contains("Saved. Still to complete: contact details, location type.", partly);
+        Assert.Contains("12 Main Street\nY14 AB12</textarea>", partly.ReplaceLineEndings("\n"));
+
+        foreach (((string, string) wrong, string problem) in new[]
+        {
+            (("Address", new string('x', 301)), "Use at most 300 characters."),
+            (("MainContact", new string('x', 101)), "Use at most 100 characters."),
+            (("LocationTypeId", "0"), "This Location Type can&#x27;t be chosen any more.")
+        })
+        {
+            (string, string)[] fields =
+            [
+                .. new[] { ("Revision", "1"), ("Address", "12 Main Street"), ("MainContact", "Mary Walsh"), ("LocationTypeId", $"{type}") }
+                    .Where(field => field.Item1 != wrong.Item1),
+                wrong
+            ];
+            string asked = await PostPageAsync(browser, page, partly, fields);
+            Assert.Contains(WebUtility.HtmlDecode(problem), WebUtility.HtmlDecode(asked));
+            Assert.Contains("Your changes are not saved yet.", asked);
+        }
+
+        // The first page is still open somewhere, and must not undo what was saved since.
+        string stale = await PostPageAsync(browser, page, form, ("Revision", "0"), ("Address", ""), ("MainContact", "John Byrne"));
+        Assert.Contains("Your changes were not saved", stale);
+        Assert.Contains("12 Main Street\nY14 AB12</textarea>", stale.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain("John Byrne", stale);
+        Assert.Matches(@"name=""Revision"" value=""1""", stale);
+
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, page, stale, ("Revision", "1"), ("Address", "12 Main Street"), ("MainContact", "Mary Walsh"), ("LocationTypeId", $"{type}")));
+        string complete = await ReadAsync(browser, page);
+        Assert.Contains("Saved. This Prospect is complete.", complete);
+        Assert.DoesNotContain("To complete:", complete);
+        Assert.Contains(@"value=""Mary Walsh""", complete);
+        Assert.Matches($@"<option[^>]*selected[^>]*value=""{type}""|<option[^>]*value=""{type}""[^>]*selected", complete);
+
+        // Changing the Susceptibility adds to its history.
+        string unchosen = await PostPageAsync(browser, page + "?handler=Rate", complete, ("SusceptibilityNotes", "Owner changed"));
+        Assert.Contains("Choose High, Medium or Low.", unchosen);
+        Assert.Matches(@"<details class=""revert"" open", unchosen);
+        Assert.Contains(@"value=""Mary Walsh""", unchosen);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, page + "?handler=Rate", complete, ("Susceptibility", "Low"), ("SusceptibilityNotes", "Owner changed")));
+        string rated = await ReadAsync(browser, page);
+        Assert.Contains("Susceptibility is now Low.", rated);
+        Assert.Matches(@"(?s)<strong>Low</strong> · Since .*Owner changed</div>.*<strong>High</strong> · From .*Keen</div>", rated);
+
+        string mine = await ReadAsync(browser, Prospects);
+        Assert.Contains("To finish (0)</h2>", mine);
+        Assert.Contains("Complete (1)</h2>", mine);
+        Assert.Contains("Susceptibility: Low", mine);
+
+        // The API checks for itself, also who asks.
+        using HttpClient api = site.Api(rep), manager = site.Api(site.CreateAccount([StaffRoles.Manager]));
+        string details = $"{Endpoint}/{id}/details", susceptibility = $"{Endpoint}/{id}/susceptibility";
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync(details, new { revision = 2, address = new string('x', 301) }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync(details, new { revision = 2, mainContact = new string('x', 101) }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync(susceptibility, new { notes = "None chosen" }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync(susceptibility, new { susceptibility = "Low", notes = new string('x', 501) }));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PutAsJsonAsync($"{Endpoint}/0/susceptibility", new { susceptibility = "Low" }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, manager.GetAsync($"{Endpoint}/{id}"));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, manager.PutAsJsonAsync(details, new { revision = 2 }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, manager.PutAsJsonAsync(susceptibility, new { susceptibility = "Low" }));
     }
 
     private static string Id(string page) => SubmissionId().Match(page).Groups[1].Value;

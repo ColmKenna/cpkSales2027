@@ -13,14 +13,48 @@ public sealed record ProspectDto(int Id, string Name, TownDto Town)
 public sealed record RepProspectDto(
     int Id, string Name, TownDto Town, string? Susceptibility, DateOnly SavedOn, string[] ToComplete)
 {
+    public string ToCompleteText => ProspectProgressDto.Describe(ToComplete);
+}
+
+/// <summary>What a prospect still misses after a change.</summary>
+public sealed record ProspectProgressDto(string[] ToComplete)
+{
+    public string ToCompleteText => Describe(ToComplete);
+
     /// <summary>Such as "address, contact details, location type".</summary>
-    public string ToCompleteText => string.Join(", ", ToComplete.Select(detail => detail switch
+    internal static string Describe(string[] toComplete) => string.Join(", ", toComplete.Select(detail => detail switch
     {
         "Address" => "address",
         "ContactDetails" => "contact details",
         "LocationType" => "location type",
         _ => detail
     }));
+}
+
+/// <summary>What the rep adds to a prospect after the visit. Each is null until then.</summary>
+public sealed record ProspectDetailsDto(string? Address, string? MainContact, int? LocationTypeId);
+
+/// <param name="Susceptibility">"High", "Medium" or "Low".</param>
+/// <param name="Notes">Why the rep chose it, or null.</param>
+public sealed record ProspectRatingDto(string Susceptibility, string? Notes, DateOnly RatedOn);
+
+/// <summary>All that the rep saved about a prospect.</summary>
+/// <param name="Revision">Which version of the details this is.</param>
+/// <param name="Ratings">Latest first. Empty when the rep was never asked.</param>
+/// <param name="ToComplete">What is still missing, as in <see cref="RepProspectDto" />.</param>
+/// <param name="LocationTypes">Those to choose from.</param>
+public sealed record ProspectRecordDto(
+    int Id, int Revision, string Name, TownDto Town, DateOnly SavedOn, ProspectDetailsDto Details,
+    ProspectRatingDto[] Ratings, SavedCompetitorNoteDto[] Sells, string? Notes, ProspectPositionDto? Position,
+    string[] ToComplete, TypeChoiceDto[] LocationTypes)
+{
+    public string ToCompleteText => ProspectProgressDto.Describe(ToComplete);
+}
+
+public sealed record ProspectPositionDto(PositionDto Position, double AccuracyMetres)
+{
+    /// <summary>Such as "52.79410, -6.16490, to within about 12 m".</summary>
+    public string Text => $"{Position}, to within about {Math.Ceiling(AccuracyMetres)} m";
 }
 
 /// <param name="Towns">The towns that the lead's text ends with.</param>

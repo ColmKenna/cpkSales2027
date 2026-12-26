@@ -7,7 +7,8 @@ namespace Sales.Api.Features.Directory;
 internal sealed record TypeChoice(int Id, string Name, bool IsArchived);
 
 /// <param name="UseCount">
-///     How many locations or contacts have the type. Contacts who are marked inactive count too.
+///     How many locations and prospects, or how many contacts, have the type. Contacts who are marked inactive count
+///     too.
 /// </param>
 internal sealed record DirectoryTypeSummary(int Id, string Name, bool IsArchived, int UseCount);
 
@@ -65,7 +66,7 @@ internal sealed class DirectoryTypeStore(OrderingDbContext db)
     public async Task<DeleteTypeResult> DeleteAsync(
         DirectoryTypeKind kind, int typeId, CancellationToken cancellationToken = default)
     {
-        // Locations and contacts that this context still tracks would fail here, before the foreign keys can decide.
+        // Locations, prospects and contacts that this context still tracks would fail here, before the foreign keys can decide.
         db.ChangeTracker.Clear();
         DirectoryType? type = await Types(kind).SingleOrDefaultAsync(t => t.Id == typeId, cancellationToken);
         if (type is null)
@@ -84,7 +85,7 @@ internal sealed class DirectoryTypeStore(OrderingDbContext db)
             if (exception is DbUpdateConcurrencyException)
                 return new DeleteTypeResult(DeleteTypeStatus.NotFound);
 
-            // The foreign keys decide, so a location or contact that gets the type at the same moment is not missed.
+            // The foreign keys decide, so a location, prospect or contact that gets the type at the same moment is not missed.
             if (await FindAsync(kind, typeId, cancellationToken) is { UseCount: > 0 })
                 return new DeleteTypeResult(DeleteTypeStatus.InUse);
             throw;
@@ -99,7 +100,9 @@ internal sealed class DirectoryTypeStore(OrderingDbContext db)
         kind switch
         {
             DirectoryTypeKind.Locations => types.Select(type => new DirectoryTypeSummary(
-                type.Id, type.Name, type.IsArchived, db.Locations.Count(location => location.TypeId == type.Id))),
+                type.Id, type.Name, type.IsArchived,
+                db.Locations.Count(location => location.TypeId == type.Id) +
+                db.Prospects.Count(prospect => prospect.LocationTypeId == type.Id))),
             DirectoryTypeKind.Contacts => types.Select(type => new DirectoryTypeSummary(
                 type.Id, type.Name, type.IsArchived, db.Contacts.Count(contact => contact.TypeId == type.Id))),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))

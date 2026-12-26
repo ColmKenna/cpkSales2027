@@ -5,6 +5,8 @@ internal static class ProspectRules
 {
     public const int MaxNotesLength = 2000;
 
+    public const int MaxAddressLength = 300;
+
     /// <summary>For why a rep chose a Susceptibility.</summary>
     public const int MaxSusceptibilityNotesLength = 500;
 }

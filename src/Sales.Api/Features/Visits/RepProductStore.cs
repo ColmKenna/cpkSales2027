@@ -314,6 +314,33 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
     }
 
+    /// <summary>
+    ///     Names what saved notes are linked to, as far as the rep may see it now. Retired products and archived
+    ///     categories keep their names.
+    /// </summary>
+    public async Task<IReadOnlyList<SavedCompetitorNote>> DescribeNotesAsync(
+        string repId, IReadOnlyList<LinkedNote> notes, CancellationToken cancellationToken = default)
+    {
+        Guid[] productIds = [.. notes.SelectMany(note => note.ProductIds).Distinct()];
+        Dictionary<Guid, SavedProduct> visible = productIds.Length == 0
+            ? []
+            : await VisibleTo(repId)
+                .Where(item => productIds.Contains(item.Id))
+                .Select(item => new { item.Id, item.Sku, item.Name })
+                .ToDictionaryAsync(item => item.Id, item => new SavedProduct(item.Sku, item.Name), cancellationToken);
+        IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await ReadCategoryPathsAsync(
+            repId, [.. notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+        return
+        [
+            .. notes.Select(note => new SavedCompetitorNote(
+                note.Number,
+                note.Text,
+                note.Link,
+                [.. SavedProduct.InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
+                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
+        ];
+    }
+
     private async Task<List<RepProduct>> DescribeAsync(
         string repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
