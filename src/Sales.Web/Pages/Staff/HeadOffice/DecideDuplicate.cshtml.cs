@@ -114,6 +114,7 @@ public sealed class DecideDuplicateModel(HeadOfficeDuplicateClient api) : StaffD
         string prospect = $"{decided.Prospect.Name} in {decided.Prospect.Town.Name}";
         return decision.Outcome switch
         {
+            DuplicateOutcomes.New when decided.CustomerSince is not null => $"{prospect} stays a customer of its own.",
             DuplicateOutcomes.New => $"{prospect} is new. {decided.RepName} goes on with the Prospect.",
             DuplicateOutcomes.Merged => $"{prospect}: two Prospects are merged into one, with the notes of both.",
             DuplicateOutcomes.HandedOver =>

@@ -54,7 +54,11 @@ public sealed record LocationDetailsDto(
     ContactDto[] Contacts,
     ContactDto[] InactiveContacts,
     ContactDto[] OtherContacts,
-    TypeChoiceDto[] ContactTypes);
+    TypeChoiceDto[] ContactTypes)
+{
+    /// <summary>What a rep wrote down while it was a prospect, or null.</summary>
+    public string? Address { get; init; }
+}
 
 /// <summary>A Location Type with the number of locations and prospects that have it, or a Contact Type with that of contacts.</summary>
 public sealed record DirectoryTypeDto(int Id, string Name, bool IsArchived, int UseCount)

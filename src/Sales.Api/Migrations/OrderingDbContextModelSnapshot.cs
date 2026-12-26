@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226111135_AddDuplicateDecisions";
+    public override string LastMigrationId => "20261226115051_AddProspectConversion";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -876,6 +876,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<bool>("IsProspect")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -890,7 +893,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 var index = b.HasIndex("NormalizedName")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("IsProspect = 0");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
@@ -1639,6 +1643,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("ClosedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<DateTime?>("ConvertedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int?>("ConvertedByOrderId")
+                    .HasColumnType("int");
+
                 b.Property<string>("CoveredById")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
@@ -1654,6 +1664,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("float");
 
                 b.Property<int?>("LeadId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("LocationId")
                     .HasColumnType("int");
 
                 b.Property<int?>("LocationTypeId")
@@ -1698,6 +1711,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("ConvertedByOrderId");
+
                 b.HasIndex("CoveredById");
 
                 b.HasIndex("DuplicateOfId");
@@ -1705,6 +1720,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LeadId")
                     .IsUnique()
                     .HasFilter("[LeadId] IS NOT NULL");
+
+                b.HasIndex("LocationId")
+                    .IsUnique()
+                    .HasFilter("[LocationId] IS NOT NULL");
 
                 b.HasIndex("LocationTypeId");
 
@@ -3629,6 +3648,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Prospecting.Prospect", b =>
             {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany()
+                    .HasForeignKey("ConvertedByOrderId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveredBy")
                     .WithMany()
                     .HasForeignKey("CoveredById")
@@ -3642,6 +3666,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Prospecting.Lead", null)
                     .WithOne("Prospect")
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LocationId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.LocationType", "LocationType")
@@ -3663,6 +3692,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("CoveredBy");
 
                 b.Navigation("DuplicateOf");
+
+                b.Navigation("Location");
 
                 b.Navigation("LocationType");
 

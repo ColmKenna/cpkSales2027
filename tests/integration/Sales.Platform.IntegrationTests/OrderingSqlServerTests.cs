@@ -1371,6 +1371,29 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         bool isHandedOver = await db.OwnersNow().AnyAsync(owner => owner.Location.Id == location && owner.RepId == "colm");
         Assert.Equal(isHandedOver, (await Prospects(db).FindAsync("colm", lapsed))!.Outcome?.Location?.Id == location);
 
+        // A prospect gets one location, and becomes a customer once, however many ask.
+        OpenProspectLocationResult[] opened = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new ProspectLocationStore(
+                own, new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System), new RepStore(own))
+                .OpenAsync(new StaffMember("colm", "Colm", null), walkedIn);
+        }));
+        int ordered = Assert.Single(opened.Select(one => one.LocationId).Distinct())!.Value;
+        db.LocationOrders.Add(new LocationOrder
+        {
+            LocationId = ordered, RepId = "colm", State = LocationOrderState.Accepted,
+            CapturedAtUtc = DateTimeOffset.UtcNow, SubmittedAtUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+        int[] converted = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await own.ConvertProspectsAsync(DateTimeOffset.UtcNow, CancellationToken.None);
+        }));
+        Assert.Equal(1, converted.Sum());
+        Assert.False(await db.Locations.Where(l => l.Id == ordered).Select(l => l.Customer.IsProspect).SingleAsync());
+
         // Only one of these can have the lead: two different prospects, or closing it.
         bool[] won = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
         {

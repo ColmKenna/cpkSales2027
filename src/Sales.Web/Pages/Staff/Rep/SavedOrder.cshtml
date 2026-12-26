@@ -29,6 +29,14 @@
 <section class="card">
     <h2>@order.StateName</h2>
     <p>@order.StateText</p>
+    @if (order is { IsProspect: true, State: "Pending" })
+    {
+        <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
+    }
+    else if (order is { IsProspect: true, State: "Cancelled" })
+    {
+        <p>This is still a Prospect.</p>
+    }
     @if (order.CanEdit)
     {
         <p><a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id" asp-route-orderId="@order.Id"

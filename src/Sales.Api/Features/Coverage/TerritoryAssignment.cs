@@ -22,7 +22,7 @@ internal sealed class TerritoryAssignment
     public Rep Rep { get; init; } = null!;
     public required DateTimeOffset AssignedAtUtc { get; init; }
 
-    /// <summary>The subject id of the manager who made the assignment, or of the Head Office user who handed the location over.</summary>
+    /// <summary>The subject id of the manager who made the assignment, of the Head Office user who handed the location over, or of the rep who began to work at their prospect.</summary>
     public required string AssignedById { get; init; }
 
     /// <summary>When another assignment replaced this one or it was removed, or null while it is current.</summary>
