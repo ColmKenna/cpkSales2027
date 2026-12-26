@@ -252,6 +252,18 @@ internal sealed record SavedOrderRecord(
 {
     /// <summary>Whether the location is a prospect's, which accepting an order makes a customer's.</summary>
     public bool IsProspect { get; init; }
+
+    /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
+    /// <summary>When Head Office rejected this order, or null.</summary>
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Reason shown to reps and customers when the order is rejected. HoldNote is never exposed here.</summary>
+    public string? RejectionReason { get; init; }
 }
 
 /// <summary>
@@ -411,6 +423,10 @@ internal sealed class SavedRecordStore(
                 o.RepId,
                 RepName = o.Rep.Name,
                 o.Location.Customer.IsProspect,
+                o.IsFlagged,
+                o.FlagNote,
+                o.RejectedAtUtc,
+                o.RejectionReason,
                 OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new
@@ -494,7 +510,14 @@ internal sealed class SavedRecordStore(
                         line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
                     line => line.Product)
             ],
-            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines)) { IsProspect = order.IsProspect };
+            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines))
+        {
+            IsProspect = order.IsProspect,
+            IsFlagged = order.IsFlagged,
+            FlagNote = order.FlagNote,
+            RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
+            RejectionReason = order.RejectionReason
+        };
     }
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>

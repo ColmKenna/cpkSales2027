@@ -144,6 +144,12 @@ internal sealed record DraftOrder(
     /// <summary>Whether the location is a prospect's, which accepting the order makes a customer's.</summary>
     public bool IsProspect { get; init; }
 
+    /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
+    public bool IsFlagged { get; init; }
+
+    /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
+    public string? FlagNote { get; init; }
+
     /// <summary>The Master Location that ordered it for this branch, or null when the location orders for itself.</summary>
     public OrderingMaster? OrderedBy { get; init; }
 
@@ -397,6 +403,8 @@ internal sealed class DraftOrderStore(
             await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
         {
             IsProspect = await db.Locations.AnyAsync(l => l.Id == locationId && l.Customer.IsProspect, cancellationToken),
+            IsFlagged = order?.IsFlagged ?? false,
+            FlagNote = order?.FlagNote,
             OrderedBy = orderedBy,
             DiscountPercent = discountPercent,
             FreePerMonth = allowances.FreePerMonth,
@@ -831,6 +839,26 @@ internal sealed class DraftOrderStore(
         }, cancellationToken, order => order.State == LocationOrderState.Cancelled);
 
     /// <summary>
+    ///     Flags or unflags a draft or pending order for Head Office attention. An optional note is trimmed and kept only
+    ///     while the order is flagged.
+    /// </summary>
+    public Task<DraftOrderResult> SetFlagAsync(
+        int locationId,
+        string repId,
+        int orderId,
+        bool isFlagged,
+        string? note,
+        LocationOrderState state = LocationOrderState.Draft,
+        CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, repId, orderId, state, order =>
+        {
+            string? cleaned = isFlagged && !string.IsNullOrWhiteSpace(note) ? note.Trim() : null;
+            order.IsFlagged = isFlagged;
+            order.FlagNote = cleaned;
+            return Task.FromResult(DraftOrderStatus.Done);
+        }, cancellationToken, recalculateOffers: false);
+
+    /// <summary>
     ///     Deletes a draft for good. The rep can do this after the location is assigned to someone else, because
     ///     nobody else can see the draft.
     /// </summary>
@@ -883,7 +911,8 @@ internal sealed class DraftOrderStore(
         CancellationToken cancellationToken,
         Func<LocationOrder, bool>? isDoneAlready = null,
         bool needsLocation = true,
-        Guid? changedProductId = null)
+        Guid? changedProductId = null,
+        bool recalculateOffers = true)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -930,13 +959,13 @@ internal sealed class DraftOrderStore(
             if (!db.ChangeTracker.HasChanges())
                 return new DraftOrderResult(DraftOrderStatus.Done, orderId);
 
-            bool isPending = state == LocationOrderState.Pending && order.State == state;
+            bool isPending = recalculateOffers && state == LocationOrderState.Pending && order.State == state;
             IReadOnlyList<OrderOffer> after = isPending || before.Count > 0
                 ? await FindOffersAsync(order, sold, cancellationToken)
                 : [];
             if (isPending)
                 FixOffers(order, after);
-            OrderOffer[] lost = FindLost(before, after, isPending);
+            OrderOffer[] lost = recalculateOffers ? FindLost(before, after, isPending) : [];
             order.Revision++;
             try
             {
@@ -1468,7 +1497,7 @@ internal sealed class DraftOrderStore(
         DateOnly from = FirstOfMonth;
         return db.LocationOrderLines.Where(line => line.IsFree && line.GivenOn >= from &&
             db.LocationOrders.Any(order => order.Id == line.OrderId && order.RepId == repId &&
-                order.State != LocationOrderState.Cancelled));
+                order.State != LocationOrderState.Cancelled && order.State != LocationOrderState.Rejected));
     }
 
     /// <summary>Whether the customer pays for a line, so that it is neither from the rep's allowance nor from an offer.</summary>
@@ -1547,7 +1576,9 @@ internal sealed class DraftOrderStore(
 
         var ordered = await db.LocationOrders.AsNoTracking()
             .Where(order => order.LocationId == locationId && order.Id != orderId &&
-                order.State != LocationOrderState.Draft && order.State != LocationOrderState.Cancelled)
+                order.State != LocationOrderState.Draft &&
+                order.State != LocationOrderState.Cancelled &&
+                order.State != LocationOrderState.Rejected)
             .OrderByDescending(order => order.CapturedAtUtc)
             .ThenByDescending(order => order.Id)
             .Take(UsualOrders)

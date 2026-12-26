@@ -124,6 +124,10 @@
 {
     <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
 }
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -464,6 +468,24 @@ else if (!isEmpty || !isConfirming)
             else if (Model.Order.Lines.Any(line => line.Product is { IsDiscontinuing: true }))
             {
                 <p class="source" id="free-remaining">You have no allowance to give products free of charge. A Sales Manager can give you one.</p>
+            }
+            @if (Model.OrderId is not null)
+            {
+                <form method="post" class="form-row" asp-page="./OrderEntry" asp-page-handler="Flag"
+                      asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)">
+                    <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
+                    <div class="field">
+                        <label><input type="checkbox" asp-for="IsFlagged" /> Flag this Order for Head Office</label>
+                    </div>
+                    <div class="field">
+                        <label asp-for="FlagNote">Note for Head Office (optional)</label>
+                        <input asp-for="FlagNote" type="text" autocomplete="off" maxlength="@CallLimits.MaxOrderFlagNoteLength"
+                               aria-describedby="flag-note-hint flag-note-error" />
+                        <small id="flag-note-hint">Such as "Customer asked for early delivery".</small>
+                        <span id="flag-note-error" asp-validation-for="FlagNote"></span>
+                    </div>
+                    <button class="btn btn-secondary" type="submit">Save flag</button>
+                </form>
             }
             @if (!isBlocked && !isPending)
             {

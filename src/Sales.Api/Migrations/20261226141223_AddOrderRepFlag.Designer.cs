@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226141632_CoverRepProductSearch")]
-partial class _20261226141632_CoverRepProductSearch
+[Migration("20261226141223_AddOrderRepFlag")]
+partial class _20261226141223_AddOrderRepFlag
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261226141632_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2205,6 +2201,13 @@ partial class _20261226141632_CoverRepProductSearch
 
                 b.Property<int>("Despatched")
                     .HasColumnType("int");
+
+                b.Property<string>("FlagNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<bool>("IsFlagged")
+                    .HasColumnType("bit");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");

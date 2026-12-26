@@ -661,6 +661,51 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private Task MakeUnavailableAsync(Guid product) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.HasLeftRange, true));
 
+    [Fact]
+    public async Task Should_SaveUpdateAndClearOrderFlag_Until_CutOff()
+    {
+        int order = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        DraftOrder initial = await ReadAsync(order);
+        Assert.False(initial.IsFlagged);
+        Assert.Null(initial.FlagNote);
+
+        // Flag draft with trimmed note, then clear by unflagging.
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "  Urgent delivery  ")).Status);
+        DraftOrder flagged = await ReadAsync(order);
+        Assert.True(flagged.IsFlagged);
+        Assert.Equal("Urgent delivery", flagged.FlagNote);
+
+        Assert.Equal(DraftOrderStatus.NotFound,
+            (await _store.SetFlagAsync(_shop, Aoife, order, isFlagged: false, null)).Status);
+        Assert.Equal(DraftOrderStatus.Closed,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "Wrong state", LocationOrderState.Pending)).Status);
+
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, "Ignored")).Status);
+        DraftOrder unflagged = await ReadAsync(order);
+        Assert.False(unflagged.IsFlagged);
+        Assert.Null(unflagged.FlagNote);
+
+        // Flag pending order and update note to blank.
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_plasters, 6, 2m)]));
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "Check credit", LocationOrderState.Pending)).Status);
+        DraftOrder pendingFlagged = await ReadAsync(order);
+        Assert.True(pendingFlagged.IsFlagged);
+        Assert.Equal("Check credit", pendingFlagged.FlagNote);
+
+        Assert.Equal(DraftOrderStatus.Done,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "   ", LocationOrderState.Pending)).Status);
+        Assert.Null((await ReadAsync(order)).FlagNote);
+
+        // Once accepted (or past cut-off), flagging is refused.
+        await _db.LocationOrders.Where(o => o.Id == order)
+            .ExecuteUpdateAsync(o => o.SetProperty(x => x.State, LocationOrderState.Accepted));
+        Assert.Equal(DraftOrderStatus.Closed,
+            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, null, LocationOrderState.Pending)).Status);
+    }
+
     private Task SetPriceAsync(Guid product, decimal price) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.UnitPrice, price));
 

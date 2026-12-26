@@ -70,6 +70,32 @@
         }
     }
 </section>
+<section class="card" id="held-orders">
+    <h2>Held Orders (@Model.HeldOrders.Count)</h2>
+    @if (Model.HeldOrders.Count == 0)
+    {
+        <p>No Orders are currently on hold.</p>
+    }
+    else
+    {
+        <p>These Orders will not accept at the order cut-off until Head Office releases or rejects them.</p>
+        <ul class="listed" role="list">
+            @foreach (HeadOfficeOrderDto held in Model.HeldOrders.Items.Take(5))
+            {
+                <li>
+                    <a asp-page="./OrderDetails" asp-route-orderId="@held.Id"><strong>Order @held.Id — @held.Location, @held.Town (@held.Customer)</strong></a>
+                    @if (held.HoldNote is { } note)
+                    {
+                        <span>@note</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./HeldOrders">Work Held Orders</a>
+    </div>
+</section>
 <section class="card">
     <h2>Orders</h2>
     <p>See the Orders that were accepted at the order cut-off and released to the warehouse, and those still waiting for it.</p>

@@ -29,13 +29,17 @@
 <section class="card">
     <h2>@order.StateName</h2>
     <p>@order.StateText</p>
-    @if (order is { IsProspect: true, State: "Pending" })
+    @if (order is { IsProspect: true, State: "Pending" or "Held" })
     {
         <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
     }
-    else if (order is { IsProspect: true, State: "Cancelled" })
+    else if (order is { IsProspect: true, State: "Cancelled" or "Rejected" })
     {
         <p>This is still a Prospect.</p>
+    }
+    @if (order is { State: "Rejected", RejectionReason: { } rejectionReason })
+    {
+        <div class="alert alert-warning"><strong>Reason:</strong> @rejectionReason</div>
     }
     @if (order.CanEdit)
     {
@@ -47,6 +51,11 @@
         {
             <dt>Ordered by</dt>
             <dd>@master, for this branch</dd>
+        }
+        @if (order.IsFlagged)
+        {
+            <dt>Flagged for Head Office</dt>
+            <dd>@(order.FlagNote ?? "Yes")</dd>
         }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @(order.RepName ?? "you")</dd>
@@ -64,6 +73,11 @@
         {
             <dt>Accepted</dt>
             <dd>@{ WriteTime(acceptedAt); }</dd>
+        }
+        @if (order.RejectedAt is { } rejectedAt)
+        {
+            <dt>Rejected</dt>
+            <dd>@{ WriteTime(rejectedAt); }</dd>
         }
         <dt>Call</dt>
         <dd>

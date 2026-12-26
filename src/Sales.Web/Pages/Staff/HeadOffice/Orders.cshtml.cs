@@ -7,7 +7,7 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 public sealed class OrdersModel(HeadOfficeOrdersClient api) : StaffDataPageModel
 {
     /// <summary>Accepted comes first, because those are the orders for the warehouse.</summary>
-    internal static readonly string[] States = ["Accepted", "Pending", "Cancelled"];
+    internal static readonly string[] States = ["Accepted", "Pending", "Held", "Rejected", "Cancelled"];
 
     [BindProperty(SupportsGet = true)] public string? State { get; set; }
     [BindProperty(SupportsGet = true)] public int? After { get; set; }
