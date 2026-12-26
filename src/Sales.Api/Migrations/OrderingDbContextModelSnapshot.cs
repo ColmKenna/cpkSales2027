@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226115051_AddProspectConversion";
+    public override string LastMigrationId => "20261226123648_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1919,14 +1919,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("FollowUpOfId");
 
-                b.HasIndex("LocationId");
-
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
+
+                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2229,8 +2231,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("CallId");
 
-                b.HasIndex("LocationId");
-
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2241,6 +2241,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
+
+                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });
