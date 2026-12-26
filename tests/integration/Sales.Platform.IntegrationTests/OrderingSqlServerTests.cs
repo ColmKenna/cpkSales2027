@@ -2214,6 +2214,64 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneMultiBranchOrder_When_ItIsStartedAndChangedAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
+        int arklow = (await customers.AddLocationAsync(customer, "Arklow", town)).Location!.Id;
+        int bray = (await customers.AddLocationAsync(customer, "Bray", town)).Location!.Id;
+        await db.Locations.Where(l => l.Id != master)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        StaffMember colm = new("colm", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System)
+            .AssignAsync(new PlaceKey(CoverageLevel.Location, master), colm, "manager", [new ExpectedMove(null, 1)]));
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid balm = (await catalog.TryAddAsync("BALM-1", "Balm", 12m)).Item!.Id;
+        Guid oil = (await catalog.TryAddAsync("OIL-1", "Oil", 12m)).Item!.Id;
+
+        await AssertDoneAsync(Enumerable.Repeat<Func<MultiBranchOrderStore, Task<MultiBranchStatus>>>(
+            store => store.SetBranchesAsync(master, colm.Id, [arklow, bray]), 3));
+        await AssertDoneAsync(new[] { balm, oil, balm }.Select(product => new Func<MultiBranchOrderStore, Task<MultiBranchStatus>>(store =>
+            store.SetLineAsync(master, colm.Id, product, 24m, UnitOfMeasure.Each, [new BranchQuantity(bray, 12m)]))));
+
+        OpenMultiBranchOrder order = (await StoreOn(db).ReadAsync(master, colm.Id)).Order!;
+        Assert.Equal([arklow, bray], order.ChosenIds);
+        Assert.Equal([balm, oil], order.Lines.Select(line => line.ProductId));
+        Assert.All(order.Lines, line => Assert.Equal(new BranchQuantity(bray, 12m), Assert.Single(line.Adjustments)));
+        Assert.Equal(1, await db.MultiBranchOrders.CountAsync());
+
+        await StoreOn(db).DeleteAsync(master, colm.Id);
+        Assert.False(await db.Set<MultiBranchOrderAdjustment>().AnyAsync());
+
+        async Task AssertDoneAsync(IEnumerable<Func<MultiBranchOrderStore, Task<MultiBranchStatus>>> changes) =>
+            Assert.All(
+                await Task.WhenAll(changes.Select(async change =>
+                {
+                    await using OrderingDbContext own = CreateContext();
+                    return await change(StoreOn(own));
+                })),
+                status => Assert.Equal(MultiBranchStatus.Done, status));
+
+        static MultiBranchOrderStore StoreOn(OrderingDbContext context)
+        {
+            var calendar = new BusinessCalendar(TimeProvider.System);
+            var products = new RepProductStore(context, TimeProvider.System);
+            var coverage = new CoverageStore(
+                context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+            return new MultiBranchOrderStore(
+                context, coverage, new ChainStore(context, coverage, products, calendar), products, calendar,
+                TimeProvider.System);
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneProposalAndOneDecision_When_SeveralAreMadeAtOnce()
     {
         await MigrateAsync();
@@ -2302,6 +2360,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(isConfirmed ? RangeProposalStatus.Confirmed : RangeProposalStatus.Rejected, decided.Status);
         Assert.Equal(
             isConfirmed ? ["Everyday", "Christmas"] : ["Everyday"], decided.AgreedRanges.Select(range => range.Name));
+
+        // The order pad of the branch has the decision at once. The product is listed in the older range only.
+        RepProductMatches pad = await products.SearchAsync(
+            colm.Id, "gift", excludeUnavailable: true, locationId: branch, separateAgreed: true);
+        Assert.Equal(decided.AgreedRanges.Select(range => range.Name), pad.Agreed.Select(range => range.Name));
+        Assert.Equal(product, Assert.Single(pad.Agreed.SelectMany(range => range.Items)).Id);
+        Assert.Empty(pad.Items);
 
         async Task<DecideProposalStatus> DecideAsync(string user, RangeDecision[] decisions)
         {

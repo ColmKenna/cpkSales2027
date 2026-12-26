@@ -40,19 +40,23 @@ public sealed record OpenRangeProposalDto(
 /// <param name="ClosedBranches">How many branches are left out because they are closed for good.</param>
 /// <param name="AgreedRanges">Oldest first.</param>
 /// <param name="Proposals">Oldest first.</param>
+/// <param name="IsOrderStarted">Whether the signed-in rep has a multi-branch order to go on with.</param>
 public sealed record ChainDto(
     DateOnly Today,
     ChainBranchDto[] Branches,
     int ClosedBranches,
     ChainRangeDto[] AgreedRanges,
-    OpenRangeProposalDto[] Proposals)
+    OpenRangeProposalDto[] Proposals,
+    bool IsOrderStarted)
 {
     /// <summary>Such as "2 branches that are closed for good are not listed.", or null when there are none.</summary>
-    public string? ClosedText => ClosedBranches switch
+    public string? ClosedText => DescribeClosed(ClosedBranches);
+
+    internal static string? DescribeClosed(int count) => count switch
     {
         0 => null,
         1 => "1 branch that is closed for good is not listed.",
-        _ => $"{ClosedBranches} branches that are closed for good are not listed."
+        _ => $"{count} branches that are closed for good are not listed."
     };
 
     internal static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
