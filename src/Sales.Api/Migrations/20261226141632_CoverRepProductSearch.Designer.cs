@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226123629_CoverRepProductSearch")]
-partial class _20261226123629_CoverRepProductSearch
+[Migration("20261226141632_CoverRepProductSearch")]
+partial class _20261226141632_CoverRepProductSearch
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -120,6 +120,9 @@ partial class _20261226123629_CoverRepProductSearch
                 b.Property<bool>("HasLeftRange")
                     .HasColumnType("bit");
 
+                b.Property<bool>("IsWatched")
+                    .HasColumnType("bit");
+
                 b.Property<int>("MarkedAs")
                     .IsConcurrencyToken()
                     .HasColumnType("int");
@@ -170,6 +173,10 @@ partial class _20261226123629_CoverRepProductSearch
                     .IsConcurrencyToken()
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("WatchedNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.HasKey("Id");
 

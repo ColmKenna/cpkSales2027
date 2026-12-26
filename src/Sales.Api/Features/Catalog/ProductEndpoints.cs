@@ -30,7 +30,11 @@ internal static class ProductEndpoints
         ProductClassification Classification,
         ClassificationChoices Choices,
         IReadOnlyList<ProductRangeChoice> Ranges,
-        ProductReplacements Replacements);
+        ProductReplacements Replacements)
+    {
+        public bool IsWatched { get; init; }
+        public string? WatchedNote { get; init; }
+    }
 
     private sealed record ClassificationChoices(
         IReadOnlyList<ProductListItem> Profiles,
@@ -64,6 +68,10 @@ internal static class ProductEndpoints
     private sealed record RemovedQuantityBreak(decimal FromQuantity, UnitOfMeasure Unit);
 
     private sealed record SetRestrictionGroup(int? RestrictionGroupId);
+
+    private sealed record SetWatched(bool IsWatched, string? Note = null);
+
+    private sealed record WatchedProduct(bool IsWatched, string? Note);
 
     /// <summary>
     ///     RunOutQuantity is what there is left to sell, and Unit is what it is in, as the caller saw the product. They
@@ -106,6 +114,7 @@ internal static class ProductEndpoints
         product.MapPut("/replacements/{replacementId:guid}", LinkReplacementAsync);
         product.MapDelete("/replacements/{replacementId:guid}", UnlinkReplacementAsync);
         product.MapPut("/restriction-group", SetRestrictionGroupAsync);
+        product.MapPut("/watched", SetWatchedAsync);
         product.MapPut("/classification", SetClassificationAsync);
     }
 
@@ -177,7 +186,11 @@ internal static class ProductEndpoints
                     ProductListKind.Brands, [classification.PrimaryBrandId, .. classification.AlternativeBrandIds]),
                 await ChoicesAsync(ProductListKind.Suppliers, [classification.SupplierId])),
             await ranges.ListForProductAsync(productId, cancellationToken),
-            await replacements.FindAsync(productId, cancellationToken)));
+            await replacements.FindAsync(productId, cancellationToken))
+        {
+            IsWatched = product.IsWatched,
+            WatchedNote = product.WatchedNote
+        });
 
         async Task<IReadOnlyList<ProductListItem>> ChoicesAsync(ProductListKind kind, int?[] own) =>
         [
@@ -319,6 +332,19 @@ internal static class ProductEndpoints
             SetRestrictionGroupStatus.GroupNotAvailable => Results.Conflict(),
             _ => Results.Ok(request)
         };
+
+    private static async Task<IResult> SetWatchedAsync(
+        Guid productId, SetWatched request, ProductStore products, CancellationToken cancellationToken)
+    {
+        string? note = request.IsWatched && !string.IsNullOrWhiteSpace(request.Note) ? request.Note.Trim() : null;
+        if (note?.Length > CatalogLimits.MaxWatchedNoteLength)
+            return Problem(
+                nameof(request.Note), $"Enter a note of up to {CatalogLimits.MaxWatchedNoteLength} characters.");
+
+        return await products.SetWatchedAsync(productId, request.IsWatched, note, cancellationToken)
+            ? Results.Ok(new WatchedProduct(request.IsWatched, note))
+            : Results.NotFound();
+    }
 
     private static async Task<IResult> ChangeBasePriceAsync(
         Guid productId, ChangeBasePrice request, ProductStore products, CancellationToken cancellationToken)

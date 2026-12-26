@@ -46,6 +46,10 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
 {
     <p><strong>Temporarily Unavailable</strong>: it can't be ordered now. Reps and customers see "@Model.Product.BackInStockText".</p>
 }
+@if (Model.Product.IsWatched)
+{
+    <p><strong>Watched</strong>@(Model.Product.WatchedNote is { } watchedNote ? $": {watchedNote}" : ". Orders containing this product carry a Watched annotation for Head Office.")</p>
+}
 @if (Model.StatusMessage is not null)
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
@@ -238,6 +242,27 @@ else if (Model.Product.Availability == AvailabilityNames.TemporarilyUnavailable)
         <div class="actions">
             <a class="btn btn-secondary" asp-page="./RetireProduct" asp-route-productId="@Model.ProductId">Retire this product</a>
         </div>
+    }
+</section>
+<section class="card" id="watched">
+    <h2>Watched product</h2>
+    <p>Orders containing a Watched product carry this annotation on Head Office Order Detail until you unmark it. Reps and customers do not see it.</p>
+    <form method="post" class="form-row" asp-page-handler="Watch" asp-route-productId="@Model.ProductId">
+        <div class="field">
+            <label asp-for="WatchedNote">Note (optional)</label>
+            <input asp-for="WatchedNote" type="text" autocomplete="off" maxlength="@CatalogLimits.MaxWatchedNoteLength"
+                   aria-describedby="watched-note-hint watched-note-error"
+                   aria-invalid="@InvalidField(nameof(Model.WatchedNote))" />
+            <small id="watched-note-hint">Such as "Controlled batch".</small>
+            <span id="watched-note-error" asp-validation-for="WatchedNote"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">@(Model.Product.IsWatched ? "Update note" : "Mark as Watched")</button>
+    </form>
+    @if (Model.Product.IsWatched)
+    {
+        <form method="post" class="actions" asp-page-handler="Unwatch" asp-route-productId="@Model.ProductId">
+            <button class="btn btn-secondary" type="submit">Unmark as Watched</button>
+        </form>
     }
 </section>
 <section class="card">

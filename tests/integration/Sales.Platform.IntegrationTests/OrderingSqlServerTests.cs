@@ -3268,12 +3268,14 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         await using OrderingDbContext db = CreateContext();
         await db.Database.MigrateAsync("AddPromotions");
-        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
+        var product = Guid.NewGuid();
         await db.Database.ExecuteSqlAsync(
             $"""
+             INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice, Unit, MinimumQuantity, QuantityStep, HasLeftRange, MarkedAs)
+             VALUES ({product}, 'SPF-30', 'SPF30', 10, 0, 1, 1, 0, 0);
              INSERT INTO Promotions (Name, NormalizedName, TriggerProductId, TriggerQuantity, TriggerUnit, RewardProductId,
                  RewardQuantity, RewardUnit, RewardPrice, CreatedAtUtc)
-             VALUES ('Summer', 'SUMMER', {product}, 10, 0, {product}, 2, 0, 0, '2026-07-01T23:30:00')
+             VALUES ('Summer', 'SUMMER', {product}, 10, 0, {product}, 2, 0, 0, '2026-07-01T23:30:00');
              """);
 
         await db.Database.MigrateAsync();
