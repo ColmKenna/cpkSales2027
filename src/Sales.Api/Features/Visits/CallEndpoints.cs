@@ -11,9 +11,6 @@ internal static class CallEndpoints
         CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced, int[]? OutcomeIds,
         int? OneOffVisitId, RangeChange[]? RangeChanges);
 
-    private sealed record CompetitorNoteRequest(
-        string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
-
     private sealed record CorrectCall(
         int Revision, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, CompetitorNoteText[]? CompetitorNotes,
         int[]? OutcomeIds, int[]? RangeIds);
@@ -39,22 +36,18 @@ internal static class CallEndpoints
     private static async Task<IResult> SaveAsync(
         int locationId, SaveCall request, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken)
     {
-        if (request.CompetitorNotes?.Any(note => note is null) == true)
-            return Refuse(nameof(SaveCall.CompetitorNotes), "Leave out empty notes.");
+        if (CompetitorNoteRequest.Read(request.CompetitorNotes, out CompetitorNoteEntry[] notes) is { } noteProblem)
+            return Refuse(nameof(SaveCall.CompetitorNotes), noteProblem);
 
         var submission = new CallSubmission(
             request.SubmissionId,
             request.Channel,
-            CleanNotes(request.PitchNotes),
+            CompetitorNoteRequest.CleanText(request.PitchNotes),
             request.Stock ?? [],
             request.Order ?? [],
             request.FollowUpOf)
         {
-            CompetitorNotes =
-            [
-                .. (request.CompetitorNotes ?? []).Select(note => new CompetitorNoteEntry(
-                    CleanNotes(note.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
-            ],
+            CompetitorNotes = notes,
             Replaced = request.Replaced ?? [],
             OutcomeIds = request.OutcomeIds ?? [],
             OneOffVisitId = request.OneOffVisitId,
@@ -88,7 +81,7 @@ internal static class CallEndpoints
         CancellationToken cancellationToken)
     {
         // Leaving a product, a note, an outcome or a range out removes it, so leaving out the whole list must not look like that.
-        string? notes = CleanNotes(request.PitchNotes);
+        string? notes = CompetitorNoteRequest.CleanText(request.PitchNotes);
         (string Field, string Message)? problem = request.Stock is null
             ? (nameof(CorrectCall.Stock), "Give the products that stay on the call.")
             : request.CompetitorNotes is null || request.CompetitorNotes.Any(note => note is null)
@@ -102,10 +95,10 @@ internal static class CallEndpoints
             return Refuse(problem.Value.Field, problem.Value.Message);
 
         CompetitorNoteText[] competitorNotes =
-            [.. request.CompetitorNotes!.Select(note => note with { Text = CleanNotes(note.Text) ?? "" })];
+            [.. request.CompetitorNotes!.Select(note => note with { Text = CompetitorNoteRequest.CleanText(note.Text) ?? "" })];
         if (competitorNotes.DistinctBy(note => note.Number).Count() != competitorNotes.Length)
             return Refuse(nameof(CorrectCall.CompetitorNotes), "Give each note once.");
-        if (competitorNotes.Select(note => FindTextProblem(note.Text)).FirstOrDefault(p => p is not null) is { } wrong)
+        if (competitorNotes.Select(note => CompetitorNoteRequest.FindTextProblem(note.Text)).FirstOrDefault(p => p is not null) is { } wrong)
             return Refuse(nameof(CorrectCall.CompetitorNotes), wrong);
 
         CorrectCallStatus status = await store.CorrectAsync(
@@ -135,10 +128,6 @@ internal static class CallEndpoints
     private static IResult Refuse(string field, string message) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
-    // Forms send two characters for a line break, which would count twice towards the limit.
-    private static string? CleanNotes(string? notes) =>
-        notes?.ReplaceLineEndings("\n").Trim() is { Length: > 0 } cleaned ? cleaned : null;
-
     private static (string Field, string Message)? FindProblem(CallSubmission call)
     {
         if (call.SubmissionId == Guid.Empty)
@@ -163,11 +152,6 @@ internal static class CallEndpoints
         if (call.Replaced.DistinctBy(replaced => replaced.ProductId).Count() > CallLimits.MaxProducts)
             return (nameof(SaveCall.Replaced), $"Replace up to {CallLimits.MaxProducts} products.");
 
-        if (call.CompetitorNotes.Count > CallLimits.MaxCompetitorNotes)
-            return (nameof(SaveCall.CompetitorNotes), $"Enter up to {CallLimits.MaxCompetitorNotes} competitor notes.");
-        if (call.CompetitorNotes.Select(FindProblem).FirstOrDefault(p => p is not null) is { } noteProblem)
-            return (nameof(SaveCall.CompetitorNotes), noteProblem);
-
         if (call.OutcomeIds.Distinct().Count() != call.OutcomeIds.Count)
             return (nameof(SaveCall.OutcomeIds), "Give each outcome once.");
 
@@ -183,28 +167,6 @@ internal static class CallEndpoints
 
         return FindPhoneProblem(call.Channel, call.Stock);
     }
-
-    private static string? FindProblem(CompetitorNoteEntry note)
-    {
-        if (FindTextProblem(note.Text) is { } problem)
-            return problem;
-        if (!Enum.IsDefined(note.Link))
-            return "Choose None, Products or Category.";
-        if (note.Link == CompetitorNoteLink.Products
-                ? note.ProductIds.Count is 0 or > CallLimits.MaxCompetitorNoteProducts
-                : note.ProductIds.Count > 0)
-            return $"Give 1 to {CallLimits.MaxCompetitorNoteProducts} products for a note about products, and none for another.";
-        if (note.ProductIds.Distinct().Count() != note.ProductIds.Count)
-            return "Enter each product once in a note.";
-        return note.Link == CompetitorNoteLink.Category == note.CategoryId is null
-            ? "Give a category for a note about a category, and none for another."
-            : null;
-    }
-
-    private static string? FindTextProblem(string text) =>
-        text.Length is 0 or > CallLimits.MaxCompetitorNoteLength
-            ? $"Enter each competitor note in up to {CallLimits.MaxCompetitorNoteLength} characters."
-            : null;
 
     /// <summary>Checks what a new call and a correction have in common.</summary>
     private static (string Field, string Message)? FindProblem(
@@ -294,7 +256,7 @@ internal static class CallEndpoints
             : Results.NotFound();
 
     /// <param name="locationId">The location to show prices for. The answer has base prices without one.</param>
-    /// <param name="separateAgreed">Whether to list the products of the Agreed Ranges of a branch by range.</param>
+    /// <param name="separateAgreed">Whether to list the products of the Agreed Ranges of the location's chain by range.</param>
     private static async Task<IResult> SearchProductsAsync(
         int? locationId,
         string? search,

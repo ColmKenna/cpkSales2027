@@ -9,6 +9,9 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     private const string RepPlannerPath = "/api/v1/staff/rep/planner";
     private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
+    private const string RepLeadsPath = "/api/v1/staff/rep/leads";
+    private const string RepProspectsPath = "/api/v1/staff/rep/prospects";
+    private const string RepTownsPath = "/api/v1/staff/rep/towns";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
@@ -263,6 +266,59 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.PostJsonAsync<ChangedOrderDto>(
             $"{RepOrderPath(locationId, orderId)}/submission", new { lines, offers }, cancellationToken);
 
+    /// <summary>
+    ///     Reads what the signed-in rep orders for several branches of a Master Location, or what that starts from. It is a
+    ///     conflict when the Master Location is closed for good.
+    /// </summary>
+    internal Task<ApiCallResult<MultiBranchOrderDto>> GetMultiBranchOrderAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<MultiBranchOrderDto>(MultiBranchOrderPath(locationId), cancellationToken);
+
+    /// <summary>
+    ///     Starts the signed-in rep's multi-branch order, or changes which branches it is for. Sending it again is safe.
+    ///     The answer is 412 when one of them has closed for good or left the chain.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> SetOrderBranchesAsync(
+        int locationId, IReadOnlyCollection<int> branchIds, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedMultiBranchOrderDto>(
+            $"{MultiBranchOrderPath(locationId)}/branches", new { branchIds }, cancellationToken);
+
+    /// <summary>
+    ///     Puts a product on the multi-branch order, or replaces all its quantities. It is a conflict when the order was
+    ///     deleted, and 412 when a branch is not on it any more.
+    /// </summary>
+    /// <param name="line">The quantity for each branch without an adjustment.</param>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> SetMultiBranchLineAsync(
+        int locationId,
+        OrderEntryDto line,
+        IReadOnlyCollection<BranchQuantityDto> adjustments,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedMultiBranchOrderDto>(
+            $"{MultiBranchOrderPath(locationId)}/lines/{line.ProductId}",
+            new { line.Quantity, line.Unit, adjustments },
+            cancellationToken);
+
+    /// <summary>Takes a product off the multi-branch order for every branch. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> RemoveMultiBranchLineAsync(
+        int locationId, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedMultiBranchOrderDto>(
+            $"{MultiBranchOrderPath(locationId)}/lines/{productId}", cancellationToken);
+
+    /// <summary>
+    ///     Turns the multi-branch order into a draft for each branch that gets anything. Sending it again is safe. It is a
+    ///     conflict when the order was deleted, 412 when it is not what the rep reviewed, and 422 when a product on it needs
+    ///     attention first.
+    /// </summary>
+    internal Task<ApiCallResult<SavedSplitDto>> SplitMultiBranchOrderAsync(
+        int locationId, int id, int revision, IReadOnlyCollection<int> branchIds, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<SavedSplitDto>(
+            $"{MultiBranchOrderPath(locationId)}/split", new { id, revision, branchIds }, cancellationToken);
+
+    /// <summary>Deletes the signed-in rep's multi-branch order for good. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedMultiBranchOrderDto>> DeleteMultiBranchOrderAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedMultiBranchOrderDto>(MultiBranchOrderPath(locationId), cancellationToken);
+
     /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
         int locationId, CancellationToken cancellationToken) =>
@@ -329,10 +385,10 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     ///     Without any of them it lists them all. The answer has every page up to the last one asked for.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
-    /// <param name="locationId">The location whose prices the products have.</param>
-    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of a branch by Range, apart from the others.</param>
+    /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
+    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of the location's chain by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
-        int locationId,
+        int? locationId,
         string? search,
         int? categoryId,
         int? rangeId,
@@ -346,7 +402,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 RepProductsPath,
                 new Dictionary<string, string?>
                 {
-                    ["locationId"] = locationId.ToString(CultureInfo.InvariantCulture),
+                    ["locationId"] = locationId?.ToString(CultureInfo.InvariantCulture),
                     ["search"] = search,
                     ["categoryId"] = categoryId?.ToString(CultureInfo.InvariantCulture),
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
@@ -366,13 +422,14 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<RepRangeDto[]>($"{RepProductsPath}/ranges", cancellationToken);
 
     /// <summary>Reads products by id. Any that the signed-in rep may not see now are missing from the answer.</summary>
-    /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
     internal Task<ApiCallResult<RepProductDto[]>> GetRepProductsAsync(
-        int locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        int? locationId, IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
         _sender.GetAsync<RepProductDto[]>(
             QueryHelpers.AddQueryString(
-                string.Create(CultureInfo.InvariantCulture, $"{RepProductsPath}/named?locationId={locationId}"),
-                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
+                $"{RepProductsPath}/named",
+                productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))
+                    .Append(KeyValuePair.Create("locationId", locationId?.ToString(CultureInfo.InvariantCulture)))),
             cancellationToken);
 
     /// <summary>
@@ -388,8 +445,55 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             new { closure, replaces },
             cancellationToken);
 
+    /// <summary>Reads the leads of the signed-in rep.</summary>
+    internal Task<ApiCallResult<RepLeadsDto>> GetLeadsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepLeadsDto>(RepLeadsPath, cancellationToken);
+
+    /// <summary>
+    ///     Saves a lead for the signed-in rep. Sending the same one again is safe: it is saved once. It is a conflict when
+    ///     the submission id belongs to a lead that says something else.
+    /// </summary>
+    internal Task<ApiCallResult<LeadDto>> CaptureLeadAsync(CaptureLeadDto lead, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<LeadDto>(RepLeadsPath, lead, cancellationToken);
+
+    /// <summary>Records that the rep followed up a lead today. It is a conflict unless the lead is active or stale.</summary>
+    internal Task<ApiCallResult<LeadDto>> FollowUpLeadAsync(int id, CancellationToken cancellationToken) =>
+        _sender.PostAsync<LeadDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/follow-up"), cancellationToken);
+
+    /// <summary>Marks a lead dead. It is a conflict when it was closed before with another reason, or converted.</summary>
+    internal Task<ApiCallResult<LeadDto>> CloseLeadAsync(int id, string reason, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<LeadDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{id}/closure"), new { reason }, cancellationToken);
+
+    /// <summary>Reads what a new prospect starts from when the rep visits a lead.</summary>
+    internal Task<ApiCallResult<ProspectStartDto>> StartProspectAsync(int leadId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProspectStartDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLeadsPath}/{leadId}/prospect"), cancellationToken);
+
+    /// <summary>Reads the prospects of the signed-in rep, newest first.</summary>
+    internal Task<ApiCallResult<RepProspectDto[]>> GetProspectsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepProspectDto[]>(RepProspectsPath, cancellationToken);
+
+    /// <summary>
+    ///     Saves a prospect for the signed-in rep, which converts its lead. Sending the same one again is safe: it is
+    ///     saved once. It is a conflict when the lead can't be visited, or when the submission id belongs to a prospect
+    ///     that says something else.
+    /// </summary>
+    internal Task<ApiCallResult<ProspectDto>> CreateProspectAsync(
+        CreateProspectDto prospect, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ProspectDto>(RepProspectsPath, prospect, cancellationToken);
+
+    /// <summary>Finds active towns in any county, whether or not the rep covers them.</summary>
+    internal Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TownMatchesDto>(
+            QueryHelpers.AddQueryString(RepTownsPath, "startsWith", startsWith), cancellationToken);
+
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");
+
+    private static string MultiBranchOrderPath(int locationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/multi-branch-order");
 
     private static string RepOrdersPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/orders");

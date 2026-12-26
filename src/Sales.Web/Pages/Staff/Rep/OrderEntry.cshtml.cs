@@ -53,6 +53,12 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     /// <summary>Null until the first product starts the order.</summary>
     [BindProperty(SupportsGet = true)] public int? OrderId { get; set; }
 
+    /// <summary>
+    ///     The Master Location that ordered it, when the rep can go back there to the Orders for its other branches. The page
+    ///     sends it along, because an order that is gone can no longer say.
+    /// </summary>
+    [BindProperty] public int? MasterId { get; set; }
+
     [BindProperty(SupportsGet = true)] public string? Tab { get; set; }
     [BindProperty(SupportsGet = true)] public string? Search { get; set; }
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
@@ -339,7 +345,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (result.Value is not null)
         {
             StatusMessage = $"Order {orderId} submitted. It is Pending until the next order cut-off, and you can edit or cancel it until then.";
-            return RedirectToPage("./LocationHub", new { LocationId });
+            return GoBack();
         }
 
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
@@ -591,8 +597,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     private RedirectToPageResult Leave(string message)
     {
         StatusMessage = message;
-        return RedirectToPage("./LocationHub", new { LocationId });
+        return GoBack();
     }
+
+    private RedirectToPageResult GoBack() => RedirectToPage("./LocationHub", new { LocationId = MasterId ?? LocationId });
 
     // The rep comes back to the product that they changed, or to the offers when the change took any away.
     private RedirectToPageResult ShowAgain(ChangedOrderDto changed, Guid productId, bool isFree = false)
@@ -693,6 +701,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (order.Value is null)
             return StaffAccessFilter.Failure(order.StatusCode);
         Order = order.Value;
+        MasterId = Order.OrderedBy is { CanOpen: true } master ? master.Id : null;
 
         // The rep may have stopped being a Specialist for the brand since the page opened.
         if (!Order.SpecialistBrands.Any(brand => brand.Id == BrandId))

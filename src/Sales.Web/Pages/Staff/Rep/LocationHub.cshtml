@@ -69,14 +69,22 @@ else if (Model.Hub.Closure is { Text: { } closed })
 }
 @if (Model.Hub.CanRecord)
 {
+    ChainDto? orderable = Model.Hub.OrderableChain;
     <p class="actions">
-        <a class="btn @(Model.Hub.Chain is null ? "btn-primary" : "btn-secondary")" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
-        <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">New Order</a>
+        @if (orderable is not null)
+        {
+            <a class="btn btn-primary" asp-page="./MultiBranchOrder" asp-route-locationId="@location.Id">@orderable.OrderAction</a>
+        }
+        <a class="btn @(orderable is null ? "btn-primary" : "btn-secondary")" asp-page="./RecordCall" asp-route-locationId="@location.Id">Record Call</a>
+        <a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id">@(orderable is null ? "New Order" : "New Order for this Location")</a>
     </p>
-    @if (Model.Hub.Chain is not null)
-    {
-        <p>You can't start a multi-branch order yet. Open a branch to take its Order.</p>
-    }
+}
+else if (Model.Hub is { IsAssigned: false, HasChainOrders: true })
+{
+    <div class="alert alert-warning">
+        <strong>Not assigned to you</strong><br />
+        You can see what you recorded here, such as the Orders that you took for this branch at its Master Location.
+    </div>
 }
 else if (!Model.Hub.IsAssigned)
 {
@@ -182,6 +190,7 @@ else if (!Model.Hub.IsAssigned)
                         </form>
                     </details>
                 }
+                <script src="~/js/read-position.js" asp-append-version="true" defer></script>
                 <script src="~/js/set-position.js" asp-append-version="true" defer></script>
             }
         }

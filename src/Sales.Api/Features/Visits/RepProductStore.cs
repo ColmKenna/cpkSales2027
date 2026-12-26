@@ -109,7 +109,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     /// <param name="locationId">The location to read prices for, or null for base prices.</param>
     /// <param name="separateAgreed">
     ///     Whether products in the ranges agreed for the location's chain are listed by range, apart from the others. It
-    ///     changes nothing for a location that is not a branch.
+    ///     changes nothing for a location without a chain.
     /// </param>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
@@ -150,8 +150,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
         // Read one by one, because a chain agrees a few ranges at most.
         List<AgreedProducts> agreed = [];
-        foreach (RepRange own in separateAgreed && locationId is { } branchId
-                     ? await ReadAgreedRangesAsync(repId, branchId, cancellationToken)
+        foreach (RepRange own in separateAgreed && locationId is { } chainLocationId
+                     ? await ReadAgreedRangesAsync(repId, chainLocationId, cancellationToken)
                      : [])
         {
             (IReadOnlyList<RepProduct> items, bool more) = await ReadPagesAsync(products.Where(item =>
@@ -177,8 +177,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     }
 
     /// <summary>
-    ///     Lists the ranges agreed for the chain that a location is a branch of, the one agreed first at the top. Archived
-    ///     ones are left out, and so are those that <see cref="RangesOf" /> hides. There are none for another location.
+    ///     Lists the ranges agreed for the chain of a location, which can be a branch or the Master Location itself, the one
+    ///     agreed first at the top. Archived ones are left out, and so are those that <see cref="RangesOf" /> hides. There
+    ///     are none for a location without a chain, such as a Master Location that has lost its branches.
     /// </summary>
     private async Task<IReadOnlyList<RepRange>> ReadAgreedRangesAsync(
         string repId, int locationId, CancellationToken cancellationToken)
@@ -186,7 +187,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         IQueryable<ProductRange> ranges = RangesOf(repId);
         return await db.AgreedRanges.AsNoTracking()
             .Where(agreed => ranges.Any(range => range.Id == agreed.RangeId) &&
-                db.Locations.Any(l => l.Id == locationId && l.MasterLocationId == agreed.MasterLocationId))
+                db.Locations.Any(branch => branch.MasterLocationId == agreed.MasterLocationId &&
+                    (branch.Id == locationId || agreed.MasterLocationId == locationId)))
             .OrderBy(agreed => agreed.AgreedAtUtc)
             .ThenBy(agreed => agreed.Range.NormalizedName)
             .ThenBy(agreed => agreed.RangeId)
@@ -225,6 +227,15 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 .Where(node => tree.CountBeneath(node) > 0)
                 .Select(node => new CategoryMatch(node.Id, [.. tree.PathTo(node).Select(step => step.Name)]))
         ];
+    }
+
+    /// <summary>Whether the rep may link new notes to all the categories that these have.</summary>
+    public async Task<bool> CanSeeCategoriesAsync(
+        string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
+    {
+        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        return categoryIds.Length == 0 ||
+            !categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
     }
 
     /// <summary>

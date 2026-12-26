@@ -6,6 +6,7 @@ using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -91,8 +92,12 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
     public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
+    public DbSet<MultiBranchOrder> MultiBranchOrders => Set<MultiBranchOrder>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
+    public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<Prospect> Prospects => Set<Prospect>();
+    public DbSet<DuplicateMatch> DuplicateMatches => Set<DuplicateMatch>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -482,6 +487,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<LocationOrder>(order =>
         {
             order.HasOne(o => o.Location).WithMany().HasForeignKey(o => o.LocationId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.OrderedBy).WithMany().HasForeignKey(o => o.OrderedById)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasIndex(o => new { o.OrderedById, o.RepId }).HasFilter("OrderedById IS NOT NULL");
             order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
             order.HasOne(o => o.Call).WithMany(c => c.Orders).HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
@@ -564,6 +572,46 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<MultiBranchOrder>(order =>
+        {
+            order.HasOne(o => o.MasterLocation).WithMany().HasForeignKey(o => o.MasterLocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            order.HasIndex(o => new { o.MasterLocationId, o.RepId }).IsUnique();
+            order.Property(o => o.StartedAtUtc).HasConversion(UtcDateTime);
+            order.Property(o => o.Revision).IsConcurrencyToken();
+            order.HasMany(o => o.Branches).WithOne().HasForeignKey(b => b.OrderId).OnDelete(DeleteBehavior.Cascade);
+            order.HasMany(o => o.Lines).WithOne().HasForeignKey(l => l.OrderId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MultiBranchOrderBranch>(branch =>
+        {
+            branch.ToTable("MultiBranchOrderBranches");
+            branch.HasKey(b => new { b.OrderId, b.LocationId });
+            branch.HasOne(b => b.Location).WithMany().HasForeignKey(b => b.LocationId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<MultiBranchOrderLine>(line =>
+        {
+            line.ToTable("MultiBranchOrderLines");
+            line.HasKey(l => new { l.OrderId, l.ProductId });
+            line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+            line.HasMany(l => l.Adjustments).WithOne().HasForeignKey(a => new { a.OrderId, a.ProductId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<MultiBranchOrderAdjustment>(adjustment =>
+        {
+            // There is no key to the branch on the order, because SQL Server allows one path of cascading deletes only.
+            adjustment.ToTable("MultiBranchOrderAdjustments");
+            adjustment.HasKey(a => new { a.OrderId, a.ProductId, a.LocationId });
+            adjustment.HasOne(a => a.Location).WithMany().HasForeignKey(a => a.LocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            adjustment.Property(a => a.Quantity).HasPrecision(9, Quantities.MaxDecimals);
+        });
+
         modelBuilder.Entity<Despatch>(despatch =>
         {
             despatch.HasOne<LocationOrder>().WithMany(o => o.Despatches).HasForeignKey(d => d.OrderId)
@@ -572,6 +620,73 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             despatch.Property(d => d.RecordedAtUtc).HasConversion(UtcDateTime);
             UseCaseSensitiveCollation(despatch.Property(d => d.RecordedById).HasMaxLength(Order.MaxSubjectIdLength));
             despatch.HasMany(d => d.Lines).WithOne().HasForeignKey(l => l.DespatchId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Lead>(lead =>
+        {
+            UseCaseSensitiveCollation(lead.Property(l => l.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            lead.HasIndex(l => new { l.RepId, l.SubmissionId }).IsUnique();
+            lead.Property(l => l.Description).HasMaxLength(LeadRules.MaxTextLength);
+            lead.Property(l => l.Source).HasMaxLength(LeadRules.MaxTextLength);
+            lead.Property(l => l.CapturedAtUtc).HasConversion(UtcDateTime);
+            lead.Property(l => l.FollowedUpAtUtc).HasConversion(UtcDateTime);
+            lead.Property(l => l.ClosedAtUtc).HasConversion(UtcDateTime);
+            lead.Property(l => l.ClosedReason).HasMaxLength(LeadRules.MaxTextLength);
+            lead.Property(l => l.ConvertedAtUtc).HasConversion(UtcDateTime);
+            lead.HasOne(l => l.Prospect).WithOne().HasForeignKey<Prospect>(p => p.LeadId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Prospect>(prospect =>
+        {
+            UseCaseSensitiveCollation(prospect.Property(p => p.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            prospect.HasIndex(p => new { p.RepId, p.SubmissionId }).IsUnique();
+            prospect.Property(p => p.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            prospect.HasOne(p => p.Town).WithMany().HasForeignKey(p => p.TownId).OnDelete(DeleteBehavior.Restrict);
+            prospect.Property(p => p.Notes).HasMaxLength(ProspectRules.MaxNotesLength);
+            prospect.Property(p => p.CreatedAtUtc).HasConversion(UtcDateTime);
+            prospect.Ignore(p => p.Position);
+            prospect.HasMany(p => p.SellingNotes).WithOne().HasForeignKey(n => n.ProspectId)
+                .OnDelete(DeleteBehavior.Cascade);
+            prospect.HasMany(p => p.SusceptibilityRatings).WithOne().HasForeignKey(r => r.ProspectId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SellingNote>(note =>
+        {
+            note.ToTable("ProspectSellingNotes");
+            note.HasKey(n => new { n.ProspectId, n.Number });
+            note.Property(n => n.Number).ValueGeneratedNever();
+            note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
+            note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.ProspectId, p.NoteNumber })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SellingNoteProduct>(link =>
+        {
+            link.ToTable("ProspectSellingNoteProducts");
+            link.HasKey(p => new { p.ProspectId, p.NoteNumber, p.ProductId });
+            link.HasOne(p => p.Product).WithMany().HasForeignKey(p => p.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SusceptibilityRating>(rating =>
+        {
+            rating.ToTable("ProspectSusceptibilityRatings");
+            rating.Property(r => r.Notes).HasMaxLength(ProspectRules.MaxSusceptibilityNotesLength);
+            rating.Property(r => r.RatedAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<DuplicateMatch>(match =>
+        {
+            match.HasOne(m => m.Prospect).WithMany().HasForeignKey(m => m.ProspectId).OnDelete(DeleteBehavior.Restrict);
+            match.HasOne(m => m.Location).WithMany().HasForeignKey(m => m.LocationId).OnDelete(DeleteBehavior.Restrict);
+            match.HasOne(m => m.EarlierProspect).WithMany().HasForeignKey(m => m.EarlierProspectId)
+                .OnDelete(DeleteBehavior.Restrict);
+            match.Property(m => m.FoundAtUtc).HasConversion(UtcDateTime);
+            match.ToTable(table => table.HasCheckConstraint(
+                "CK_DuplicateMatches_OneKind",
+                "(LocationId IS NULL AND EarlierProspectId IS NOT NULL) OR (LocationId IS NOT NULL AND EarlierProspectId IS NULL)"));
         });
 
         modelBuilder.Entity<DespatchLine>(line =>

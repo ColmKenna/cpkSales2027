@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
@@ -12,7 +11,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     follow-up is recorded the same way, but starts from what is still not checked on the call that it adds to.
 /// </summary>
 [RequestFormLimits(ValueCountLimit = 2048)] // A full Call has more fields than a form can send by default.
-public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
+public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
@@ -70,20 +69,22 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         internal string QuantityText => Units.Describe(Amount, Unit);
     }
 
-    /// <summary>What the rep noticed about competitors. It keeps only what its link uses.</summary>
-    public sealed class CompetitorNote
-    {
-        // The browser counts a line break as one character but sends two.
-        public string? Text { get; set => field = value?.ReplaceLineEndings("\n"); }
-
-        public CompetitorNoteLink Link { get; set; }
-        public List<Guid> ProductIds { get; set; } = [];
-        public int? CategoryId { get; set; }
-
-        internal bool HasLinked => ProductIds.Count > 0 || CategoryId is not null;
-    }
-
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
+
+    private protected override RepClient Api => api;
+    private protected override int? PricedLocationId => LocationId;
+
+    public override CompetitorNoteWording Wording { get; } = new(
+        "Competitor Notes",
+        "Write down which competitor products you saw. You can link a note to our products or to a category.",
+        "Add a competitor note",
+        $"A Call can have up to {CallLimits.MaxCompetitorNotes} competitor notes.",
+        "On this Call");
+
+    public override IDictionary<string, string> FormRoute => new Dictionary<string, string>
+    {
+        ["locationId"] = LocationId.ToString(CultureInfo.InvariantCulture)
+    };
 
     /// <summary>The call that this one adds to, or null when it stands alone.</summary>
     [BindProperty(SupportsGet = true)] public int? FollowUpOf { get; set; }
@@ -110,8 +111,6 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     /// <summary>The unit that the quantity popover asked for the quantity in.</summary>
     [BindProperty] public string? OrderUnit { get; set; }
 
-    [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
-
     /// <summary>
     ///     The id of the single one-off visit that the call is for, or <see cref="UsualVisit" />. Null while the rep has not
     ///     said. A link to this page can choose a one-off.
@@ -137,9 +136,6 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     /// <summary>Whether the page offered a Range Review, which it does at a Master Location.</summary>
     [BindProperty] public bool AsksRanges { get; set; }
 
-    /// <summary>What the rep searched for in the popover that links products to a competitor note.</summary>
-    [BindProperty] public string? NoteProductSearch { get; set; }
-
     [BindProperty] public string? ProductSearch { get; set; }
 
     [BindProperty] public int? ProductCategoryId { get; set; }
@@ -163,15 +159,6 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     ///     Replacement.
     /// </summary>
     public RepProductDto? Replacing { get; private set; }
-
-    /// <summary>The popover that links products to a competitor note, or null when it is closed.</summary>
-    public NoteProductPicker? Picker { get; private set; }
-
-    /// <summary>
-    ///     The note, by its index, whose link the rep is changing, and to what. The page asks first, because that clears what the
-    ///     note is linked to now.
-    /// </summary>
-    public (int Note, CompetitorNoteLink Link)? Relinking { get; private set; }
 
     /// <summary>Whether the page shows the summary of an in-person call instead of the form.</summary>
     public bool IsReview { get; private set; }
@@ -202,13 +189,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     /// <summary>The chain's Ranges and the active ones that it could have, by name. Empty at other locations.</summary>
     public ReviewedRangeDto[] Ranges { get; private set; } = [];
 
-    public RepCategoryDto[] Categories { get; private set; } = [];
-
     /// <summary>What the search found, or null when nothing was searched for.</summary>
     public RepProductMatchesDto? Found { get; private set; }
-
-    /// <summary>The products on the call that the rep may see now.</summary>
-    public Dictionary<Guid, RepProductDto> Products { get; private set; } = [];
 
     /// <summary>The low-stock levels that apply here to the products in the stock list.</summary>
     public Dictionary<Guid, LowStockLevelDto> LowStockLevels { get; private set; } = [];
@@ -226,7 +208,9 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>Saves the call, or shows the summary first when it was in person and has not been confirmed.</summary>
-    public async Task<IActionResult> OnPostAsync(bool confirmed, CancellationToken cancellationToken)
+    /// <param name="thenBranches">Whether the rep goes on to the multi-branch order once the call is saved.</param>
+    public async Task<IActionResult> OnPostAsync(
+        bool confirmed, bool thenBranches, CancellationToken cancellationToken)
     {
         // Every field is text that Validate checks, so only a form that this page did not make fails to bind.
         if (!ModelState.IsValid || SubmissionId == Guid.Empty)
@@ -256,8 +240,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                 [.. Recorded.Select(line => new StockEntryDto(
                     line.ProductId, ReadCount(line), line.IsLow, line.CountUnit))],
                 [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
-                [.. CompetitorNotes.Select(note => new CompetitorNoteEntryDto(
-                    note.Text, note.Link, [.. note.ProductIds], note.CategoryId))],
+                NoteEntries,
                 FollowUpOf,
                 [.. Order.SelectMany(line => line.Replaces.Distinct()
                     .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
@@ -276,7 +259,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel, FollowUpOf is not null)} saved." +
                 (Order.Count > 0 ? " Its Order is a Draft." : null) +
                 (HasRangeChanges ? " Its Range changes wait for Head Office." : null);
-            return RedirectToPage("./LocationHub", new { LocationId });
+            return RedirectToPage(thenBranches ? "./MultiBranchOrder" : "./LocationHub", new { LocationId });
         }
 
         switch (result.StatusCode)
@@ -478,113 +461,12 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         AddRangeId = null;
     }
 
-    public Task<IActionResult> OnPostAddNoteAsync(CancellationToken cancellationToken)
-    {
-        if (CompetitorNotes.Count < CallLimits.MaxCompetitorNotes)
-            CompetitorNotes.Add(new CompetitorNote());
-        return ShowAsync(cancellationToken);
-    }
+    // The rep has just looked at what is on the call, so a note is most likely about one of those.
+    private protected override IEnumerable<Guid> LikelyNoteProducts =>
+        Stock.Where(line => !line.IsBlank).Select(line => line.ProductId);
 
-    public async Task<IActionResult> OnPostRemoveNoteAsync(int note, CancellationToken cancellationToken)
-    {
-        if (!HasNote(note))
-            return BadRequest();
-
-        CompetitorNotes.RemoveAt(note);
-        return await ShowAsync(cancellationToken);
-    }
-
-    /// <summary>Changes what a note is linked to. Unless clear is set, the page asks before anything is lost.</summary>
-    public async Task<IActionResult> OnPostLinkNoteAsync(
-        int note, CompetitorNoteLink link, bool clear, CancellationToken cancellationToken)
-    {
-        if (!ModelState.IsValid || !HasNote(note))
-            return BadRequest();
-
-        CompetitorNote linked = CompetitorNotes[note];
-        if (linked.Link == link)
-            return await ShowAsync(cancellationToken);
-        if (linked.HasLinked && !clear)
-        {
-            Relinking = (note, link);
-            return await ShowAsync(cancellationToken);
-        }
-
-        linked.Link = link;
-        linked.ProductIds = [];
-        linked.CategoryId = null;
-        return link == CompetitorNoteLink.Products
-            ? await PickAsync(note, null, cancellationToken)
-            : await ShowAsync(cancellationToken);
-    }
-
-    /// <summary>Opens the popover that links products to a note, or searches in it.</summary>
-    public Task<IActionResult> OnPostPickProductsAsync(int note, CancellationToken cancellationToken) =>
-        PickAsync(note, null, cancellationToken);
-
-    /// <summary>Links a product to a note, and leaves the popover open for the next one.</summary>
-    public Task<IActionResult> OnPostAddNoteProductAsync(int note, Guid productId, CancellationToken cancellationToken)
-    {
-        string? problem = null;
-        if (HasNote(note) && !CompetitorNotes[note].ProductIds.Contains(productId))
-        {
-            if (CompetitorNotes[note].ProductIds.Count < CallLimits.MaxCompetitorNoteProducts)
-                CompetitorNotes[note].ProductIds.Add(productId);
-            else
-                problem = $"A note can have up to {CallLimits.MaxCompetitorNoteProducts} products.";
-        }
-
-        return PickAsync(note, problem, cancellationToken);
-    }
-
-    public async Task<IActionResult> OnPostRemoveNoteProductAsync(
-        int note, Guid productId, CancellationToken cancellationToken)
-    {
-        if (!HasNote(note))
-            return BadRequest();
-
-        CompetitorNotes[note].ProductIds.Remove(productId);
-        return await ShowAsync(cancellationToken);
-    }
-
-    private bool HasNote(int note) => note >= 0 && note < CompetitorNotes.Count;
-
-    private async Task<IActionResult> PickAsync(int note, string? problem, CancellationToken cancellationToken)
-    {
-        if (!HasNote(note) || CompetitorNotes[note].Link != CompetitorNoteLink.Products)
-            return BadRequest();
-
-        Task<ApiCallResult<RepProductMatchesDto>>? searchTask = string.IsNullOrWhiteSpace(NoteProductSearch)
-            ? null
-            : api.FindRepProductsAsync(LocationId, NoteProductSearch, null, null, 1, cancellationToken);
-        Task<IActionResult> showTask = ShowAsync(cancellationToken);
-
-        if (searchTask is not null)
-            await Task.WhenAll(showTask, searchTask);
-
-        IActionResult page = await showTask;
-        if (page is not PageResult)
-            return page;
-
-        RepProductMatchesDto? found = null;
-        if (searchTask is not null)
-        {
-            ApiCallResult<RepProductMatchesDto> result = RecordAccess(await searchTask);
-            if (result.Value is null)
-                return StaffAccessFilter.Failure(result.StatusCode);
-            found = result.Value;
-        }
-
-        // The rep has just looked at what is on the call, so the note is most likely about one of those.
-        RepProductDto[] onCall =
-        [
-            .. Stock.Where(line => !line.IsBlank)
-                .Select(line => Products.GetValueOrDefault(line.ProductId))
-                .OfType<RepProductDto>()
-        ];
-        Picker = new NoteProductPicker(note, onCall, found, problem);
-        return page;
-    }
+    private protected override Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken) =>
+        ShowAsync(cancellationToken);
 
     /// <summary>What replaces a product on the call, ready to order.</summary>
     /// <param name="hasId">Whether the page comes back to this list. Only one list of a product can have the id.</param>
@@ -645,20 +527,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
 
-    internal static string NoteField(int index, string field) => $"{nameof(CompetitorNotes)}[{index}].{field}";
-
     internal static string ReplacesField(int index) => $"{nameof(Order)}[{index}].{nameof(OrderLine.Replaces)}";
-
-    /// <summary>What a note is linked to, or null when it is linked to nothing.</summary>
-    internal string? DescribeLink(CompetitorNote note) => note.Link switch
-    {
-        CompetitorNoteLink.Products => "Products: " + string.Join(", ", note.ProductIds.Select(
-            id => Products.GetValueOrDefault(id)?.Name ?? "Unavailable product")),
-        CompetitorNoteLink.Category => "Category: " + (Array.Find(Categories, c => c.Id == note.CategoryId) is { } category
-            ? string.Join(" > ", category.Path)
-            : "No longer available to you"),
-        _ => null
-    };
 
     /// <summary>The lines that saving the call would keep.</summary>
     internal IEnumerable<StockLine> Recorded =>
@@ -693,20 +562,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                 ModelState.AddModelError(CountField(i), problem);
         }
 
-        for (int i = 0; i < CompetitorNotes.Count; i++)
-        {
-            CompetitorNote note = CompetitorNotes[i];
-            if (string.IsNullOrWhiteSpace(note.Text))
-                ModelState.AddModelError(NoteField(i, nameof(note.Text)), "Enter the note or remove it.");
-            else if (note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength)
-                ModelState.AddModelError(
-                    NoteField(i, nameof(note.Text)), $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters.");
-            if (note is { Link: CompetitorNoteLink.Products, ProductIds.Count: 0 })
-                ModelState.AddModelError(NoteField(i, nameof(note.ProductIds)), "Add a product, or link the note to None.");
-            if (note is { Link: CompetitorNoteLink.Category, CategoryId: null })
-                ModelState.AddModelError(
-                    NoteField(i, nameof(note.CategoryId)), "Choose a category, or link the note to None.");
-        }
+        ValidateNotes();
     }
 
     private string? FindCountProblem(StockLine line)
@@ -892,16 +748,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             Categories = categories.Value;
         }
 
-        // The list cannot show a category that is archived, empty or restricted now, so the rep is told instead.
-        for (int i = 0; i < CompetitorNotes.Count && !IsReview; i++)
-        {
-            CompetitorNote note = CompetitorNotes[i];
-            if (note.CategoryId is null || Array.Exists(Categories, category => category.Id == note.CategoryId))
-                continue;
-            note.CategoryId = null;
-            ModelState.AddModelError(
-                NoteField(i, nameof(note.CategoryId)), "The category that you chose is no longer available. Choose another.");
-        }
+        if (!IsReview)
+            ClearMissingCategories();
 
         if (foundTask is not null)
         {
@@ -911,12 +759,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             Found = found.Value;
         }
 
-        // The fields must show the lines as they are now, not as they were sent. Only the errors are kept.
-        foreach ((string key, var entry) in ModelState.ToArray())
-        {
-            if (entry!.Errors.Count == 0)
-                ModelState.Remove(key);
-        }
+        ForgetSentValues();
 
         return Page();
     }

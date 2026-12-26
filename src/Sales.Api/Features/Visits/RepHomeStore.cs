@@ -7,7 +7,17 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>An order, its state now, and how much of it has been sent.</summary>
 internal sealed record RecordedOrder(
-    int Id, LocationOrderState State, DespatchProgress Despatched = DespatchProgress.None);
+    int Id, LocationOrderState State, DespatchProgress Despatched = DespatchProgress.None)
+{
+    /// <summary>The name of the Master Location that ordered it for this branch, or null when the location did.</summary>
+    public string? OrderedBy { get; init; }
+
+    /// <summary>
+    ///     Whether the reader can change and submit it as a draft, although the location is not theirs, because they work
+    ///     at the Master Location that ordered it. Only a location's page and its Master Location's say so.
+    /// </summary>
+    public bool CanDraftForChain { get; init; }
+}
 
 /// <summary>
 ///     A call with the orders taken on it, or one order that was not taken on a call today, which has no
@@ -184,6 +194,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 order.CallId,
                 order.State,
                 order.Despatched,
+                OrderedBy = order.OrderedBy!.Name,
                 order.LocationId,
                 Location = order.Location.Name,
                 Customer = order.Location.Customer.Name,
@@ -217,7 +228,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 null,
                 null,
                 false,
-                [new RecordedOrder(order.Id, order.State, order.Despatched)]));
+                [new RecordedOrder(order.Id, order.State, order.Despatched) { OrderedBy = order.OrderedBy }]));
 
         ILookup<bool, RecordedActivity> activities =
             onCalls.Concat(onTheirOwn).ToLookup(activity => activity.CallId is { } callId && madeOn.Contains(callId));
