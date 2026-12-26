@@ -115,6 +115,28 @@ internal readonly record struct TargetPeriod(TargetPeriodKind Kind, int Year, in
         return false;
     }
 
+    public string DescribeTimeLeft(DateOnly today)
+    {
+        if (today > EndsOn)
+            return "Period ended";
+        if (today < StartsOn)
+        {
+            int until = StartsOn.DayNumber - today.DayNumber;
+            return until == 1
+                ? "Starts tomorrow"
+                : until < 14
+                    ? string.Create(CultureInfo.InvariantCulture, $"Starts in {until} days")
+                    : string.Create(CultureInfo.InvariantCulture, $"Starts in {(until + 6) / 7} weeks");
+        }
+
+        int daysLeft = EndsOn.DayNumber - today.DayNumber + 1;
+        return daysLeft == 1
+            ? "1 day left"
+            : daysLeft < 14
+                ? string.Create(CultureInfo.InvariantCulture, $"{daysLeft} days left")
+                : string.Create(CultureInfo.InvariantCulture, $"{(daysLeft + 3) / 7} weeks left");
+    }
+
     public override string ToString() => Code;
 }
 
@@ -133,4 +155,10 @@ internal static class TargetRules
     /// <summary>Unit targets must be strictly positive (blank means no target, never zero) with at most 3 decimals.</summary>
     public static bool IsValidUnitsTarget(decimal units) =>
         units is > 0m and <= MaxUnitsTarget && Quantities.IsPrecise(units);
+
+    public static decimal AttainmentPercent(decimal actual, decimal target) =>
+        decimal.Round(actual * 100m / target, 1, MidpointRounding.AwayFromZero);
+
+    public static string FormatPercent(decimal percent) =>
+        percent.ToString("0.#", CultureInfo.InvariantCulture) + "%";
 }

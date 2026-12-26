@@ -1,0 +1,139 @@
+@page "/rep/performance"
+@model Sales.Web.Pages.Staff.Rep.PerformanceModel
+@{
+    RepPerformanceViewDto data = Model.View;
+    TargetPeriodInfoDto period = data.Period;
+    ViewData["Title"] = $"My Performance — {period.Title}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Home">Rep home</a>
+    <span aria-current="page">My Performance</span>
+</nav>
+<h1>My Performance</h1>
+<p>Measured on Accepted Orders attributed to you at acceptance, using gross line values before order-level Spend Threshold discounts.</p>
+
+<section class="card" id="performance-period">
+    <h2>@period.Title</h2>
+    <p>@period.RangeText · @data.TimeLeftText</p>
+    <nav class="tabs" aria-label="Period length">
+        <a asp-page="./Performance"
+           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
+           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
+        <a asp-page="./Performance"
+           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
+           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
+    </nav>
+    <div class="actions">
+        @if (period.PreviousCode is { } prevCode)
+        {
+            <a class="btn btn-secondary" asp-page="./Performance" asp-route-period="@prevCode">Previous: @period.PreviousTitle</a>
+        }
+        @if (period.NextCode is { } nextCode)
+        {
+            <a class="btn btn-secondary" asp-page="./Performance" asp-route-period="@nextCode">Next: @period.NextTitle</a>
+        }
+    </div>
+</section>
+
+<section class="card" id="overall-progress">
+    <h2>Overall progress</h2>
+    @if (data.ValueTarget is { } valueTarget)
+    {
+        <p class="campaign-done"><strong>@($"{data.ActualValue:C} of {valueTarget:C} · {data.ValuePercentText} · {data.TimeLeftText}")</strong></p>
+        <progress max="@valueTarget" value="@Math.Min(data.ActualValue, valueTarget)" aria-label="Value target progress">@data.ValuePercentText</progress>
+    }
+    else
+    {
+        <p class="campaign-done"><strong>@($"{data.ActualValue:C}")</strong> · No value target set · @data.TimeLeftText</p>
+    }
+    @if (data.UnitsTarget is { } unitsTarget)
+    {
+        <p class="campaign-done"><strong>@($"{Units.Format(data.ActualUnits)} of {Units.Format(unitsTarget)} units · {data.UnitsPercentText} · {data.TimeLeftText}")</strong></p>
+        <progress max="@unitsTarget" value="@Math.Min(data.ActualUnits, unitsTarget)" aria-label="Units target progress">@data.UnitsPercentText</progress>
+    }
+    @if (data.UnfulfilledValue > 0m)
+    {
+        <div class="notice" id="unfulfilled-note">
+            <span>@($"{data.UnfulfilledValue:C} of this is on orders not yet fully despatched")</span>
+        </div>
+    }
+</section>
+
+<section class="card" id="range-targets">
+    <h2>Range targets</h2>
+    @if (data.Ranges.Length == 0)
+    {
+        <p>No Range targets set for @period.Title.</p>
+    }
+    else
+    {
+        <ul class="products" role="list">
+            @foreach (RepRangePerformanceRowDto range in data.Ranges)
+            {
+                <li>
+                    <div class="tier-product">
+                        <strong>@range.RangeName@(range.IsArchived ? " (archived)" : null)</strong>
+                        @if (range.ValueTarget is { } rvt)
+                        {
+                            <div class="source">@($"{range.ActualValue:C} of {rvt:C} · {range.ValuePercentText}")</div>
+                            <progress max="@rvt" value="@Math.Min(range.ActualValue, rvt)" aria-label="@($"{range.RangeName} value progress")">@range.ValuePercentText</progress>
+                        }
+                        @if (range.UnitsTarget is { } rut)
+                        {
+                            <div class="source">@($"{Units.Format(range.ActualUnits)} of {Units.Format(rut)} units · {range.UnitsPercentText}")</div>
+                            <progress max="@rut" value="@Math.Min(range.ActualUnits, rut)" aria-label="@($"{range.RangeName} units progress")">@range.UnitsPercentText</progress>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+<section class="card" id="location-breakdown">
+    <h2>Locations</h2>
+    <p>Sorted lowest % attainment first. Orders you captured for another rep's Locations count for that Location's Primary Rep.</p>
+    @if (data.Locations.Length == 0)
+    {
+        <p>No Locations or Accepted Orders for @period.Title.</p>
+    }
+    else
+    {
+        <ul class="places" role="list">
+            @foreach (RepLocationPerformanceRowDto loc in data.Locations)
+            {
+                string attainment = loc.ValueTarget is { } lvt
+                    ? $"{loc.ActualValue:C} of {lvt:C} · {loc.ValuePercentText}"
+                    : loc.UnitsTarget is { } lut
+                        ? $"{Units.Format(loc.ActualUnits)} of {Units.Format(lut)} units · {loc.UnitsPercentText}"
+                        : $"{loc.ActualValue:C} · No target";
+                <li>
+                    <div>
+                        <span>
+                            @if (loc.CanOpen)
+                            {
+                                <a asp-page="./LocationHub" asp-route-locationId="@loc.LocationId">@loc.LocationName</a>
+                            }
+                            else
+                            {
+                                <strong>@loc.LocationName</strong>
+                            }
+                            <div class="source">@loc.CustomerName · @loc.Town, @loc.County@(loc.MasterLocationName is { } master ? $" · Branch of {master}" : null)</div>
+                            @if (loc.OwnedBranchCount > 0 && loc.ChainActualValue is { } chainActual)
+                            {
+                                <div class="source">
+                                    Your branches roll-up (@loc.OwnedBranchCount @(loc.OwnedBranchCount == 1 ? "branch" : "branches")):
+                                    @(loc.ChainValueTarget is { } cvt
+                                        ? $"{chainActual:C} of {cvt:C} · {loc.ChainValuePercentText}"
+                                        : $"{chainActual:C}")
+                                </div>
+                            }
+                        </span>
+                        <span><strong>@attainment</strong></span>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>

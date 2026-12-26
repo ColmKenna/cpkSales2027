@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 
@@ -37,13 +38,24 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
             .Where(order => order.State == LocationOrderState.Pending && order.SubmittedAtUtc < due);
         IQueryable<CatalogItem> kept = db.KeptItems();
 
-        // Most orders lose nothing, so one statement accepts those.
+        IQueryable<TerritoryAssignment> current =
+            db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
+
+        // Most orders lose nothing, so one statement accepts those and stamps the Location's Primary Rep.
         int accepted = await dueOrders
             .Where(order => order.Lines.All(line => kept.Any(item => item.Id == line.ProductId)))
             .ExecuteUpdateAsync(
                 order => order
                     .SetProperty(o => o.State, LocationOrderState.Accepted)
                     .SetProperty(o => o.AcceptedAtUtc, now)
+                    .SetProperty(o => o.AttributedRepId, o => db.Locations
+                        .Where(l => l.Id == o.LocationId)
+                        .Select(l =>
+                            current.Where(a => a.LocationId == l.Id).Select(a => a.RepId).FirstOrDefault() ??
+                            current.Where(a => a.TownId == l.TownId).Select(a => a.RepId).FirstOrDefault() ??
+                            current.Where(a => a.CountyId == l.Town.CountyId).Select(a => a.RepId).FirstOrDefault() ??
+                            current.Where(a => a.RegionId == l.Town.County.RegionId).Select(a => a.RepId).FirstOrDefault())
+                        .FirstOrDefault())
                     .SetProperty(o => o.Revision, o => o.Revision + 1),
                 cancellationToken);
 
@@ -163,6 +175,12 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
             bool isAccepted = order.Lines.Count > 0;
             order.State = isAccepted ? LocationOrderState.Accepted : LocationOrderState.Cancelled;
             order.AcceptedAtUtc = isAccepted ? now : null;
+            order.AttributedRepId = isAccepted
+                ? await db.OwnersNow()
+                    .Where(owner => owner.Location.Id == order.LocationId)
+                    .Select(owner => owner.RepId)
+                    .SingleOrDefaultAsync(cancellationToken)
+                : null;
             int revision = order.Revision++;
             try
             {

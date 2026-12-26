@@ -26,8 +26,12 @@ internal static class RepTargetEndpoints
         services.AddScoped<RepTargetStore>();
         services.AddScoped<RepRangeTargetStore>();
         services.AddScoped<LocationTargetStore>();
+        services.AddScoped<RepPerformanceStore>();
         return services;
     }
+
+    public static void MapRepPerformanceEndpoints(this RouteGroupBuilder rep) =>
+        rep.MapGet("/performance", GetRepPerformanceAsync);
 
     public static void MapTargetEndpoints(this RouteGroupBuilder manager)
     {
@@ -304,6 +308,18 @@ internal static class RepTargetEndpoints
         if (unitsTarget is { } units && !TargetRules.IsValidUnitsTarget(units))
             errors[$"{prefix}.UnitsTarget"] =
                 [$"Enter a quantity above zero and up to {TargetRules.MaxUnitsTarget:0}, with at most {Quantities.MaxDecimals} decimal places, or leave blank."];
+    }
+
+    private static async Task<IResult> GetRepPerformanceAsync(
+        HttpContext context,
+        RepPerformanceStore store,
+        CancellationToken cancellationToken,
+        string? period = null)
+    {
+        if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
+            return error!;
+
+        return Results.Ok(await store.ReadAsync(context.GetStaffMember().Id, parsed, cancellationToken));
     }
 
     private static bool TryParseOptionalPeriod(string? period, out TargetPeriod? parsed, out IResult? error)
