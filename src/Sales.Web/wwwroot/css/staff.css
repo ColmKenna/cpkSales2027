@@ -338,6 +338,15 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
     display: none;
 }
 
+/* The visits to leave are only listed for a manager who chooses for each. */
+.handover-form:not(:has([value="Choose"]:checked)) .each-visit {
+    display: none;
+}
+
+.handover-form .options input {
+    flex: none;
+}
+
 /* Only a visit that was missed has a reason. */
 .missed-visits li:not(:has([value="Missed"]:checked)) .missed-only {
     display: none;

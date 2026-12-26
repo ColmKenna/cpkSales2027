@@ -48,8 +48,8 @@ public sealed class VisitCoverTests : IAsyncLifetime
         var workingDays = new RepWorkingDayStore(_db, reps);
         var calendar = new BusinessCalendar(_clock);
         var products = new RepProductStore(_db, _clock);
-        _decisions = new AbsenceVisitStore(_db, _coverage, reps, _clock);
-        _absences = new PlannedAbsenceStore(_db, _coverage, reps, workingDays, _decisions, _clock);
+        _decisions = new AbsenceVisitStore(_db, reps, _clock);
+        _absences = new PlannedAbsenceStore(_db, reps, workingDays, _decisions, _clock);
         _schedule = new VisitScheduleStore(_db, _coverage, _clock);
         _planner = new PlannerStore(_db, new LocationSetupStore(_db), workingDays, calendar);
         _home = new RepHomeStore(_db, calendar);
@@ -194,10 +194,14 @@ public sealed class VisitCoverTests : IAsyncLifetime
         await SetDayAsync(Aoife, null, 13, ScheduleVisitStatus.Saved);
         await AssignAsync(Brian, Colm.Id);
         Assert.False(await _coverage.IsAssignedAsync(_shop, Aoife.Id));
-        Assert.Equal([_shop], await PlannedAsync(Brian, 13));
-        await AssignAsync(Colm, Brian.Id);
-        Assert.True(await _coverage.IsAssignedAsync(_shop, Aoife.Id));
+        Assert.Equal([_shop], await PlannedAsync(Brian));
 
+        // It does not come back with the location.
+        await AssignAsync(Colm, Brian.Id);
+        Assert.False(await _coverage.IsAssignedAsync(_shop, Aoife.Id));
+
+        await CoverAsync(Aoife);
+        await SetDayAsync(Aoife, null, 13, ScheduleVisitStatus.Saved);
         Assert.Equal(EndAbsenceStatus.Removed, await _absences.EndAsync(_absence, Days(12, 14), "manager"));
         Assert.False(await _coverage.IsAssignedAsync(_shop, Aoife.Id));
         Assert.Null(await DayAsync());

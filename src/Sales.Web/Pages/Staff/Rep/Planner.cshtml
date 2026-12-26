@@ -84,6 +84,10 @@
                                     {
                                         <div><strong>@cover.Text</strong></div>
                                     }
+                                    @foreach (string handover in location.HandoverTexts)
+                                    {
+                                        <div><strong>@handover</strong></div>
+                                    }
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
                                        aria-label="Open @location.Location.Name">Open Location</a>
                                     @if (canMove)

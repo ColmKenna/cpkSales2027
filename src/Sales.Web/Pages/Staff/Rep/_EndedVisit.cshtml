@@ -10,6 +10,10 @@
     {
         <div><strong>@RepCoverDto.Describe(owner)</strong></div>
     }
+    @if (visit.IsLeft)
+    {
+        <div><strong>@RepHandoverDto.FinishVisit</strong></div>
+    }
     @if (visit.Decision is not null)
     {
         <div><strong>@(visit.IsMissed ? "Missed" : "Kept overdue")</strong>@(visit.Reason is null ? null : $": {visit.Reason}")</div>

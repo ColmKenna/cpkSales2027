@@ -173,6 +173,8 @@
     @if (Model.To is { } to)
     {
         int count = Model.LocationIds.Distinct().Count();
+        IReadOnlyList<OpenVisitDto> visits = Model.OpenVisits;
+        Dictionary<int, BatchLocationDto> locations = found.Locations.ToDictionary(item => item.Location.Id);
         <section class="card" id="impact" aria-labelledby="impact-heading">
             <h2 id="impact-heading">4. Reassign to @to.Name as "@Model.BatchName!.Trim()"?</h2>
             <ul class="impact">
@@ -182,7 +184,7 @@
             <p>Each of these Locations is assigned to @to.Name directly, so it stays with @to.Name even when its Town or
                 County is assigned to someone else. The areas around them do not change. Calls and Orders already recorded
                 stay with the rep who recorded them.</p>
-            <form method="post" class="actions" asp-page="./ReassignLocations">
+            <form method="post" class="handover-form" asp-page="./ReassignLocations">
                 <input type="hidden" name="FromRepId" value="@from.Id" />
                 <input type="hidden" name="Search" value="@Model.Search" />
                 <input type="hidden" name="Area" value="@Model.Area" />
@@ -194,8 +196,39 @@
                 {
                     <input type="hidden" name="LocationIds" value="@id" />
                 }
-                <button class="btn btn-primary" type="submit">Reassign to @to.Name</button>
-                <a class="btn btn-secondary" asp-page="./Batches">Cancel</a>
+                @if (visits.Count > 0 && !Model.CanLeaveVisits)
+                {
+                    <p>@AbsenceVisitsModel.CountOpenVisits(visits.Count) @(visits.Count == 1 ? "goes" : "go") to @to.Name, because @from.Name is no longer a rep.</p>
+                }
+                else if (visits.Count > 0)
+                {
+                    <fieldset class="choices">
+                        <legend>What happens to @AbsenceVisitsModel.CountOpenVisits(visits.Count)?</legend>
+                        <div class="options review">
+                            <label><input type="radio" name="Visits" value="@ReassignLocationsModel.MoveVisits" checked="@(Model.Visits == ReassignLocationsModel.MoveVisits)" />
+                                <span><strong>Move all to @to.Name</strong><br /><small>@to.Name sees them as inherited, and chooses new days.</small></span></label>
+                            <label><input type="radio" name="Visits" value="@ReassignLocationsModel.LeaveVisits" checked="@(Model.Visits == ReassignLocationsModel.LeaveVisits)" />
+                                <span><strong>Leave all with @from.Name</strong><br /><small>@from.Name keeps the planned days, and can work at these Locations until the visits are made.</small></span></label>
+                            <label><input type="radio" name="Visits" value="@ReassignLocationsModel.ChooseVisits" checked="@(Model.Visits == ReassignLocationsModel.ChooseVisits)" />
+                                <span><strong>Choose for each visit</strong></span></label>
+                        </div>
+                    </fieldset>
+                    <fieldset class="choices each-visit">
+                        <legend>Tick the visits to leave with @from.Name</legend>
+                        <div class="options review">
+                            @foreach (OpenVisitDto visit in visits)
+                            {
+                                BatchLocationDto item = locations[visit.LocationId];
+                                <label><input type="checkbox" name="LeaveVisitsAt" value="@visit.LocationId" checked="@Model.LeaveVisitsAt.Contains(visit.LocationId)" />
+                                    <span>@item.Location.FullName (@item.Customer.Name)<br /><small>@visit.Text</small></span></label>
+                            }
+                        </div>
+                    </fieldset>
+                }
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Reassign to @to.Name</button>
+                    <a class="btn btn-secondary" asp-page="./Batches">Cancel</a>
+                </div>
             </form>
         </section>
     }

@@ -52,6 +52,9 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
     /// <summary>Such as "1 visit" or "6 visits".</summary>
     public static string CountVisits(int count) => count == 1 ? "1 visit" : $"{count} visits";
 
+    /// <summary>Such as "1 open visit" or "6 open visits".</summary>
+    public static string CountOpenVisits(int count) => count == 1 ? "1 open visit" : $"{count} open visits";
+
     private async Task<IActionResult> DecideAsync(
         DateOnly? seenStart, DateOnly? seenEnd, int? visitId, bool onlyUndecided, CancellationToken cancellationToken)
     {

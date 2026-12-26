@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261225231602_CoverRepProductSearch")]
-partial class _20261225231602_CoverRepProductSearch
+[Migration("20261225232138_AddVisitHandovers")]
+partial class _20261225232138_AddVisitHandovers
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261225231602_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2122,8 +2118,18 @@ partial class _20261225231602_CoverRepProductSearch
                 b.Property<DateOnly?>("ExtendedFrom")
                     .HasColumnType("date");
 
+                b.Property<string>("InheritedFromId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<DateOnly?>("KeptDueBy")
                     .HasColumnType("date");
+
+                b.Property<string>("LeftWithId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
@@ -2155,6 +2161,10 @@ partial class _20261225231602_CoverRepProductSearch
                 b.HasKey("Id");
 
                 b.HasIndex("CallId");
+
+                b.HasIndex("InheritedFromId");
+
+                b.HasIndex("LeftWithId");
 
                 b.HasIndex("LocationId", "StartsOn")
                     .IsUnique();
@@ -3209,11 +3219,25 @@ partial class _20261225231602_CoverRepProductSearch
                     .HasForeignKey("CallId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "InheritedFrom")
+                    .WithMany()
+                    .HasForeignKey("InheritedFromId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "LeftWith")
+                    .WithMany()
+                    .HasForeignKey("LeftWithId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", null)
                     .WithMany()
                     .HasForeignKey("LocationId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("InheritedFrom");
+
+                b.Navigation("LeftWith");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>
