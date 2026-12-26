@@ -50,6 +50,10 @@ public sealed class AgreedProductsTests : IAsyncLifetime
         Assert.Equal(
             ["Everyday: Balm, Spray", "Christmas 2026: Gift", "Repeats: ", "Others: Tape"], await ReadAsync(_branch));
         Assert.Equal(["Others: Balm, Gift, Spray, Tape"], await ReadAsync(_master));
+        Assert.Equal(
+            ["Everyday: Balm, Spray", "Christmas 2026: Gift", "Repeats: ", "Others: Tape"],
+            Describe(await _products.SearchAsync(
+                Colm, null, locationId: _master, separateAgreed: true, isForBranches: true)));
         Assert.Equal(["Others: Balm, Gift, Spray, Tape"], Describe(await _products.SearchAsync(Colm, null, locationId: _branch)));
     }
 

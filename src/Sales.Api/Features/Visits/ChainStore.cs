@@ -30,12 +30,14 @@ internal sealed record OpenRangeProposal(
 /// <param name="ClosedBranches">How many branches are left out because they are closed for good.</param>
 /// <param name="AgreedRanges">Oldest first.</param>
 /// <param name="Proposals">Oldest first.</param>
+/// <param name="IsOrderStarted">Whether the reader has a <see cref="MultiBranchOrder" /> to go on with.</param>
 internal sealed record Chain(
     DateOnly Today,
     IReadOnlyList<ChainBranch> Branches,
     int ClosedBranches,
     IReadOnlyList<ChainRange> AgreedRanges,
-    IReadOnlyList<OpenRangeProposal> Proposals);
+    IReadOnlyList<OpenRangeProposal> Proposals,
+    bool IsOrderStarted);
 
 /// <summary>
 ///     Reads the branches of a Master Location and the ranges agreed for them. A rep who may work at the Master Location
@@ -49,26 +51,33 @@ internal sealed class ChainStore(
     public async Task<Chain?> ReadAsync(
         int masterLocationId, string repId, CancellationToken cancellationToken = default)
     {
-        IQueryable<Location> all = db.Locations.AsNoTracking().Where(l => l.MasterLocationId == masterLocationId);
-        int count = await all.CountAsync(cancellationToken);
+        int count = await db.Locations.CountAsync(l => l.MasterLocationId == masterLocationId, cancellationToken);
         if (count == 0)
             return null;
 
-        DateOnly today = calendar.Today;
-        IReadOnlyList<ChainBranch> branches = await ReadBranchesAsync(all, repId, today, cancellationToken);
+        IReadOnlyList<ChainBranch> branches = await ReadBranchesAsync(masterLocationId, repId, cancellationToken);
         return new Chain(
-            today,
+            calendar.Today,
             branches,
             count - branches.Count,
             await ReadAgreedAsync(masterLocationId, repId, cancellationToken),
-            await ReadProposalsAsync(masterLocationId, repId, cancellationToken));
+            await ReadProposalsAsync(masterLocationId, repId, cancellationToken),
+            await db.MultiBranchOrders.AnyAsync(
+                order => order.MasterLocationId == masterLocationId && order.RepId == repId, cancellationToken));
     }
 
-    // Read in full, not in pages: these are one chain's shops.
-    private async Task<IReadOnlyList<ChainBranch>> ReadBranchesAsync(
-        IQueryable<Location> all, string repId, DateOnly today, CancellationToken cancellationToken)
+    /// <summary>
+    ///     Lists the branches that are not closed for good. All of them are read, not a page, because these are one chain's
+    ///     shops.
+    /// </summary>
+    /// <param name="repId">The reader. The caller knows that they may work at the Master Location.</param>
+    public async Task<IReadOnlyList<ChainBranch>> ReadBranchesAsync(
+        int masterLocationId, string repId, CancellationToken cancellationToken = default)
     {
-        IQueryable<Location> open = all.NotClosedForGood();
+        DateOnly today = calendar.Today;
+        IQueryable<Location> open = db.Locations.AsNoTracking()
+            .Where(l => l.MasterLocationId == masterLocationId)
+            .NotClosedForGood();
         var rows = await open
             .InListOrder()
             .Select(l => new

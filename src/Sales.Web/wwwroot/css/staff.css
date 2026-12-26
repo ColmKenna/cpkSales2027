@@ -780,6 +780,77 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     margin-top: 0;
 }
 
+/* One order for several branches of a chain. */
+.branch-choices {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 0;
+}
+
+.branch-choices label {
+    align-items: flex-start;
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+    overflow-wrap: anywhere;
+}
+
+.branch-choices small {
+    display: block;
+    color: var(--muted);
+}
+
+.branch-summary {
+    color: var(--text);
+    font-weight: 700;
+}
+
+/* It stays in view while the rep goes down a long list of branches. */
+.branch-quantities > .branch-summary {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 1rem 0;
+    padding-block: .5rem;
+    background: var(--surface);
+}
+
+.branch-quantities > .field {
+    margin-top: 1rem;
+}
+
+.branch-quantities h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.branch-quantities li {
+    flex-wrap: nowrap;
+}
+
+.branch-quantities li:has(.field-validation-error) {
+    flex-wrap: wrap;
+}
+
+.branch-quantities li > div {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.branch-quantity {
+    flex: none;
+    width: 6rem;
+    min-height: 2.75rem;
+    padding: .5rem .65rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.branch-error:has(.field-validation-error) {
+    flex-basis: 100%;
+}
+
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
 .not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
     min-height: 2.75rem;
