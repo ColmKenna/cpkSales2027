@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226123648_CoverLocationHistoryQueries")]
-partial class _20261226123648_CoverLocationHistoryQueries
+[Migration("20261226133818_AddWatchedProduct")]
+partial class _20261226133818_AddWatchedProduct
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -120,6 +120,9 @@ partial class _20261226123648_CoverLocationHistoryQueries
                 b.Property<bool>("HasLeftRange")
                     .HasColumnType("bit");
 
+                b.Property<bool>("IsWatched")
+                    .HasColumnType("bit");
+
                 b.Property<int>("MarkedAs")
                     .IsConcurrencyToken()
                     .HasColumnType("int");
@@ -170,6 +173,10 @@ partial class _20261226123648_CoverLocationHistoryQueries
                     .IsConcurrencyToken()
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("WatchedNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.HasKey("Id");
 
@@ -1917,16 +1924,14 @@ partial class _20261226123648_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2229,6 +2234,8 @@ partial class _20261226123648_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2239,10 +2246,6 @@ partial class _20261226123648_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.ToTable("LocationOrders");
             });

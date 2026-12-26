@@ -39,6 +39,10 @@
     {
         <p>First Order: accepting it made this Prospect a customer.</p>
     }
+    @foreach (WatchedOrderProductDto watched in order.WatchedProducts)
+    {
+        <div class="notice"><span><strong>@watched.Annotation</strong></span></div>
+    }
     @if (order.DespatchWindow is not null)
     {
         <div class="actions despatch">
