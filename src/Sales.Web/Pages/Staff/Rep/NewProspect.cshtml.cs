@@ -55,7 +55,7 @@ public sealed class NewProspectModel(RepClient api) : CompetitorNotePageModel
 
     /// <summary>What the script shows after it reads a position, for when the page is shown again.</summary>
     public string PositionText => ReadPosition() is { } position
-        ? $"Position added: {new PositionDto(position.Latitude, position.Longitude)}, to within about {Math.Ceiling(position.AccuracyMetres)} m."
+        ? $"Position added: {new ProspectPositionDto(new PositionDto(position.Latitude, position.Longitude), position.AccuracyMetres).Text}."
         : "Tap this while you are in the shop.";
 
     private protected override RepClient Api => api;

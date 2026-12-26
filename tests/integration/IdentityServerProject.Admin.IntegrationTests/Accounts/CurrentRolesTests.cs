@@ -61,6 +61,8 @@ public sealed class CurrentRolesTests
         Assert.True(initial.Headers.CacheControl?.NoStore);
         JsonElement profile = await initial.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(id, profile.GetProperty("sub").GetString());
+        Assert.Equal(Email, profile.GetProperty("email").GetString());
+        Assert.True(profile.TryGetProperty("name", out _));
         Assert.Equal(Role, Assert.Single(profile.GetProperty("roles").EnumerateArray()).GetString());
 
         Assert.True((await site.WithUsersAsync(async users =>

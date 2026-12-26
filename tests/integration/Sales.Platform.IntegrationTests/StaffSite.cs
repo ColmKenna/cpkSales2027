@@ -76,6 +76,7 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<HeadOfficeLocationProfileClient>();
                 AddTestApiClient<HeadOfficeCatalogClient>();
                 AddTestApiClient<HeadOfficeRangeClient>();
+                AddTestApiClient<HeadOfficeDuplicateClient>();
                 AddTestApiClient<HeadOfficePriceTierClient>();
                 AddTestApiClient<HeadOfficePromotionClient>();
                 AddTestApiClient<HeadOfficeRestrictionGroupClient>();
@@ -185,7 +186,7 @@ public sealed class StaffSite : IAsyncLifetime
 
             return Task.FromResult(new HttpResponseMessage(account.Status)
             {
-                Content = JsonContent.Create(new { sub = account.Subject, account.Roles })
+                Content = JsonContent.Create(new { sub = account.Subject, name = account.Name, email = account.Email, account.Roles })
             });
         }
 

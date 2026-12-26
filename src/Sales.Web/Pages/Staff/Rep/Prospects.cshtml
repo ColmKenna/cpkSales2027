@@ -16,27 +16,38 @@
 <p class="actions">
     <a class="btn btn-primary" asp-page="./NewProspect">New Prospect</a>
 </p>
-<section class="card" id="prospects">
-    <h2>Saved Prospects (@Model.Prospects.Length)</h2>
-    @if (Model.Prospects.Length == 0)
-    {
+@if (Model.ToFinish.Length + Model.Complete.Length + Model.Decided.Length == 0)
+{
+    <section class="card">
         <p>You have no Prospects. Add one when you visit a shop that is not a customer.</p>
-    }
-    else
+    </section>
+}
+else
+{
+    <section class="card" id="to-finish">
+        <h2>To finish (@Model.ToFinish.Length)</h2>
+        @if (Model.ToFinish.Length == 0)
+        {
+            <p>None of your Prospects misses anything.</p>
+        }
+        else
+        {
+            <partial name="_Prospects" model="Model.ToFinish" />
+        }
+    </section>
+    @if (Model.Complete.Length > 0)
     {
-        <ul class="visits" role="list">
-            @foreach (RepProspectDto prospect in Model.Prospects)
-            {
-                <li>
-                    <strong>@prospect.Name</strong>
-                    <div>@prospect.Town.Name, @prospect.Town.County</div>
-                    <div>@(prospect.Susceptibility is { } level ? $"Susceptibility: {level} · " : null)Saved @VisitDueDto.Format(prospect.SavedOn)</div>
-                    @if (prospect.ToComplete.Length > 0)
-                    {
-                        <div><strong>To complete:</strong> @prospect.ToCompleteText</div>
-                    }
-                </li>
-            }
-        </ul>
+        <section class="card" id="complete">
+            <h2>Complete (@Model.Complete.Length)</h2>
+            <partial name="_Prospects" model="Model.Complete" />
+        </section>
     }
-</section>
+    @if (Model.Decided.Length > 0)
+    {
+        <section class="card" id="decided">
+            <h2>Decided by Head Office (@Model.Decided.Length)</h2>
+            <p>We knew these businesses already, so there is nothing more to do with the Prospect.</p>
+            <partial name="_Prospects" model="Model.Decided" />
+        </section>
+    }
+}
