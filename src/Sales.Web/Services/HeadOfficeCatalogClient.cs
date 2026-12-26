@@ -139,6 +139,12 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
         _sender.PutJsonAsync<ProductRestrictionDto>(
             $"{ProductsPath}/{productId}/restriction-group", new { restrictionGroupId }, cancellationToken);
 
+    /// <summary>Marks or unmarks a product as watched by Head Office, with an optional note.</summary>
+    internal Task<ApiCallResult<WatchedProductDto>> SetWatchedAsync(
+        Guid productId, bool isWatched, string? note, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<WatchedProductDto>(
+            $"{ProductsPath}/{productId}/watched", new { isWatched, note }, cancellationToken);
+
     /// <summary>
     ///     Replaces a product's profile, attributes, brands and supplier. The answer is a conflict when one of them has
     ///     been archived or deleted.

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226115051_AddProspectConversion";
+    public override string LastMigrationId => "20261226133818_AddWatchedProduct";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -122,6 +122,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("HasLeftRange")
                     .HasColumnType("bit");
 
+                b.Property<bool>("IsWatched")
+                    .HasColumnType("bit");
+
                 b.Property<int>("MarkedAs")
                     .IsConcurrencyToken()
                     .HasColumnType("int");
@@ -172,6 +175,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsConcurrencyToken()
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("WatchedNote")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.HasKey("Id");
 

@@ -47,6 +47,14 @@ public sealed record NotSuppliedLineDto(
         };
 }
 
+/// <summary>A product on the order that Head Office currently watches.</summary>
+public sealed record WatchedOrderProductDto(Guid ProductId, string Sku, string Name, string? Note)
+{
+    public string Annotation => Note is null
+        ? $"Watched product: {Name}"
+        : $"Watched product: {Name} — {Note}";
+}
+
 /// <param name="Revision">Goes up with every change. A despatch says which one it is for.</param>
 /// <param name="State">Pending, Accepted or Cancelled.</param>
 /// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
@@ -74,6 +82,9 @@ public sealed record HeadOfficeOrderDetailsDto(
 {
     /// <summary>Null for a Location that never was a prospect's.</summary>
     public OrderProspectDto? Prospect { get; init; }
+
+    /// <summary>Products on this order that Head Office currently watches, deduplicated by product.</summary>
+    public WatchedOrderProductDto[] WatchedProducts { get; init; } = [];
 
     public bool IsProspect => Prospect is { CustomerSince: null };
 
