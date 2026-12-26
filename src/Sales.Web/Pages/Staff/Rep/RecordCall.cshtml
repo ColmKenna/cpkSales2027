@@ -66,6 +66,22 @@ else if (location.IsClosed)
                 <dt>Pitch notes</dt>
                 <dd class="typed">@Model.PitchNotes.Trim()</dd>
             }
+            @if (Model.Campaigns.Length > 0)
+            {
+                <dt>Campaign outcomes</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (CallCampaignDto campaign in Model.Campaigns)
+                        {
+                            CampaignOutcomeDto? outcome = Model.FindOutcome(campaign);
+                            <li>
+                                @campaign.Campaign.Name: <strong>@(outcome?.Name ?? "No outcome")</strong>
+                                <p class="source">@(outcome?.EffectText ?? "The visit stays due")</p>
+                            </li>
+                        }
+                    </ul>
+                </dd>
+            }
             @if (Model.Recorded.Any())
             {
                 int notChecked = Model.Recorded.Count(line => line.IsBlank);
@@ -146,6 +162,10 @@ else if (location.IsClosed)
                 <input type="hidden" name="@RecordCallModel.NoteField(i, nameof(RecordCallModel.CompetitorNote.ProductIds))" value="@productId" />
             }
         }
+        @foreach ((int campaignId, int? outcomeId) in Model.Outcomes)
+        {
+            <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
         <div class="actions">
             <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
@@ -187,6 +207,21 @@ else
                 <span id="pitch-error" asp-validation-for="PitchNotes"></span>
             </div>
         </section>
+        @if (Model.Campaigns.Length > 0)
+        {
+            <section class="card" id="campaigns">
+                <h2>@(Model.Campaigns.Length == 1 ? "Campaign" : "Campaigns")</h2>
+                <p class="phone-only">A phone Call is not a visit, so the visit stays due whatever the outcome.</p>
+                @foreach (CallCampaignDto campaign in Model.Campaigns)
+                {
+                    <partial name="_OutcomeChoice" model="new OutcomeChoice(campaign.Campaign, campaign.DueText, campaign.Outcomes, Model.FindOutcome(campaign)?.Id)" />
+                }
+            </section>
+        }
+        @foreach ((int campaignId, int? outcomeId) in Model.Outcomes.Where(chosen => Model.Campaigns.All(campaign => campaign.Campaign.Id != chosen.Key)))
+        {
+            <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
         @* What the rep has recorded about a product stays in sight when they switch channel. *@
         <section class="card stock" id="stock">
             <h2>

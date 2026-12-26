@@ -108,6 +108,10 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
 
+    /// <summary>The outcome that the rep chose for each campaign, by the campaign's id. Null for no outcome.</summary>
+    // Without a name, a form that has no campaigns would not bind.
+    [BindProperty(Name = nameof(Outcomes))] public Dictionary<int, int?> Outcomes { get; set; } = [];
+
     /// <summary>What the rep searched for in the popover that links products to a competitor note.</summary>
     [BindProperty] public string? NoteProductSearch { get; set; }
 
@@ -157,6 +161,12 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     /// <summary>Why each product was suggested. It includes products that the rep has removed from the list.</summary>
     public Dictionary<Guid, SuggestedProductDto> Suggested { get; private set; } = [];
+
+    /// <summary>
+    ///     The campaigns that the call can have an outcome for, and those that the rep chose one for before their visit was
+    ///     made or cancelled. The saved call can be the one that made it, when its reply was lost.
+    /// </summary>
+    public CallCampaignDto[] Campaigns { get; private set; } = [];
 
     public RepCategoryDto[] Categories { get; private set; } = [];
 
@@ -214,7 +224,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                     note.Text, note.Link, [.. note.ProductIds], note.CategoryId))],
                 FollowUpOf,
                 [.. Order.SelectMany(line => line.Replaces.Distinct()
-                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))]),
+                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
+                [.. ChosenOutcomes]),
             cancellationToken));
         if (result.Value is { } saved)
         {
@@ -241,12 +252,30 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                         ? " Check the category of your competitor notes too."
                         : null);
                 break;
+            case HttpStatusCode.PreconditionFailed:
+                return await ShowWithoutClosedCampaignsAsync(cancellationToken);
             default:
                 ErrorMessage = "Saving did not finish. Choose Save Call to try again. It will be recorded only once.";
                 break;
         }
 
         return await ShowAsync(cancellationToken);
+    }
+
+    /// <summary>Takes off the outcomes that the call was refused for, and says so.</summary>
+    private async Task<IActionResult> ShowWithoutClosedCampaignsAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await ShowAsync(cancellationToken);
+        CallCampaignDto[] closed = [.. Campaigns.Where(campaign => !campaign.IsWaiting)];
+        foreach (CallCampaignDto campaign in closed)
+            Outcomes.Remove(campaign.Campaign.Id);
+        Campaigns = [.. Campaigns.Except(closed)];
+        ErrorMessage = closed.Length == 0
+            ? "The Call is not saved yet, because the campaigns here have changed. Check the outcomes and save it again."
+            : "The Call is not saved yet. The visit for " +
+              string.Join(" and ", closed.Select(campaign => $"\"{campaign.Campaign.Name}\"")) +
+              " was made or cancelled since you chose an outcome, so that outcome was taken off. Save the Call again without it.";
+        return page;
     }
 
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
@@ -490,6 +519,14 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     internal OrderLine? FindOrdered(Guid productId) => Order.Find(line => line.ProductId == productId);
 
+    private IEnumerable<int> ChosenOutcomes => Outcomes.Values.OfType<int>();
+
+    /// <summary>The outcome that the rep chose for a campaign, or null.</summary>
+    internal CampaignOutcomeDto? FindOutcome(CallCampaignDto campaign) =>
+        Outcomes.GetValueOrDefault(campaign.Campaign.Id) is { } id
+            ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
+            : null;
+
     private IEnumerable<Guid> ProductIds =>
         Stock.Select(line => line.ProductId).Union(Order.Select(line => line.ProductId));
 
@@ -522,13 +559,14 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
             ModelState.AddModelError(
                 nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 &&
+        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && !ChosenOutcomes.Any() &&
                  (Channel == InPerson ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
             ModelState.AddModelError(
                 nameof(PitchNotes),
-                Channel == InPerson
+                (Channel == InPerson
                     ? "Enter pitch notes or a competitor note, or count a product or tick Low."
-                    : "Enter pitch notes, or add a competitor note or a product.");
+                    : "Enter pitch notes, or add a competitor note or a product.") +
+                (Outcomes.Count > 0 ? " A campaign outcome is enough too." : null));
 
         for (int i = 0; i < Stock.Count; i++)
         {
@@ -573,6 +611,15 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         if (hub.Value is null)
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
+
+        if (Hub.IsAssigned)
+        {
+            ApiCallResult<CallCampaignDto[]> campaigns = await api.GetCallCampaignsAsync(
+                LocationId, ChosenOutcomes, cancellationToken);
+            if (campaigns.Value is null)
+                return StaffAccessFilter.Failure(campaigns.StatusCode);
+            Campaigns = campaigns.Value;
+        }
 
         if (FollowUpOf is { } followUpOf && Hub.IsAssigned)
         {

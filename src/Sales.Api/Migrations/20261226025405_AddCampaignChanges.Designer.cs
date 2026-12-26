@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226024953_CoverRepProductSearch")]
-partial class _20261226024953_CoverRepProductSearch
+[Migration("20261226025405_AddCampaignChanges")]
+partial class _20261226025405_AddCampaignChanges
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226024953_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2251,6 +2247,14 @@ partial class _20261226024953_CoverRepProductSearch
                 b.Property<int?>("CampaignId")
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("CancelledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CancelledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<DateOnly>("EndsOn")
                     .HasColumnType("date");
 
@@ -2282,6 +2286,9 @@ partial class _20261226024953_CoverRepProductSearch
                 b.Property<string>("MissedReason")
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("OutcomeId")
+                    .HasColumnType("int");
 
                 b.Property<string>("RoutedToId")
                     .HasMaxLength(200)
@@ -2318,6 +2325,8 @@ partial class _20261226024953_CoverRepProductSearch
                 b.HasIndex("InheritedFromId");
 
                 b.HasIndex("LeftWithId");
+
+                b.HasIndex("OutcomeId");
 
                 b.HasIndex("RoutedToId");
 
@@ -3419,6 +3428,11 @@ partial class _20261226024953_CoverRepProductSearch
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "RoutedTo")
                     .WithMany()
                     .HasForeignKey("RoutedToId")
@@ -3427,6 +3441,8 @@ partial class _20261226024953_CoverRepProductSearch
                 b.Navigation("InheritedFrom");
 
                 b.Navigation("LeftWith");
+
+                b.Navigation("Outcome");
 
                 b.Navigation("RoutedTo");
             });

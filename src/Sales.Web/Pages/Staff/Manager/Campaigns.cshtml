@@ -27,7 +27,7 @@
                     <tr>
                         <th scope="col">Campaign</th>
                         <th scope="col">Due Window</th>
-                        <th scope="col">Visits</th>
+                        <th scope="col">Progress</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -36,7 +36,7 @@
                         <tr>
                             <td class="cell-wrap"><a asp-page="./CampaignDetails" asp-route-id="@campaign.Id">@campaign.Name</a></td>
                             <td>@campaign.WindowText</td>
-                            <td>@campaign.Visits</td>
+                            <td>@campaign.Progress.DoneText</td>
                         </tr>
                     }
                 </tbody>

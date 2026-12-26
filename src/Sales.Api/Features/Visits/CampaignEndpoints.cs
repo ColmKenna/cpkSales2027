@@ -5,7 +5,7 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>The endpoints a Sales Manager uses to create Visit Campaigns and to see earlier ones.</summary>
+/// <summary>The endpoints a Sales Manager uses to create Visit Campaigns, and to follow and change them.</summary>
 internal static class CampaignEndpoints
 {
     private sealed record CampaignForm(IReadOnlyList<StaffMember> Reps, ScopeChoices Scope, CampaignChoices Choices);
@@ -28,6 +28,13 @@ internal static class CampaignEndpoints
 
     private sealed record SavedCampaign(int Id);
 
+    /// <param name="Seen">The deadline that the manager saw.</param>
+    private sealed record NewDeadline(DateOnly? Seen, DateOnly? EndsOn);
+
+    private sealed record ExtendedVisits(int Count);
+
+    private sealed record VisitsToCancel(int[]? VisitIds);
+
     public static void MapCampaignEndpoints(this RouteGroupBuilder manager)
     {
         RouteGroupBuilder campaigns = manager.MapGroup("/campaigns");
@@ -37,7 +44,40 @@ internal static class CampaignEndpoints
             await store.FindAsync(id, cancellationToken) is { } details ? Results.Ok(details) : Results.NotFound());
         campaigns.MapGet("/new", FindLocationsAsync);
         campaigns.MapPost("/", CreateAsync);
+        campaigns.MapPut("/{id:int}/deadline", ExtendAsync);
+        campaigns.MapPost("/{id:int}/cancelled-visits", CancelAsync);
     }
+
+    /// <summary>Answers 409 when the campaign is not as the manager saw it any more.</summary>
+    private static async Task<IResult> ExtendAsync(
+        int id, NewDeadline request, CampaignChangeStore store, CancellationToken cancellationToken)
+    {
+        if (request.Seen is not { } seen)
+            return Results.BadRequest();
+        if (request.EndsOn is not { } endsOn)
+            return Refuse(nameof(request.EndsOn), "Enter the new due date.");
+
+        ExtendCampaignResult result = await store.ExtendAsync(id, seen, endsOn, cancellationToken);
+        return result.Status switch
+        {
+            ExtendCampaignStatus.Extended => Results.Ok(new ExtendedVisits(result.Count)),
+            ExtendCampaignStatus.NotFound => Results.NotFound(),
+            ExtendCampaignStatus.NotAllowed => Refuse(nameof(request.EndsOn), result.Problem!),
+            _ => Results.Conflict()
+        };
+    }
+
+    private static async Task<IResult> CancelAsync(
+        int id,
+        VisitsToCancel request,
+        HttpContext context,
+        CampaignChangeStore store,
+        CancellationToken cancellationToken) =>
+        request.VisitIds is not { Length: > 0 and <= CampaignRules.MaxLocations } visitIds
+            ? Results.BadRequest()
+            : await store.CancelAsync(id, visitIds, context.User.FindFirstValue("sub")!, cancellationToken) is { } cancelled
+                ? Results.Ok(cancelled)
+                : Results.NotFound();
 
     private static async Task<IResult> FindLocationsAsync(
         [AsParameters] CampaignFilter filter,

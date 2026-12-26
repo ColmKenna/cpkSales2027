@@ -462,9 +462,10 @@ public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Lin
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
 /// <param name="FollowUpOf">The call that this one adds to, or null when it stands alone.</param>
+/// <param name="OutcomeIds">The outcomes of campaigns, one for each campaign at most.</param>
 public sealed record SaveCallDto(
     Guid SubmissionId, string Channel, string? PitchNotes, StockEntryDto[] Stock, OrderEntryDto[] Order,
-    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced);
+    CompetitorNoteEntryDto[] CompetitorNotes, int? FollowUpOf, ReplacedProductDto[] Replaced, int[] OutcomeIds);
 
 /// <summary>Says that the rep orders one product instead of another.</summary>
 public sealed record ReplacedProductDto(Guid ProductId, Guid ReplacementId);
@@ -478,8 +479,10 @@ public sealed record CompetitorNoteTextDto(int Number, string? Text);
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Stock">What stays on the Call. A product that is left out is removed.</param>
 /// <param name="CompetitorNotes">The notes that stay on the Call. One that is left out is removed.</param>
+/// <param name="OutcomeIds">The outcome that each campaign on the Call has now. A campaign without one loses it.</param>
 public sealed record CorrectCallDto(
-    int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes);
+    int Revision, string Channel, string? PitchNotes, StockEntryDto[] Stock, CompetitorNoteTextDto[] CompetitorNotes,
+    int[] OutcomeIds);
 
 /// <param name="Product">
 ///     Null when the signed-in rep may no longer see it. On a submitted order, its measure keeps the unit of the line.
@@ -736,6 +739,17 @@ public sealed record SavedStockLineDto(
 public sealed record SavedCompetitorNoteDto(
     int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath);
 
+/// <summary>What a rep recorded on a call about a campaign.</summary>
+/// <param name="CompletedVisit">Whether the campaign's visit was made on this call. It stays made when the call is corrected.</param>
+/// <param name="Choices">The campaign's Outcome List.</param>
+public sealed record SavedOutcomeDto(CampaignDto Campaign, int OutcomeId, bool CompletedVisit, CampaignOutcomeDto[] Choices)
+{
+    public string? Name => Array.Find(Choices, choice => choice.Id == OutcomeId)?.Name;
+
+    public string EffectText =>
+        CompletedVisit ? "This Call completed the visit." : "This Call did not complete the visit.";
+}
+
 /// <param name="Revision">Goes up with every correction.</param>
 /// <param name="IsAssigned">Whether the location is the signed-in rep's now.</param>
 /// <param name="Channel">InPerson or Phone.</param>
@@ -753,6 +767,7 @@ public sealed record SavedCallRecordDto(
     string? PitchNotes,
     SavedStockLineDto[] Stock,
     SavedCompetitorNoteDto[] CompetitorNotes,
+    SavedOutcomeDto[] Outcomes,
     RecordedOrderDto[] Orders,
     bool IsFollowUp,
     LinkedCallDto? Original,
