@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226185945_CoverRepProductSearch")]
-partial class _20261226185945_CoverRepProductSearch
+[Migration("20261226185801_AddRepRangeTargets")]
+partial class _20261226185801_AddRepRangeTargets
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261226185945_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2006,6 +2002,60 @@ partial class _20261226185945_CoverRepProductSearch
                 b.ToTable("ProductStocks", t =>
                     {
                         t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
+                    });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
+            {
+                b.Property<string>("RepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodKind")
+                    .HasColumnType("int");
+
+                b.Property<int>("Year")
+                    .HasColumnType("int");
+
+                b.Property<int>("PeriodNumber")
+                    .HasColumnType("int");
+
+                b.Property<decimal?>("UnitsTarget")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<decimal?>("ValueTarget")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("RepId", "RangeId", "PeriodKind", "Year", "PeriodNumber");
+
+                b.HasIndex("PeriodKind", "Year", "PeriodNumber");
+
+                b.HasIndex("RangeId", "PeriodKind", "Year", "PeriodNumber");
+
+                b.ToTable("RepRangeTargets", t =>
+                    {
+                        t.HasCheckConstraint("CK_RepRangeTargets_HasTarget", "ValueTarget IS NOT NULL OR UnitsTarget IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_RepRangeTargets_Period", "(PeriodKind = 1 AND PeriodNumber >= 1 AND PeriodNumber <= 4) OR (PeriodKind = 2 AND PeriodNumber >= 1 AND PeriodNumber <= 12)");
+
+                        t.HasCheckConstraint("CK_RepRangeTargets_Positive", "(ValueTarget IS NULL OR ValueTarget > 0) AND (UnitsTarget IS NULL OR UnitsTarget > 0)");
+
+                        t.HasCheckConstraint("CK_RepRangeTargets_Year", "Year >= 2000 AND Year <= 2100");
                     });
             });
 
@@ -4120,6 +4170,25 @@ partial class _20261226185945_CoverRepProductSearch
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Targets.RepRangeTarget", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Range");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.RepTarget", b =>
