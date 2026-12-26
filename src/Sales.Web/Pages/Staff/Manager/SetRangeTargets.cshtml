@@ -1,0 +1,281 @@
+@page "/manager/targets/ranges"
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Manager.SetRangeTargetsModel
+@{
+    RepRangeTargetSheetDto sheet = Model.Sheet;
+    TargetPeriodInfoDto period = sheet.Period;
+    TargetRangeOptionDto? selected = sheet.SelectedRange;
+    bool hasArea = sheet.Area.Length > 0;
+    string? everywhere = sheet.Everywhere ? "true" : null;
+    string currencySymbol = CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol;
+    Dictionary<string, int> rowIndexes = new(StringComparer.Ordinal);
+    for (int i = 0; i < Model.Rows.Count; i++)
+        rowIndexes[Model.Rows[i].RepId] = i;
+
+    string? InvalidField(string key) =>
+        ViewData.ModelState.GetFieldValidationState(key) == ModelValidationState.Invalid ? "true" : null;
+
+    ViewData["Title"] = selected is null
+        ? $"Range targets — {period.Title}"
+        : $"{selected.Name} targets — {period.Title}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Set targets</a>
+    <span aria-current="page">Range targets</span>
+</nav>
+<h1>Set targets</h1>
+<p>Set Rep–Range Targets per Range and period. Leave a rep blank when they have no target for that Range — blank never means zero.</p>
+<nav class="tabs" aria-label="Target type">
+    <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Rep targets</a>
+    <a asp-page="./SetRangeTargets" asp-route-rangeId="@selected?.Id" asp-route-period="@period.Code" asp-route-everywhere="@everywhere" aria-current="page">Range targets</a>
+    <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Location targets</a>
+</nav>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ProblemMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ProblemMessage</div>
+}
+
+<section class="card" id="target-period">
+    <h2>@period.Title</h2>
+    <p>@period.RangeText</p>
+    <nav class="tabs" aria-label="Period length">
+        <a asp-page="./SetRangeTargets"
+           asp-route-rangeId="@selected?.Id"
+           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
+           asp-route-everywhere="@everywhere"
+           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
+        <a asp-page="./SetRangeTargets"
+           asp-route-rangeId="@selected?.Id"
+           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
+           asp-route-everywhere="@everywhere"
+           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
+    </nav>
+    <div class="actions">
+        @if (period.PreviousCode is { } prevCode)
+        {
+            <a class="btn btn-secondary"
+               asp-page="./SetRangeTargets"
+               asp-route-rangeId="@selected?.Id"
+               asp-route-period="@prevCode"
+               asp-route-everywhere="@everywhere">Previous: @period.PreviousTitle</a>
+        }
+        @if (period.NextCode is { } nextCode)
+        {
+            <a class="btn btn-secondary"
+               asp-page="./SetRangeTargets"
+               asp-route-rangeId="@selected?.Id"
+               asp-route-period="@nextCode"
+               asp-route-everywhere="@everywhere">Next: @period.NextTitle</a>
+        }
+    </div>
+    @if (hasArea)
+    {
+        <p>Your area: <strong>@string.Join("; ", sheet.Area.Select(area => area.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
+        <nav class="tabs" aria-label="Area">
+            <a asp-page="./SetRangeTargets" asp-route-rangeId="@selected?.Id" asp-route-period="@period.Code" asp-route-everywhere="" aria-current="@(sheet.Everywhere ? null : "page")">My area</a>
+            <a asp-page="./SetRangeTargets" asp-route-rangeId="@selected?.Id" asp-route-period="@period.Code" asp-route-everywhere="true" aria-current="@(sheet.Everywhere ? "page" : null)">Everywhere</a>
+        </nav>
+    }
+    else
+    {
+        <p>You have not chosen your area, so all reps are shown. <a asp-page="./MyArea">Choose your area</a></p>
+    }
+</section>
+
+<section class="card" id="range-selector">
+    <h2>Range</h2>
+    @if (sheet.Ranges.Length == 0)
+    {
+        <p>Head Office has not created any active Ranges yet.</p>
+    }
+    else
+    {
+        <nav class="tabs" aria-label="Range">
+            @foreach (TargetRangeOptionDto option in sheet.Ranges)
+            {
+                bool isCurrent = selected?.Id == option.Id;
+                <a asp-page="./SetRangeTargets"
+                   asp-route-rangeId="@option.Id"
+                   asp-route-period="@period.Code"
+                   asp-route-everywhere="@everywhere"
+                   aria-current="@(isCurrent ? "page" : null)">@option.Name@(option.IsArchived ? " (archived)" : null)@(option.TargetedRepCount > 0 ? $" ({option.TargetedRepCount})" : null)</a>
+            }
+        </nav>
+        @if (selected is not null)
+        {
+            <p>@selected.Name · @selected.ProductCount @(selected.ProductCount == 1 ? "product" : "products")@(selected.IsArchived ? " · Archived" : null)</p>
+        }
+    }
+</section>
+
+@if (selected is not null)
+{
+    <section class="card" id="running-totals" aria-live="polite">
+        <h2>Running total for @selected.Name</h2>
+        <p>Feedback only — no team target is stored. Blank fields are excluded from the count and total.</p>
+        <dl class="summary">
+            <dt>Value total</dt>
+            <dd id="running-value-total">@Model.Totals.ValueTotal.ToString("C")</dd>
+            <dt>Reps with value target</dt>
+            <dd id="running-value-count">@Model.Totals.RepsWithValue of @sheet.Reps.Length</dd>
+            <dt>Units total</dt>
+            <dd id="running-units-total">@Units.Format(Model.Totals.UnitsTotal)</dd>
+            <dt>Reps with units target</dt>
+            <dd id="running-units-count">@Model.Totals.RepsWithUnits of @sheet.Reps.Length</dd>
+        </dl>
+    </section>
+
+    @if (!selected.IsArchived && sheet.Reps.Length > 0 && period.PreviousTitle is { } priorTitle)
+    {
+        <section class="card" id="carry-forward">
+            <h2>Carry forward @selected.Name from @priorTitle</h2>
+            @if (sheet.CanCarryForward)
+            {
+                <details open="@Model.ConfirmCarryForward">
+                    <summary>Copy @priorTitle @selected.Name targets into @period.Title</summary>
+                    <ul class="impact">
+                        <li>Copies targets for <strong>@sheet.PriorTargetCount @(sheet.PriorTargetCount == 1 ? "rep" : "reps")</strong> from @priorTitle into @period.Title.</li>
+                        <li>Reps who were blank in @priorTitle remain blank in @period.Title.</li>
+                        @if (sheet.ExistingTargetCount > 0)
+                        {
+                            <li>Replaces <strong>@sheet.ExistingTargetCount existing @(sheet.ExistingTargetCount == 1 ? "target" : "targets")</strong> already saved in @period.Title.</li>
+                        }
+                    </ul>
+                    <form method="post" asp-page="./SetRangeTargets" asp-page-handler="CarryForward">
+                        <input type="hidden" name="RangeId" value="@selected.Id" />
+                        <input type="hidden" name="Period" value="@period.Code" />
+                        <input type="hidden" name="Everywhere" value="@(sheet.Everywhere ? "true" : "false")" />
+                        @foreach (RepTargetRowDto rep in sheet.Reps)
+                        {
+                            <input type="hidden" name="CarryForwardRepIds" value="@rep.RepId" />
+                        }
+                        <div class="actions">
+                            <button class="btn btn-secondary" type="submit">Confirm carry forward from @priorTitle</button>
+                        </div>
+                    </form>
+                </details>
+            }
+            else
+            {
+                <p>No targets were set for @selected.Name in @priorTitle to carry forward.</p>
+            }
+        </section>
+    }
+
+    <section class="card" id="reps-targets">
+        <h2>Reps (@sheet.Reps.Length)</h2>
+        @if (sheet.Reps.Length == 0)
+        {
+            <p>@(hasArea && !sheet.Everywhere ? "No rep owns an open customer Location in your area." : $"There are no reps yet. An administrator adds one by giving a user the {StaffRoles.Rep} role.")</p>
+        }
+        else if (selected.IsArchived)
+        {
+            <div class="notice"><span>This Range is archived, so its targets are read-only.</span></div>
+            <ul class="products" role="list">
+                @foreach (RepTargetRowDto rep in sheet.Reps)
+                {
+                    List<string> parts = [];
+                    if (rep.ValueTarget is { } val) parts.Add(val.ToString("C"));
+                    if (rep.UnitsTarget is { } qty) parts.Add($"{Units.Format(qty)} units");
+                    <li>
+                        <div class="tier-product">
+                            <strong>@rep.Name</strong>
+                            @if (rep.Email is { } email)
+                            {
+                                <div class="source">@email</div>
+                            }
+                        </div>
+                        <span>@(parts.Count > 0 ? string.Join(" · ", parts) : "No target")</span>
+                    </li>
+                }
+            </ul>
+        }
+        else
+        {
+            <form method="post"
+                  id="rep-targets-form"
+                  asp-page="./SetRangeTargets"
+                  data-rep-count="@sheet.Reps.Length"
+                  data-currency-symbol="@currencySymbol"
+                  data-currency-decimals="@CultureInfo.CurrentCulture.NumberFormat.CurrencyDecimalDigits">
+                <input type="hidden" name="RangeId" value="@selected.Id" />
+                <input type="hidden" name="Period" value="@period.Code" />
+                <input type="hidden" name="Everywhere" value="@(sheet.Everywhere ? "true" : "false")" />
+                <ul class="products" role="list">
+                    @for (int i = 0; i < sheet.Reps.Length; i++)
+                    {
+                        RepTargetRowDto rep = sheet.Reps[i];
+                        bool hasTarget = rep.ValueTarget is not null || rep.UnitsTarget is not null;
+                        string valueText = rowIndexes.TryGetValue(rep.RepId, out int postedIndex)
+                            ? Model.Rows[postedIndex].Value ?? string.Empty
+                            : rep.ValueTarget is { } v ? TargetFormRows.FormatMoneyInput(v) : string.Empty;
+                        string unitsText = rowIndexes.TryGetValue(rep.RepId, out int postedUnitsIndex)
+                            ? Model.Rows[postedUnitsIndex].Units ?? string.Empty
+                            : rep.UnitsTarget is { } u ? Units.Format(u) : string.Empty;
+                        int errorIndex = rowIndexes.TryGetValue(rep.RepId, out int idx) ? idx : i;
+                        string valueKey = $"Rows[{errorIndex}].Value";
+                        string unitsKey = $"Rows[{errorIndex}].Units";
+                        <li>
+                            <div class="tier-product">
+                                <strong>@rep.Name</strong>
+                                @if (rep.Email is { } email)
+                                {
+                                    <div class="source">@email</div>
+                                }
+                                <div class="source">@(hasTarget ? "Target set" : "No target")</div>
+                                @if (rep.PriorSummaryText is { } priorText && period.PreviousTitle is not null)
+                                {
+                                    <div class="source">@period.PreviousTitle: @priorText</div>
+                                }
+                                else if (period.PreviousTitle is not null)
+                                {
+                                    <div class="source">@period.PreviousTitle: No target</div>
+                                }
+                            </div>
+                            <div class="form-row">
+                                <input type="hidden" name="Rows[@i].RepId" value="@rep.RepId" />
+                                <div class="field">
+                                    <label for="value-@i">Value target (@currencySymbol)<span class="sr-only"> for @rep.Name</span></label>
+                                    <input id="value-@i"
+                                           name="Rows[@i].Value"
+                                           value="@valueText"
+                                           type="text"
+                                           inputmode="decimal"
+                                           autocomplete="off"
+                                           data-value-input
+                                           aria-describedby="value-error-@i"
+                                           aria-invalid="@InvalidField(valueKey)" />
+                                    <span id="value-error-@i">@Html.ValidationMessage(valueKey)</span>
+                                </div>
+                                <div class="field">
+                                    <label for="units-@i">Units target<span class="sr-only"> for @rep.Name</span></label>
+                                    <input id="units-@i"
+                                           name="Rows[@i].Units"
+                                           value="@unitsText"
+                                           type="text"
+                                           inputmode="decimal"
+                                           autocomplete="off"
+                                           data-units-input
+                                           aria-describedby="units-error-@i"
+                                           aria-invalid="@InvalidField(unitsKey)" />
+                                    <span id="units-error-@i">@Html.ValidationMessage(unitsKey)</span>
+                                </div>
+                            </div>
+                        </li>
+                    }
+                </ul>
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Save Range targets</button>
+                </div>
+            </form>
+            <script src="~/js/targets.js" asp-append-version="true" defer></script>
+        }
+    </section>
+}

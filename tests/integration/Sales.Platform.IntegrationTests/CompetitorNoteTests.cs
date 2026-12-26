@@ -106,6 +106,8 @@ public sealed class CompetitorNoteTests(StaffSite site) : IClassFixture<StaffSit
         ]);
         Assert.Contains("Enter the note or remove it.", missing);
         Assert.Contains("Add a product, or link the note to None.", missing);
+        Assert.Matches(@"<span\b[^>]*\bid=""note-products-error-1""[^>]*>Add a product, or link the note to None\.</span>", missing);
+        Assert.Matches(@"<button\b[^>]*\baria-label=""Add products to note 2""[^>]*\baria-describedby=""note-products-error-1""[^>]*>Add products</button>", missing);
         Assert.Contains("Choose a category, or link the note to None.", missing);
         Assert.Contains("Enter up to 1000 characters.", missing);
         Assert.Contains("Typed text", missing);

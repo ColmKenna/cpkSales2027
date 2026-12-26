@@ -42,21 +42,12 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
         return resource;
     }
 
-    private async Task SeedAsync(params ApiResource[] resources)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext db = sp.GetRequiredService<ConfigurationDbContext>();
-            db.ApiResources.AddRange(resources);
-            await db.SaveChangesAsync();
-        });
-    }
 
     [Fact]
     public async Task Should_ReturnOnlyMatchingResource_When_GetApiResourcesFilteringByResourceName()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "alpha"), MakeApiResource(tag, "beta"));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "alpha"), MakeApiResource(tag, "beta"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -74,7 +65,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnOnlyMatchingResource_When_GetApiResourcesFilteringByDisplayName()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "gamma"), MakeApiResource(tag, "delta"));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "gamma"), MakeApiResource(tag, "delta"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -92,7 +83,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnMatch_When_GetApiResourcesWithFilterIsCaseInsensitive()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "epsilon"));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "epsilon"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -113,7 +104,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnResourcesOrderedByName_When_GetApiResourcesWithNoFilter(string? filter)
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "zeta"), MakeApiResource(tag, "alpha2"));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "zeta"), MakeApiResource(tag, "alpha2"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -131,7 +122,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnCorrectPageAndTotalCount_When_GetApiResourcesWithPagination()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(
+        await _factory.SeedApiResourcesAsync(
             MakeApiResource(tag, "1"), MakeApiResource(tag, "2"), MakeApiResource(tag, "3"),
             MakeApiResource(tag, "4"), MakeApiResource(tag, "5"));
 
@@ -152,7 +143,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_ReturnEmptyItemsWithCorrectTotalCount_When_GetApiResourcesWithPageNumberBeyondLastPage()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "1"), MakeApiResource(tag, "2"));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "1"), MakeApiResource(tag, "2"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -171,7 +162,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_MapEnabledFalse_When_GetApiResourcesWithResourceDisabled()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "off", false));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "off", false));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -188,7 +179,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
     public async Task Should_IncludeScopeCount_When_GetApiResources()
     {
         string tag = Guid.NewGuid().ToString("N");
-        await SeedAsync(MakeApiResource(tag, "scopes", scopeCount: 3));
+        await _factory.SeedApiResourcesAsync(MakeApiResource(tag, "scopes", scopeCount: 3));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -234,7 +225,7 @@ public class ApiResourceListServiceTests : IClassFixture<AdminWebFactory>
         midStringOnly.Name = $"other-{tag}-suffix";
         midStringOnly.DisplayName = $"Other {tag} Suffix";
 
-        await SeedAsync(nameMatch, displayMatch, midStringOnly);
+        await _factory.SeedApiResourcesAsync(nameMatch, displayMatch, midStringOnly);
 
         await _factory.RunInScopeAsync(async sp =>
         {

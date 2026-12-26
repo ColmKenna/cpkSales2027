@@ -143,18 +143,24 @@ public sealed class CategoriesModel(HeadOfficeCatalogClient api) : StaffDataPage
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        (CategoryPageDto? category, IActionResult? failure) = await ReadOrFailAsync(
-            api.GetCategoryAsync(CategoryId, After, cancellationToken));
+        Task<ApiCallResult<CategoryPageDto>> categoryTask =
+            api.GetCategoryAsync(CategoryId, After, cancellationToken);
+        Task<ApiCallResult<CategoryMatchesDto>>? matchesTask = string.IsNullOrWhiteSpace(Search)
+            ? null
+            : api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true);
+
+        if (matchesTask is not null)
+            await Task.WhenAll(categoryTask, matchesTask);
+
+        (CategoryPageDto? category, IActionResult? failure) = await ReadOrFailAsync(categoryTask);
         if (failure is not null)
             return failure;
 
         Category = category!;
         NewName ??= Current?.Name;
-        if (string.IsNullOrWhiteSpace(Search))
+        if (matchesTask is null)
             return Page();
 
-        return await LoadPageAsync(
-            api.SearchCategoriesAsync(Search, cancellationToken, includeArchived: true),
-            matches => Matches = matches);
+        return await LoadPageAsync(matchesTask, matches => Matches = matches);
     }
 }

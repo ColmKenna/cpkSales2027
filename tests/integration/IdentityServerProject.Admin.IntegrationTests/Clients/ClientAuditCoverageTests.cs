@@ -1,5 +1,4 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Mappers;
 using Duende.IdentityServer.Models;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
@@ -40,29 +39,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
         };
     }
 
-    private async Task SeedAsync(params Client[] clients)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            foreach (Client client in clients) configDb.Clients.Add(client.ToEntity());
-            await configDb.SaveChangesAsync();
-        });
-    }
 
-    private async Task SeedIdentityScopesAsync()
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            if (!await configDb.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
-            {
-                configDb.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
-                configDb.IdentityResources.Add(new IdentityResource("profile", new[] { "name" }).ToEntity());
-                await configDb.SaveChangesAsync();
-            }
-        });
-    }
 
     private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
         _factory.GetSingleAuditEntryAsync(AuditCategory.Client, action, targetId);
@@ -71,7 +48,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task CreateClientAsync_DuplicateClientId_WritesDeniedAuditEvent()
     {
         string clientId = $"client-audit-dup-{Guid.NewGuid():N}";
-        await SeedAsync(MakeClient(clientId, "Existing Client"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Existing Client"));
 
         var input = new ClientCreateInputModel
         {
@@ -96,7 +73,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
     [Fact]
     public async Task CreateClientAsync_ValidInput_WritesSucceededAuditEvent()
     {
-        await SeedIdentityScopesAsync();
+        await _factory.SeedStandardIdentityScopesAsync();
         string clientId = $"client-audit-create-{Guid.NewGuid():N}";
         var input = new ClientCreateInputModel
         {
@@ -124,7 +101,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task DeleteClientAsync_EnabledClient_WritesDeniedAuditEventWithClientEnabledReason()
     {
         string clientId = $"client-audit-delete-enabled-{Guid.NewGuid():N}";
-        await SeedAsync(MakeClient(clientId, "Enabled Client"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Enabled Client"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -176,7 +153,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task ToggleClientStatusAsync_ExistingClient_WritesSucceededAuditEvent()
     {
         string clientId = $"client-audit-toggle-{Guid.NewGuid():N}";
-        await SeedAsync(MakeClient(clientId, "Toggle Client"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Toggle Client"));
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -194,7 +171,7 @@ public class ClientAuditCoverageTests : IClassFixture<AdminWebFactory>
         RevokeClientSecretAsync_LastUsableSecretOnConfidentialClient_WritesDeniedAuditEventWithLastUsableSecretReason()
     {
         string clientId = $"client-audit-lastsecret-{Guid.NewGuid():N}";
-        await SeedAsync(MakeClient(clientId, "Confidential Client"));
+        await _factory.SeedClientsAsync(MakeClient(clientId, "Confidential Client"));
 
         int secretId = 0;
         await _factory.RunInScopeAsync(async sp =>

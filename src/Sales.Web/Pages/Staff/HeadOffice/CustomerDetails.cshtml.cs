@@ -62,15 +62,23 @@ public sealed class CustomerDetailsModel(
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        (CustomerDetailsDto? customer, IActionResult? failure) = await ReadOrFailAsync(
-            customers.GetCustomerAsync(CustomerId, After, cancellationToken));
+        Task<ApiCallResult<CustomerDetailsDto>> customerTask =
+            customers.GetCustomerAsync(CustomerId, After, cancellationToken);
+        Task<ApiCallResult<TownMatchesDto>>? townsTask = string.IsNullOrWhiteSpace(Town)
+            ? null
+            : geography.FindTownsAsync(Town, cancellationToken);
+
+        if (townsTask is not null)
+            await Task.WhenAll(customerTask, townsTask);
+
+        (CustomerDetailsDto? customer, IActionResult? failure) = await ReadOrFailAsync(customerTask);
         if (failure is not null)
             return failure;
 
         Details = customer!;
-        if (string.IsNullOrWhiteSpace(Town))
+        if (townsTask is null)
             return Page();
 
-        return await LoadPageAsync(geography.FindTownsAsync(Town, cancellationToken), towns => Towns = towns);
+        return await LoadPageAsync(townsTask, towns => Towns = towns);
     }
 }

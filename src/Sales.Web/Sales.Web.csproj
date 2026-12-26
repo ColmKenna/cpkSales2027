@@ -35,6 +35,8 @@
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />
+        <Compile Include="..\Shared\StockLimits.cs" Link="Shared\StockLimits.cs" />
+        <Compile Include="..\Shared\TargetRules.cs" Link="Shared\TargetRules.cs" />
         <Compile Include="..\Shared\VisitDayRules.cs" Link="Shared\VisitDayRules.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
         <Compile Include="..\Shared\VisitSequence.cs" Link="Shared\VisitSequence.cs" />

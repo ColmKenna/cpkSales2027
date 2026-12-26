@@ -1,0 +1,52 @@
+@page "/head-office/short-products"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.ShortProductsModel
+@{
+    ViewData["Title"] = "Short Products";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <span aria-current="page">Short Products</span>
+</nav>
+<h1>Short Products (@Model.Queue.Count)</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+<section class="card">
+    <p>Exception-only queue ordered by pressure: most waiting Orders first, then oldest waiting Order. Only products where Outstanding demand exceeds On Hand stock appear here.</p>
+    @if (Model.Queue.Items.Length == 0)
+    {
+        <p>No products are short.</p>
+    }
+    else
+    {
+        <ul class="visits" role="list">
+            @foreach (ShortProductSummaryDto item in Model.Queue.Items)
+            {
+                <li id="short-@item.ProductId">
+                    <a asp-page="./ProductDetails" asp-route-productId="@item.ProductId"><strong>@item.Name</strong> @item.Sku</a>
+                    @if (item.IsRunOut)
+                    {
+                        <div class="notice"><span><strong>Run-out</strong></span></div>
+                    }
+                    @if (item.HasDraft)
+                    {
+                        <div class="notice"><span><strong>Draft allocation saved</strong></span></div>
+                    }
+                    <div><strong>@item.WaitingOrdersText</strong> · Oldest waiting since <time datetime="@item.OldestWaitingAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@item.OldestWaitingAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></div>
+                    <div>@item.SummaryText</div>
+                    @if (item.IncomingText is { } incoming)
+                    {
+                        <div>@incoming</div>
+                    }
+                    <div class="actions">
+                        <a class="btn btn-primary" asp-page="./AllocateProduct" asp-route-productId="@item.ProductId">@(item.HasDraft ? "Resume allocation" : "Allocate")</a>
+                        <a class="btn btn-secondary" asp-page="./ProductStock" asp-route-productId="@item.ProductId">Record stock</a>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>

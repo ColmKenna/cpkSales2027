@@ -61,6 +61,7 @@ public sealed class AccountSite : IDisposable
 
     public Mailbox Mailbox { get; } = new();
     internal IServiceProvider Services => _factory.Services;
+    internal DbCommandCounter IdentityCommands => _root.IdentityCommands;
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -82,6 +83,14 @@ public sealed class AccountSite : IDisposable
         ConfigurationDbContext configuration = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
         configuration.IdentityResources.AddRange(identityResources.Select(resource => resource.ToEntity()));
         configuration.Clients.Add(client.ToEntity());
+        await configuration.SaveChangesAsync();
+    }
+
+    public async Task AddApiScopesAsync(params ApiScope[] apiScopes)
+    {
+        await using AsyncServiceScope scope = _factory.Services.CreateAsyncScope();
+        ConfigurationDbContext configuration = scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>();
+        configuration.ApiScopes.AddRange(apiScopes.Select(apiScope => apiScope.ToEntity()));
         await configuration.SaveChangesAsync();
     }
 

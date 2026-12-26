@@ -4,6 +4,8 @@
 @{
     HeadOfficeOrderDetailsDto order = Model.Order;
     LocationDto location = order.Location;
+    HashSet<Guid> shortProducts = [.. order.StockShortfalls.Select(s => s.ProductId)];
+    Dictionary<Guid, decimal> queuedReleases = order.WarehouseReleases.ToDictionary(r => r.ProductId, r => r.ReleasedQuantity);
     ViewData["Title"] = $"Order {order.Id} for {location.Name}";
 }
 
@@ -39,10 +41,17 @@
     {
         <p>This is still a Prospect.</p>
     }
-    @if (order.DespatchWindow is not null)
+    @if (order.DespatchWindow is not null || order is { State: "Accepted", StockShortfalls.Length: > 0 })
     {
         <div class="actions despatch">
-            <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+            @if (order.DespatchWindow is not null)
+            {
+                <a class="btn btn-primary" asp-page="./RecordDespatch" asp-route-orderId="@order.Id">Record Despatch</a>
+            }
+            @if (order is { State: "Accepted", StockShortfalls.Length: > 0 })
+            {
+                <a class="btn btn-secondary" asp-page="./ShortProducts">Open Short Products</a>
+            }
         </div>
     }
     <dl class="summary">
@@ -201,6 +210,14 @@ else if (order.State == "Held")
                         @if (order.State == "Accepted")
                         {
                             <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                            @if (line.Outstanding > 0 && queuedReleases.TryGetValue(line.ProductId, out decimal queued))
+                            {
+                                <div class="source">@Units.Describe(queued, line.Unit) queued to warehouse</div>
+                            }
+                            @if (line.Outstanding > 0 && shortProducts.Contains(line.ProductId))
+                            {
+                                <div class="source">Shortfall — routed to Stock Allocation as Outstanding</div>
+                            }
                         }
                     </div>
                     <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
