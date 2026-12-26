@@ -7,6 +7,7 @@ namespace Sales.Web.Services;
 /// <param name="Decision">KeepOverdue, Missed, or null while the rep has not decided.</param>
 /// <param name="Reason">Why it was missed, when the rep said so.</param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
+/// <param name="OneOff">What a manager asked for, when it is a single one-off. Otherwise null.</param>
 public sealed record EndedVisitDto(
     int Id,
     LocationDto Location,
@@ -17,7 +18,8 @@ public sealed record EndedVisitDto(
     bool IsLeft,
     string? Decision,
     string? Reason,
-    CampaignDto? Campaign = null)
+    CampaignDto? Campaign = null,
+    OneOffDto? OneOff = null)
 {
     public bool IsMissed => Decision == "Missed";
 

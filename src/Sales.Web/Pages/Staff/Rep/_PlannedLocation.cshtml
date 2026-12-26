@@ -4,6 +4,7 @@
     PlannedLocationDto location = Model.Location;
 }
 <div>@location.Customer</div>
+<partial name="_OneOff" model="location.OneOff" />
 @if (location.Cover is { } cover)
 {
     <div><strong>@cover.Text</strong> until @VisitDueDto.Format(cover.EndsOn)</div>

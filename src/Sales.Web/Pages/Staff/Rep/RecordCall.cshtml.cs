@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -15,6 +16,9 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
+
+    /// <summary>What <see cref="VisitFor" /> says when the call is for no one-off visit.</summary>
+    public const string UsualVisit = "Usual";
 
     /// <summary>What the rep's button says about a product that they add.</summary>
     public enum Mention
@@ -108,6 +112,15 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
 
+    /// <summary>
+    ///     The id of the single one-off visit that the call is for, or <see cref="UsualVisit" />. Null while the rep has not
+    ///     said. A link to this page can choose a one-off.
+    /// </summary>
+    [BindProperty(SupportsGet = true)] public string? VisitFor { get; set; }
+
+    /// <summary>Whether the page asked what the call is for, which it does while a one-off visit waits here.</summary>
+    [BindProperty] public bool AsksVisitFor { get; set; }
+
     /// <summary>The outcome that the rep chose for each campaign, by the campaign's id. Null for no outcome.</summary>
     // Without a name, a form that has no campaigns would not bind.
     [BindProperty(Name = nameof(Outcomes))] public Dictionary<int, int?> Outcomes { get; set; } = [];
@@ -164,6 +177,12 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     ///     made or cancelled. The saved call can be the one that made it, when its reply was lost.
     /// </summary>
     public CallCampaignDto[] Campaigns { get; private set; } = [];
+
+    /// <summary>
+    ///     The single one-off visits that the call can be for, and the one that the rep chose before it was made or
+    ///     cancelled.
+    /// </summary>
+    public CallOneOffDto[] OneOffs { get; private set; } = [];
 
     public RepCategoryDto[] Categories { get; private set; } = [];
 
@@ -222,7 +241,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                 FollowUpOf,
                 [.. Order.SelectMany(line => line.Replaces.Distinct()
                     .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
-                [.. ChosenOutcomes]),
+                [.. ChosenOutcomes],
+                OneOffId),
             cancellationToken));
         if (result.Value is { } saved)
         {
@@ -250,7 +270,7 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                         : null);
                 break;
             case HttpStatusCode.PreconditionFailed:
-                return await ShowWithoutClosedCampaignsAsync(cancellationToken);
+                return await ShowWithoutClosedVisitsAsync(cancellationToken);
             default:
                 ErrorMessage = "Saving did not finish. Choose Save Call to try again. It will be recorded only once.";
                 break;
@@ -259,10 +279,19 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         return await ShowAsync(cancellationToken);
     }
 
-    /// <summary>Takes off the outcomes that the call was refused for, and says so.</summary>
-    private async Task<IActionResult> ShowWithoutClosedCampaignsAsync(CancellationToken cancellationToken)
+    /// <summary>Takes off the outcomes and the one-off visit that the call was refused for, and says so.</summary>
+    private async Task<IActionResult> ShowWithoutClosedVisitsAsync(CancellationToken cancellationToken)
     {
         IActionResult page = await ShowAsync(cancellationToken);
+        if (ChosenOneOff is { IsWaiting: false } made)
+        {
+            VisitFor = null;
+            OneOffs = [.. OneOffs.Except([made])];
+            ErrorMessage = "The Call is not saved yet. The one-off visit that you chose was made or cancelled since." +
+                (OneOffs.Length > 0 ? " Choose again what this Call is for." : " Save the Call again as the usual visit.");
+            return page;
+        }
+
         CallCampaignDto[] closed = [.. Campaigns.Where(campaign => !campaign.IsWaiting)];
         foreach (CallCampaignDto campaign in closed)
             Outcomes.Remove(campaign.Campaign.Id);
@@ -516,6 +545,12 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     internal OrderLine? FindOrdered(Guid productId) => Order.Find(line => line.ProductId == productId);
 
+    /// <summary>The single one-off visit that the call is for, or null.</summary>
+    internal int? OneOffId =>
+        int.TryParse(VisitFor, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : null;
+
+    internal CallOneOffDto? ChosenOneOff => Array.Find(OneOffs, item => item.OneOff.Id == OneOffId);
+
     private IEnumerable<int> ChosenOutcomes => Outcomes.Values.OfType<int>();
 
     /// <summary>The outcome that the rep chose for a campaign, or null.</summary>
@@ -552,6 +587,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     {
         if (Channel is not (InPerson or Phone))
             ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
+        if (AsksVisitFor && Channel == InPerson && OneOffId is null && VisitFor != UsualVisit)
+            ModelState.AddModelError(nameof(VisitFor), "Choose what this Call is for.");
 
         if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
             ModelState.AddModelError(
@@ -616,6 +653,11 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             if (campaigns.Value is null)
                 return StaffAccessFilter.Failure(campaigns.StatusCode);
             Campaigns = campaigns.Value;
+
+            ApiCallResult<CallOneOffDto[]> oneOffs = await api.GetCallOneOffsAsync(LocationId, OneOffId, cancellationToken);
+            if (oneOffs.Value is null)
+                return StaffAccessFilter.Failure(oneOffs.StatusCode);
+            OneOffs = oneOffs.Value;
         }
 
         if (FollowUpOf is { } followUpOf && Hub.IsAssigned)

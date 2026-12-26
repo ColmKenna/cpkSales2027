@@ -7,6 +7,7 @@
     <div>@visit.Customer</div>
     <div>@visit.Describe(Model.Today)</div>
     <partial name="_Campaign" model="visit.Campaign" />
+    <partial name="_OneOff" model="visit.OneOff" />
     @if (visit.CoveringFor is { } owner)
     {
         <div><strong>@RepCoverDto.Describe(owner)</strong></div>

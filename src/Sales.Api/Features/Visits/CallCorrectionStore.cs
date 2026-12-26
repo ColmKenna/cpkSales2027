@@ -49,7 +49,7 @@ internal enum CorrectCallStatus
 /// <summary>
 ///     Corrects a saved call in place. Anything that the rep forgot belongs on another call, so a correction only
 ///     changes or removes what is there. The time of the call and its orders stay as they are, and so does every visit
-///     that it completed.
+///     that it completed. What the call was for can't be corrected.
 /// </summary>
 internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore products)
 {
@@ -99,7 +99,7 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
                         .Where(due => completing.Contains(due.CampaignId!.Value))
                         .ToListAsync(cancellationToken);
                 if (!wasVisit)
-                    made.AddRange(await db.VisitDuesMadeOn(locationId, day).ToListAsync(cancellationToken));
+                    made.AddRange(await db.VisitsMadeOn(locationId, day, call.OneOffVisitId).ToListAsync(cancellationToken));
                 foreach (VisitDue due in made)
                     (due.State, due.CallId, due.MissedReason) = (VisitDueState.Done, call.Id, null);
             }

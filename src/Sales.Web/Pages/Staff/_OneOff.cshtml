@@ -1,0 +1,15 @@
+@model OneOffDto?
+@if (Model is { } oneOff)
+{
+    <div class="campaign">
+        <partial name="_ReasonIcon" model="oneOff.ReasonType" />
+        <span><strong>One-off visit</strong>@if (oneOff.ReasonText is { } reason)
+        {
+            <br />@reason
+        }
+        @if (oneOff.SuggestedText is { } suggested)
+        {
+            <br />@suggested
+        }</span>
+    </div>
+}
