@@ -484,10 +484,39 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         CreateProspectDto prospect, CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ProspectDto>(RepProspectsPath, prospect, cancellationToken);
 
+    /// <summary>Reads all that the signed-in rep saved about one of their prospects.</summary>
+    internal Task<ApiCallResult<ProspectRecordDto>> FindProspectAsync(int prospectId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProspectRecordDto>(ProspectPath(prospectId), cancellationToken);
+
+    /// <summary>
+    ///     Replaces the details that the signed-in rep adds to a prospect after the visit. Sending it again is safe. It
+    ///     is a conflict when they were changed since that revision, and refused when the location type can't be chosen.
+    /// </summary>
+    internal Task<ApiCallResult<ProspectProgressDto>> CompleteProspectAsync(
+        int prospectId, int revision, ProspectDetailsDto details, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ProspectProgressDto>(
+            ProspectPath(prospectId) + "/details",
+            new { revision, details.Address, details.MainContact, details.LocationTypeId },
+            cancellationToken);
+
+    /// <summary>
+    ///     Records what the signed-in rep thinks of a prospect now, which keeps what they thought before. Sending it
+    ///     again is safe.
+    /// </summary>
+    /// <param name="susceptibility">"High", "Medium" or "Low".</param>
+    /// <param name="notes">Why, or null.</param>
+    internal Task<ApiCallResult<ProspectRatingDto>> RateProspectAsync(
+        int prospectId, string susceptibility, string? notes, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ProspectRatingDto>(
+            ProspectPath(prospectId) + "/susceptibility", new { susceptibility, notes }, cancellationToken);
+
     /// <summary>Finds active towns in any county, whether or not the rep covers them.</summary>
     internal Task<ApiCallResult<TownMatchesDto>> FindTownsAsync(string startsWith, CancellationToken cancellationToken) =>
         _sender.GetAsync<TownMatchesDto>(
             QueryHelpers.AddQueryString(RepTownsPath, "startsWith", startsWith), cancellationToken);
+
+    private static string ProspectPath(int prospectId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{RepProspectsPath}/{prospectId}");
 
     private static string PositionsPath(int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/positions");

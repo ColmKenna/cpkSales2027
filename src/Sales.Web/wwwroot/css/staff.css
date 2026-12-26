@@ -82,7 +82,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn) {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn), #outcome a {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -407,6 +407,35 @@ form:has(#measure-unit option[value="Each"]:checked) .by-measure {
 .missed-visits li:not(:has([value="Missed"]:checked)) .missed-only,
 .range-decisions li:not(:has([value="Reject"]:checked)) .reject-only {
     display: none;
+}
+
+/* A Prospect beside what it is likely to be. */
+.compare tbody td, .compare thead th {
+    min-width: min(11rem, 28vw);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.compare tbody th {
+    vertical-align: top;
+    white-space: normal;
+}
+
+.visit-notes + .visit-notes {
+    margin-top: 1rem;
+}
+
+.visit-notes p {
+    margin: .25rem 0 0;
+}
+
+.duplicate-decision .choice {
+    flex-basis: 100%;
+}
+
+.duplicate-decision .choice p {
+    margin: 0 0 0 1.75rem;
+    color: var(--muted);
 }
 
 .missed-visits h2 {

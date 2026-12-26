@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226104015_CoverRepProductSearch")]
-partial class _20261226104015_CoverRepProductSearch
+[Migration("20261226104321_AddProspectCompletion")]
+partial class _20261226104321_AddProspectCompletion
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -189,10 +189,6 @@ partial class _20261226104015_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -1623,6 +1619,10 @@ partial class _20261226104015_CoverRepProductSearch
                 b.Property<double?>("AccuracyMetres")
                     .HasColumnType("float");
 
+                b.Property<string>("Address")
+                    .HasMaxLength(300)
+                    .HasColumnType("nvarchar(300)");
+
                 b.Property<DateTime>("CreatedAtUtc")
                     .HasColumnType("datetime2");
 
@@ -1632,8 +1632,15 @@ partial class _20261226104015_CoverRepProductSearch
                 b.Property<int?>("LeadId")
                     .HasColumnType("int");
 
+                b.Property<int?>("LocationTypeId")
+                    .HasColumnType("int");
+
                 b.Property<double?>("Longitude")
                     .HasColumnType("float");
+
+                b.Property<string>("MainContact")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
 
                 b.Property<string>("Name")
                     .IsRequired()
@@ -1650,6 +1657,9 @@ partial class _20261226104015_CoverRepProductSearch
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<int>("Revision")
+                    .HasColumnType("int");
+
                 b.Property<Guid>("SubmissionId")
                     .HasColumnType("uniqueidentifier");
 
@@ -1661,6 +1671,8 @@ partial class _20261226104015_CoverRepProductSearch
                 b.HasIndex("LeadId")
                     .IsUnique()
                     .HasFilter("[LeadId] IS NOT NULL");
+
+                b.HasIndex("LocationTypeId");
 
                 b.HasIndex("TownId");
 
@@ -3586,11 +3598,18 @@ partial class _20261226104015_CoverRepProductSearch
                     .HasForeignKey("Sales.Api.Features.Prospecting.Prospect", "LeadId")
                     .OnDelete(DeleteBehavior.Restrict);
 
+                b.HasOne("Sales.Api.Features.Directory.LocationType", "LocationType")
+                    .WithMany()
+                    .HasForeignKey("LocationTypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Town", "Town")
                     .WithMany()
                     .HasForeignKey("TownId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("LocationType");
 
                 b.Navigation("Town");
             });
