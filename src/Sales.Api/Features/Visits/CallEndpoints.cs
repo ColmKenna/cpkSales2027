@@ -294,6 +294,7 @@ internal static class CallEndpoints
             : Results.NotFound();
 
     /// <param name="locationId">The location to show prices for. The answer has base prices without one.</param>
+    /// <param name="separateAgreed">Whether to list the products of the Agreed Ranges of a branch by range.</param>
     private static async Task<IResult> SearchProductsAsync(
         int? locationId,
         string? search,
@@ -305,13 +306,15 @@ internal static class CallEndpoints
         RepProductStore store,
         DraftOrderStore orders,
         CancellationToken cancellationToken,
-        bool excludeUnavailable = false) =>
+        bool excludeUnavailable = false,
+        bool separateAgreed = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
         pages is < 1 or > CallLimits.MaxProductPages
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
                 user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, pages ?? 1, excludeUnavailable,
-                await FindPricedLocationAsync(locationId, user, orders, cancellationToken), cancellationToken));
+                await FindPricedLocationAsync(locationId, user, orders, cancellationToken), separateAgreed,
+                cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

@@ -754,6 +754,32 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-top: 0;
 }
 
+/* An Agreed Range on the order pad of a branch, which opens and closes. */
+.agreed-products {
+    border-top: 1px solid var(--border);
+    margin: 1rem 0;
+}
+
+.agreed-products > summary {
+    padding: .75rem .25rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.agreed-products > summary h3 {
+    display: inline;
+    margin-right: .5rem;
+    font-size: 1rem;
+}
+
+.agreed-products > summary span {
+    color: var(--muted);
+}
+
+.agreed-products > .products {
+    margin-top: 0;
+}
+
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
 .not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
     min-height: 2.75rem;

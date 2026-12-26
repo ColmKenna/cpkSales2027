@@ -58,6 +58,66 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.DoesNotContain("Agreed Ranges", await ReadAsync(other, $"/rep/locations/{branches[1]}"));
     }
 
+    [Fact]
+    public async Task Should_ListAgreedRangesAboveTheOrderPad_When_ARepOrdersForABranch()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        int branch = Assert.Single(await AddBranchesAsync(master, "Arklow shop"));
+        await site.AssignAsync(branch, rep.Subject);
+        string word = $"Pad{Guid.NewGuid():N}";
+        Guid[] products = await site.AddProductsAsync($"{word} balm", $"{word} gift", $"{word} tape");
+        await AgreeAsync($"{word} Christmas", 9, products[0], products[1]);
+        await AgreeAsync($"{word} everyday", 1, products[0]);
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{branch}/orders";
+
+        string pad = await ReadAsync(browser, page);
+        Assert.Matches(
+            $"(?s)<details class=\"agreed-products\"[^>]* open.*<h3>{word} everyday</h3>.*1 product<.*id=\"product-{products[0]}\"" +
+            $".*<h3>{word} Christmas</h3>.*1 product<.*id=\"product-{products[1]}\".*<h3>Other products</h3>", pad);
+        Assert.Single(pad.Split($"id=\"product-{products[0]}\"").Skip(1));
+        Assert.Contains("agreed-products.js", pad);
+
+        // A search covers the sections, leaves out those without a match, and never keeps one closed.
+        string found = await ReadAsync(browser, $"{page}?search={word}+gift");
+        Assert.DoesNotContain($"<h3>{word} everyday</h3>", found);
+        Assert.Contains($"<h3>{word} Christmas</h3>", found);
+        Assert.Contains("No other products match", found);
+        Assert.DoesNotContain("agreed-products.js", found);
+        Assert.Contains($"id=\"product-{products[2]}\"", await ReadAsync(browser, $"{page}?search={word}+tape"));
+
+        // A product in a section is ordered like any other.
+        string popover = await ReadAsync(browser, $"{page}?productId={products[0]}");
+        using HttpResponseMessage added = await PostAsync(browser, $"{page}?handler=Set&productId={products[0]}", popover, [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "6"), ("OrderUnit", "Each"),
+            ("SeenPrice", "1"), ("WasPending", "false")
+        ]);
+        string order = added.Headers.Location!.OriginalString;
+        Assert.EndsWith($"#product-{products[0]}", order);
+        Assert.Contains("On order (6)", await ReadAsync(browser, order));
+
+        Assert.DoesNotContain("agreed-products", await ReadAsync(browser, $"/rep/locations/{master}/orders"));
+
+        async Task AgreeAsync(string name, int month, params Guid[] items)
+        {
+            await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            db.AgreedRanges.Add(new AgreedRange
+            {
+                MasterLocationId = master,
+                RangeId = 0,
+                Range = new ProductRange
+                {
+                    Name = name,
+                    NormalizedName = name.ToUpperInvariant(),
+                    Products = [.. items.Select(item => new RangeProduct { ProductId = item })]
+                },
+                AgreedAtUtc = new DateTimeOffset(2026, month, 5, 9, 0, 0, TimeSpan.Zero)
+            });
+            await db.SaveChangesAsync();
+        }
+    }
+
     private async Task<int[]> AddBranchesAsync(int master, params string[] names)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

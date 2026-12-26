@@ -2303,6 +2303,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(
             isConfirmed ? ["Everyday", "Christmas"] : ["Everyday"], decided.AgreedRanges.Select(range => range.Name));
 
+        // The order pad of the branch has the decision at once. The product is listed in the older range only.
+        RepProductMatches pad = await products.SearchAsync(
+            colm.Id, "gift", excludeUnavailable: true, locationId: branch, separateAgreed: true);
+        Assert.Equal(decided.AgreedRanges.Select(range => range.Name), pad.Agreed.Select(range => range.Name));
+        Assert.Equal(product, Assert.Single(pad.Agreed.SelectMany(range => range.Items)).Id);
+        Assert.Empty(pad.Items);
+
         async Task<DecideProposalStatus> DecideAsync(string user, RangeDecision[] decisions)
         {
             await using OrderingDbContext own = CreateContext();

@@ -330,6 +330,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of a branch by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         int locationId,
         string? search,
@@ -338,7 +339,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         int pages,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
-        int? brandId = null) =>
+        int? brandId = null,
+        bool separateAgreed = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -350,6 +352,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
+                    ["separateAgreed"] = separateAgreed ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),
             cancellationToken);
