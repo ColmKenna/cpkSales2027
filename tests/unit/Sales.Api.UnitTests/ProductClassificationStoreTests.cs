@@ -1,4 +1,7 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sales.Api.Data;
+using Sales.Api.Features;
 using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
@@ -172,6 +175,136 @@ public sealed class ProductClassificationStoreTests : IAsyncLifetime
     public void Should_RequireADifferentPrimaryBrand_When_ThereAreAlternatives(
         int? primary, int[] alternatives, string? problem) =>
         Assert.Equal(problem, BrandRules.FindProblem(primary, alternatives));
+
+    [Fact]
+    public async Task Should_AcceptLargeBatchedLists_KeepOwnedArchived_AndRejectUnavailableInLaterBatch()
+    {
+        int ownedArchived = await AddAsync(ProductListKind.Attributes, "Owned archived");
+        int newArchived = await AddAsync(ProductListKind.Attributes, "New archived");
+        int primaryBrand = await AddAsync(ProductListKind.Brands, "SunCo");
+        int batchOverflowCount = ProductClassificationStore.AvailabilityBatchSize + 5;
+        List<ProductAttribute> attributes =
+        [
+            .. Enumerable.Range(0, batchOverflowCount).Select(i => new ProductAttribute
+            {
+                Name = $"Attr {i}",
+                NormalizedName = NameRules.Normalize($"Attr {i}")
+            })
+        ];
+        _db.ProductAttributes.AddRange(attributes);
+        await _db.SaveChangesAsync();
+        int[] activeIds = [.. attributes.Select(a => a.Id)];
+
+        Assert.Equal(
+            SetClassificationStatus.Set,
+            await _classifications.SetAsync(Product, Nothing with { AttributeIds = [ownedArchived] }));
+        await _lists.SetArchivedAsync(ProductListKind.Attributes, ownedArchived, true);
+        await _lists.SetArchivedAsync(ProductListKind.Attributes, newArchived, true);
+
+        // Keeps the owned archived attribute while validating >1 batch of newly requested attributes.
+        int[] expectedIds = [.. activeIds.Append(ownedArchived).Order()];
+        Assert.Equal(
+            SetClassificationStatus.Set,
+            await _classifications.SetAsync(Product, Nothing with { AttributeIds = expectedIds }));
+        Assert.Equal(expectedIds, (await _classifications.FindAsync(Product))!.AttributeIds);
+
+        // Rejects an archived or missing entry appearing in the second batch.
+        Guid other = (await new CatalogStore(_db, TimeProvider.System).TryAddAsync("SUN-201", "SPF50", 15m)).Item!.Id;
+        Assert.Equal(
+            SetClassificationStatus.EntryNotAvailable,
+            await _classifications.SetAsync(other, Nothing with { AttributeIds = [.. activeIds, newArchived] }));
+        Assert.Equal(
+            SetClassificationStatus.EntryNotAvailable,
+            await _classifications.SetAsync(other, Nothing with { AttributeIds = [.. activeIds, 999_999] }));
+
+        // Duplicate brand ids in a direct SetAsync call must not skew batch counts.
+        Assert.Equal(
+            SetClassificationStatus.Set,
+            await _classifications.SetAsync(
+                other, Nothing with { PrimaryBrandId = primaryBrand, AlternativeBrandIds = [primaryBrand] }));
+    }
+
+    [Fact]
+    public async Task Should_FilterReferenceQueriesByIdWithCount_AndShortCircuitWhenUnneeded()
+    {
+        int profile = await AddAsync(ProductListKind.Profiles, "Sun care");
+        int attribute = await AddAsync(ProductListKind.Attributes, "Vegan");
+        int primaryBrand = await AddAsync(ProductListKind.Brands, "SunCo");
+        int altBrand = await AddAsync(ProductListKind.Brands, "OldCo");
+        int supplier = await AddAsync(ProductListKind.Suppliers, "Uniphar");
+        // Seed extra unrequested entries in each table.
+        await AddAsync(ProductListKind.Profiles, "Other profile");
+        await AddAsync(ProductListKind.Attributes, "Other attribute");
+        await AddAsync(ProductListKind.Brands, "Other brand");
+        await AddAsync(ProductListKind.Suppliers, "Other supplier");
+
+        var recorder = new CommandRecorder();
+        await using OrderingDbContext db = _database.CreateContext(recorder);
+        var store = new ProductClassificationStore(db);
+        var chosen = new ProductClassification(profile, [attribute], primaryBrand, [altBrand], supplier);
+
+        Assert.Equal(SetClassificationStatus.Set, await store.SetAsync(Product, chosen));
+
+        string[] referenceTables = ["\"ProductProfiles\"", "\"ProductAttributes\"", "\"Brands\"", "\"Suppliers\""];
+        string[] referenceQueries =
+        [
+            .. recorder.Commands.Where(sql => referenceTables.Any(table => sql.Contains(table, StringComparison.Ordinal)))
+        ];
+        Assert.Equal(4, referenceQueries.Length);
+        Assert.All(referenceQueries, sql =>
+        {
+            Assert.Contains("COUNT(", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("WHERE", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("\"Id\"", sql, StringComparison.Ordinal);
+        });
+
+        // Re-saving with only already-owned entries (even archived) requires zero reference-table queries.
+        await _lists.SetArchivedAsync(ProductListKind.Profiles, profile, true);
+        await _lists.SetArchivedAsync(ProductListKind.Attributes, attribute, true);
+        await _lists.SetArchivedAsync(ProductListKind.Brands, primaryBrand, true);
+        await _lists.SetArchivedAsync(ProductListKind.Brands, altBrand, true);
+        await _lists.SetArchivedAsync(ProductListKind.Suppliers, supplier, true);
+        recorder.Commands.Clear();
+
+        Assert.Equal(SetClassificationStatus.Set, await store.SetAsync(Product, chosen));
+        Assert.DoesNotContain(
+            recorder.Commands,
+            sql => referenceTables.Any(table => sql.Contains(table, StringComparison.Ordinal)));
+
+        // Missing product short-circuits on the locking UPDATE without running FindAsync or AreAvailableAsync.
+        recorder.Commands.Clear();
+        Assert.Equal(
+            SetClassificationStatus.ProductNotFound,
+            await store.SetAsync(Guid.NewGuid(), chosen));
+        string onlyCommand = Assert.Single(recorder.Commands);
+        Assert.Contains("UPDATE", onlyCommand, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"CatalogItems\"", onlyCommand, StringComparison.Ordinal);
+    }
+
+    private sealed class CommandRecorder : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+    }
 
     // The enum itself is internal, and a test's parameters are not.
     public static TheoryData<int> Kinds => [.. Enum.GetValues<ProductListKind>().Select(kind => (int)kind)];
