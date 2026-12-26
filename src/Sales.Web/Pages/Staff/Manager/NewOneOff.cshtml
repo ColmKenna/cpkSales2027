@@ -1,0 +1,130 @@
+@page "/manager/territories/location/{id:int}/one-offs/new"
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Manager.NewOneOffModel
+@{
+    OneOffDetailsDto details = Model.Details;
+    LocationDto location = details.Location;
+    ViewData["Title"] = $"One-off visit to {location.Name}";
+    string? Iso(DateOnly? day) => Sales.Web.Pages.Staff.Rep.PlannerModel.Iso(day);
+    string? Invalid(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <a asp-page="./LocationCoverage" asp-route-id="@Model.Id">@location.Name</a>
+    <span aria-current="page">One-off visit</span>
+</nav>
+<h1>One-off visit to @location.Name</h1>
+<p>@details.Customer.Name · @location.FullName</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (location.IsClosed)
+{
+    <div class="alert alert-warning">
+        <strong>Closed for good</strong><br />
+        Nobody can visit this Location, so you can't add a visit.
+    </div>
+    <p><a class="btn btn-secondary" asp-page="./LocationCoverage" asp-route-id="@Model.Id">Back to the Location</a></p>
+}
+else
+{
+    @if (details.Closure is { } closure)
+    {
+        <div class="alert alert-warning">@closure.Describe(details.Today). A rep can't schedule a visit on those days.</div>
+    }
+    <section class="card" id="nearby-visits">
+        <h2>Other visits due here</h2>
+        @if (details.VisitsDue.Length == 0)
+        {
+            <p>No other visit is overdue here or begins within @VisitPlanRules.DueSoonDays days.</p>
+        }
+        else
+        {
+            <div class="notice"><span><strong>@(details.VisitsDue.Length == 1 ? "A visit is" : $"{details.VisitsDue.Length} visits are") due here already or soon.</strong> You may not need another. The one-off visit needs a Call of its own.</span></div>
+            <ul class="visits" role="list">
+                @foreach (VisitDueDto due in details.VisitsDue)
+                {
+                    <li>
+                        @(due.IsOverdue ? due.DeadlineText : due.PeriodText)@(due.HandoverText is { } handover ? $" · {handover}" : null)
+                        <partial name="_Campaign" model="due.Campaign" />
+                        <partial name="_OneOff" model="due.OneOff" />
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+    <form method="post" class="card">
+        <h2>The visit</h2>
+        <input type="hidden" name="Key" value="@Model.Key" />
+        <input type="hidden" name="SeenOwnerId" value="@Model.SeenOwnerId" />
+        <div class="form-row">
+            <div class="field">
+                <label for="rep">Who makes the visit</label>
+                <select id="rep" name="RepId" required aria-describedby="rep-hint rep-error" aria-invalid="@Invalid(nameof(Model.RepId))">
+                    <option value="">Choose a rep</option>
+                    @foreach (RepDto rep in Model.Form.Reps)
+                    {
+                        <option value="@rep.Id" selected="@(rep.Id == Model.RepId)">@rep.Label@(rep.Id == details.OwnerId ? ", Primary Rep" : null)</option>
+                    }
+                </select>
+                <small id="rep-hint">@(details.OwnerId is null ? "This Location has no Primary Rep. " : Model.IsOwnerRep ? null : $"The Primary Rep, {details.OwnerName}, is no longer a rep. ")Another rep than the Primary Rep only makes this visit. The Location stays as it is.</small>
+                <span id="rep-error" asp-validation-for="RepId"></span>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="starts-on">First day of the Due Window</label>
+                <input id="starts-on" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" min="@Iso(details.Today)" aria-describedby="window-error" />
+            </div>
+            <div class="field">
+                <label for="ends-on">Last day, when the visit is due</label>
+                <input id="ends-on" name="EndsOn" type="date" required value="@Iso(Model.EndsOn)" min="@Iso(details.Today)" aria-describedby="window-error" aria-invalid="@Invalid(nameof(Model.EndsOn))" />
+                <span id="window-error" asp-validation-for="EndsOn"></span>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="reason-type">Due Reason Type (optional)</label>
+                <select id="reason-type" name="ReasonTypeId" aria-describedby="reason-type-error" aria-invalid="@Invalid(nameof(Model.ReasonTypeId))">
+                    <option value="">None</option>
+                    @foreach (DueReasonTypeDto type in details.ReasonTypes)
+                    {
+                        <option value="@type.Id" selected="@(type.Id == Model.ReasonTypeId)">@type.Name</option>
+                    }
+                </select>
+                <span id="reason-type-error" asp-validation-for="ReasonTypeId"></span>
+            </div>
+            <div class="field">
+                <label for="reason">Due Reason (optional)</label>
+                <input id="reason" name="Reason" value="@Model.Reason" autocomplete="off" maxlength="@CampaignRules.MaxReasonLength"
+                       aria-describedby="reason-hint reason-error" aria-invalid="@Invalid(nameof(Model.Reason))" />
+                <small id="reason-hint">Why the due date matters. The rep sees it with the visit.</small>
+                <span id="reason-error" asp-validation-for="Reason"></span>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="suggested-on">Suggested Day (optional)</label>
+                <input id="suggested-on" name="SuggestedOn" type="date" value="@Iso(Model.SuggestedOn)" min="@Iso(details.Today)"
+                       aria-describedby="suggested-hint suggested-error" aria-invalid="@Invalid(nameof(Model.SuggestedOn))" />
+                <small id="suggested-hint">The rep sees it, but still chooses the day.</small>
+                <span id="suggested-error" asp-validation-for="SuggestedOn"></span>
+            </div>
+            <div class="field">
+                <label for="minutes">Minutes for this visit (optional)</label>
+                <input id="minutes" name="Minutes" value="@Model.Minutes" type="text" inputmode="numeric" autocomplete="off"
+                       aria-describedby="minutes-hint minutes-error" aria-invalid="@Invalid(nameof(Model.Minutes))" />
+                <small id="minutes-hint">@(details.Minutes is { } usual ? $"A visit here usually takes {usual} minutes." : "This Location has no Visit Duration.")</small>
+                <span id="minutes-error" asp-validation-for="Minutes"></span>
+            </div>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">Add visit</button>
+            <a class="btn btn-secondary" asp-page="./LocationCoverage" asp-route-id="@Model.Id">Cancel</a>
+        </div>
+    </form>
+}

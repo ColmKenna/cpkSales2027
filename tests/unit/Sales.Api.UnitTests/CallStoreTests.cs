@@ -182,7 +182,7 @@ public sealed class CallStoreTests : IAsyncLifetime
         CallSubmission call = PhoneCall();
         CallSubmission winner = isChanged ? call with { PitchNotes = "Something else" } : call;
         await using OrderingDbContext late = _database.CreateContext(
-            new BeforeSaveInterceptor(() => SaveAsync(winner)));
+            new BeforeTransactionInterceptor(() => SaveAsync(winner)));
         var store = new CallStore(
             late,
             new CoverageStore(late, new GeographyStore(late), new RepStore(late), TimeProvider.System),

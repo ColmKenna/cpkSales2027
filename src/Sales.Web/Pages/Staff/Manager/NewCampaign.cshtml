@@ -1,0 +1,358 @@
+@page "/manager/campaigns/new"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.NewCampaignModel
+@{
+    ViewData["Title"] = "Create a visit campaign";
+    CampaignChoicesDto choices = Model.Form.Choices;
+    ScopeChoicesDto scope = Model.Form.Scope;
+    bool HasError(string field) => ViewData.ModelState[field]?.Errors.Count > 0;
+    string? Invalid(string field) => HasError(field) ? "true" : null;
+    string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    CampaignLocationDto[] several = [.. choices.Locations.Where(item => item.NeedsChoice)];
+    CampaignLocationDto[] unassigned = [.. choices.Locations.Where(item => item.NeedsOwner)];
+    CampaignLocationDto[] routed = [.. choices.Locations.Where(item => item.Specialists.Length == 1)];
+    CampaignLocationDto[] own = [.. choices.Locations.Where(item => item is { Owner: not null, Specialists.Length: 0 })];
+}
+@functions {
+    private void WriteFilter()
+    {
+        <input type="hidden" name="Search" value="@Model.Search" />
+        <input type="hidden" name="Area" value="@Model.Area" />
+        <input type="hidden" name="ProfileId" value="@Model.ProfileId" />
+        <input type="hidden" name="TypeId" value="@Model.TypeId" />
+        <input type="hidden" name="BrandId" value="@Model.BrandId" />
+    }
+
+    private void WriteTickBox(CampaignLocationDto item, string? rep)
+    {
+        <label><input type="checkbox" name="LocationIds" value="@item.Location.Id" checked="@Model.LocationIds.Contains(item.Location.Id)" />
+            <span>@item.Location.FullName (@item.Customer.Name)@(rep is null ? null : $" · {rep}")@{ WriteClosure(item); }</span></label>
+    }
+
+    private void WriteClosure(CampaignLocationDto item)
+    {
+        if (item.Closure is { } closure)
+        {
+            <br /><small>@closure.Describe(Model.Form.Choices.Today)</small>
+        }
+    }
+
+    /// <summary>A location with a choice between its Specialists and its Primary Rep.</summary>
+    private async Task WriteChoiceAsync(CampaignLocationDto item)
+    {
+        string? chosen = Model.FindRep(item)?.Id;
+        <li>
+            @{ WriteTickBox(item, null); }
+            <select name="RepIds[@item.Location.Id]" aria-label="Who visits @item.Location.FullName">
+                @if (item.NeedsChoice)
+                {
+                    <option value="">Choose who visits</option>
+                }
+                @foreach (CampaignRepDto rep in item.Choices)
+                {
+                    <option value="@rep.Id" selected="@(rep.Id == chosen)">@rep.Label, @(item.Specialists.Contains(rep) ? "Specialist" : "Primary Rep")</option>
+                }
+            </select>
+        </li>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Campaigns">Campaigns</a>
+    <span aria-current="page">Create a visit campaign</span>
+</nav>
+<h1>Create a visit campaign</h1>
+<p>Ask for a visit at many Locations at once, with one due date and reason. Nothing changes until you confirm.</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+else if (!ViewData.ModelState.IsValid)
+{
+    <div class="alert alert-error" role="alert">Something needs your attention below.</div>
+}
+<section class="card">
+    <h2>1. Filter the Locations</h2>
+    <form method="get" asp-page="./NewCampaign">
+        <div class="form-row">
+            <div class="field">
+                <label for="filter-search">Location, town or customer</label>
+                <input id="filter-search" name="search" type="search" value="@Model.Search" autocomplete="off"
+                       maxlength="@CustomerDirectory.MaxNameLength" />
+            </div>
+            <div class="field">
+                <label for="filter-area">Area</label>
+                <select id="filter-area" name="area">
+                    <option value="">All areas</option>
+                    @if (choices.HasArea || Model.Area == NewCampaignModel.MyArea)
+                    {
+                        <option value="@NewCampaignModel.MyArea" selected="@(Model.Area == NewCampaignModel.MyArea)">My area</option>
+                    }
+                    @foreach (ScopeAreaDto area in scope.Areas)
+                    {
+                        string value = $"{area.Level}-{area.Id}";
+                        <option value="@value" selected="@(value == Model.Area)">@area.FullName@(area.Within is null ? " (Region)" : null)</option>
+                    }
+                </select>
+            </div>
+            <div class="field">
+                <label for="filter-profile">Location Profile</label>
+                <select id="filter-profile" name="profileId">
+                    <option value="">Any</option>
+                    @foreach (FilterChoiceDto profile in scope.Profiles)
+                    {
+                        <option value="@profile.Id" selected="@(profile.Id == Model.ProfileId)">@profile.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="field">
+                <label for="filter-type">Location Type</label>
+                <select id="filter-type" name="typeId">
+                    <option value="">Any</option>
+                    @foreach (FilterChoiceDto type in choices.Types)
+                    {
+                        <option value="@type.Id" selected="@(type.Id == Model.TypeId)">@type.Name</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="filter-brand">Brand that the campaign is about</label>
+                <select id="filter-brand" name="brandId" aria-describedby="filter-brand-hint">
+                    <option value="">No brand</option>
+                    @foreach (FilterChoiceDto brand in scope.Brands)
+                    {
+                        <option value="@brand.Id" selected="@(brand.Id == Model.BrandId)">@brand.Name</option>
+                    }
+                </select>
+                <small id="filter-brand-hint">Its Specialists then make the visits. It doesn't limit the Locations.</small>
+            </div>
+            <button class="btn btn-secondary" type="submit">Filter Locations</button>
+        </div>
+    </form>
+    <p role="status">
+        @TransferAreasModel.CountLocations(choices.Matching) @(choices.Matching == 1 ? "matches" : "match").
+        @if (choices.Matching > CampaignRules.MaxLocations)
+        {
+            @:A campaign can have at most @CampaignRules.MaxLocations. Filter them further.
+        }
+    </p>
+</section>
+@if (choices.Locations.Length > 0)
+{
+    <form method="post" asp-page="./NewCampaign" asp-page-handler="Preview" asp-fragment="impact">
+        @{ WriteFilter(); }
+        <input type="hidden" name="Key" value="@Model.Key" />
+        <section class="card campaign-locations">
+            <h2>2. Review the Locations</h2>
+            <p>Untick any that should not be visited. Filtering again starts over.</p>
+            <span id="locations-error" asp-validation-for="LocationIds"></span>
+            @if (several.Length > 0)
+            {
+                <fieldset class="choices" id="several" aria-describedby="several-error">
+                    <legend>Several Specialists (@several.Length)</legend>
+                    <p>Choose who visits each of these.</p>
+                    <span id="several-error" asp-validation-for="RepIds"></span>
+                    @if (several.Length > 1)
+                    {
+                        <div class="field">
+                            <label for="rest-specialist">Where none is chosen, use</label>
+                            <select id="rest-specialist" name="RestSpecialistId">
+                                <option value="">Nobody, I choose for each</option>
+                                @foreach (CampaignRepDto rep in several.SelectMany(item => item.Choices).DistinctBy(rep => rep.Id).OrderBy(rep => rep.Name))
+                                {
+                                    <option value="@rep.Id">@rep.Label</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <ul class="who-visits" role="list">
+                        @foreach (CampaignLocationDto item in several)
+                        {
+                            await WriteChoiceAsync(item);
+                        }
+                    </ul>
+                </fieldset>
+            }
+            @if (unassigned.Length > 0)
+            {
+                <fieldset class="choices" id="unassigned">
+                    <legend>Without a rep (@unassigned.Length)</legend>
+                    <p>These are left out unless you assign them. The rep that you choose becomes the Primary Rep for good, not
+                        only for this campaign.</p>
+                    @if (unassigned.Length > 1)
+                    {
+                        <div class="field">
+                            <label for="rest-owner">Assign all that are left out to</label>
+                            <select id="rest-owner" name="RestOwnerId">
+                                <option value="">Nobody</option>
+                                @foreach (RepDto rep in Model.Form.Reps)
+                                {
+                                    <option value="@rep.Id">@rep.Label</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <ul class="who-visits" role="list">
+                        @foreach (CampaignLocationDto item in unassigned)
+                        {
+                            string? chosen = Model.FindRep(item)?.Id;
+                            <li>
+                                <span>@item.Location.FullName (@item.Customer.Name)@{ WriteClosure(item); }</span>
+                                <select name="RepIds[@item.Location.Id]" aria-label="Assign @item.Location.FullName to">
+                                    <option value="">Leave out</option>
+                                    @foreach (RepDto rep in Model.Form.Reps)
+                                    {
+                                        <option value="@rep.Id" selected="@(rep.Id == chosen)">Assign to @rep.Label</option>
+                                    }
+                                </select>
+                            </li>
+                        }
+                    </ul>
+                </fieldset>
+            }
+            @if (routed.Length > 0)
+            {
+                <fieldset class="choices" id="routed">
+                    <legend>Visited by a Specialist (@routed.Length)</legend>
+                    <p>The Primary Rep of these Locations does not change.</p>
+                    <ul class="who-visits" role="list">
+                        @foreach (CampaignLocationDto item in routed)
+                        {
+                            await WriteChoiceAsync(item);
+                        }
+                    </ul>
+                </fieldset>
+            }
+            @if (own.Length > 0)
+            {
+                <fieldset class="choices" id="own">
+                    <legend>Visited by the Primary Rep (@own.Length)</legend>
+                    <div class="options review">
+                        @foreach (CampaignLocationDto item in own)
+                        {
+                            WriteTickBox(item, item.Owner!.Label);
+                        }
+                    </div>
+                </fieldset>
+            }
+        </section>
+        <section class="card">
+            <h2>3. Say when and why</h2>
+            <div class="form-row">
+                <div class="field">
+                    <label for="campaign-name">Campaign name, such as "Autumn range launch"</label>
+                    <input id="campaign-name" name="CampaignName" value="@Model.CampaignName" required autocomplete="off"
+                           maxlength="@CampaignRules.MaxNameLength" aria-describedby="campaign-name-error" aria-invalid="@Invalid(nameof(Model.CampaignName))" />
+                    <span id="campaign-name-error" asp-validation-for="CampaignName"></span>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label for="starts-on">First day of the Due Window</label>
+                    <input id="starts-on" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" min="@Iso(choices.Today)" aria-describedby="window-error" />
+                </div>
+                <div class="field">
+                    <label for="ends-on">Last day, when the visits are due</label>
+                    <input id="ends-on" name="EndsOn" type="date" required value="@Iso(Model.EndsOn)" min="@Iso(choices.Today)" aria-describedby="window-error" aria-invalid="@Invalid(nameof(Model.EndsOn))" />
+                    <span id="window-error" asp-validation-for="EndsOn"></span>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="field">
+                    <label for="reason-type">Due Reason Type (optional)</label>
+                    <select id="reason-type" name="ReasonTypeId" aria-describedby="reason-type-error" aria-invalid="@Invalid(nameof(Model.ReasonTypeId))">
+                        <option value="">None</option>
+                        @foreach (DueReasonTypeDto type in choices.ReasonTypes)
+                        {
+                            <option value="@type.Id" selected="@(type.Id == Model.ReasonTypeId)">@type.Name</option>
+                        }
+                    </select>
+                    <span id="reason-type-error" asp-validation-for="ReasonTypeId"></span>
+                </div>
+                <div class="field">
+                    <label for="reason">Due Reason (optional)</label>
+                    <input id="reason" name="Reason" value="@Model.Reason" autocomplete="off" maxlength="@CampaignRules.MaxReasonLength"
+                           aria-describedby="reason-hint reason-error" aria-invalid="@Invalid(nameof(Model.Reason))" />
+                    <small id="reason-hint">Why the due date matters. The reps see it with each visit.</small>
+                    <span id="reason-error" asp-validation-for="Reason"></span>
+                </div>
+            </div>
+            <fieldset class="choices outcome-list" aria-describedby="outcomes-error">
+                <legend>Outcome List</legend>
+                <p>What a rep can choose from after the visit. With an outcome that doesn't complete the visit, it stays due.</p>
+                <span id="outcomes-error" asp-validation-for="Outcomes"></span>
+                <ol role="list">
+                    @for (int i = 0; i < CampaignRules.MaxOutcomes; i++)
+                    {
+                        NewCampaignModel.OutcomeInput? outcome = Model.Outcomes.ElementAtOrDefault(i);
+                        <li>
+                            <input name="Outcomes[@i].Name" value="@outcome?.Name" autocomplete="off" maxlength="@CampaignRules.MaxOutcomeLength" aria-label="Outcome @(i + 1)" />
+                            <label><input type="checkbox" name="Outcomes[@i].Completes" value="true" checked="@(outcome?.Completes == true)" /> Completes the visit<span class="sr-only">: outcome @(i + 1)</span></label>
+                        </li>
+                    }
+                </ol>
+            </fieldset>
+            <div class="actions">
+                <button class="btn btn-secondary" type="submit">Preview campaign</button>
+            </div>
+        </section>
+    </form>
+}
+@if (Model.Plan is { } plan)
+{
+    PlannedCampaignVisit[] assigned = [.. plan.Where(visit => visit.AssignsLocation)];
+    int leftOut = unassigned.Length - assigned.Length;
+    int closed = plan.Count(visit => visit.Location.Closure is { } closure && closure.StartsOn <= Model.StartsOn && closure.EndsOn >= Model.EndsOn);
+    <section class="card" id="impact" aria-labelledby="impact-heading">
+        <h2 id="impact-heading">4. Create "@Model.CampaignName!.Trim()"?</h2>
+        <partial name="_Campaign" model="Model.About" />
+        <ul class="impact">
+            <li><strong>@AbsenceVisitsModel.CountVisits(plan.Count), from @VisitDueDto.Format(Model.StartsOn!.Value) to @VisitDueDto.Format(Model.EndsOn!.Value)</strong></li>
+            @foreach (IGrouping<string, PlannedCampaignVisit> rep in plan.GroupBy(visit => visit.Rep.Id).OrderBy(rep => rep.First().Rep.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                <li>@rep.First().Rep.Label makes @AbsenceVisitsModel.CountVisits(rep.Count())</li>
+            }
+            @foreach (IGrouping<string, PlannedCampaignVisit> rep in assigned.GroupBy(visit => visit.Rep.Id))
+            {
+                <li><strong>@rep.First().Rep.Name becomes the Primary Rep of @TransferAreasModel.CountLocations(rep.Count()) for good</strong></li>
+            }
+            @if (leftOut > 0)
+            {
+                <li>@TransferAreasModel.CountLocations(leftOut) without a rep @(leftOut == 1 ? "is" : "are") left out</li>
+            }
+            @if (closed > 0)
+            {
+                <li>@TransferAreasModel.CountLocations(closed) @(closed == 1 ? "is" : "are") closed for that whole time, so nobody can visit by then</li>
+            }
+        </ul>
+        <p>Outcomes: @string.Join("; ", Model.EnteredOutcomes.Select(outcome => $"{outcome.Name} ({outcome.EffectText.ToLowerInvariant()})")).</p>
+        <form method="post" class="actions" asp-page="./NewCampaign">
+            @{ WriteFilter(); }
+            <input type="hidden" name="Key" value="@Model.Key" />
+            <input type="hidden" name="CampaignName" value="@Model.CampaignName" />
+            <input type="hidden" name="StartsOn" value="@Iso(Model.StartsOn)" />
+            <input type="hidden" name="EndsOn" value="@Iso(Model.EndsOn)" />
+            <input type="hidden" name="Reason" value="@Model.Reason" />
+            <input type="hidden" name="ReasonTypeId" value="@Model.ReasonTypeId" />
+            @for (int i = 0; i < Model.EnteredOutcomes.Count; i++)
+            {
+                <input type="hidden" name="Outcomes[@i].Name" value="@Model.EnteredOutcomes[i].Name" />
+                <input type="hidden" name="Outcomes[@i].Completes" value="@(Model.EnteredOutcomes[i].CompletesVisit ? "true" : "false")" />
+            }
+            @foreach (PlannedCampaignVisit visit in plan)
+            {
+                <input type="hidden" name="LocationIds" value="@visit.Location.Location.Id" />
+                <input type="hidden" name="RepIds[@visit.Location.Location.Id]" value="@visit.Rep.Id" />
+                if (visit.AssignsLocation)
+                {
+                    <input type="hidden" name="AssignIds" value="@visit.Location.Location.Id" />
+                }
+            }
+            <button class="btn btn-primary" type="submit">Create @AbsenceVisitsModel.CountVisits(plan.Count)</button>
+            <a class="btn btn-secondary" asp-page="./Campaigns">Cancel</a>
+        </form>
+    </section>
+}

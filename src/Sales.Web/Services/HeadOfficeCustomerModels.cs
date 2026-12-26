@@ -54,9 +54,13 @@ public sealed record LocationDetailsDto(
     ContactDto[] Contacts,
     ContactDto[] InactiveContacts,
     ContactDto[] OtherContacts,
-    TypeChoiceDto[] ContactTypes);
+    TypeChoiceDto[] ContactTypes)
+{
+    /// <summary>What a rep wrote down while it was a prospect, or null.</summary>
+    public string? Address { get; init; }
+}
 
-/// <summary>A Location Type or Contact Type with the number of locations or contacts that have it.</summary>
+/// <summary>A Location Type with the number of locations and prospects that have it, or a Contact Type with that of contacts.</summary>
 public sealed record DirectoryTypeDto(int Id, string Name, bool IsArchived, int UseCount)
 {
     public bool IsUsed => UseCount > 0;
@@ -98,24 +102,16 @@ public sealed record ResolvedThresholdDto(CatalogItemDto Product, ResolvedDefaul
 }
 
 /// <summary>A location's setup in words, with the defaults that its Location Profiles settle on together.</summary>
+/// <param name="Visits">Also has what a Sales Manager set for the location itself.</param>
 /// <param name="Next">The SKU to continue the thresholds after. Null on the last page.</param>
 public sealed record LocationOverviewDto(
     string? Type,
     NamedChoiceDto[] Profiles,
     LocationDto? MasterLocation,
     LocationDto[] Branches,
-    ResolvedDefaultDto<int>? VisitEveryWeeks,
-    ResolvedDefaultDto<int>? VisitMinutes,
+    LocationVisitsDto Visits,
     ResolvedThresholdDto[] Thresholds,
-    string? Next)
-{
-    public string FrequencyText => Describe(VisitEveryWeeks, LocationProfileDto.DescribeFrequency);
-
-    public string DurationText => Describe(VisitMinutes, LocationProfileDto.DescribeDuration);
-
-    private static string Describe(ResolvedDefaultDto<int>? resolved, Func<int?, string> describe) =>
-        resolved is null ? describe(null) : $"{describe(resolved.Value)} ({resolved.FromText})";
-}
+    string? Next);
 
 /// <summary>One of the Gap Lists.</summary>
 /// <param name="Id">What Sales.Api calls the gap.</param>

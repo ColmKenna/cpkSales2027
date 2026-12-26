@@ -21,7 +21,7 @@ internal sealed record LocationProfileThresholdDetails(LocationProfileSummary Pr
 /// <param name="Locations">How many locations have the profile.</param>
 /// <param name="Affected">
 ///     How many of those end up with another default. The others keep theirs, because another of their profiles is at
-///     least as demanding.
+///     least as demanding or because a Sales Manager set their visits.
 /// </param>
 internal sealed record LocationProfileImpact(int Locations, int Affected);
 
@@ -215,7 +215,8 @@ internal sealed class LocationProfileStore(OrderingDbContext db)
     private async Task<LocationProfileImpact> MeasureVisitsAsync(
         LocationProfile profile, int? everyWeeks, int? minutes, CancellationToken cancellationToken)
     {
-        // One row for each location that has the profile, with the most that its other profiles ask for.
+        // One row for each location that has the profile, with the most that its other profiles ask for and whether it
+        // has a frequency or duration of its own, which no profile changes.
         var others = await db.LocationProfileLinks
             .Where(link => link.ProfileId == profile.Id)
             .Select(link => new
@@ -225,13 +226,19 @@ internal sealed class LocationProfileStore(OrderingDbContext db)
                     .Min(other => other.Profile.VisitEveryWeeks),
                 Minutes = db.LocationProfileLinks
                     .Where(other => other.LocationId == link.LocationId && other.ProfileId != link.ProfileId)
-                    .Max(other => other.Profile.VisitMinutes)
+                    .Max(other => other.Profile.VisitMinutes),
+                HasOwnFrequency = db.LocationVisitPlans.Any(
+                    plan => plan.LocationId == link.LocationId && plan.EveryWeeks != null),
+                HasOwnDuration = db.LocationVisitPlans.Any(
+                    plan => plan.LocationId == link.LocationId && plan.Minutes != null)
             })
             .ToListAsync(cancellationToken);
 
         return new LocationProfileImpact(others.Count, others.Count(other =>
+            !other.HasOwnFrequency &&
             MostDemanding.VisitEveryWeeks(profile.VisitEveryWeeks, other.EveryWeeks) !=
             MostDemanding.VisitEveryWeeks(everyWeeks, other.EveryWeeks) ||
+            !other.HasOwnDuration &&
             MostDemanding.VisitMinutes(profile.VisitMinutes, other.Minutes) !=
             MostDemanding.VisitMinutes(minutes, other.Minutes)));
     }

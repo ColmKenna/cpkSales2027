@@ -43,7 +43,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
     public async Task<ProductMatches> SearchAsync(
         ProductSearch search,
         string? afterSku,
-        CategoryTree tree,
+        CategoryHierarchy tree,
         int limit = PageLimit,
         CancellationToken cancellationToken = default)
     {
@@ -82,7 +82,7 @@ internal sealed class ProductSearchStore(OrderingDbContext db)
             next);
     }
 
-    private IQueryable<CatalogItem> Matching(ProductSearch search, CategoryTree tree)
+    private IQueryable<CatalogItem> Matching(ProductSearch search, CategoryHierarchy tree)
     {
         IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking().Matching(search.Text);
         if (search.BrandId is { } brandId)

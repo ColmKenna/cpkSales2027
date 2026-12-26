@@ -9,7 +9,7 @@
 }
 
 <nav class="path" aria-label="Breadcrumb">
-    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Visits">Visit planning</a>
     <a asp-page="./Territories">Territories</a>
     @for (int i = 0; i < path.Length - 1; i++)
     {
@@ -110,6 +110,11 @@
             @if (!place.IsLocation)
             {
                 <p>Locations added to @place.Name later will also go to @chosen.Name, unless they are assigned more specifically.</p>
+            }
+            @if (impact.Moving.Any(moving => moving.RepId is not null))
+            {
+                <p>Open visits go to @chosen.Name too, without the days planned for them. To leave some with the rep who has
+                    them now, use <a asp-page="./ReassignLocations">Reassign Locations</a>.</p>
             }
             <form method="post" class="actions" asp-route-level="@Model.Level" asp-route-id="@Model.Id">
                 <input type="hidden" name="RepId" value="@chosen.Id" />

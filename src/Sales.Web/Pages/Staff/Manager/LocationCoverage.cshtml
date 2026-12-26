@@ -24,6 +24,66 @@
 </nav>
 <h1>@location.Name</h1>
 <p>@location.Customer · @string.Join(", ", path[..^1].Reverse().Select(place => place.Name))</p>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>Visits</h2>
+    <dl class="summary">
+        <dt>Visit Frequency</dt>
+        <dd>@Model.Coverage.Visits.FrequencyText</dd>
+        <dt>Visit Duration</dt>
+        <dd>@Model.Coverage.Visits.DurationText</dd>
+        <dt>Cycle Start</dt>
+        <dd>@Model.Coverage.Visits.CycleStartText</dd>
+    </dl>
+    <h3 id="visits-due-heading">Visits due</h3>
+    @if (Model.Coverage.VisitsDue.Length == 0)
+    {
+        <p>No visits are due here.</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="visits-due-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Due</th>
+                        <th scope="col">State</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (VisitDueDto due in Model.Coverage.VisitsDue)
+                    {
+                        <tr>
+                            <td>@due.PeriodText<partial name="_Campaign" model="due.Campaign" /><partial name="_OneOff" model="due.OneOff" />@if (due is { State: "Open", OneOff: { } oneOff })
+                                {
+                                    <details class="revert">
+                                        <summary>Cancel this visit</summary>
+                                        <form method="post" asp-page-handler="CancelOneOff" asp-route-id="@Model.Id">
+                                            <input type="hidden" name="visitId" value="@oneOff.Id" />
+                                            <p>The rep doesn't have to make it any more. You can't undo this.</p>
+                                            <button class="btn btn-secondary" type="submit" aria-label="Cancel the one-off visit, @due.PeriodText">Cancel visit</button>
+                                        </form>
+                                    </details>
+                                }</td>
+                            <td class="@(due.HandoverText is null ? null : "cell-wrap")">@due.StateText@(due.HandoverText is { } handover ? $" · {handover}" : null)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <p class="actions">
+        <a class="btn btn-secondary" asp-page="./VisitPlan" asp-route-id="@location.Id">Change visits</a>
+        <a class="btn btn-secondary" asp-page="./NewOneOff" asp-route-id="@location.Id">Add one-off visit</a>
+    </p>
+</section>
 <section class="card">
     <h2>Location Coverage</h2>
     <p>Effective owner: <strong>@location.OwnerText</strong></p>

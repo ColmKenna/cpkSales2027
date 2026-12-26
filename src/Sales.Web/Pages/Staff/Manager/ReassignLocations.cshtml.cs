@@ -10,8 +10,13 @@ namespace Sales.Web.Pages.Staff.Manager;
 ///     Reassigns some of a rep's locations as a named batch: choose the rep, filter their locations, untick any that
 ///     stay, name the batch, check it and confirm. Nothing changes before that.
 /// </summary>
+[RequestFormLimits(ValueCountLimit = 2 * BatchLimits.MaxLocations + 100)]
 public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageModel
 {
+    public const string MoveVisits = "Move";
+    public const string LeaveVisits = "Leave";
+    public const string ChooseVisits = "Choose";
+
     /// <summary>Who owns the locations now.</summary>
     [BindProperty(SupportsGet = true)] public string? FromRepId { get; set; }
 
@@ -33,6 +38,12 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
 
     [BindProperty] public string? BatchName { get; set; }
 
+    /// <summary>What happens to the open visits there: Move, Leave or Choose.</summary>
+    [BindProperty] public string? Visits { get; set; } = MoveVisits;
+
+    /// <summary>The locations whose open visits stay with the first rep, when the manager chooses for each.</summary>
+    [BindProperty] public List<int> LeaveVisitsAt { get; set; } = [];
+
     [TempData] public string? StatusMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
@@ -41,6 +52,13 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
 
     /// <summary>Who the ticked locations would go to, or null while there is nothing to confirm.</summary>
     public RepDto? To { get; private set; }
+
+    /// <summary>The open visits at the ticked locations, first due date first.</summary>
+    public IReadOnlyList<OpenVisitDto> OpenVisits =>
+        [.. (Form.Found?.OpenVisits ?? []).Where(visit => LocationIds.Contains(visit.LocationId))];
+
+    /// <summary>Whether visits can stay with the first rep, who has to be a rep still.</summary>
+    public bool CanLeaveVisits => Array.Exists(Form.Reps, rep => rep.Id == Form.From?.Id);
 
     public bool IsFiltered =>
         !string.IsNullOrWhiteSpace(Search) || !string.IsNullOrEmpty(Area) || ProfileId is not null || TypeId is not null;
@@ -61,13 +79,20 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid || FromRepId is null || ToRepId is null || FromRepId == ToRepId ||
-            !IsBatchName(BatchName) || LocationIds.Count is 0 or > BatchLimits.MaxLocations)
+            !IsBatchName(BatchName) || LocationIds.Count is 0 or > BatchLimits.MaxLocations ||
+            Visits is not (MoveVisits or LeaveVisits or ChooseVisits))
             return BadRequest();
 
         ApiCallResult<SavedBatchDto> result = await ReadAccessAsync(
-            api.ReassignAsBatchAsync(BatchName!, FromRepId, ToRepId, LocationIds, cancellationToken));
+            api.ReassignAsBatchAsync(
+                BatchName!,
+                FromRepId,
+                ToRepId,
+                LocationIds,
+                Visits switch { LeaveVisits => LocationIds, ChooseVisits => LeaveVisitsAt, _ => [] },
+                cancellationToken));
 
-        // The second is someone who has just stopped being a rep. Reviewing the choice again says so.
+        // The second is one of the two who has just stopped being a rep. Reviewing the choice again says so.
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
             return await LoadAsync(cancellationToken) ?? Review();
         if (result.Value is not { } saved)
@@ -110,7 +135,13 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
         else if (to.Id == from.Id)
             ModelState.AddModelError(nameof(ToRepId), "Choose two different reps.");
 
-        if (ModelState.IsValid && ErrorMessage is null)
+        if (Visits != MoveVisits && !CanLeaveVisits)
+        {
+            Visits = MoveVisits;
+            ErrorMessage ??= $"Nothing was reassigned, because {from.Name} is no longer a rep. Their open visits can only move.";
+        }
+
+        if (ModelState.IsValid && listed == ticked.Count)
             To = to;
         return Page();
     }

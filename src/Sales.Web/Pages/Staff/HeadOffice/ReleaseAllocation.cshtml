@@ -1,0 +1,113 @@
+@page "/head-office/short-products/{productId:guid}/release"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.ReleaseAllocationModel
+@{
+    ReleaseAllocationPreviewDto? preview = Model.Preview;
+    ViewData["Title"] = preview is null ? "Release Allocation" : $"Release {preview.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./ShortProducts">Short Products</a>
+    <a asp-page="./AllocateProduct" asp-route-productId="@Model.ProductId">Allocate</a>
+    <span aria-current="page">Release Confirmation</span>
+</nav>
+<h1>Release Allocation@(preview is null ? string.Empty : $": {preview.Name}")</h1>
+
+@if (Model.SyntaxError is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.SyntaxError</div>
+    <div class="actions">
+        <a class="btn btn-secondary" asp-page="./AllocateProduct" asp-route-productId="@Model.ProductId">Back to Allocation View</a>
+    </div>
+}
+else if (preview is not null)
+{
+    string unit = preview.Unit;
+    <p>@preview.Sku · Unit: @unit · @(preview.SingleOrderId is { } only ? $"Single-order release (Order {only})" : "Batch release")</p>
+
+    @if (preview.Exceptions.Length > 0)
+    {
+        <section class="card" id="release-exceptions">
+            <h2>Exceptions blocking release</h2>
+            @foreach (ReleaseExceptionDto ex in preview.Exceptions)
+            {
+                <div class="alert alert-warning" role="alert">@ex.Message</div>
+            }
+            <div class="actions">
+                <a class="btn btn-secondary" asp-page="./AllocateProduct" asp-route-productId="@Model.ProductId">Adjust on Allocation View</a>
+            </div>
+        </section>
+    }
+
+    <section class="card" id="release-summary">
+        <h2>Release summary</h2>
+        @if (preview.IsRunOut && preview.RunOutRemainingCap is { } cap)
+        {
+            <div class="notice"><span><strong>Run-out cap:</strong> at most @Units.Describe(cap, unit) remaining to release.</span></div>
+        }
+        <dl class="summary">
+            <dt>Pool available</dt>
+            <dd>@Units.Describe(preview.PoolAvailable, unit)</dd>
+            <dt>Total releasing</dt>
+            <dd>@Units.Describe(preview.TotalReleasing, unit)</dd>
+            <dt>Pool remaining after release</dt>
+            <dd>@Units.Describe(preview.PoolRemaining, unit)</dd>
+            <dt>Orders completed</dt>
+            <dd>@preview.CompletingCount</dd>
+            <dt>Partial releases</dt>
+            <dd>@preview.PartialCount</dd>
+            @if (preview.SingleOrderId is null)
+            {
+                <dt>Passed over (0 released)</dt>
+                <dd>@preview.PassedOverCount</dd>
+            }
+        </dl>
+    </section>
+
+    <section class="card" id="release-lines">
+        <h2>Orders in this release (@preview.Lines.Length)</h2>
+        <ul class="visits" role="list">
+            @foreach (ReleasePreviewLineDto line in preview.Lines)
+            {
+                <li id="release-order-@line.OrderId">
+                    <a asp-page="./OrderDetails" asp-route-orderId="@line.OrderId"><strong>Order @line.OrderId — @line.Location, @line.Town (@line.Customer)</strong></a>
+                    @if (line.IsLocationClosed)
+                    {
+                        <div class="alert alert-warning">Location is permanently closed.</div>
+                    }
+                    @if (line.WillBePassedOver)
+                    {
+                        <div class="notice"><span><strong>Will be marked Passed Over</strong> (receiving 0)</span></div>
+                    }
+                    <div>
+                        Waiting: @Units.Describe(line.Waiting, unit) ·
+                        <strong>Releasing: @Units.Describe(line.ToRelease, unit)</strong> ·
+                        Still waiting: @Units.Describe(line.RemainingWaiting, unit)
+                    </div>
+                </li>
+            }
+        </ul>
+        <form method="post" asp-page-handler="Confirm" asp-route-productId="@Model.ProductId" class="actions">
+            <input type="hidden" name="SubmissionId" value="@Model.SubmissionId" />
+            @if (Model.SingleOrderId is { } onlyId)
+            {
+                <input type="hidden" name="SingleOrderId" value="@onlyId" />
+            }
+            @foreach (int incId in Model.IncludedIncomingIds)
+            {
+                <input type="hidden" name="IncludedIncomingIds" value="@incId" />
+            }
+            @for (int i = 0; i < Model.Lines.Count; i++)
+            {
+                <input type="hidden" name="Lines[@i].OrderId" value="@Model.Lines[i].OrderId" />
+                <input type="hidden" name="Lines[@i].Quantity" value="@Model.Lines[i].Quantity.ToString(CultureInfo.InvariantCulture)" />
+            }
+            @if (preview.CanRelease)
+            {
+                <button class="btn btn-primary" type="submit">Confirm Release</button>
+            }
+            <a class="btn btn-secondary" asp-page="./AllocateProduct" asp-route-productId="@Model.ProductId">Back to Allocation View</a>
+        </form>
+    </section>
+}

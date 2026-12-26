@@ -64,10 +64,8 @@ internal static class CustomerEndpoints
         {
             AddLocationStatus.Added => Results.Created((string?)null, result.Location),
             AddLocationStatus.CustomerNotFound => Results.NotFound(),
-            AddLocationStatus.TownNotFound => Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(CreateLocation.TownId)] = ["Choose a town."]
-            }),
+            AddLocationStatus.TownNotFound => ValidationProblems.SingleField(
+                nameof(CreateLocation.TownId), "Choose a town."),
             AddLocationStatus.DuplicateName => Results.Conflict(),
             _ => throw new UnreachableException($"Unexpected {nameof(AddLocationStatus)}: {result.Status}.")
         };

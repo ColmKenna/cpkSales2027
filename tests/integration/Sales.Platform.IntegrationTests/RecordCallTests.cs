@@ -200,7 +200,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         string popover = Dialog(await PostPageAsync(browser, Action("Order"), html, call));
         Assert.Contains("Bandage wide", popover);
         Assert.Contains("2, Low", popover);
-        Assert.Matches(@"1\.00</strong> each \(base price", popover);
+        Assert.Matches(@"1\.00 each</strong> — base price", popover);
         Assert.DoesNotMatch(@"name=""OrderQuantity""[^>]*value=""[^""]", popover);
 
         foreach (string wrong in new[] { "", "0", "-1", "1.5", "a lot" })

@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -67,8 +68,8 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
             : null;
 
     /// <summary>
-    ///     Returns the chosen locations from this moment, and keeps every previous assignment in the history. Answers how
-    ///     many went to whom, or null when any of the keys no longer holds. Nothing changes then.
+    ///     Returns the chosen locations with their open visits from this moment, and keeps every previous assignment in the
+    ///     history. Answers how many went to whom, or null when any of the keys no longer holds. Nothing changes then.
     /// </summary>
     /// <param name="keys">The <see cref="BatchReturn.Key" /> of each location, as the manager saw it.</param>
     public Task<IReadOnlyList<OwnedLocations>?> ReverseAsync(
@@ -114,7 +115,12 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
             {
                 BatchId = batchId, ReversedAtUtc = now, ReversedById = reversedById, LocationCount = returns.Count
             });
-            await db.SaveChangesAsync(cancellation);
+            int[] returnedIds = [.. returns.Select(location => location.Shown.Item.Location.Id)];
+            await db.SaveNewOwnersAsync(
+                db.Locations.Where(l => returnedIds.Contains(l.Id)),
+                new BusinessCalendar(timeProvider).Today,
+                leaveAt: null,
+                cancellation);
             return (IReadOnlyList<OwnedLocations>?)
             [
                 .. returns

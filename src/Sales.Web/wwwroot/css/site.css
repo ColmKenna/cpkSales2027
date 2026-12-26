@@ -192,7 +192,9 @@ body {
 }
 
 .field input,
-.field select {
+.field select,
+.who-visits select,
+.outcome-list li > input {
     width: 100%;
     min-width: 0;
     max-width: 100%;

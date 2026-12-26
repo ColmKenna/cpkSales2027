@@ -14,6 +14,9 @@ public sealed record ReplacementList(
 
     public string? CssClass { get; init; }
 
+    /// <summary>Gives the price to show for a replacement. It is for the product alone unless the page says otherwise.</summary>
+    public Func<RepProductDto, LinePrice> FindPrice { get; init; } = product => new LinePrice(product);
+
     /// <summary>Whether opening the popover sends the form that the list is in.</summary>
     public bool IsInForm { get; init; }
 

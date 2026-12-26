@@ -58,12 +58,45 @@ internal sealed class CommandCounter : DbCommandInterceptor
     }
 }
 
+/// <summary>Captures the SQL text of read commands that EF Core sends.</summary>
+internal sealed class SqlCaptureInterceptor : DbCommandInterceptor
+{
+    public List<string> Commands { get; } = [];
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        InterceptionResult<DbDataReader> result,
+        CancellationToken cancellationToken = default)
+    {
+        Commands.Add(command.CommandText);
+        return ValueTask.FromResult(result);
+    }
+}
+
 /// <summary>Runs an action just before each save, to stand in for another request that saves first.</summary>
 internal sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
 {
     public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData,
         InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        await action();
+        return result;
+    }
+}
+
+/// <summary>
+///     Runs an action just before each transaction, to stand in for another request that saves first. SQLite allows one
+///     transaction at a time, so the other request can't come later than that.
+/// </summary>
+internal sealed class BeforeTransactionInterceptor(Func<Task> action) : DbTransactionInterceptor
+{
+    public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+        DbConnection connection,
+        TransactionStartingEventData eventData,
+        InterceptionResult<DbTransaction> result,
         CancellationToken cancellationToken = default)
     {
         await action();

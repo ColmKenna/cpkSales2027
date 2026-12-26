@@ -109,6 +109,8 @@
             <p>Locations that belong to other reps stay with them. Calls and Orders already recorded stay with the rep who
                 recorded them. Locations added later to an area that goes to @to also go to @to. When you tick
                 Towns instead of their County, the County itself stays with @from.</p>
+            <p>Open visits go to @to too, without the days planned for them. To leave some with @from, use
+                <a asp-page="./ReassignLocations" asp-route-fromRepId="@form.From.Id">Reassign Locations</a>.</p>
             <form method="post" class="actions" asp-page="./TransferAreas">
                 <input type="hidden" name="FromRepId" value="@form.From.Id" />
                 <input type="hidden" name="ToRepId" value="@form.To.Id" />

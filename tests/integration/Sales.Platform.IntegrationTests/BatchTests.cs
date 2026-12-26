@@ -7,6 +7,7 @@ using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -87,6 +88,95 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         using HttpResponseMessage confirmed = await PostAsync(browser, Page, preview, Hidden(preview));
         Assert.Equal(HttpStatusCode.Redirect, confirmed.StatusCode);
         Assert.Contains("Colm owns 2 Locations.", Text(await browser.GetStringAsync(Address(colm))));
+    }
+
+    [Fact]
+    public async Task Should_MoveOrLeaveEachOpenVisit_When_TheManagerDecidesTheHandover()
+    {
+        const string finish = "Handover — finish visit";
+        Area area = await AddAreaAsync(inRathdrum: 9, inArklow: 0);
+        StaffSite.Account colm = AddRep("Colm");
+        StaffSite.Account aoife = AddRep("Aoife");
+        await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
+        DateOnly today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(
+            DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin")).DateTime);
+        await WithDbAsync(async db =>
+        {
+            db.VisitDues.AddRange(area.Rathdrum.Select(id => new VisitDue
+            {
+                LocationId = id, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(20), State = VisitDueState.Open,
+                ScheduledOn = today.AddDays(1)
+            }));
+            return await db.SaveChangesAsync();
+        });
+        using HttpClient browser = Manager(), colms = site.Browser(colm), aoifes = site.Browser(aoife);
+        string form = await browser.GetStringAsync(Address(colm));
+
+        // Apply to all: the first shop goes, and its visit stays.
+        int first = area.Rathdrum[0], second = area.Rathdrum[1], third = area.Rathdrum[2];
+        string one = await PreviewAsync(browser, form, colm, aoife, area, "First", [first]);
+        Assert.Contains("What happens to 1 open visit?", Text(one));
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest, PostAsync(browser, Page, one, [.. Hidden(one), ("Visits", "Lose")]));
+        await AssertStatusAsync(
+            HttpStatusCode.Redirect, PostAsync(browser, Page, one, [.. Hidden(one), ("Visits", "Leave")]));
+
+        // Per visit: of two more, one stays.
+        string two = await PreviewAsync(browser, form, colm, aoife, area, "Second", [second, third]);
+        Assert.Contains("What happens to 2 open visits?", Text(two));
+        Assert.Contains("Tick the visits to leave with Colm", Text(two));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, Page, two, [.. Hidden(two), ("Visits", "Choose"), ("LeaveVisitsAt", $"{second}")]));
+
+        // Colm finishes two, and can work there. Aoife inherits the third.
+        string home = await colms.GetStringAsync("/rep/home");
+        Assert.Contains($"<h2>{finish}</h2>", WebUtility.HtmlDecode(home));
+        Assert.Contains("This Location is Aoife's now.", Text(home));
+        Assert.Contains($@"href=""/rep/locations/{first}""", home);
+        Assert.Contains($@"href=""/rep/locations/{second}""", home);
+        Assert.DoesNotContain($@"href=""/rep/locations/{third}""", home);
+        string hub = Text(await colms.GetStringAsync($"/rep/locations/{first}"));
+        Assert.Contains($"{finish}. This Location is Aoife's now. You can work here until you have made the visit.", hub);
+        await AssertStatusAsync(HttpStatusCode.OK, colms.GetAsync($"/rep/locations/{first}/calls/new"));
+        Assert.Contains("No longer assigned to you", await colms.GetStringAsync($"/rep/locations/{third}"));
+        Assert.Contains($"· {finish}", Text(await colms.GetStringAsync("/rep/locations")));
+        Assert.Contains(finish, Text(await colms.GetStringAsync($"/rep/planner?week={today.AddDays(1):yyyy-MM-dd}")));
+
+        Assert.Contains("Inherited from Colm", Text(await aoifes.GetStringAsync("/rep/planner")));
+        Assert.Contains("· Inherited from Colm", Text(await aoifes.GetStringAsync($"/rep/locations/{third}")));
+        Assert.Contains("· Colm finishes this visit", Text(await aoifes.GetStringAsync($"/rep/locations/{first}")));
+        Assert.DoesNotContain(finish, Text(await aoifes.GetStringAsync("/rep/home")));
+        Assert.Contains("Open · Colm finishes this visit", Text(await browser.GetStringAsync(
+            $"/manager/territories/location/{first}/coverage")));
+
+        // Someone who is not a rep any more can't finish anything.
+        string last = await PreviewAsync(browser, form, colm, aoife, area, "Third", area.Rathdrum[3..]);
+        colm.Roles = [];
+        using HttpResponseMessage refused =
+            await PostAsync(browser, Page, last, [.. Hidden(last), ("Visits", "Leave")]);
+        string again = await refused.Content.ReadAsStringAsync();
+        Assert.Contains("Nothing was reassigned, because Colm is no longer a rep.", Text(again));
+        Assert.Contains("6 open visits go to Aoife, because Colm is no longer a rep.", Text(again));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, Page, again, Hidden(again)));
+        Assert.Equal(2, await WithDbAsync(db => db.VisitDues.CountAsync(due => due.LeftWithId == colm.Subject)));
+    }
+
+    [Fact]
+    public async Task Should_ReadEveryField_When_AFullBatchLeavesEveryVisit()
+    {
+        StaffSite.Account colm = AddRep("Colm");
+        using HttpClient browser = Manager();
+        string form = await browser.GetStringAsync(Page);
+
+        // Not one of these is Colm's, which the page can only say once it has read them all.
+        int[] ids = [.. Enumerable.Range(1_000_000, BatchLimits.MaxLocations)];
+        string html = await PostPageAsync(browser, Page, form,
+        [
+            ("FromRepId", colm.Subject), ("ToRepId", AddRep("Aoife").Subject), ("BatchName", "Full"), ("Visits", "Choose"),
+            .. ids.Select(id => ("LocationIds", $"{id}")), .. ids.Select(id => ("LeaveVisitsAt", $"{id}"))
+        ]);
+
+        Assert.Contains("1000 Locations that were ticked can no longer be reassigned", Text(html));
     }
 
     [Fact]

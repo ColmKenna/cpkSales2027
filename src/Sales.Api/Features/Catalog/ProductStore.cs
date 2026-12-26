@@ -33,7 +33,11 @@ internal sealed record ProductRecord(
     RunOutDetails? RunOut,
     ExpectedBackDetails? ExpectedBack,
     IReadOnlyList<BasePriceEntry> Prices,
-    IReadOnlyList<ScheduledPrice> ScheduledPrices);
+    IReadOnlyList<ScheduledPrice> ScheduledPrices)
+{
+    public bool IsWatched { get; init; }
+    public string? WatchedNote { get; init; }
+}
 
 internal enum ChangeBasePriceStatus
 {
@@ -116,6 +120,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 item.RunOutQuantity,
                 item.RunOutSinceUtc,
                 item.ExpectedBack,
+                item.IsWatched,
+                item.WatchedNote,
                 RunOutRemaining = item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                     : null
@@ -154,7 +160,11 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                 .. prices.Where(price => price.IsScheduled).Reverse().Select(price => new ScheduledPrice(
                     price.Price,
                     DateOnly.FromDateTime(BusinessCalendar.ToLocal(price.EffectiveFromUtc!.Value).DateTime)))
-            ]);
+            ])
+        {
+            IsWatched = product.IsWatched,
+            WatchedNote = product.WatchedNote
+        };
     }
 
     /// <summary>
@@ -173,12 +183,8 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         if (item is null)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.NotFound);
 
-        var changed = new ChangeBasePriceResult(
-            ChangeBasePriceStatus.Changed,
-            new CatalogItemSummary(
-                item.Id, item.Sku, item.Name, price, new ProductMeasure(item.Unit, item.MinimumQuantity, item.QuantityStep)));
         if (item.UnitPrice == price)
-            return changed;
+            return new ChangeBasePriceResult(ChangeBasePriceStatus.Changed, CatalogProjections.MapToSummary(item));
         if (item.UnitPrice != replacesPrice)
             return new ChangeBasePriceResult(ChangeBasePriceStatus.CurrentPriceChanged);
 
@@ -188,7 +194,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            return changed;
+            return new ChangeBasePriceResult(ChangeBasePriceStatus.Changed, CatalogProjections.MapToSummary(item));
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -313,8 +319,7 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
-                return new SetMeasureResult(
-                    SetMeasureStatus.Set, new CatalogItemSummary(item.Id, item.Sku, item.Name, item.UnitPrice, measure));
+                return new SetMeasureResult(SetMeasureStatus.Set, CatalogProjections.MapToSummary(item));
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -392,7 +397,9 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
                     await db.LocationOrderLines
                         .Where(line => line.ProductId == productId && db.LocationOrders.Any(order =>
                             order.Id == line.OrderId &&
-                            (order.State == LocationOrderState.Pending || order.State == LocationOrderState.Accepted)))
+                            (order.State == LocationOrderState.Pending ||
+                             order.State == LocationOrderState.Held ||
+                             order.State == LocationOrderState.Accepted)))
                         .ExecuteUpdateAsync(
                             line => line.SetProperty(l => l.QuantityBeforeRunOut, l => l.Quantity), cancellation);
                     DateTimeOffset now = timeProvider.GetUtcNow();
@@ -429,5 +436,22 @@ internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvid
         return await db.CatalogItems.AnyAsync(item => item.Id == productId, cancellationToken)
             ? SetRestrictionGroupStatus.GroupNotAvailable
             : SetRestrictionGroupStatus.ProductNotFound;
+    }
+
+    /// <summary>
+    ///     Marks or unmarks a product as watched by Head Office. An optional note is trimmed and kept only while
+    ///     the product is watched. Returns false when the product does not exist.
+    /// </summary>
+    public async Task<bool> SetWatchedAsync(
+        Guid productId, bool isWatched, string? note, CancellationToken cancellationToken = default)
+    {
+        string? cleaned = isWatched && !string.IsNullOrWhiteSpace(note) ? note.Trim() : null;
+        return await db.CatalogItems
+            .Where(item => item.Id == productId)
+            .ExecuteUpdateAsync(
+                item => item
+                    .SetProperty(i => i.IsWatched, isWatched)
+                    .SetProperty(i => i.WatchedNote, cleaned),
+                cancellationToken) > 0;
     }
 }

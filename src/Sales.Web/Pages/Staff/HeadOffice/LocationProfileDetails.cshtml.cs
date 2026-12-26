@@ -79,11 +79,8 @@ public sealed class LocationProfileDetailsModel(
 
     public async Task<IActionResult> OnPostVisitsAsync(CancellationToken cancellationToken)
     {
-        int? everyWeeks = ReadNumber(EveryWeeks, nameof(EveryWeeks), LocationProfileRules.IsVisitEveryWeeks,
-            $"Enter a whole number of weeks from 1 to {LocationProfileRules.MaxVisitEveryWeeks}, or leave this empty.");
-        int? minutes = ReadNumber(Minutes, nameof(Minutes), LocationProfileRules.IsVisitMinutes,
-            $"Enter a whole number of minutes from {LocationProfileRules.MinVisitMinutes} to " +
-            $"{LocationProfileRules.MaxVisitMinutes}, or leave this empty.");
+        int? everyWeeks = ModelState.ReadEveryWeeks(EveryWeeks, nameof(EveryWeeks));
+        int? minutes = ModelState.ReadMinutes(Minutes, nameof(Minutes));
         if (!ModelState.IsValid)
             return await ShowAsync(cancellationToken);
 
@@ -101,7 +98,10 @@ public sealed class LocationProfileDetailsModel(
             IActionResult page = await ShowAsync(cancellationToken);
             ToConfirm = new VisitDefaultsDto(everyWeeks, minutes);
             if (Details is not null)
-                Impact = new LocationImpact(Details.Profile.Name, impact, HasChanged: ExpectedLocations is not null);
+                Impact = new LocationImpact(Details.Profile.Name, impact, HasChanged: ExpectedLocations is not null)
+                {
+                    WhyKept = "because another Location Profile asks for at least as much or a Sales Manager set the visits there"
+                };
             return page;
         }
 
@@ -110,18 +110,6 @@ public sealed class LocationProfileDetailsModel(
 
         StatusMessage = "Saved the visit defaults.";
         return RedirectToPage(new { ProfileId });
-    }
-
-    private int? ReadNumber(string? text, string field, Func<int, bool> isAllowed, string problem)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return null;
-        if (Units.Read(text) is { } number && decimal.IsInteger(number) && number is >= 0m and <= int.MaxValue &&
-            isAllowed((int)number))
-            return (int)number;
-
-        ModelState.AddModelError(field, problem);
-        return null;
     }
 
     private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)

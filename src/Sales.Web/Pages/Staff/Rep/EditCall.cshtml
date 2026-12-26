@@ -54,6 +54,42 @@
             <p>No pitch notes were recorded.</p>
         }
     </section>
+    @if (call.Outcomes.Length > 0)
+    {
+        <section class="card">
+            <h2>Campaign outcomes</h2>
+            <p>Choose another outcome to correct it, or No outcome to remove it.</p>
+            <p class="phone-only">A phone Call is not a visit, so a visit that is still due stays due.</p>
+            @foreach (SavedOutcomeDto saved in call.Outcomes)
+            {
+                string note = saved.EffectText + (saved.CompletedVisit ? " It stays done, whatever you choose here." : null);
+                <partial name="_OutcomeChoice" model="new OutcomeChoice(saved.Campaign, note, saved.Choices, Model.Outcomes.GetValueOrDefault(saved.Campaign.Id))" />
+            }
+        </section>
+    }
+    @if (call.RangeReview is { } review)
+    {
+        <section class="card">
+            <h2>Range Review</h2>
+            <p>@(review.IsWaiting
+                    ? "Head Office has not decided these changes yet, so you can still take them off."
+                    : "Head Office has decided these changes, so they can't be corrected any more.")</p>
+            <ul class="products" role="list">
+                @foreach (SavedRangeChangeDto change in review.Changes)
+                {
+                    <li>
+                        <div>@change.KindText: <strong>@change.NameText</strong></div>
+                        @if (review.IsWaiting)
+                        {
+                            <div class="stock-line">
+                                <label><input type="checkbox" name="TakenOffRanges" value="@change.RangeId" class="remove" checked="@Model.TakenOffRanges.Contains(change.RangeId)" aria-label="Take off: @change.KindText @change.NameText" /> Take off</label>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
     @if (Model.Stock.Count > 0)
     {
         <section class="card stock">

@@ -90,23 +90,28 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
         string orders = $"/rep/locations/{location}/orders";
 
         string popover = await ReadAsync(browser, $"{orders}?search=Broken&productId={spf30}");
-        Assert.Contains($"<strong>{2.4m:C}</strong> each (base price, without tax)", popover);
+        string onePrice = $"<strong>{2.4m:C} each</strong> — base price";
+        string breakPrice = $"<strong>{2m:C} each</strong> — quantity break 10+ (better than the base price {2.4m:C})";
+        Assert.Equal([("1", onePrice, true), ("10", breakPrice, false)], ReadPrices(popover));
         Assert.Contains($"Quantity breaks: 10+ at {2m:C}</p>", popover);
         using HttpResponseMessage started = await PostAsync(browser, $"{orders}?handler=Set&productId={spf30}", popover,
             ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "12"));
         string order = started.Headers.Location!.OriginalString.Split('?')[0], reviewPage = $"{order}?tab=review";
 
         string review = await ReadAsync(browser, reviewPage);
-        Assert.Contains($"12 at {2m:C} each (quantity break): <strong>{24m:C}</strong>", review);
+        Assert.Contains($"12 at {2m:C} each — quantity break 10+ (better than the base price {2.4m:C}): <strong>{24m:C}</strong>", review);
         Assert.Contains(@"name=""Reviewed[0].UnitPrice"" value=""2.0", review);
 
-        // The popover says what one costs, because the quantity in it can change.
-        Assert.Contains($"<strong>{2.4m:C}</strong> each (base price", await ReadAsync(browser, $"{reviewPage}&productId={spf30}"));
+        // The popover opens with the price for the quantity on the line, and has the others for when that changes.
+        Assert.Equal(
+            [("1", onePrice, false), ("10", breakPrice, true)],
+            ReadPrices(await ReadAsync(browser, $"{reviewPage}&productId={spf30}")));
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", review,
             ("Reviewed[0].ProductId", spf30.ToString()), ("Reviewed[0].Quantity", "12"), ("Reviewed[0].UnitPrice", "2.0")));
 
         string pending = await ReadAsync(browser, $"{reviewPage}&productId={spf30}");
-        Assert.Contains($"<strong>{2m:C}</strong> each (fixed price, without tax)", pending);
+        Assert.Contains($"<strong>{2m:C} each</strong> — fixed price</p>", pending);
+        Assert.Empty(ReadPrices(pending));
         Assert.Contains("A new quantity doesn't change this price", pending);
         Assert.DoesNotContain("Quantity breaks:", pending);
 
@@ -126,6 +131,13 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains($"6 at {4.5m:C} each (fixed price): <strong>{27m:C}</strong>", await ReadAsync(browser, reviewPage));
     }
 
+    /// <summary>Reads where each price in the quantity popover starts, what it says, and whether it is the one shown.</summary>
+    private static (string From, string Text, bool IsShown)[] ReadPrices(string html) =>
+    [
+        .. Regex.Matches(html, @"<p( hidden=""hidden"")? data-from=""([\d.]+)"">Price without tax: (.+?)</p>")
+            .Select(price => (price.Groups[2].Value, price.Groups[3].Value, !price.Groups[1].Success))
+    ];
+
     [Fact]
     public async Task Should_PriceTheLineForItsQuantity_When_ARepOrdersOnACall()
     {
@@ -138,10 +150,58 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
 
         Assert.Contains($"Quantity breaks: 10+ at {15m:C}</p>",
             await PostPageAsync(browser, $"{page}?handler=Order&productId={product}", html, stock));
-        foreach ((string quantity, string price) in new[] { ("9", $"{20m:C} each (base price)"), ("10", $"{15m:C} each (quantity break)") })
+        foreach ((string quantity, string price) in new[] { ("9", $"{20m:C} each — base price"), ("10", $"{15m:C} each — quantity break 10+ (better than the base price {20m:C})") })
             Assert.Contains($"{quantity} at {price}", await PostPageAsync(
                 browser, $"{page}?handler=SetOrder&productId={product}", html,
                 [.. stock, ("OrderQuantity", quantity), ("OrderUnit", "Each")]));
+    }
+
+    [Fact]
+    public async Task Should_PromptForTheNextBreak_When_ADraftIsCloseToIt()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = await AddProductAsync("Prompted SPF30", 2.40m);
+        await AddBreakAsync(product, 10, 2m);
+        using HttpClient browser = site.Browser(rep);
+        string orders = $"/rep/locations/{location}/orders", offer = $"more for {2m:C} each — save {4m:C} on 10";
+
+        // The popover brings the prompt along for the script, but shows none before a quantity is entered.
+        string popover = await ReadAsync(browser, $"{orders}?search=Prompted&productId={product}");
+        Assert.Matches($@"<p class=""break-prompt"" hidden=""hidden""[^>]+><span></span> {Regex.Escape(offer)}</p>", popover);
+        using HttpResponseMessage started = await PostAsync(browser, $"{orders}?handler=Set&productId={product}", popover,
+            ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "8"));
+        string order = started.Headers.Location!.OriginalString.Split('?')[0], reviewPage = $"{order}?tab=review";
+
+        string line = $@"<div class=""break-prompt"">2 {offer}</div>";
+        Assert.Contains(line, await ReadAsync(browser, $"{order}?search=Prompted"));
+        string review = await ReadAsync(browser, $"{reviewPage}&productId={product}");
+        Assert.Contains(line, review);
+        Assert.Matches($@"<p class=""break-prompt"" data-from[^>]+><span>2</span> {Regex.Escape(offer)}</p>", review);
+
+        // A new quantity doesn't change the price on a submitted order, so there is nothing to gain.
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", review,
+            ("Reviewed[0].ProductId", product.ToString()), ("Reviewed[0].Quantity", "8"), ("Reviewed[0].UnitPrice", "2.40")));
+        Assert.DoesNotContain("break-prompt", await ReadAsync(browser, $"{reviewPage}&productId={product}"));
+        Assert.DoesNotContain("break-prompt", await ReadAsync(browser, $"{order}?search=Prompted"));
+    }
+
+    [Fact]
+    public async Task Should_PromptForTheNextBreak_When_ACallsOrderIsCloseToIt()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = await AddProductAsync("Prompted call", 20m);
+        await AddBreakAsync(product, 10, 15m);
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{location}/calls/new", html = await ReadAsync(browser, page);
+
+        foreach ((string quantity, bool isClose) in new[] { ("4", false), ("9", true), ("10", false) })
+        {
+            string call = await PostPageAsync(browser, $"{page}?handler=SetOrder&productId={product}", html,
+                ("Stock[0].ProductId", product.ToString()), ("Stock[0].IsLow", "true"),
+                ("OrderQuantity", quantity), ("OrderUnit", "Each"));
+            Assert.Equal(isClose, call.Contains(
+                $@"<div class=""break-prompt"">1 more for {15m:C} each — save {50m:C} on 10</div>"));
+        }
     }
 
     [Fact]

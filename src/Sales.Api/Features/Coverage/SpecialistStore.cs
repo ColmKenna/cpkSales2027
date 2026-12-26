@@ -284,14 +284,14 @@ internal sealed class SpecialistStore(
     {
         string normalized = NameRules.Normalize(name.Trim());
         return db.Customers.AsNoTracking()
-            .Where(c => c.NormalizedName == normalized)
+            .Where(c => !c.IsProspect && c.NormalizedName == normalized)
             .Select(c => new CustomerSummary(c.Id, c.Name))
             .SingleOrDefaultAsync(cancellationToken);
     }
 
     private async Task<string> DescribeUnknownCustomerAsync(string name, CancellationToken cancellationToken)
     {
-        IQueryable<Customer> customers = db.Customers.AsNoTracking();
+        IQueryable<Customer> customers = db.Customers.AsNoTracking().Where(c => !c.IsProspect);
         foreach (string word in NameRules.SplitWords(name))
             customers = customers.Where(c => c.NormalizedName.Contains(word));
         return Suggest("No customer has this name.", await customers

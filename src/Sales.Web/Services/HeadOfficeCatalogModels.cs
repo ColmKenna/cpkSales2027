@@ -83,6 +83,7 @@ public sealed record QuantityBreakDto(
 
 public sealed record RemovedQuantityBreakDto(decimal FromQuantity, string Unit);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
+public sealed record WatchedProductDto(bool IsWatched, string? Note);
 public sealed record ProductListItemDto(int Id, string Name, bool IsArchived);
 
 /// <summary>An entry of a product list, with how many products have it.</summary>
@@ -127,6 +128,9 @@ public sealed record ProductDetailsDto(
     ProductReplacementsDto Replacements)
 {
     public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
+
+    public bool IsWatched { get; init; }
+    public string? WatchedNote { get; init; }
 
     /// <summary>Whether the product was retired, which makes it unavailable whatever its Ranges are.</summary>
     public bool IsRetired => MarkedAs == AvailabilityNames.Unavailable;

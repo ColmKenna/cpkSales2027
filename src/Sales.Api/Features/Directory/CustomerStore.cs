@@ -26,7 +26,7 @@ internal enum AddLocationStatus
 internal readonly record struct AddLocationResult(AddLocationStatus Status, LocationSummary? Location = null);
 
 /// <summary>
-///     Lists and adds customers and their locations. A customer's name is unique, and a location's name is
+///     Lists and adds customers and their locations. One that is still a prospect is not found. A customer's name is unique, and a location's name is
 ///     unique within its customer and town, both ignoring case.
 /// </summary>
 internal sealed class CustomerStore(OrderingDbContext db)
@@ -35,7 +35,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
 
     public async Task<CustomerList> ListAsync(string? after, CancellationToken cancellationToken = default)
     {
-        IQueryable<Customer> customers = db.Customers.AsNoTracking();
+        IQueryable<Customer> customers = db.Customers.AsNoTracking().Where(customer => !customer.IsProspect);
         if (!string.IsNullOrEmpty(after))
             customers = customers.Where(customer => string.Compare(customer.NormalizedName, after) > 0);
 
@@ -54,7 +54,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
         int customerId, int? afterLocationId, CancellationToken cancellationToken = default)
     {
         CustomerSummary? customer = await db.Customers.AsNoTracking()
-            .Where(c => c.Id == customerId)
+            .Where(c => c.Id == customerId && !c.IsProspect)
             .Select(c => new CustomerSummary(c.Id, c.Name))
             .SingleOrDefaultAsync(cancellationToken);
         if (customer is null)
@@ -67,11 +67,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
         List<LocationSummary> rows = await locations
             .InListOrder()
             .Take(PageLimit + 1)
-            .Select(l => new LocationSummary(
-                l.Id,
-                l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
-                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
+            .Select(DirectoryProjections.ToLocationSummary)
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -89,7 +85,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
         var customer = new Customer { Name = name, NormalizedName = NameRules.Normalize(name) };
         bool added = await db.TryInsertAsync(
             customer,
-            () => db.Customers.AnyAsync(c => c.NormalizedName == customer.NormalizedName, cancellationToken),
+            () => db.Customers.AnyAsync(c => !c.IsProspect && c.NormalizedName == customer.NormalizedName, cancellationToken),
             cancellationToken);
 
         return added ? new CustomerSummary(customer.Id, customer.Name) : null;
@@ -99,12 +95,12 @@ internal sealed class CustomerStore(OrderingDbContext db)
     public async Task<AddLocationResult> AddLocationAsync(
         int customerId, string name, int townId, CancellationToken cancellationToken = default)
     {
-        if (!await db.Customers.AnyAsync(c => c.Id == customerId, cancellationToken))
+        if (!await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsProspect, cancellationToken))
             return new AddLocationResult(AddLocationStatus.CustomerNotFound);
 
         TownSummary? town = await db.Towns.AsNoTracking()
             .Where(t => t.Id == townId && !t.IsArchived)
-            .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
+            .Select(DirectoryProjections.ToTownSummary)
             .SingleOrDefaultAsync(cancellationToken);
         if (town is null)
             return new AddLocationResult(AddLocationStatus.TownNotFound);

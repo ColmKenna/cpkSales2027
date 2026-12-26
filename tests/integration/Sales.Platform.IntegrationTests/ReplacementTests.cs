@@ -261,6 +261,7 @@ public sealed class ReplacementTests(StaffSite site) : IClassFixture<StaffSite>
 
         page = await ReadAsync(browser, saved);
         Assert.Contains($"<div>Replaced ({key}-new, 6)</div>", page);
+        Assert.Contains($"6 at {1m:C} each — base price: <strong>{6m:C}</strong>", page);
         Assert.DoesNotContain("Can't add", page);
         Assert.Contains(">On order (6)</a>", page);
 

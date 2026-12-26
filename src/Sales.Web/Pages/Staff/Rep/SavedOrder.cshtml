@@ -29,12 +29,34 @@
 <section class="card">
     <h2>@order.StateName</h2>
     <p>@order.StateText</p>
+    @if (order is { IsProspect: true, State: "Pending" or "Held" })
+    {
+        <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>
+    }
+    else if (order is { IsProspect: true, State: "Cancelled" or "Rejected" })
+    {
+        <p>This is still a Prospect.</p>
+    }
+    @if (order is { State: "Rejected", RejectionReason: { } rejectionReason })
+    {
+        <div class="alert alert-warning"><strong>Reason:</strong> @rejectionReason</div>
+    }
     @if (order.CanEdit)
     {
         <p><a class="btn btn-secondary" asp-page="./OrderEntry" asp-route-locationId="@location.Id" asp-route-orderId="@order.Id"
               asp-route-tab="review">Edit or cancel Order</a></p>
     }
     <dl class="summary">
+        @if (order.OrderedBy is { } master)
+        {
+            <dt>Ordered by</dt>
+            <dd>@master, for this branch</dd>
+        }
+        @if (order.IsFlagged)
+        {
+            <dt>Flagged for Head Office</dt>
+            <dd>@(order.FlagNote ?? "Yes")</dd>
+        }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @(order.RepName ?? "you")</dd>
         @if (order.SubmittedAt is { } submittedAt)
@@ -51,6 +73,11 @@
         {
             <dt>Accepted</dt>
             <dd>@{ WriteTime(acceptedAt); }</dd>
+        }
+        @if (order.RejectedAt is { } rejectedAt)
+        {
+            <dt>Rejected</dt>
+            <dd>@{ WriteTime(rejectedAt); }</dd>
         }
         <dt>Call</dt>
         <dd>
@@ -117,6 +144,10 @@
                 <li>
                     <div>
                         <partial name="_SavedProduct" model="line.Product" />
+                        @if (line.Override?.Reason is { } reason)
+                        {
+                            <div class="source override-reason">Reason for @line.UnitPrice.ToString("C"): @reason</div>
+                        }
                         @if (order.State == "Accepted")
                         {
                             <div class="source"><partial name="_DespatchProgress" model="line" /></div>
@@ -126,6 +157,7 @@
                 </li>
             }
         </ul>
+        <partial name="_OrderOffers" model="order.Offers" />
         <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
     </section>
 }

@@ -23,15 +23,6 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
         _factory = factory;
     }
 
-    private async Task SeedApiResourceAsync(ApiResource resource)
-    {
-        await _factory.RunInScopeAsync(async sp =>
-        {
-            ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
-            configDb.ApiResources.Add(resource);
-            await configDb.SaveChangesAsync();
-        });
-    }
 
     private Task<AuditLogEntry> GetSingleAuditEntryAsync(string action, string targetId) =>
         _factory.GetSingleAuditEntryAsync(AuditCategory.ApiResource, action, targetId);
@@ -57,7 +48,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task DeleteAsync_ResourceExists_WritesSucceededAuditEvent()
     {
         string name = $"apires-audit-delete-{Guid.NewGuid():N}";
-        await SeedApiResourceAsync(new ApiResource { Name = name, DisplayName = "Delete Me", Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, DisplayName = "Delete Me", Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -95,8 +86,8 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     {
         string existingName = $"apires-audit-collision-existing-{Guid.NewGuid():N}";
         string newName = $"apires-audit-collision-new-{Guid.NewGuid():N}";
-        await SeedApiResourceAsync(new ApiResource { Name = existingName, Enabled = true });
-        await SeedApiResourceAsync(new ApiResource { Name = newName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = existingName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = newName, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -116,7 +107,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task SaveBasicsAsync_CreateCollision_WritesDeniedAuditEvent()
     {
         string existingName = $"apires-audit-create-collision-{Guid.NewGuid():N}";
-        await SeedApiResourceAsync(new ApiResource { Name = existingName, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = existingName, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -153,7 +144,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     public async Task SetEnabledAsync_ResourceExists_WritesSucceededAuditEvent()
     {
         string name = $"apires-audit-enable-{Guid.NewGuid():N}";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -229,7 +220,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
     {
         string name = $"apires-audit-attach-missing-scope-{Guid.NewGuid():N}";
         string missingScope = $"missing-scope-{Guid.NewGuid():N}";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
 
         await _factory.RunInScopeAsync(async sp =>
         {
@@ -251,7 +242,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string name = $"apires-audit-attach-idempotent-{tag}";
         string scopeName = $"scope-idempotent-{tag}";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         await _factory.RunInScopeAsync(async sp =>
         {
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
@@ -296,7 +287,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string name = $"apires-audit-create-scope-collision-{tag}";
         string existingScope = $"existing-scope-{tag}";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         await _factory.RunInScopeAsync(async sp =>
         {
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
@@ -325,7 +316,7 @@ public class ApiResourceAuditCoverageTests : IClassFixture<AdminWebFactory>
         string tag = Guid.NewGuid().ToString("N");
         string name = $"apires-audit-create-idres-collision-{tag}";
         string existingIdentityResource = $"existing-idres-{tag}";
-        await SeedApiResourceAsync(new ApiResource { Name = name, Enabled = true });
+        await _factory.SeedApiResourcesAsync(new ApiResource { Name = name, Enabled = true });
         await _factory.RunInScopeAsync(async sp =>
         {
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
