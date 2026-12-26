@@ -1222,7 +1222,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     overflow-wrap: anywhere;
 }
 
-.campaign .icon {
+.reason-icon {
     flex: none;
     width: 1.25rem;
     height: 1.25rem;
@@ -1248,6 +1248,20 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 .reason-purple {
     color: #6b3fa0;
+}
+
+.reason-blue {
+    color: #1a5a9e;
+}
+
+.reason-grey {
+    color: #4a5560;
+}
+
+/* A Due Reason Type in its list, with its icon beside the words. */
+.reason-type {
+    display: flex;
+    gap: .5rem;
 }
 
 /* What a rep records for a campaign on a Call, one outcome to a line. */

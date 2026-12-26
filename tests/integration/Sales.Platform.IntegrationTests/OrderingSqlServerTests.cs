@@ -1562,6 +1562,26 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_AddADueReasonTypeOnce_When_TwoManagersAddItTogether()
+    {
+        await MigrateAsync();
+
+        MaintainedReasonType?[] added = await Task.WhenAll(AddAsync("Stock take"), AddAsync("STOCK TAKE"));
+
+        // The four that the migrations add keep their names and ids.
+        Assert.True(Assert.Single(added.OfType<MaintainedReasonType>()).Type.Id > 4);
+        Assert.Null(await AddAsync("ORDER DEADLINE"));
+        await using OrderingDbContext db = CreateContext();
+        Assert.Equal(5, (await new DueReasonTypeStore(db).ListAsync()).Count);
+
+        async Task<MaintainedReasonType?> AddAsync(string name)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new DueReasonTypeStore(own).AddAsync(name, DueReasonIcon.Box, DueReasonColour.Blue);
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepUsedListEntries_When_DeletingAndArchiving()
     {
         await MigrateAsync();
