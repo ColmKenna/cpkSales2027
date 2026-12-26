@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226035632_AddOneOffVisits";
+    public override string LastMigrationId => "20261226043226_AddDueReasonTypeArchiving";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1812,12 +1812,24 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Icon")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(50)
                     .HasColumnType("nvarchar(50)");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
 
                 b.ToTable("DueReasonTypes");
 
@@ -1827,28 +1839,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                         Id = 1,
                         Colour = 1,
                         Icon = 1,
-                        Name = "Order deadline"
+                        IsArchived = false,
+                        Name = "Order deadline",
+                        NormalizedName = "ORDER DEADLINE"
                     },
                     new
                     {
                         Id = 2,
                         Colour = 4,
                         Icon = 2,
-                        Name = "Range launch"
+                        IsArchived = false,
+                        Name = "Range launch",
+                        NormalizedName = "RANGE LAUNCH"
                     },
                     new
                     {
                         Id = 3,
                         Colour = 3,
                         Icon = 3,
-                        Name = "Promotion"
+                        IsArchived = false,
+                        Name = "Promotion",
+                        NormalizedName = "PROMOTION"
                     },
                     new
                     {
                         Id = 4,
                         Colour = 2,
                         Icon = 4,
-                        Name = "Problem to solve"
+                        IsArchived = false,
+                        Name = "Problem to solve",
+                        NormalizedName = "PROBLEM TO SOLVE"
                     });
             });
 

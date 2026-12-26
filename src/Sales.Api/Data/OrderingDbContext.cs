@@ -296,7 +296,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
         modelBuilder.Entity<DueReasonType>(type =>
         {
-            type.Property(t => t.Name).HasMaxLength(DueReasonType.MaxNameLength);
+            type.Property(t => t.Name).HasMaxLength(CampaignRules.MaxReasonTypeNameLength);
+            UseCaseSensitiveCollation(
+                type.Property(t => t.NormalizedName).HasMaxLength(CampaignRules.MaxReasonTypeNameLength));
+            type.HasIndex(t => t.NormalizedName).IsUnique();
             type.HasData(DueReasonType.Initial);
         });
 
