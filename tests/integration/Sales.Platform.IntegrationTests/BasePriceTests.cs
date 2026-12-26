@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Orders;
 using static Sales.Platform.IntegrationTests.StaffForms;

@@ -1,7 +1,3 @@
-using System.Net;
-using AngleSharp;
-using AngleSharp.Dom;
-using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
@@ -11,7 +7,6 @@ using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Caching;
 using IdentityServerProject.Services.Clients;
 using IdentityServerProject.Services.Validation;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;

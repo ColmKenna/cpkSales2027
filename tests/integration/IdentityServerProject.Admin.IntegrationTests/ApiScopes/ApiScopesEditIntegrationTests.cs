@@ -1,6 +1,4 @@
-using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using AngleSharp.Html.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -9,6 +7,7 @@ using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 
 namespace IdentityServerProject.Admin.IntegrationTests.ApiScopes;
 

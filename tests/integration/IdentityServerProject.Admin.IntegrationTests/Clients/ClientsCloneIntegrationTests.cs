@@ -1,18 +1,11 @@
-using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Mappers;
-using Duende.IdentityServer.Validation;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
-using IdentityServerProject.Services.AuditLogs;
-using IdentityServerProject.Services.Caching;
-using IdentityServerProject.Services.Clients;
-using IdentityServerProject.Services.Validation;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Time.Testing;
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using Client = Duende.IdentityServer.Models.Client;
 using IdentityResource = Duende.IdentityServer.Models.IdentityResource;
 

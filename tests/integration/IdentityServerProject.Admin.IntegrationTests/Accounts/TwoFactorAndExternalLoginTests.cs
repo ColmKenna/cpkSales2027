@@ -1,7 +1,6 @@
 using System.Net;
 using System.Security.Claims;
 using AngleSharp.Dom;
-using IdentityServerProject.Data;
 using Microsoft.AspNetCore.Identity;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Accounts;
