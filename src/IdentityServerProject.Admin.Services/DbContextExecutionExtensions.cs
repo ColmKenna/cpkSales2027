@@ -19,17 +19,13 @@ public static class DbContextExecutionExtensions
         ArgumentNullException.ThrowIfNull(dbContext);
         ArgumentNullException.ThrowIfNull(operation);
 
-        IExecutionStrategy strategy = dbContext.Database.CreateExecutionStrategy();
-        return strategy.ExecuteAsync(
-            state: (dbContext, operation),
-            operation: static async (_, state, ct) =>
+        return dbContext.ExecuteWithRetryAsync<bool>(
+            async ct =>
             {
-                state.dbContext.ChangeTracker.Clear();
-                await state.operation(ct);
+                await operation(ct);
                 return true;
             },
-            verifySucceeded: null,
-            cancellationToken: cancellationToken);
+            cancellationToken);
     }
 
     /// <summary>
@@ -72,15 +68,13 @@ public static class DbContextExecutionExtensions
         ArgumentNullException.ThrowIfNull(dbContext);
         ArgumentNullException.ThrowIfNull(operation);
 
-        return dbContext.ExecuteWithRetryAsync(
-            async ct =>
+        return dbContext.ExecuteInTransactionAsync<bool>(
+            async (transaction, ct) =>
             {
-                await using IDbContextTransaction transaction = isolationLevel.HasValue
-                    ? await dbContext.Database.BeginTransactionAsync(isolationLevel.Value, ct)
-                    : await dbContext.Database.BeginTransactionAsync(ct);
-
                 await operation(transaction, ct);
+                return true;
             },
+            isolationLevel,
             cancellationToken);
     }
 
