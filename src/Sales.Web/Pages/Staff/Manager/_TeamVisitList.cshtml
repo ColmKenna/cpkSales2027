@@ -13,6 +13,7 @@
                         <div>@line</div>
                     }
                     <partial name="_Campaign" model="item.Visit.Campaign" />
+                    <partial name="_OneOff" model="item.Visit.OneOff" />
                     @if (item.AbsenceId is { } absence)
                     {
                         <a asp-page="./AbsenceVisits" asp-route-id="@absence">Decide<span class="sr-only"> about @item.Visit.Location</span></a>

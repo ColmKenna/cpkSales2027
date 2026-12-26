@@ -42,13 +42,14 @@ public sealed record LocationVisitsDto(
         : $"{describe(fromProfiles.Value)} ({fromProfiles.FromText})";
 }
 
-/// <summary>A visit that a location should get in one Cycle Period, or in the Due Window of a campaign.</summary>
+/// <summary>A visit that a location should get in one Cycle Period, or in the Due Window that a manager gave it.</summary>
 /// <param name="State">Open, Done, Missed or Cancelled.</param>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="FinishedBy">The rep that it was left with when the location changed hands. Null when that is the reader.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 /// <param name="RoutedTo">Who makes it instead of the location's rep. Null when that is the location's rep or the reader.</param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
+/// <param name="OneOff">What a manager asked for, when it is a single one-off. Otherwise null.</param>
 public sealed record VisitDueDto(
     DateOnly StartsOn,
     DateOnly EndsOn,
@@ -57,7 +58,8 @@ public sealed record VisitDueDto(
     string? FinishedBy = null,
     string? InheritedFrom = null,
     string? RoutedTo = null,
-    CampaignDto? Campaign = null)
+    CampaignDto? Campaign = null,
+    OneOffDto? OneOff = null)
 {
     /// <summary>Such as "Colm finishes this visit" or "Inherited from Colm". Null when it is simply the location's rep's.</summary>
     public string? HandoverText => RoutedTo is not null ? $"{RoutedTo} makes this visit"

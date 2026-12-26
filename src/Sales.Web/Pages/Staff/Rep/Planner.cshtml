@@ -22,20 +22,21 @@
 @if (Model.Late is { } late)
 {
     <div class="alert alert-warning" id="late-visit" role="alert">
-        <strong>@late.Location @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
+        <strong>@PlannedLocationDto.Describe(late.Location, late.Stop) @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
         @PlannerDto.Name(late.Day) is after that. Nothing is saved yet.
         @foreach (CampaignDto campaign in late.LateFor)
         {
             <partial name="_Campaign" model="campaign" />
         }
+        <partial name="_OneOff" model="late.OneOff" />
     </div>
     <form method="post" class="actions" asp-page-handler="Schedule" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View">
-        <input type="hidden" name="locationId" value="@late.LocationId" />
+        <input type="hidden" name="stop" value="@late.Stop" />
         <input type="hidden" name="from" value="@PlannerModel.Iso(late.From)" />
         <input type="hidden" name="day" value="@PlannerModel.Iso(late.Day)" />
         <input type="hidden" name="isLateConfirmed" value="true" />
         <button class="btn btn-primary" type="submit">Schedule it anyway</button>
-        <a class="btn btn-secondary" href="@Model.Link()#@PlannerModel.VisitId(late.LocationId, late.From)">Choose another day</a>
+        <a class="btn btn-secondary" href="@Model.Link()#@PlannerModel.VisitId(late.Stop, late.From)">Choose another day</a>
     </form>
 }
 @if (Model.Problem is not null)
@@ -61,10 +62,14 @@
             <div class="options review">
                 @foreach (TownMoveVisit visit in move.Visits)
                 {
-                    int id = visit.Location.Location.Id;
+                    VisitStop id = visit.Location.Stop;
                     <label>
-                        <input type="checkbox" name="locationIds" value="@id" checked="@(visit.CanMove && visit.MissedDeadline is null)" disabled="@(!visit.CanMove)" />
-                        <span>@visit.Location.Location.Name@if (visit.Problem is { } problem)
+                        <input type="checkbox" name="stops" value="@id" checked="@(visit.CanMove && visit.MissedDeadline is null)" disabled="@(!visit.CanMove)" />
+                        <span>@visit.Location.Name@if (visit.Location.OneOff is { ReasonText: { } why })
+                        {
+                            <br /><small>@why</small>
+                        }
+                        @if (visit.Problem is { } problem)
                         {
                             <br /><small>@problem</small>
                         }
@@ -75,7 +80,7 @@
                     </label>
                     @if (visit is { CanMove: true, MissedDeadline: not null })
                     {
-                        <input type="hidden" name="lateIds" value="@id" />
+                        <input type="hidden" name="lateStops" value="@id" />
                     }
                 }
             </div>
@@ -120,7 +125,7 @@
                             @foreach (PlannedLocationDto location in planner.On(day))
                             {
                                 bool canMove = location.CanMove(day);
-                                <li data-visit="@(canMove ? location.Location.Id : null)" data-from="@(canMove ? PlannerModel.Iso(day) : null)" id="@(canMove ? PlannerModel.VisitId(location.Location.Id, day) : null)">
+                                <li data-visit="@(canMove ? location.Stop : null)" data-from="@(canMove ? PlannerModel.Iso(day) : null)" id="@(canMove ? PlannerModel.VisitId(location.Stop, day) : null)">
                                     <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                        aria-current="@Model.Current(location)">@location.Location.Name</a>
                                     <div>@location.Location.Town.Name · @(location.MinutesOn(day) is { } minutes ? DayLoad.Format(minutes) : "No duration")@(location.DescribeResult(day, planner.Today) is { } result ? $" · {result}" : null)</div>
@@ -132,6 +137,7 @@
                                     {
                                         <div><strong>@handover</strong></div>
                                     }
+                                    <partial name="_OneOff" model="location.OneOff" />
                                     @foreach (CampaignDto campaign in location.CampaignsOn(day))
                                     {
                                         <partial name="_Campaign" model="campaign" />
@@ -179,7 +185,7 @@
                     <ul class="visits" role="list">
                         @foreach (PlannedLocationDto location in town.Locations)
                         {
-                            <li data-visit="@location.Location.Id" id="@PlannerModel.VisitId(location.Location.Id, null)">
+                            <li data-visit="@location.Stop" id="@PlannerModel.VisitId(location.Stop, null)">
                                 <a href="@Model.Link(selected: location.Location.Id)" data-location="@location.Location.Id"
                                    aria-current="@Model.Current(location)">@location.Location.Name</a>
                                 <partial name="_PlannedLocation" model="new PlannedLocationRow(Model, location)" />
@@ -209,7 +215,7 @@
 @* The script fills this in when a visit is dropped on a day, or back on the unscheduled ones. *@
 <form method="post" id="dropped-visit" hidden asp-page-handler="Schedule" asp-route-week="@PlannerModel.Iso(planner.WeekStartsOn)" asp-route-view="@Model.View"
       data-unschedule="@Url.Page("./Planner", "Unschedule", new { week = PlannerModel.Iso(planner.WeekStartsOn), view = Model.View })">
-    <input type="hidden" name="locationId" />
+    <input type="hidden" name="stop" />
     <input type="hidden" name="from" />
     <input type="hidden" name="day" />
 </form>

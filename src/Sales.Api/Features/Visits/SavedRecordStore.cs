@@ -44,7 +44,7 @@ internal sealed record LinkedCall(int Id, CallChannel Channel, DateTimeOffset At
 ///     says which Revision it is for. RepName is who recorded it, or null when the reader did, who alone can
 ///     correct it. IsAssigned says whether the location is the reader's now. At is in the reps' local time.
 ///     Original is the call that a follow-up adds to, or null when the reader may not see it. FollowUps are the ones
-///     that add to this call, earliest first.
+///     that add to this call, earliest first. OneOff is the single one-off visit that the call was for, or null.
 /// </summary>
 internal sealed record SavedCallRecord(
     int Id,
@@ -58,6 +58,7 @@ internal sealed record SavedCallRecord(
     IReadOnlyList<SavedStockLine> Stock,
     IReadOnlyList<SavedCompetitorNote> CompetitorNotes,
     IReadOnlyList<SavedOutcome> Outcomes,
+    OneOffSummary? OneOff,
     IReadOnlyList<RecordedOrder> Orders,
     bool IsFollowUp,
     LinkedCall? Original,
@@ -240,6 +241,7 @@ internal sealed class SavedRecordStore(
                 RepName = c.Rep.Name,
                 c.PitchNotes,
                 c.FollowUpOfId,
+                c.OneOffVisitId,
                 Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList(),
                 Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new
                 {
@@ -321,6 +323,9 @@ internal sealed class SavedRecordStore(
                     note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
             ],
             outcomes,
+            call.OneOffVisitId is { } oneOffId
+                ? await db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
+                : null,
             orders,
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),

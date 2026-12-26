@@ -8,7 +8,8 @@ internal static class CallEndpoints
 {
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
-        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced, int[]? OutcomeIds);
+        CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced, int[]? OutcomeIds,
+        int? OneOffVisitId);
 
     private sealed record CompetitorNoteRequest(
         string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId);
@@ -24,6 +25,7 @@ internal static class CallEndpoints
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/campaigns", ReadCampaignsAsync);
+        rep.MapGet("/locations/{locationId:int}/one-offs", ReadOneOffsAsync);
         rep.MapGet("/locations/{locationId:int}/suggested-stock", SuggestStockAsync);
         rep.MapGet("/locations/{locationId:int}/low-stock-levels", ReadLowStockLevelsAsync);
         rep.MapGet("/locations/{locationId:int}/calls/{callId:int}/follow-up", StartFollowUpAsync);
@@ -53,7 +55,8 @@ internal static class CallEndpoints
                     CleanNotes(note.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
             ],
             Replaced = request.Replaced ?? [],
-            OutcomeIds = request.OutcomeIds ?? []
+            OutcomeIds = request.OutcomeIds ?? [],
+            OneOffVisitId = request.OneOffVisitId
         };
         if (FindProblem(submission) is { } problem)
             return Refuse(problem.Field, problem.Message);
@@ -68,7 +71,7 @@ internal static class CallEndpoints
                 nameof(SaveCall.FollowUpOf), "Follow up a call at this location."),
             SaveCallStatus.SavedDifferently => Results.Conflict(),
             SaveCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
-            SaveCallStatus.CampaignChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
+            SaveCallStatus.VisitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             _ => Results.Ok(new SavedCall(result.CallId!.Value, submission.Channel))
         };
     }
@@ -232,6 +235,14 @@ internal static class CallEndpoints
         await store.ReadCampaignsAsync(
             locationId, user.FindFirstValue("sub")!, outcomeId, cancellationToken) is { } campaigns
             ? Results.Ok(campaigns)
+            : Results.NotFound();
+
+    /// <param name="chosenId">The one-off that the rep has chosen, so that the answer has it too.</param>
+    private static async Task<IResult> ReadOneOffsAsync(
+        int locationId, int? chosenId, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken) =>
+        await store.ReadOneOffsAsync(
+            locationId, user.FindFirstValue("sub")!, chosenId, cancellationToken) is { } oneOffs
+            ? Results.Ok(oneOffs)
             : Results.NotFound();
 
     private static async Task<IResult> SuggestStockAsync(

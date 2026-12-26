@@ -5,16 +5,20 @@ namespace Sales.Web.Services;
 /// <summary>A kind of reason for asking for a visit.</summary>
 /// <param name="Icon">Clock, Star, Tag or Warning.</param>
 /// <param name="Colour">Red, Amber, Green or Purple.</param>
-public sealed record DueReasonTypeDto(int Id, string Name, string Icon, string Colour);
+public sealed record DueReasonTypeDto(int Id, string Name, string Icon, string Colour)
+{
+    /// <summary>Puts a type and a reason together. Either can be null.</summary>
+    internal static string? Describe(DueReasonTypeDto? type, string? reason) => type is null ? reason
+        : reason is null ? type.Name
+        : $"{type.Name}: {reason}";
+}
 
 /// <summary>What everybody who sees one of a Visit Campaign's visits reads about it.</summary>
 /// <param name="Reason">Why the due date matters, or null.</param>
 public sealed record CampaignDto(int Id, string Name, string? Reason, DueReasonTypeDto? ReasonType)
 {
     /// <summary>Such as "Order deadline: Autumn range order deadline". Null when the manager gave no reason.</summary>
-    public string? ReasonText => ReasonType is null ? Reason
-        : Reason is null ? ReasonType.Name
-        : $"{ReasonType.Name}: {Reason}";
+    public string? ReasonText => DueReasonTypeDto.Describe(ReasonType, Reason);
 }
 
 /// <summary>Somebody who can make a campaign's visit at a location.</summary>
@@ -84,9 +88,11 @@ public sealed record CallCampaignDto(
     CampaignOutcomeDto[] Outcomes)
 {
     /// <summary>Such as "Due by Fri 16 Oct 2026. Aoife makes this visit."</summary>
-    public string DueText =>
-        $"{(IsOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(EndsOn)}." +
-        (RoutedTo is null ? null : $" {RoutedTo} makes this visit.");
+    public string DueText => DescribeDue(EndsOn, IsOverdue, RoutedTo);
+
+    internal static string DescribeDue(DateOnly endsOn, bool isOverdue, string? routedTo) =>
+        $"{(isOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(endsOn)}." +
+        (routedTo is null ? null : $" {routedTo} makes this visit.");
 }
 
 /// <summary>The outcomes of one campaign to choose from on a call.</summary>

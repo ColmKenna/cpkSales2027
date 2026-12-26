@@ -49,6 +49,9 @@ internal sealed record CallSubmission(
 
     /// <summary>The outcomes of campaigns, one for each campaign at most.</summary>
     public IReadOnlyList<int> OutcomeIds { get; init; } = [];
+
+    /// <summary>The single one-off visit that the call is for, or null for the location's usual visit.</summary>
+    public int? OneOffVisitId { get; init; }
 }
 
 /// <summary>A campaign that a call to a location can have an outcome for.</summary>
@@ -64,6 +67,14 @@ internal sealed record CallCampaign(
     string? RoutedTo,
     bool IsWaiting,
     IReadOnlyList<CampaignOutcomeSummary> Outcomes);
+
+/// <summary>A single one-off visit that a call to a location can be for.</summary>
+/// <param name="EndsOn">The last day on which the visit is on time.</param>
+/// <param name="IsOverdue">Whether that has passed.</param>
+/// <param name="RoutedTo">Who makes the visit instead of the location's owner, or null when that is the owner or the reader.</param>
+/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't be for it any more.</param>
+internal sealed record CallOneOff(
+    OneOffSummary OneOff, DateOnly EndsOn, bool IsOverdue, string? RoutedTo, bool IsWaiting);
 
 internal enum SaveCallStatus
 {
@@ -89,9 +100,9 @@ internal enum SaveCallStatus
 
     /// <summary>
     ///     An outcome is not for a visit that the location waits for now. The visit was made, missed or cancelled since,
-    ///     or another outcome is for the same campaign.
+    ///     or another outcome is for the same campaign. Or the one-off that the call is for is not waiting any more.
     /// </summary>
-    CampaignChanged
+    VisitChanged
 }
 
 internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallId = null);
@@ -107,7 +118,8 @@ internal sealed class CallStore(
     ///     one, even if the location was closed, or it or a product was taken from the rep, since. A product's unit, minimum or
     ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
     ///     no longer fits cannot be submitted. A visit completes every recurring visit that the location is waiting for,
-    ///     and those of campaigns with an outcome that does so.
+    ///     and those of campaigns with an outcome that does so. One that was for a single one-off completes that instead of
+    ///     the recurring visits.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
@@ -166,9 +178,11 @@ internal sealed class CallStore(
 
             // The first copy of this submission can have completed the visit just now.
             if (outcomes.Count != submission.OutcomeIds.Count ||
-                outcomes.DistinctBy(outcome => outcome.VisitDueId).Count() != outcomes.Count)
+                outcomes.DistinctBy(outcome => outcome.VisitDueId).Count() != outcomes.Count ||
+                (submission.OneOffVisitId is { } oneOffId &&
+                    !await db.OneOffVisitsOn(locationId, today).AnyAsync(due => due.Id == oneOffId, cancellation)))
                 return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
-                    new SaveCallResult(SaveCallStatus.CampaignChanged);
+                    new SaveCallResult(SaveCallStatus.VisitChanged);
 
             Call call = NewCall([
                 .. outcomes.Select(outcome => new CallOutcome
@@ -187,7 +201,7 @@ internal sealed class CallStore(
             // A phone call is not a visit, so the location still waits for one.
             if (call.Channel == CallChannel.InPerson)
             {
-                await db.VisitDuesMadeOn(locationId, today).CompleteAsync(call.Id, cancellation);
+                await db.VisitsMadeOn(locationId, today, call.OneOffVisitId).CompleteAsync(call.Id, cancellation);
                 int[] completed =
                     [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.VisitDueId)];
                 if (completed.Length > 0)
@@ -236,6 +250,7 @@ internal sealed class CallStore(
                 LocationId = locationId,
                 RepId = repId,
                 FollowUpOfId = originalId,
+                OneOffVisitId = submission.OneOffVisitId,
                 Channel = submission.Channel,
                 CapturedAtUtc = now,
                 PitchNotes = submission.PitchNotes,
@@ -297,6 +312,36 @@ internal sealed class CallStore(
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    ///     Lists the single one-offs that a call to a location today can be for, first deadline first. Anyone who visits
+    ///     can make one, also when it was routed to somebody else. Returns null when the location is not assigned to the
+    ///     rep now.
+    /// </summary>
+    /// <param name="chosenId">The one that the rep has chosen, or null. It is listed even if it is not waiting.</param>
+    public async Task<IReadOnlyList<CallOneOff>?> ReadOneOffsAsync(
+        int locationId, string repId, int? chosenId, CancellationToken cancellationToken = default)
+    {
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
+            return null;
+
+        DateOnly today = _calendar.Today;
+        IQueryable<VisitDue> waiting = db.OneOffVisitsOn(locationId, today);
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
+        return await db.VisitDues.AsNoTracking()
+            .Where(due => due.LocationId == locationId &&
+                (waiting.Any(visit => visit.Id == due.Id) || due.Id == chosenId))
+            .WhereSingleOneOff()
+            .OrderBy(due => due.EndsOn)
+            .ThenBy(due => due.Id)
+            .Select(due => new CallOneOff(
+                oneOffs.First(oneOff => oneOff.Id == due.Id),
+                due.EndsOn,
+                due.EndsOn < today,
+                due.RoutedToId != repId ? due.RoutedTo!.Name : null,
+                waiting.Any(visit => visit.Id == due.Id)))
+            .ToListAsync(cancellationToken);
+    }
+
     private async Task<bool> CanSeeCategoriesAsync(
         string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
     {
@@ -326,6 +371,7 @@ internal sealed class CallStore(
         bool isSame = call.LocationId == locationId &&
             call.FollowUpOfId == originalId &&
             call.Channel == submission.Channel &&
+            call.OneOffVisitId == submission.OneOffVisitId &&
             call.PitchNotes == submission.PitchNotes &&
             call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
                 .ToHashSet().SetEquals(submission.Stock) &&
