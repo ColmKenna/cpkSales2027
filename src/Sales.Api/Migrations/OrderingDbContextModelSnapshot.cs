@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226145031_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261226153043_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1814,6 +1814,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProspectId");
 
                 b.ToTable("ProspectSusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.ProductStock", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("OnHand")
+                    .HasPrecision(12, 3)
+                    .HasColumnType("decimal(12,3)");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("UpdatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("UpdatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("ProductId");
+
+                b.ToTable("ProductStocks", t =>
+                    {
+                        t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
@@ -3787,6 +3817,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("ProspectId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.StockAllocation.ProductStock", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.StockAllocation.ProductStock", "ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>

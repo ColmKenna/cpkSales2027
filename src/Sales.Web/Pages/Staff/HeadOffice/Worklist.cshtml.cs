@@ -7,7 +7,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 public sealed class WorklistModel(
     HeadOfficeRangeClient ranges,
     HeadOfficeDuplicateClient duplicates,
-    HeadOfficeOrdersClient orders) : StaffDataPageModel
+    HeadOfficeOrdersClient orders,
+    HeadOfficeStockAllocationClient stockAllocation) : StaffDataPageModel
 {
     /// <summary>What was decided last.</summary>
     [TempData] public string? StatusMessage { get; set; }
@@ -15,21 +16,25 @@ public sealed class WorklistModel(
     public WaitingRangeProposalsDto Proposals { get; private set; } = null!;
     public WaitingDuplicatesDto Duplicates { get; private set; } = null!;
     public HeldOrderQueueDto HeldOrders { get; private set; } = null!;
+    public ShortProductQueueDto ShortProducts { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         Task<ApiCallResult<WaitingRangeProposalsDto>> proposals = ranges.GetWaitingProposalsAsync(cancellationToken);
         Task<ApiCallResult<HeldOrderQueueDto>> held = orders.GetHeldOrdersAsync(cancellationToken);
+        Task<ApiCallResult<ShortProductQueueDto>> shorts = stockAllocation.GetShortProductsAsync(cancellationToken);
         ApiCallResult<WaitingDuplicatesDto> prospects = await ReadAccessAsync(duplicates.GetWaitingAsync(cancellationToken));
         ApiCallResult<WaitingRangeProposalsDto> result = await ReadAccessAsync(proposals);
         ApiCallResult<HeldOrderQueueDto> heldResult = await ReadAccessAsync(held);
-        if (result.Value is null || prospects.Value is null || heldResult.Value is null)
+        ApiCallResult<ShortProductQueueDto> shortResult = await ReadAccessAsync(shorts);
+        if (result.Value is null || prospects.Value is null || heldResult.Value is null || shortResult.Value is null)
             return StaffAccessFilter.Failure(
                 result.Value is null ? result.StatusCode
                 : prospects.Value is null ? prospects.StatusCode
-                : heldResult.StatusCode);
+                : heldResult.Value is null ? heldResult.StatusCode
+                : shortResult.StatusCode);
 
-        (Proposals, Duplicates, HeldOrders) = (result.Value, prospects.Value, heldResult.Value);
+        (Proposals, Duplicates, HeldOrders, ShortProducts) = (result.Value, prospects.Value, heldResult.Value, shortResult.Value);
         return Page();
     }
 }
