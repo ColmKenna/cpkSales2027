@@ -8,7 +8,8 @@ namespace Sales.Api.Features.Visits;
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
-/// <param name="ScheduledAtUtc">When it got its day. Those in the same town are made in this order.</param>
+/// <param name="ScheduledAtUtc">When it got its day. Those in the same town are made in this order unless the rep chose another.</param>
+/// <param name="SequenceNumber">Where the rep put it in the sequence of its day, or null.</param>
 /// <param name="Minutes">How long the rep expects it to take, or null for the location's Visit Duration.</param>
 /// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
@@ -20,6 +21,7 @@ internal sealed record PlannedVisit(
     DateOnly? ScheduledOn,
     bool NeedsDay,
     DateTimeOffset? ScheduledAtUtc,
+    int? SequenceNumber,
     int? Minutes,
     bool IsLeft,
     string? InheritedFrom);
@@ -103,6 +105,7 @@ internal sealed class PlannerStore(
                         due.ScheduledOn,
                         due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today),
                         due.ScheduledAtUtc,
+                        due.SequenceNumber,
                         due.Minutes,
                         due.LeftWithId == repId,
                         due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null)

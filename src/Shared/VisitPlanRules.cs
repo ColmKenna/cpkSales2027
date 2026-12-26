@@ -12,6 +12,9 @@ internal static class VisitPlanRules
     /// <summary>How many days before its deadline a visit is due soon.</summary>
     public const int DueSoonDays = 14;
 
+    /// <summary>For how many days a manager sees a visit that a rep marked as missed.</summary>
+    public const int MissedDays = 28;
+
     /// <summary>
     ///     Says what is wrong with a Cycle Start, or null when it can be saved. A day more than a year away is most
     ///     likely mistyped.

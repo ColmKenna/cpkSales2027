@@ -100,6 +100,21 @@ public sealed class PlannerModelTests
     }
 
     [Fact]
+    public void Should_ListTheDayInTheRepsSequence_When_TheyChoseOne()
+    {
+        var planner = new PlannerDto(Today, Today.AddDays(-2), new WorkingDayDto(480, 15),
+        [
+            At(1, "Rathdrum", Placed(1)), At(2, "Arklow", Placed(2)), At(3, "Rathdrum", Placed(3)),
+            At(4, "Bray", Placed(4)), At(5, "Arklow", Placed(null)), At(6, "Rathdrum", Placed(null)),
+            At(7, "Carnew", Placed(null)), At(8, "Arklow", Placed(9) with { ScheduledOn = Today.AddDays(2) })
+        ]);
+
+        Assert.Equal([1, 2, 5, 3, 6, 4, 7], planner.On(Today.AddDays(1)).Select(location => location.Location.Id));
+
+        static PlannedVisitDto Placed(int? number) => Visit(-5, 8, scheduledOn: 1) with { SequenceNumber = number };
+    }
+
+    [Fact]
     public void Should_OfferTheRestOfTheTown_When_OneOfItsVisitsMoved()
     {
         DateOnly from = Today.AddDays(1), to = Today.AddDays(6);

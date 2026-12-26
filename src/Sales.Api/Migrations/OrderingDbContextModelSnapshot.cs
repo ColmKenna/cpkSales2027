@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226011340_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261226021214_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2152,6 +2152,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateOnly?>("ScheduledOn")
                     .HasColumnType("date");
+
+                b.Property<int?>("SequenceNumber")
+                    .HasColumnType("int");
 
                 b.Property<DateTime?>("SettledAtUtc")
                     .HasColumnType("datetime2");
