@@ -193,7 +193,7 @@ public sealed class CompetitorNoteTests(StaffSite site) : IClassFixture<StaffSit
         foreach (object[]? notes in refused.Append(null))
             await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync($"/api/v1/staff{page}", new
             {
-                revision = 1, channel = "Phone", stock = Array.Empty<object>(), competitorNotes = notes
+                revision = 1, channel = "Phone", stock = Array.Empty<object>(), competitorNotes = notes, outcomeIds = Array.Empty<int>(), rangeIds = Array.Empty<int>()
             }));
     }
 

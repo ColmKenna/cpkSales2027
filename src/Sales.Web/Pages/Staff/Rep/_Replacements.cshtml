@@ -15,7 +15,7 @@
                 <li>
                     <div>
                         <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (@product.PriceKind)</div>
+                        <partial name="_LinePrice" model="Model.FindPrice(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                     </div>
                     @if (product.IsOrderable)

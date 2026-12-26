@@ -4,19 +4,26 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
-/// <summary>Whether a location is closed for good, and which of its orders that matters to.</summary>
+/// <summary>Whether a location is closed for good, and which of its orders and visits that matters to.</summary>
 /// <param name="ClosedAt">Since when it is closed, in the reps' local time. Null while it is open.</param>
 /// <param name="DraftOrders">How many drafts it has, which can't be submitted while it is closed.</param>
 /// <param name="PendingOrders">How many submitted orders wait for the cut-off, which carry on either way.</param>
-internal sealed record PermanentClosureState(DateTimeOffset? ClosedAt, int DraftOrders, int PendingOrders);
+internal sealed record PermanentClosureState(DateTimeOffset? ClosedAt, int DraftOrders, int PendingOrders)
+{
+    /// <summary>How many visits it is waiting for now, overdue ones included. Closing it cancels them.</summary>
+    public int OpenVisits { get; init; }
+}
 
 /// <summary>Closes locations for good and reopens them, for Head Office.</summary>
 internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider timeProvider)
 {
+    private readonly BusinessCalendar _calendar = new(timeProvider);
+
     /// <summary>Returns null when the customer has no such location.</summary>
     public async Task<PermanentClosureState?> FindAsync(
         int customerId, int locationId, CancellationToken cancellationToken = default)
     {
+        DateOnly today = _calendar.Today;
         var state = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId && l.CustomerId == customerId)
             .Select(l => new
@@ -27,7 +34,10 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
                 DraftOrders = db.LocationOrders.Count(
                     order => order.LocationId == l.Id && order.State == LocationOrderState.Draft),
                 PendingOrders = db.LocationOrders.Count(
-                    order => order.LocationId == l.Id && order.State == LocationOrderState.Pending)
+                    order => order.LocationId == l.Id && order.State == LocationOrderState.Pending),
+                OpenVisits = db.VisitDues.Count(
+                    due => due.LocationId == l.Id && due.State == VisitDueState.Open &&
+                        (due.StartsOn <= today || due.IsOneOff))
             })
             .SingleOrDefaultAsync(cancellationToken);
         return state is null
@@ -35,12 +45,13 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
             : new PermanentClosureState(
                 state.ClosedAtUtc is { } closedAt ? BusinessCalendar.ToLocal(closedAt) : null,
                 state.DraftOrders,
-                state.PendingOrders);
+                state.PendingOrders) { OpenVisits = state.OpenVisits };
     }
 
     /// <summary>
     ///     Closes a location, or reopens it. Doing it again changes nothing. Its orders, its branches and any temporary
-    ///     closure stay as they are. Returns null when the customer has no such location.
+    ///     closure stay as they are. Closing it cancels the visits that it is waiting for. After reopening,
+    ///     <see cref="VisitDueStore" /> generates visits again from the next Cycle Period. Returns null when the customer has no such location.
     /// </summary>
     public Task<PermanentClosureState?> SetAsync(
         int customerId, int locationId, bool isClosed, string userId, CancellationToken cancellationToken = default) =>
@@ -63,6 +74,16 @@ internal sealed class PermanentClosureStore(OrderingDbContext db, TimeProvider t
                     .Where(order => order.LocationId == locationId && order.State == LocationOrderState.Draft)
                     .ExecuteUpdateAsync(
                         order => order.SetProperty(o => o.Revision, o => o.Revision + 1), cancellation);
+
+                // A recurring visit whose period has not begun was never due, so nothing is left of it.
+                DateOnly today = _calendar.Today;
+                await db.VisitDues
+                    .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open &&
+                        !due.IsOneOff && due.StartsOn > today)
+                    .ExecuteDeleteAsync(cancellation);
+                await db.VisitDues.Where(due => due.LocationId == locationId && due.State == VisitDueState.Open)
+                    .ExecuteUpdateAsync(
+                        due => due.SetProperty(d => d.State, VisitDueState.Cancelled), cancellation);
             }
             else if (!isClosed && closure is not null)
             {

@@ -79,6 +79,7 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<HeadOfficeCatalogClient>();
                 AddTestApiClient<HeadOfficeRangeClient>();
                 AddTestApiClient<HeadOfficePriceTierClient>();
+                AddTestApiClient<HeadOfficePromotionClient>();
                 AddTestApiClient<HeadOfficeRestrictionGroupClient>();
                 AddTestApiClient<HeadOfficeOrdersClient>();
                 AddTestApiClient<ManagerClient>();

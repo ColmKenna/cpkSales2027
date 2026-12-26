@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -15,6 +16,9 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
+
+    /// <summary>What <see cref="VisitFor" /> says when the call is for no one-off visit.</summary>
+    public const string UsualVisit = "Usual";
 
     /// <summary>What the rep's button says about a product that they add.</summary>
     public enum Mention
@@ -108,6 +112,31 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
 
+    /// <summary>
+    ///     The id of the single one-off visit that the call is for, or <see cref="UsualVisit" />. Null while the rep has not
+    ///     said. A link to this page can choose a one-off.
+    /// </summary>
+    [BindProperty(SupportsGet = true)] public string? VisitFor { get; set; }
+
+    /// <summary>Whether the page asked what the call is for, which it does while a one-off visit waits here.</summary>
+    [BindProperty] public bool AsksVisitFor { get; set; }
+
+    /// <summary>The outcome that the rep chose for each campaign, by the campaign's id. Null for no outcome.</summary>
+    // Without a name, a form that has no campaigns would not bind.
+    [BindProperty(Name = nameof(Outcomes))] public Dictionary<int, int?> Outcomes { get; set; } = [];
+
+    /// <summary>The Ranges that the rep proposes to add to the chain.</summary>
+    [BindProperty] public List<int> AddedRanges { get; set; } = [];
+
+    /// <summary>The Agreed Ranges that the rep proposes to remove from the chain.</summary>
+    [BindProperty] public List<int> RemovedRanges { get; set; } = [];
+
+    /// <summary>The Range that is chosen in the list, ready to add.</summary>
+    [BindProperty] public int? AddRangeId { get; set; }
+
+    /// <summary>Whether the page offered a Range Review, which it does at a Master Location.</summary>
+    [BindProperty] public bool AsksRanges { get; set; }
+
     /// <summary>What the rep searched for in the popover that links products to a competitor note.</summary>
     [BindProperty] public string? NoteProductSearch { get; set; }
 
@@ -158,6 +187,21 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     /// <summary>Why each product was suggested. It includes products that the rep has removed from the list.</summary>
     public Dictionary<Guid, SuggestedProductDto> Suggested { get; private set; } = [];
 
+    /// <summary>
+    ///     The campaigns that the call can have an outcome for, and those that the rep chose one for before their visit was
+    ///     made or cancelled. The saved call can be the one that made it, when its reply was lost.
+    /// </summary>
+    public CallCampaignDto[] Campaigns { get; private set; } = [];
+
+    /// <summary>
+    ///     The single one-off visits that the call can be for, and the one that the rep chose before it was made or
+    ///     cancelled.
+    /// </summary>
+    public CallOneOffDto[] OneOffs { get; private set; } = [];
+
+    /// <summary>The chain's Ranges and the active ones that it could have, by name. Empty at other locations.</summary>
+    public ReviewedRangeDto[] Ranges { get; private set; } = [];
+
     public RepCategoryDto[] Categories { get; private set; } = [];
 
     /// <summary>What the search found, or null when nothing was searched for.</summary>
@@ -188,6 +232,8 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
         if (!ModelState.IsValid || SubmissionId == Guid.Empty)
             return BadRequest();
 
+        // A Range that the rep chose without pressing Add Range is meant too.
+        AddChosenRange();
         Validate();
         if (!ModelState.IsValid)
         {
@@ -214,12 +260,22 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                     note.Text, note.Link, [.. note.ProductIds], note.CategoryId))],
                 FollowUpOf,
                 [.. Order.SelectMany(line => line.Replaces.Distinct()
-                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))]),
+                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
+                [.. ChosenOutcomes],
+                OneOffId)
+            {
+                RangeChanges =
+                [
+                    .. AddedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Assign)),
+                    .. RemovedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Remove))
+                ]
+            },
             cancellationToken));
         if (result.Value is { } saved)
         {
             StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel, FollowUpOf is not null)} saved." +
-                (Order.Count > 0 ? " Its Order is a Draft." : null);
+                (Order.Count > 0 ? " Its Order is a Draft." : null) +
+                (HasRangeChanges ? " Its Range changes wait for Head Office." : null);
             return RedirectToPage("./LocationHub", new { LocationId });
         }
 
@@ -241,12 +297,57 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
                         ? " Check the category of your competitor notes too."
                         : null);
                 break;
+            case HttpStatusCode.PreconditionFailed:
+                return await ShowWithoutClosedChoicesAsync(cancellationToken);
             default:
                 ErrorMessage = "Saving did not finish. Choose Save Call to try again. It will be recorded only once.";
                 break;
         }
 
         return await ShowAsync(cancellationToken);
+    }
+
+    /// <summary>Takes off the outcomes, the one-off visit or the Range changes that the call was refused for, and says so.</summary>
+    private async Task<IActionResult> ShowWithoutClosedChoicesAsync(CancellationToken cancellationToken)
+    {
+        IActionResult page = await ShowAsync(cancellationToken);
+        if (ChosenOneOff is { IsWaiting: false } made)
+        {
+            VisitFor = null;
+            OneOffs = [.. OneOffs.Except([made])];
+            ErrorMessage = "The Call is not saved yet. The one-off visit that you chose was made or cancelled since." +
+                (OneOffs.Length > 0 ? " Choose again what this Call is for." : " Save the Call again as the usual visit.");
+            return page;
+        }
+
+        CallCampaignDto[] closed = [.. Campaigns.Where(campaign => !campaign.IsWaiting)];
+        foreach (CallCampaignDto campaign in closed)
+            Outcomes.Remove(campaign.Campaign.Id);
+        Campaigns = [.. Campaigns.Except(closed)];
+        int[] closedRanges = closed.Length > 0
+            ? []
+            :
+            [
+                .. AddedRanges.Where(id => FindRange(id) is not { CanAdd: true, IsWaiting: false }),
+                .. RemovedRanges.Where(id => FindRange(id) is not { IsAgreed: true, IsWaiting: false })
+            ];
+        if (closedRanges.Length > 0)
+        {
+            AddedRanges.RemoveAll(closedRanges.Contains);
+            RemovedRanges.RemoveAll(closedRanges.Contains);
+            ErrorMessage = "The Call is not saved yet. These Range changes can't be proposed any more, so they were taken off: " +
+                string.Join(", ", closedRanges.Select(DescribeRange)) +
+                ". Someone else proposed or decided one for the same Range, or the Range or the chain has changed. " +
+                "Save the Call again without them.";
+            return page;
+        }
+
+        ErrorMessage = closed.Length == 0
+            ? "The Call is not saved yet, because what you can choose here has changed. Check your choices and save it again."
+            : "The Call is not saved yet. The visit for " +
+              string.Join(" and ", closed.Select(campaign => $"\"{campaign.Campaign.Name}\"")) +
+              " was made or cancelled since you chose an outcome, so that outcome was taken off. Save the Call again without it.";
+        return page;
     }
 
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
@@ -356,6 +457,25 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     {
         Order.RemoveAll(line => line.ProductId == productId);
         return ShowAsync(cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostAddRangeAsync(CancellationToken cancellationToken)
+    {
+        AddChosenRange();
+        return ShowAsync(cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostRemoveRangeAsync(int rangeId, CancellationToken cancellationToken)
+    {
+        AddedRanges.RemoveAll(id => id == rangeId);
+        return ShowAsync(cancellationToken);
+    }
+
+    private void AddChosenRange()
+    {
+        if (AddRangeId is { } id && !AddedRanges.Contains(id))
+            AddedRanges.Add(id);
+        AddRangeId = null;
     }
 
     public Task<IActionResult> OnPostAddNoteAsync(CancellationToken cancellationToken)
@@ -497,6 +617,29 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
 
     internal OrderLine? FindOrdered(Guid productId) => Order.Find(line => line.ProductId == productId);
 
+    /// <summary>The single one-off visit that the call is for, or null.</summary>
+    internal int? OneOffId =>
+        int.TryParse(VisitFor, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : null;
+
+    internal CallOneOffDto? ChosenOneOff => Array.Find(OneOffs, item => item.OneOff.Id == OneOffId);
+
+    private IEnumerable<int> ChosenOutcomes => Outcomes.Values.OfType<int>();
+
+    /// <summary>The outcome that the rep chose for a campaign, or null.</summary>
+    internal CampaignOutcomeDto? FindOutcome(CallCampaignDto campaign) =>
+        Outcomes.GetValueOrDefault(campaign.Campaign.Id) is { } id
+            ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
+            : null;
+
+    internal bool HasRangeChanges => AddedRanges.Count + RemovedRanges.Count > 0;
+
+    /// <summary>Whether the page has a Range Review. What the rep chose stays in sight if the location has lost its branches since.</summary>
+    internal bool ShowsRangeReview => Hub.Chain is not null || HasRangeChanges;
+
+    private ReviewedRangeDto? FindRange(int id) => Array.Find(Ranges, range => range.Id == id);
+
+    internal string DescribeRange(int id) => FindRange(id)?.FullName ?? "Unavailable Range";
+
     private IEnumerable<Guid> ProductIds =>
         Stock.Select(line => line.ProductId).Union(Order.Select(line => line.ProductId));
 
@@ -525,17 +668,24 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
     {
         if (Channel is not (InPerson or Phone))
             ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
+        if (AsksVisitFor && Channel == InPerson && OneOffId is null && VisitFor != UsualVisit)
+            ModelState.AddModelError(nameof(VisitFor), "Choose what this Call is for.");
 
         if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
             ModelState.AddModelError(
                 nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 &&
+        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && !ChosenOutcomes.Any() && !HasRangeChanges &&
                  (Channel == InPerson ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
             ModelState.AddModelError(
                 nameof(PitchNotes),
-                Channel == InPerson
+                (Channel == InPerson
                     ? "Enter pitch notes or a competitor note, or count a product or tick Low."
-                    : "Enter pitch notes, or add a competitor note or a product.");
+                    : "Enter pitch notes, or add a competitor note or a product.") +
+                (Outcomes.Count > 0 ? " A campaign outcome is enough too." : null) +
+                (AsksRanges ? " A Range change is enough too." : null));
+        if (AddedRanges.Count + RemovedRanges.Count > CallLimits.MaxRangeChanges)
+            ModelState.AddModelError(
+                nameof(AddRangeId), $"Propose up to {CallLimits.MaxRangeChanges} Range changes on one Call.");
 
         for (int i = 0; i < Stock.Count; i++)
         {
@@ -619,23 +769,65 @@ public sealed class RecordCallModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
 
-        if (FollowUpOf is { } followUpOf && Hub.IsAssigned)
+        if (Hub.IsAssigned)
         {
-            ApiCallResult<FollowUpStartDto> start = await ReadAccessAsync(
-                api.GetFollowUpStartAsync(LocationId, followUpOf, cancellationToken));
-            if (start.Value is null)
-                return StaffAccessFilter.Failure(start.StatusCode);
-            Original = start.Value.Original;
-            SuggestOnNewForm(start.Value.NotChecked);
-        }
-        else if (!IsReview && Hub.IsAssigned)
-        {
-            ApiCallResult<SuggestedStockDto> suggested = await ReadAccessAsync(
-                api.GetSuggestedStockAsync(LocationId, cancellationToken));
-            if (suggested.Value is null)
-                return StaffAccessFilter.Failure(suggested.StatusCode);
-            LastCheckedAt = suggested.Value.LastCheckedAt;
-            SuggestOnNewForm(suggested.Value.Items);
+            Task<ApiCallResult<CallCampaignDto[]>> campaignsTask = api.GetCallCampaignsAsync(
+                LocationId, ChosenOutcomes, cancellationToken);
+            Task<ApiCallResult<CallOneOffDto[]>> oneOffsTask = api.GetCallOneOffsAsync(
+                LocationId, OneOffId, cancellationToken);
+            Task<ApiCallResult<ReviewedRangeDto[]>>? rangesTask = ShowsRangeReview
+                ? api.GetReviewedRangesAsync(LocationId, cancellationToken)
+                : null;
+            Task<ApiCallResult<FollowUpStartDto>>? startTask = FollowUpOf is { } followUpOf
+                ? api.GetFollowUpStartAsync(LocationId, followUpOf, cancellationToken)
+                : null;
+            Task<ApiCallResult<SuggestedStockDto>>? suggestedTask = FollowUpOf is null && !IsReview
+                ? api.GetSuggestedStockAsync(LocationId, cancellationToken)
+                : null;
+
+            List<Task> wave2 = [campaignsTask, oneOffsTask];
+            if (rangesTask is not null)
+                wave2.Add(rangesTask);
+            if (startTask is not null)
+                wave2.Add(startTask);
+            if (suggestedTask is not null)
+                wave2.Add(suggestedTask);
+            await Task.WhenAll(wave2);
+
+            ApiCallResult<CallCampaignDto[]> campaigns = RecordAccess(await campaignsTask);
+            if (campaigns.Value is null)
+                return StaffAccessFilter.Failure(campaigns.StatusCode);
+            Campaigns = campaigns.Value;
+
+            ApiCallResult<CallOneOffDto[]> oneOffs = RecordAccess(await oneOffsTask);
+            if (oneOffs.Value is null)
+                return StaffAccessFilter.Failure(oneOffs.StatusCode);
+            OneOffs = oneOffs.Value;
+
+            if (rangesTask is not null)
+            {
+                ApiCallResult<ReviewedRangeDto[]> ranges = RecordAccess(await rangesTask);
+                if (ranges.Value is null)
+                    return StaffAccessFilter.Failure(ranges.StatusCode);
+                Ranges = ranges.Value;
+            }
+
+            if (startTask is not null)
+            {
+                ApiCallResult<FollowUpStartDto> start = RecordAccess(await startTask);
+                if (start.Value is null)
+                    return StaffAccessFilter.Failure(start.StatusCode);
+                Original = start.Value.Original;
+                SuggestOnNewForm(start.Value.NotChecked);
+            }
+            else if (suggestedTask is not null)
+            {
+                ApiCallResult<SuggestedStockDto> suggested = RecordAccess(await suggestedTask);
+                if (suggested.Value is null)
+                    return StaffAccessFilter.Failure(suggested.StatusCode);
+                LastCheckedAt = suggested.Value.LastCheckedAt;
+                SuggestOnNewForm(suggested.Value.Items);
+            }
         }
 
         if (isGet)

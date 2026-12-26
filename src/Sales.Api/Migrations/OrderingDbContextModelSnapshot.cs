@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225120518_AddCustomerPriceTiers";
+    public override string LastMigrationId => "20261226055642_AddRangeDecisions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -552,10 +552,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<decimal>("DiscountPercent")
+                    .HasPrecision(4, 2)
+                    .HasColumnType("decimal(4,2)");
+
+                b.Property<int>("FreePerMonth")
+                    .HasColumnType("int");
+
+                b.Property<int>("FreeRevision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(256)
                     .HasColumnType("nvarchar(256)");
+
+                b.Property<int?>("TravelMinutes")
+                    .HasColumnType("int");
+
+                b.Property<int?>("WorkingDayMinutes")
+                    .HasColumnType("int");
 
                 b.HasKey("Id");
 
@@ -1050,6 +1067,34 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("LocationTypes");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly?>("CycleStart")
+                    .HasColumnType("date");
+
+                b.Property<int?>("EveryWeeks")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId");
+
+                b.ToTable("LocationVisitPlans");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1248,6 +1293,28 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Orders");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.BundleItem", b =>
+            {
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("PromotionId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("BundleItems");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
             {
                 b.Property<int>("CustomerId")
@@ -1261,6 +1328,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TierId");
 
                 b.ToTable("CustomerPriceTiers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchProduct", b =>
+            {
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("PromotionId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("MixAndMatchProducts");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTier", b =>
@@ -1329,6 +1411,183 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.Promotion", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("EndedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateOnly?>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("Shape")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique()
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.ToTable("Promotions", t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+
+                        t.HasCheckConstraint("CK_Promotions_Period", "EndsOn IS NULL OR EndsOn >= StartsOn");
+
+                        t.HasCheckConstraint("CK_Promotions_SpendThreshold", "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
+                    });
+
+                b.HasDiscriminator<string>("Shape").HasValue("Promotion");
+
+                b.UseTphMappingStrategy();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.PromotionCustomer", b =>
+            {
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<int>("CustomerId")
+                    .HasColumnType("int");
+
+                b.HasKey("PromotionId", "CustomerId");
+
+                b.HasIndex("CustomerId");
+
+                b.ToTable("PromotionCustomers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.PromotionPriceTier", b =>
+            {
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TierId")
+                    .HasColumnType("int");
+
+                b.HasKey("PromotionId", "TierId");
+
+                b.HasIndex("TierId");
+
+                b.ToTable("PromotionPriceTiers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
+            {
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("FromQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<decimal>("Price")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.HasKey("ProductId", "Unit", "FromQuantity");
+
+                b.ToTable("QuantityBreaks");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("AbsenceId")
+                    .HasColumnType("int");
+
+                b.Property<string>("CoveringRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("DecidedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int?>("Decision")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ExtendedTo")
+                    .HasColumnType("date");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("WasScheduledOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CoveringRepId");
+
+                b.HasIndex("VisitDueId");
+
+                b.HasIndex("AbsenceId", "VisitDueId")
+                    .IsUnique();
+
+                b.ToTable("AbsenceVisits");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.AgreedRange", b =>
+            {
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("AgreedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("MasterLocationId", "RangeId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("AgreedRanges");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1347,6 +1606,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int");
 
                 b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("OneOffVisitId")
                     .HasColumnType("int");
 
                 b.Property<string>("PitchNotes")
@@ -1372,12 +1634,34 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("LocationId");
 
+                b.HasIndex("OneOffVisitId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
 
                 b.ToTable("Calls");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<int>("OutcomeId")
+                    .HasColumnType("int");
+
+                b.HasKey("CallId", "VisitDueId");
+
+                b.HasIndex("OutcomeId");
+
+                b.HasIndex("VisitDueId");
+
+                b.ToTable("CallOutcomes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
@@ -1403,6 +1687,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProductId");
 
                 b.ToTable("CallStockLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CampaignOutcome", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CampaignId")
+                    .HasColumnType("int");
+
+                b.Property<bool>("CompletesVisit")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("nvarchar(60)");
+
+                b.Property<int>("Position")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CampaignId", "Position")
+                    .IsUnique();
+
+                b.ToTable("CampaignOutcomes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
@@ -1502,6 +1816,80 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("DespatchLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.DueReasonType", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("Colour")
+                    .HasColumnType("int");
+
+                b.Property<int>("Icon")
+                    .HasColumnType("int");
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("DueReasonTypes");
+
+                b.HasData(
+                    new
+                    {
+                        Id = 1,
+                        Colour = 1,
+                        Icon = 1,
+                        IsArchived = false,
+                        Name = "Order deadline",
+                        NormalizedName = "ORDER DEADLINE"
+                    },
+                    new
+                    {
+                        Id = 2,
+                        Colour = 4,
+                        Icon = 2,
+                        IsArchived = false,
+                        Name = "Range launch",
+                        NormalizedName = "RANGE LAUNCH"
+                    },
+                    new
+                    {
+                        Id = 3,
+                        Colour = 3,
+                        Icon = 3,
+                        IsArchived = false,
+                        Name = "Promotion",
+                        NormalizedName = "PROMOTION"
+                    },
+                    new
+                    {
+                        Id = 4,
+                        Colour = 2,
+                        Icon = 4,
+                        IsArchived = false,
+                        Name = "Problem to solve",
+                        NormalizedName = "PROBLEM TO SOLVE"
+                    });
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1569,6 +1957,30 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<bool>("IsFree")
+                    .HasColumnType("bit");
+
+                b.Property<bool>("IsReward")
+                    .HasColumnType("bit");
+
+                b.Property<DateOnly?>("GivenOn")
+                    .HasColumnType("date");
+
+                b.Property<bool>("IsInOffer")
+                    .HasColumnType("bit");
+
+                b.Property<decimal?>("OverridePrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<string>("OverrideReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<decimal?>("PriceBeforeOverride")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
@@ -1584,13 +1996,36 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId");
+                b.HasKey("OrderId", "ProductId", "IsFree", "IsReward");
 
                 var index = b.HasIndex("ProductId");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Quantity", "Unit", "QuantityBeforeRunOut" });
 
                 b.ToTable("LocationOrderLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("Discount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(13, 3)
+                    .HasColumnType("decimal(13,3)");
+
+                b.HasKey("OrderId", "PromotionId");
+
+                b.HasIndex("PromotionId");
+
+                b.ToTable("LocationOrderOffers");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationPosition", b =>
@@ -1646,6 +2081,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("ProductId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<bool>("IsFree")
+                    .HasColumnType("bit");
+
+                b.Property<bool>("IsReward")
+                    .HasColumnType("bit");
+
                 b.Property<decimal>("Quantity")
                     .HasPrecision(9, 3)
                     .HasColumnType("decimal(9,3)");
@@ -1666,11 +2107,33 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.HasKey("OrderId", "ProductId");
+                b.HasKey("OrderId", "ProductId", "IsFree", "IsReward");
 
                 b.HasIndex("ProductId");
 
                 b.ToTable("NotSuppliedLines");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.OfferMatch", b =>
+            {
+                b.Property<int>("OrderId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PromotionId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Quantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.HasKey("OrderId", "PromotionId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("OfferMatches");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
@@ -1691,6 +2154,97 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ReplacementId");
 
                 b.ToTable("OrderReplacements");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.PlannedAbsence", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("ChangedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("ChangedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<int?>("MinutesOff")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId", "EndsOn");
+
+                b.ToTable("PlannedAbsences");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.ProposedRangeChange", b =>
+            {
+                b.Property<int>("ProposalId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<bool?>("IsConfirmed")
+                    .HasColumnType("bit");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("int");
+
+                b.Property<string>("RejectionReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.HasKey("ProposalId", "RangeId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("ProposedRangeChanges");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("DecidedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("DecidedById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CallId")
+                    .IsUnique();
+
+                b.ToTable("RangeProposals");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
@@ -1746,6 +2300,342 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LocationId", "EndsOn");
 
                 b.ToTable("TemporaryClosures");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("Key")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("ReasonTypeId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Key")
+                    .IsUnique();
+
+                b.HasIndex("ReasonTypeId");
+
+                b.ToTable("VisitCampaigns");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("CampaignId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("CancelledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CancelledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("ExtendedFrom")
+                    .HasColumnType("date");
+
+                b.Property<string>("InheritedFromId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<bool>("IsOneOff")
+                    .HasColumnType("bit");
+
+                b.Property<DateOnly?>("KeptDueBy")
+                    .HasColumnType("date");
+
+                b.Property<string>("LeftWithId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.Property<string>("MissedReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<string>("RoutedToId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime?>("ScheduledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateOnly?>("ScheduledOn")
+                    .HasColumnType("date");
+
+                b.Property<int?>("SequenceNumber")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("SettledAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SettledById")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly>("StartsOn")
+                    .HasColumnType("date");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CallId");
+
+                b.HasIndex("InheritedFromId");
+
+                b.HasIndex("LeftWithId");
+
+                b.HasIndex("RoutedToId");
+
+                b.HasIndex("CampaignId", "LocationId")
+                    .IsUnique()
+                    .HasFilter("CampaignId IS NOT NULL");
+
+                b.HasIndex("LocationId", "StartsOn")
+                    .IsUnique()
+                    .HasFilter("IsOneOff = 0");
+
+                b.ToTable("VisitDues");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
+            {
+                b.Property<int>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("CreatedById")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("Key")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int?>("Minutes")
+                    .HasColumnType("int");
+
+                b.Property<string>("Reason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("ReasonTypeId")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("SuggestedOn")
+                    .HasColumnType("date");
+
+                b.HasKey("VisitDueId");
+
+                b.HasIndex("Key")
+                    .IsUnique();
+
+                b.HasIndex("ReasonTypeId");
+
+                b.ToTable("VisitRequests");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>
+            {
+                b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
+
+                b.Property<decimal>("BundlePrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.ToTable(t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+
+                        t.HasCheckConstraint("CK_Promotions_Period", "EndsOn IS NULL OR EndsOn >= StartsOn");
+
+                        t.HasCheckConstraint("CK_Promotions_SpendThreshold", "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
+                    });
+
+                b.HasDiscriminator().HasValue("Bundle");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>
+            {
+                b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
+
+                b.Property<int?>("MaxRepeats")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("RewardPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("RewardProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("RewardQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("RewardUnit")
+                    .HasColumnType("int");
+
+                b.Property<Guid?>("TriggerProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("TriggerQuantity")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int?>("TriggerRangeId")
+                    .HasColumnType("int");
+
+                b.Property<int>("TriggerUnit")
+                    .HasColumnType("int");
+
+                b.HasIndex("RewardProductId");
+
+                b.HasIndex("TriggerProductId");
+
+                b.HasIndex("TriggerRangeId");
+
+                b.ToTable(t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+
+                        t.HasCheckConstraint("CK_Promotions_Period", "EndsOn IS NULL OR EndsOn >= StartsOn");
+
+                        t.HasCheckConstraint("CK_Promotions_SpendThreshold", "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
+                    });
+
+                b.HasDiscriminator().HasValue("BuyXGetY");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchPromotion", b =>
+            {
+                b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
+
+                b.Property<int?>("CategoryId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<decimal>("SetPrice")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<int>("SetQuantity")
+                    .HasColumnType("int");
+
+                b.HasIndex("CategoryId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable(t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+
+                        t.HasCheckConstraint("CK_Promotions_Period", "EndsOn IS NULL OR EndsOn >= StartsOn");
+
+                        t.HasCheckConstraint("CK_Promotions_SpendThreshold", "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
+                    });
+
+                b.HasDiscriminator().HasValue("MixAndMatch");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.SpendThresholdPromotion", b =>
+            {
+                b.HasBaseType("Sales.Api.Features.Pricing.Promotion");
+
+                b.Property<decimal>("MinimumSpend")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<decimal>("OrderDiscount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.ToTable(t =>
+                    {
+                        t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
+
+                        t.HasCheckConstraint("CK_Promotions_MixAndMatch", "Shape <> 'MixAndMatch' OR (SetQuantity IS NOT NULL AND SetPrice IS NOT NULL AND (RangeId IS NULL OR CategoryId IS NULL))");
+
+                        t.HasCheckConstraint("CK_Promotions_OneTrigger", "Shape <> 'BuyXGetY' OR (TriggerProductId IS NULL AND TriggerRangeId IS NOT NULL) OR (TriggerProductId IS NOT NULL AND TriggerRangeId IS NULL)");
+
+                        t.HasCheckConstraint("CK_Promotions_Period", "EndsOn IS NULL OR EndsOn >= StartsOn");
+
+                        t.HasCheckConstraint("CK_Promotions_SpendThreshold", "Shape <> 'SpendThreshold' OR (MinimumSpend IS NOT NULL AND OrderDiscount IS NOT NULL)");
+                    });
+
+                b.HasDiscriminator().HasValue("SpendThreshold");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Catalog.AlternativeBrand", b =>
@@ -2177,6 +3067,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Profile");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.LocationVisitPlan", "LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.PermanentClosure", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Location", null)
@@ -2216,6 +3115,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Town");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.BundleItem", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.BundlePromotion", null)
+                    .WithMany("Items")
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Pricing.CustomerPriceTier", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
@@ -2233,6 +3149,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Customer");
 
                 b.Navigation("Tier");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchProduct", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.MixAndMatchPromotion", null)
+                    .WithMany("Products")
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.PriceTierProduct", b =>
@@ -2254,6 +3187,94 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Tier");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.PromotionCustomer", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.Promotion", null)
+                    .WithMany("Customers")
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Customer");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.PromotionPriceTier", b =>
+            {
+                b.HasOne("Sales.Api.Features.Pricing.Promotion", null)
+                    .WithMany("PriceTiers")
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.PriceTier", "Tier")
+                    .WithMany()
+                    .HasForeignKey("TierId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Tier");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.QuantityBreak", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.AbsenceVisit", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.PlannedAbsence", "Absence")
+                    .WithMany()
+                    .HasForeignKey("AbsenceId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "CoveringRep")
+                    .WithMany()
+                    .HasForeignKey("CoveringRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Absence");
+
+                b.Navigation("CoveringRep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.AgreedRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("MasterLocation");
+
+                b.Navigation("Range");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "FollowUpOf")
@@ -2267,6 +3288,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("OneOffVisitId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
@@ -2278,6 +3304,29 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Location");
 
                 b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CallOutcome", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany("Outcomes")
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.CampaignOutcome", "Outcome")
+                    .WithMany()
+                    .HasForeignKey("OutcomeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", null)
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Outcome");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.CallStockLine", b =>
@@ -2295,6 +3344,15 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.CampaignOutcome", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.VisitCampaign", null)
+                    .WithMany("Outcomes")
+                    .HasForeignKey("CampaignId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.CompetitorNote", b =>
@@ -2399,6 +3457,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
+                    .WithMany("Offers")
+                    .HasForeignKey("OrderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Pricing.Promotion", "Promotion")
+                    .WithMany()
+                    .HasForeignKey("PromotionId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Promotion");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationPosition", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")
@@ -2434,6 +3509,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.OfferMatch", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.LocationOrderOffer", null)
+                    .WithMany("Matches")
+                    .HasForeignKey("OrderId", "PromotionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.OrderReplacement", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -2453,6 +3543,45 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("ReplacementId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.PlannedAbsence", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.ProposedRangeChange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.RangeProposal", null)
+                    .WithMany("Changes")
+                    .HasForeignKey("ProposalId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Range");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", "Call")
+                    .WithOne("RangeProposal")
+                    .HasForeignKey("Sales.Api.Features.Visits.RangeProposal", "CallId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Call");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
@@ -2488,6 +3617,116 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.DueReasonType", "ReasonType")
+                    .WithMany()
+                    .HasForeignKey("ReasonTypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("ReasonType");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitDue", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", null)
+                    .WithMany()
+                    .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitCampaign", null)
+                    .WithMany("Visits")
+                    .HasForeignKey("CampaignId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "InheritedFrom")
+                    .WithMany()
+                    .HasForeignKey("InheritedFromId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "LeftWith")
+                    .WithMany()
+                    .HasForeignKey("LeftWithId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "RoutedTo")
+                    .WithMany()
+                    .HasForeignKey("RoutedToId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("InheritedFrom");
+
+                b.Navigation("LeftWith");
+
+                b.Navigation("RoutedTo");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.DueReasonType", "ReasonType")
+                    .WithMany()
+                    .HasForeignKey("ReasonTypeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", "Visit")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Visits.VisitRequest", "VisitDueId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("ReasonType");
+
+                b.Navigation("Visit");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.BuyXGetYPromotion", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "RewardProduct")
+                    .WithMany()
+                    .HasForeignKey("RewardProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "TriggerProduct")
+                    .WithMany()
+                    .HasForeignKey("TriggerProductId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "TriggerRange")
+                    .WithMany()
+                    .HasForeignKey("TriggerRangeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("RewardProduct");
+
+                b.Navigation("TriggerProduct");
+
+                b.Navigation("TriggerRange");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchPromotion", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.Category", "Category")
+                    .WithMany()
+                    .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("Category");
+
+                b.Navigation("Range");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Catalog.CatalogItem", b =>
             {
                 b.Navigation("BasePrices");
@@ -2520,11 +3759,22 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("PermanentClosures");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Pricing.Promotion", b =>
+            {
+                b.Navigation("Customers");
+
+                b.Navigation("PriceTiers");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 b.Navigation("CompetitorNotes");
 
                 b.Navigation("Orders");
+
+                b.Navigation("Outcomes");
+
+                b.Navigation("RangeProposal");
 
                 b.Navigation("StockLines");
             });
@@ -2547,9 +3797,38 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.Navigation("NotSuppliedLines");
 
+                b.Navigation("Offers");
+
                 b.Navigation("RemovedLines");
 
                 b.Navigation("Replacements");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
+            {
+                b.Navigation("Matches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
+            {
+                b.Navigation("Changes");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
+            {
+                b.Navigation("Outcomes");
+
+                b.Navigation("Visits");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>
+            {
+                b.Navigation("Items");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Pricing.MixAndMatchPromotion", b =>
+            {
+                b.Navigation("Products");
             });
 #pragma warning restore 612, 618
     }

@@ -6,6 +6,8 @@ namespace Sales.Web.Services;
 public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 {
     private const string RepHomePath = "/api/v1/staff/rep/home";
+    private const string RepPlannerPath = "/api/v1/staff/rep/planner";
+    private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
     private const string RepProductsPath = "/api/v1/staff/rep/products";
 
@@ -14,6 +16,66 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <summary>Reads what the signed-in rep has recorded today, and which orders of theirs lost products.</summary>
     internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
+
+    /// <summary>
+    ///     Moves one of the signed-in rep's visits in today's sequence. Sending it again is safe. The answer is 409 when
+    ///     either location is not one of today's visits any more.
+    /// </summary>
+    /// <param name="day">The day that the rep saw.</param>
+    /// <param name="before">The stop to visit right after this one, or null to visit this one last.</param>
+    internal Task<ApiCallResult<SequencedVisitDto>> MoveInSequenceAsync(
+        VisitStop stop, DateOnly day, VisitStop? before, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SequencedVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{stop.LocationId}/sequence"),
+            new { day, stop.OneOffId, beforeId = before?.LocationId, beforeOneOffId = before?.OneOffId },
+            cancellationToken);
+
+    /// <summary>Reads a week of the signed-in rep's planner.</summary>
+    /// <param name="week">Any day of the week, or null for this week.</param>
+    internal Task<ApiCallResult<PlannerDto>> GetPlannerAsync(DateOnly? week, CancellationToken cancellationToken) =>
+        _sender.GetAsync<PlannerDto>(
+            QueryHelpers.AddQueryString(
+                RepPlannerPath,
+                new Dictionary<string, string?> { ["week"] = week?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+            cancellationToken);
+
+    /// <summary>
+    ///     Schedules a visit of the signed-in rep, moves it, or takes it off its day. Sending it again is safe. It is a
+    ///     conflict when the visit is not on the day that they saw, or was made or cancelled since.
+    /// </summary>
+    /// <param name="from">The day that the visit is moved from, or null when it still needs a day.</param>
+    /// <param name="day">The day to visit on, or null for none.</param>
+    /// <param name="isLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
+    internal Task<ApiCallResult<ScheduledVisitDto>> ScheduleVisitAsync(
+        VisitStop stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ScheduledVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/day"),
+            new { from, day, isLateConfirmed, stop.OneOffId },
+            cancellationToken);
+
+    /// <summary>
+    ///     Sets how long a visit on a day takes. The answer is 409 when no visit is on that day any more.
+    /// </summary>
+    /// <param name="minutes">Null for what the visit takes unless the rep says so.</param>
+    internal Task<ApiCallResult<ScheduledVisitDto>> SetVisitDurationAsync(
+        VisitStop stop, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ScheduledVisitDto>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/duration"),
+            new { day, minutes, stop.OneOffId },
+            cancellationToken);
+
+    /// <summary>Reads the visits that the signed-in rep did not make in time, with what they decided about each.</summary>
+    internal Task<ApiCallResult<CycleEndDigestDto>> GetCycleEndDigestAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<CycleEndDigestDto>(RepCycleEndPath, cancellationToken);
+
+    /// <summary>
+    ///     Keeps visits of the signed-in rep overdue or marks them as missed. Sending it again is safe. Visits that are
+    ///     not in their digest any more are skipped.
+    /// </summary>
+    /// <param name="onlyWaiting">Whether to skip the visits that have a decision by now.</param>
+    internal Task<ApiCallResult<SettledVisitsDto>> SettleVisitsAsync(
+        IReadOnlyCollection<VisitSettlementDto> visits, bool onlyWaiting, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SettledVisitsDto>(RepCycleEndPath, new { visits, onlyWaiting }, cancellationToken);
 
     /// <summary>
     ///     Records that the signed-in rep told the customer what was not supplied on an order of theirs. Sending it
@@ -117,8 +179,16 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             new { submissionId, line.ProductId, line.Quantity, line.Unit, replaces },
             cancellationToken);
 
+    /// <summary>Starts an order as <see cref="StartOrderAsync" /> does, with a product that is free of charge.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> StartFreeOrderAsync(
+        int locationId, Guid submissionId, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<ChangedOrderDto>(
+            RepOrdersPath(locationId),
+            new { submissionId, line.ProductId, line.Quantity, line.Unit, isFree = true },
+            cancellationToken);
+
     /// <summary>Puts a product on an order, or changes how much of it is ordered.</summary>
-    /// <param name="seenPrice">The price that the rep was shown, which a product new to a pending order needs.</param>
+    /// <param name="seenPrice">The price that the rep was shown for the quantity, which a product new to a pending order needs.</param>
     /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     internal Task<ApiCallResult<ChangedOrderDto>> SetOrderLineAsync(
         SeenOrder order,
@@ -137,6 +207,42 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
             $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}?state={order.State}",
             cancellationToken);
 
+    /// <summary>
+    ///     Gives a product on an order a lower price, for one. It is a bad request when the price is not lower, or is lower
+    ///     than the rep's discount allowance reaches.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> OverridePriceAsync(
+        SeenOrder order, Guid productId, decimal price, string reason, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override",
+            new { price, reason, state = order.State },
+            cancellationToken);
+
+    /// <summary>Takes back <see cref="OverridePriceAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveOverrideAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/override?state={order.State}",
+            cancellationToken);
+
+    /// <summary>
+    ///     Gives a product free of charge on an order, or changes how much. It is a bad request when the product is not
+    ///     being discontinued, or when it is more than the rep may still give this month.
+    /// </summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> SetFreeLineAsync(
+        SeenOrder order, OrderEntryDto line, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{line.ProductId}/free",
+            new { line.Quantity, line.Unit, state = order.State },
+            cancellationToken);
+
+    /// <summary>Takes back <see cref="SetFreeLineAsync" />. Sending it again is safe.</summary>
+    internal Task<ApiCallResult<ChangedOrderDto>> RemoveFreeLineAsync(
+        SeenOrder order, Guid productId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ChangedOrderDto>(
+            $"{RepOrderPath(order.LocationId, order.OrderId)}/lines/{productId}/free?state={order.State}",
+            cancellationToken);
+
     /// <summary>Cancels a pending order. Cancelling it again is safe.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> CancelOrderAsync(
         int locationId, int orderId, CancellationToken cancellationToken) =>
@@ -149,9 +255,13 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 
     /// <summary>Submits a draft if it is still what the rep reviewed. Submitting it again is safe.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> SubmitOrderAsync(
-        int locationId, int orderId, IReadOnlyList<ReviewedLineDto> lines, CancellationToken cancellationToken) =>
+        int locationId,
+        int orderId,
+        IReadOnlyList<ReviewedLineDto> lines,
+        IReadOnlyList<ReviewedOfferDto> offers,
+        CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<ChangedOrderDto>(
-            $"{RepOrderPath(locationId, orderId)}/submission", new { lines }, cancellationToken);
+            $"{RepOrderPath(locationId, orderId)}/submission", new { lines, offers }, cancellationToken);
 
     /// <summary>Reads what to count at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<SuggestedStockDto>> GetSuggestedStockAsync(
@@ -172,6 +282,41 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                 productIds.Select(id => KeyValuePair.Create("id", (string?)id.ToString()))),
             cancellationToken);
 
+    /// <summary>
+    ///     Reads the campaigns that a call can have an outcome for today, at a location that the signed-in rep has now.
+    /// </summary>
+    /// <param name="chosenIds">The outcomes that the rep chose. The answer has their campaigns even if the visit is not waiting.</param>
+    internal Task<ApiCallResult<CallCampaignDto[]>> GetCallCampaignsAsync(
+        int locationId, IEnumerable<int> chosenIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CallCampaignDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/campaigns"),
+                chosenIds.Select(id => KeyValuePair.Create(
+                    "outcomeId", (string?)id.ToString(CultureInfo.InvariantCulture)))),
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads the single one-off visits that a call can be for today, at a location that the signed-in rep has now.
+    /// </summary>
+    /// <param name="chosenId">The one that the rep chose, or null. The answer has it even if it is not waiting.</param>
+    internal Task<ApiCallResult<CallOneOffDto[]>> GetCallOneOffsAsync(
+        int locationId, int? chosenId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CallOneOffDto[]>(
+            QueryHelpers.AddQueryString(
+                string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/one-offs"),
+                new Dictionary<string, string?> { ["chosenId"] = chosenId?.ToString(CultureInfo.InvariantCulture) }),
+            cancellationToken);
+
+    /// <summary>
+    ///     Reads the Ranges that a call can propose to add or remove, by name, at a location that the signed-in rep has now.
+    ///     There are none unless it is a Master Location.
+    /// </summary>
+    internal Task<ApiCallResult<ReviewedRangeDto[]>> GetReviewedRangesAsync(
+        int locationId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ReviewedRangeDto[]>(
+            string.Create(CultureInfo.InvariantCulture, $"{RepLocationsPath}/{locationId}/reviewed-ranges"),
+            cancellationToken);
+
     /// <summary>Reads what a follow-up to a call starts from, at a location that the signed-in rep owns.</summary>
     internal Task<ApiCallResult<FollowUpStartDto>> GetFollowUpStartAsync(
         int locationId, int callId, CancellationToken cancellationToken) =>
@@ -185,6 +330,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have.</param>
+    /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of a branch by Range, apart from the others.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         int locationId,
         string? search,
@@ -193,7 +339,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         int pages,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
-        int? brandId = null) =>
+        int? brandId = null,
+        bool separateAgreed = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -205,6 +352,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["rangeId"] = rangeId?.ToString(CultureInfo.InvariantCulture),
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
+                    ["separateAgreed"] = separateAgreed ? "true" : "false",
                     ["pages"] = pages.ToString(CultureInfo.InvariantCulture)
                 }),
             cancellationToken);

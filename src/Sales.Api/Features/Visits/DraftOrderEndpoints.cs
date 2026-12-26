@@ -10,16 +10,17 @@ namespace Sales.Api.Features.Visits;
 internal static class DraftOrderEndpoints
 {
     // Unit is the one that the rep saw, so that a quantity never ends up in another unit than they meant.
-    // Replaces is the product that this one is ordered instead of.
+    // Replaces is the product that this one is ordered instead of. IsFree says that the rep gives it free of charge.
     private sealed record StartOrder(
         Guid SubmissionId,
         Guid ProductId,
         decimal Quantity,
         UnitOfMeasure Unit = UnitOfMeasure.Each,
-        Guid? Replaces = null);
+        Guid? Replaces = null,
+        bool IsFree = false);
 
     // State is the one that the rep saw, so that a page showing a draft never changes an order submitted since.
-    // UnitPrice is the price that they saw, and only a product new to a submitted order needs it.
+    // UnitPrice is the price that they saw for the quantity, and only a product new to a submitted order needs it.
     private sealed record SetQuantity(
         decimal Quantity,
         UnitOfMeasure Unit = UnitOfMeasure.Each,
@@ -27,9 +28,20 @@ internal static class DraftOrderEndpoints
         decimal? UnitPrice = null,
         Guid? Replaces = null);
 
-    private sealed record SubmitOrder(ReviewedLine[]? Lines);
+    // Unit and State are the ones that the rep saw, as for a quantity.
+    private sealed record GiveFree(
+        decimal Quantity,
+        UnitOfMeasure Unit = UnitOfMeasure.Each,
+        LocationOrderState State = LocationOrderState.Draft);
 
-    private sealed record ChangedOrder(int Id);
+    // State is the one that the rep saw, as for a quantity.
+    private sealed record OverridePrice(
+        decimal Price, string? Reason, LocationOrderState State = LocationOrderState.Draft);
+
+    // Lines leaves out the free rewards of offers, which Offers says.
+    private sealed record SubmitOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
+
+    private sealed record ChangedOrder(int Id, IReadOnlyList<DraftOrderOffer> LostOffers);
 
     public static void MapDraftOrderEndpoints(this RouteGroupBuilder rep)
     {
@@ -38,6 +50,10 @@ internal static class DraftOrderEndpoints
         orders.MapPost("/", StartAsync);
         orders.MapPut("/{orderId:int}/lines/{productId:guid}", SetLineAsync);
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}", RemoveLineAsync);
+        orders.MapPut("/{orderId:int}/lines/{productId:guid}/override", OverridePriceAsync);
+        orders.MapDelete("/{orderId:int}/lines/{productId:guid}/override", RemoveOverrideAsync);
+        orders.MapPut("/{orderId:int}/lines/{productId:guid}/free", SetFreeLineAsync);
+        orders.MapDelete("/{orderId:int}/lines/{productId:guid}/free", RemoveFreeLineAsync);
         orders.MapPost("/{orderId:int}/submission", SubmitAsync);
         orders.MapPost("/{orderId:int}/cancellation", CancelAsync);
         orders.MapDelete("/{orderId:int}", DeleteAsync);
@@ -60,16 +76,18 @@ internal static class DraftOrderEndpoints
         StartOrder request,
         ClaimsPrincipal user,
         DraftOrderStore store,
-        CancellationToken cancellationToken) =>
-        request.SubmissionId == Guid.Empty
-            ? Problem(nameof(StartOrder.SubmissionId), "Give the order an id.")
-            : Describe(await store.StartAsync(
-                locationId,
-                user.FindFirstValue("sub")!,
-                request.SubmissionId,
-                new OrderEntry(request.ProductId, request.Quantity, request.Unit),
-                request.Replaces,
-                cancellationToken));
+        CancellationToken cancellationToken)
+    {
+        if (request.SubmissionId == Guid.Empty)
+            return Problem(nameof(StartOrder.SubmissionId), "Give the order an id.");
+
+        string repId = user.FindFirstValue("sub")!;
+        var line = new OrderEntry(request.ProductId, request.Quantity, request.Unit);
+        return Describe(request.IsFree
+            ? await store.StartFreeAsync(locationId, repId, request.SubmissionId, line, cancellationToken)
+            : await store.StartAsync(
+                locationId, repId, request.SubmissionId, line, request.Replaces, cancellationToken));
+    }
 
     private static async Task<IResult> SetLineAsync(
         int locationId,
@@ -100,6 +118,69 @@ internal static class DraftOrderEndpoints
         Describe(await store.RemoveLineAsync(
             locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
 
+    private static async Task<IResult> OverridePriceAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        OverridePrice request,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken)
+    {
+        if (!CatalogLimits.IsPrice(request.Price))
+            return Problem(nameof(OverridePrice.Price), "Enter a price above zero, with at most two decimal places.");
+        if (request.Reason?.Trim() is not { Length: > 0 and <= CallLimits.MaxOverrideReasonLength } reason)
+            return Problem(
+                nameof(OverridePrice.Reason), $"Give a reason of up to {CallLimits.MaxOverrideReasonLength} characters.");
+        return Describe(await store.OverridePriceAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            orderId,
+            productId,
+            request.Price,
+            reason,
+            request.State,
+            cancellationToken));
+    }
+
+    private static async Task<IResult> RemoveOverrideAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken,
+        LocationOrderState state = LocationOrderState.Draft) =>
+        Describe(await store.RemoveOverrideAsync(
+            locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
+
+    private static async Task<IResult> SetFreeLineAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        GiveFree request,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken) =>
+        Describe(await store.SetFreeLineAsync(
+            locationId,
+            user.FindFirstValue("sub")!,
+            orderId,
+            new OrderEntry(productId, request.Quantity, request.Unit),
+            request.State,
+            cancellationToken));
+
+    private static async Task<IResult> RemoveFreeLineAsync(
+        int locationId,
+        int orderId,
+        Guid productId,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken,
+        LocationOrderState state = LocationOrderState.Draft) =>
+        Describe(await store.RemoveFreeLineAsync(
+            locationId, user.FindFirstValue("sub")!, orderId, productId, state, cancellationToken));
+
     private static async Task<IResult> SubmitAsync(
         int locationId,
         int orderId,
@@ -110,7 +191,7 @@ internal static class DraftOrderEndpoints
         request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines || lines.Any(line => line is null)
             ? Problem(nameof(SubmitOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.")
             : Describe(await store.SubmitAsync(
-                locationId, user.FindFirstValue("sub")!, orderId, lines, cancellationToken));
+                locationId, user.FindFirstValue("sub")!, orderId, lines, request.Offers, cancellationToken));
 
     private static async Task<IResult> CancelAsync(
         int locationId,
@@ -133,15 +214,25 @@ internal static class DraftOrderEndpoints
 
     private static IResult Describe(DraftOrderResult result) => result.Status switch
     {
-        DraftOrderStatus.Done => Results.Ok(new ChangedOrder(result.OrderId!.Value)),
+        DraftOrderStatus.Done => Results.Ok(new ChangedOrder(result.OrderId!.Value, result.LostOffers ?? [])),
         DraftOrderStatus.NotFound => Results.NotFound(),
         DraftOrderStatus.Closed => Results.Conflict(),
         DraftOrderStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
         DraftOrderStatus.QuantityNotAllowed => Problem(
             nameof(SetQuantity.Quantity),
             $"Enter a quantity up to {CallLimits.MaxOrderQuantity} that fits the product's minimum and step."),
-        DraftOrderStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
+        DraftOrderStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} lines."),
         DraftOrderStatus.LastLine => Problem("Lines", "A submitted order needs at least one product. Cancel it instead."),
+        DraftOrderStatus.PriceNotLower => Problem(
+            nameof(OverridePrice.Price), "Enter less than the line costs now. An override can only lower the price."),
+        DraftOrderStatus.BelowFloor => Problem(
+            nameof(OverridePrice.Price), "The price is lower than your discount allowance reaches."),
+        DraftOrderStatus.InOffer => Problem(
+            nameof(OverridePrice.Price), "The line is part of an offer, which can't be combined with another discount."),
+        DraftOrderStatus.NotDiscontinuing => Problem(
+            nameof(GiveFree.Quantity), "Only a product that is being discontinued can be given free of charge."),
+        DraftOrderStatus.OverFreeAllowance => Problem(
+            nameof(GiveFree.Quantity), "It is more than you may still give free of charge this month."),
         _ => Results.UnprocessableEntity()
     };
 }

@@ -23,7 +23,7 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
         using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice])), browser = site.Browser(rep);
         string orders = $"/rep/locations/{location}/orders", search = $"{orders}?search=Assigned";
         string details = $"/head-office/customers/{customer}", page = $"{details}/price-tiers";
-        Assert.Contains($"{12m:C} each (base price)", await ReadAsync(browser, search));
+        Assert.Contains($"{12m:C} each — base price", await ReadAsync(browser, search));
 
         Assert.Contains("None, so every Location pays the Base Price.", await ReadAsync(office, details));
         Assert.Contains($@"href=""{page}"">Choose Price Tiers</a>", await ReadAsync(office, details));
@@ -43,15 +43,15 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Assigned Deal, Assigned Tier A. They count for every Location.", await ReadAsync(office, details));
 
         string pad = await ReadAsync(browser, search);
-        Assert.Contains($"{8.5m:C} each (tier price)", pad);
-        Assert.Contains($"{9m:C} each (tier price)", pad);
+        Assert.Contains($"{8.5m:C} each — Assigned Deal (better than the Assigned Tier A price {10.8m:C})", pad);
+        Assert.Contains($"{9m:C} each — Assigned Tier A (better than the base price {10m:C})", pad);
         string popover = await ReadAsync(browser, $"{search}&productId={spf30}");
-        Assert.Contains($"<strong>{8.5m:C}</strong> each (tier price, without tax)", popover);
+        Assert.Contains($"<strong>{8.5m:C} each</strong> — Assigned Deal (better than the Assigned Tier A price {10.8m:C})</p>", popover);
         using HttpResponseMessage started = await PostAsync(browser, $"{orders}?handler=Set&productId={spf30}", popover,
             ("SubmissionId", Guid.NewGuid().ToString()), ("OrderQuantity", "2"));
         string order = started.Headers.Location!.OriginalString.Split('?')[0];
         string review = await ReadAsync(browser, $"{order}?tab=review");
-        Assert.Contains($"2 at {8.5m:C} each (tier price): <strong>{17m:C}</strong>", review);
+        Assert.Contains($"2 at {8.5m:C} each — Assigned Deal (better than the Assigned Tier A price {10.8m:C}): <strong>{17m:C}</strong>", review);
 
         // A submitted order keeps its price when the customer loses the tiers.
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{order}?handler=Submit&tab=review", review,
@@ -59,9 +59,9 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
         await AssertStatusAsync(HttpStatusCode.Redirect,
             PostAsync(office, page, preview, ("Replaces", $"{tierA}"), ("Replaces", $"{deal}")));
         Assert.Contains("The Customer has no Price Tiers now", await ReadAsync(office, page));
-        Assert.Contains($"{12m:C} each (base price)", await ReadAsync(browser, search));
+        Assert.Contains($"{12m:C} each — base price", await ReadAsync(browser, search));
         Assert.Contains($"2 at {8.5m:C} each (fixed price)", await ReadAsync(browser, $"{order}?tab=review"));
-        Assert.Contains($"<strong>{8.5m:C}</strong> each (fixed price, without tax)",
+        Assert.Contains($"<strong>{8.5m:C} each</strong> — fixed price</p>",
             await ReadAsync(browser, $"{order}?tab=review&productId={spf30}"));
     }
 
@@ -77,7 +77,7 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
 
         string call = await PostPageAsync(browser, page + "?handler=Order&productId=" + product, html,
             ("Stock[0].ProductId", product.ToString()), ("Stock[0].IsLow", "true"));
-        Assert.Contains($"<strong>{15m:C}</strong> each (tier price, without tax)", call);
+        Assert.Contains($"<strong>{15m:C} each</strong> — Call tier (better than the base price {20m:C})</p>", call);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
             string json = await api.GetStringAsync(
                 $"/api/v1/staff/rep/products{(path[0] == '?' ? "" : "/")}{path}locationId={location}");
             Assert.Contains("\"unitPrice\":20", json);
-            Assert.Contains("\"isTierPrice\":false", json);
+            Assert.Contains("\"tierPrices\":[]", json);
         }
     }
 

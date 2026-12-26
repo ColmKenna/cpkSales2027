@@ -20,7 +20,14 @@ internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items,
 
 /// <summary>A line that was taken off an order at its cut-off, in the unit that it was ordered in.</summary>
 internal sealed record NotSuppliedOrderLine(
-    Guid ProductId, SavedProduct Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason);
+    Guid ProductId, SavedProduct Product, decimal Quantity, UnitOfMeasure Unit, NotSuppliedReason Reason)
+{
+    /// <summary>Whether it was free of charge.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>Whether it was the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
+}
 
 /// <summary>
 ///     A submitted order as Head Office sees it. Only a despatch can be recorded on it, which says which Revision it
@@ -41,7 +48,8 @@ internal sealed record HeadOfficeOrderDetails(
     DateTimeOffset? CutOffAt,
     DespatchWindow? DespatchWindow,
     IReadOnlyList<SavedOrderLine> Lines,
-    IReadOnlyList<NotSuppliedOrderLine> NotSupplied);
+    IReadOnlyList<NotSuppliedOrderLine> NotSupplied,
+    IReadOnlyList<SavedOffer> Offers);
 
 /// <summary>
 ///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
@@ -128,7 +136,16 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 Lines = o.Lines
                     .Select(line => new
                     {
-                        line.ProductId, line.Product.Sku, line.Product.Name, line.Quantity, line.Unit, line.UnitPrice
+                        Ordered = new OrderedLine(
+                            line.ProductId,
+                            line.IsFree,
+                            line.Quantity,
+                            line.Unit,
+                            line.UnitPrice,
+                            line.PriceBeforeOverride,
+                            line.OverrideReason) { IsReward = line.IsReward },
+                        line.Product.Sku,
+                        line.Product.Name
                     })
                     .ToList(),
                 NotSupplied = o.NotSuppliedLines
@@ -137,7 +154,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                         new SavedProduct(line.Product.Sku, line.Product.Name),
                         line.Quantity,
                         line.Unit,
-                        line.Reason))
+                        line.Reason) { IsFree = line.IsFree, IsReward = line.IsReward })
                     .ToList()
             })
             .AsSplitQuery()
@@ -147,6 +164,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
 
         // The order was read first, so a despatch recorded since then makes its revision out of date.
         ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
+        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
         return new HeadOfficeOrderDetails(
             orderId,
@@ -164,23 +182,24 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 : null,
             DespatchWindow.For(order.State, order.Despatched, order.AcceptedAtUtc, submittedAt, calendar.Today),
             [
-                // Submitting an order fixes the price of every line.
                 .. order.Lines
                     .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Sku, StringComparer.Ordinal)
-                    .Select(line => new SavedOrderLine(
-                        line.ProductId,
+                    .ThenBy(line => line.Ordered.DespatchOrder)
+                    .Select(line => SavedOrderLine.From(
+                        line.Ordered,
                         new SavedProduct(line.Sku, line.Name),
-                        line.Quantity,
-                        line.Unit,
-                        line.UnitPrice!.Value,
-                        [.. despatches[line.ProductId]]))
+                        order.Lines.Select(other => other.Ordered),
+                        despatches))
             ],
             [
                 .. order.NotSupplied
                     .OrderBy(line => line.Product.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(line => line.Product.Sku, StringComparer.Ordinal)
-            ]);
+                    .ThenBy(line => line.IsFree)
+                    .ThenBy(line => line.IsReward)
+            ],
+            SavedOffer.FromAll(offers, maySee: _ => true, [.. order.Lines.Select(line => line.Ordered)]));
     }
 
     private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()

@@ -10,10 +10,11 @@
     [
         (OrderEntryModel.PadTab, "Order Pad"),
         (OrderEntryModel.LowTab, $"Low ({lowCount})"),
-        (OrderEntryModel.ReviewTab, $"Review order ({Model.Order.Lines.Length})")
+        (OrderEntryModel.ReviewTab, $"Review order ({Model.OwnLines.Length})")
     ];
     bool isPending = Model.Order.IsPending;
     bool isEmpty = Model.Order.Lines.Length == 0;
+    int productCount = Model.Order.Lines.DistinctBy(line => line.ProductId).Count();
     string giveUp = isPending ? "Cancel Order" : "Delete Order";
 
     // Nothing can be done with an empty draft except to delete it or to add products.
@@ -22,15 +23,58 @@
 }
 
 @functions {
-    // The button that opens the popover, which says what is on the order already. A product that cannot be ordered
-    // has it only to change what is there.
-    private async Task WriteQuantityButtonAsync(RepProductDto product)
+    // The buttons that open the popovers, which say what is on the order already. A product that cannot be ordered has
+    // them only to change what is there.
+    private async Task WriteQuantityButtonsAsync(RepProductDto product)
     {
         string? quantity = Model.FindLine(product.Id)?.QuantityText;
-        if (quantity is null && !product.IsOrderable)
+        <div class="actions">
+            @if (quantity is not null || product.IsOrderable)
+            {
+                <a class="btn btn-secondary" id="order-link-@product.Id" asp-page="./OrderEntry" asp-all-route-data="Model.Here(product.Id)"
+                   aria-label="@(quantity is null ? $"Add to order: {product.Name}" : $"On order ({quantity}): {product.Name}, change quantity")">@(quantity is null ? "Add to order" : $"On order ({quantity})")</a>
+            }
+            @{ await WriteFreeButtonAsync(product); }
+        </div>
+    }
+
+    // One list on the order pad. The first product that "Show more products" adds is found by its place in the list.
+    private async Task WriteProductsAsync(RepProductDto[] products, bool hasMore, string idPrefix, string? rangeName = null)
+    {
+        <ul class="products" role="list">
+            @for (int i = 0; i < products.Length; i++)
+            {
+                RepProductDto product = products[i];
+                <li id="product-@product.Id">
+                    <div id="@idPrefix-@i">
+                        <strong>@product.Name</strong> @product.Sku
+                        <partial name="_LinePrice" model="Model.PriceOnOrder(product)" />
+                        <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
+                        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
+                    </div>
+                    @{ await WriteQuantityButtonsAsync(product); }
+                    <partial name="_Replacements" model="Model.ListReplacements(product)" />
+                </li>
+            }
+        </ul>
+        @if (hasMore && Model.Pages < CallLimits.MaxProductPages)
+        {
+            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
+               asp-fragment="@idPrefix-@products.Length" aria-label="@(rangeName is null ? null : $"Show more products in {rangeName}")">Show more products</a>
+        }
+    }
+
+    private static string CountProducts(int count, bool hasMore) =>
+        hasMore ? $"Showing the first {count} products" : count == 1 ? "1 product" : $"{count} products";
+
+    private async Task WriteFreeButtonAsync(RepProductDto product)
+    {
+        if (!Model.CanGiveFree(product))
             return;
-        <a class="btn btn-secondary" id="order-link-@product.Id" asp-page="./OrderEntry" asp-all-route-data="Model.Here(product.Id)"
-           aria-label="@(quantity is null ? $"Add to order: {product.Name}" : $"On order ({quantity}): {product.Name}, change quantity")">@(quantity is null ? "Add to order" : $"On order ({quantity})")</a>
+        string? quantity = Model.FindFreeLine(product.Id)?.QuantityText;
+        <a class="btn btn-secondary" id="free-link-@product.Id" asp-page="./OrderEntry" asp-all-route-data="Model.Here()"
+           asp-route-freeFor="@product.Id"
+           aria-label="@(quantity is null ? $"Give free: {product.Name}" : $"Free ({quantity}): {product.Name}, change quantity")">@(quantity is null ? "Give free" : $"Free ({quantity})")</a>
     }
 }
 
@@ -59,7 +103,7 @@
 {
     <section class="card" aria-labelledby="confirm-heading">
         <h2 id="confirm-heading">@(isPending ? "Cancel" : "Delete") Order @Model.OrderId?</h2>
-        <p>@(isEmpty ? "There are no products on this Order." : Model.Order.Lines.Length == 1 ? "It has 1 product." : $"It has {Model.Order.Lines.Length} products.")
+        <p>@(isEmpty ? "There are no products on this Order." : productCount == 1 ? "It has 1 product." : $"It has {productCount} products.")
             @(isPending ? "Nothing on it will be supplied." : "") You can't undo this.</p>
         <form method="post" class="actions" asp-page="./OrderEntry" asp-page-handler="@(isPending ? "Cancel" : "Delete")"
               asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)">
@@ -87,6 +131,7 @@
            aria-current="@(Model.Tab == id ? "page" : null)">@text</a>
     }
 </nav>
+<partial name="_DraftOffers" model="Model" />
 @if (Model.Found is { } found)
 {
     <section class="card">
@@ -138,29 +183,34 @@
             }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
-        <p role="status">@(found.Items.Length == 0
-                ? string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'"
-            : found.HasMore ? $"Showing the first {found.Items.Length} products."
-            : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
-        <ul class="products" role="list">
-            @for (int i = 0; i < found.Items.Length; i++)
-            {
-                RepProductDto product = found.Items[i];
-                <li id="product-@product.Id">
-                    <div id="found-@i">
-                        <strong>@product.Name</strong> @product.Sku
-                        <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit) (@product.PriceKind)</div>
-                        <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
-                    </div>
-                    @{ await WriteQuantityButtonAsync(product); }
-                    <partial name="_Replacements" model="Model.ListReplacements(product)" />
-                </li>
-            }
-        </ul>
-        @if (found.HasMore && Model.Pages < CallLimits.MaxProductPages)
+        @foreach (AgreedProductsDto range in Model.AgreedSections)
         {
-            <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(pages: Model.Pages + 1)"
-               asp-fragment="found-@found.Items.Length">Show more products</a>
+            <details class="agreed-products" id="agreed-@range.RangeId" open>
+                <summary>
+                    <h3>@range.Name</h3>
+                    <span>Agreed Range · @CountProducts(range.Items.Length, range.HasMore)</span>
+                </summary>
+                @if (range.Items.Length == 0)
+                {
+                    <p>Its products are listed above or can't be ordered now.</p>
+                }
+                else
+                {
+                    await WriteProductsAsync(range.Items, range.HasMore, $"agreed-{range.RangeId}", range.Name);
+                }
+            </details>
+        }
+        @if (Model.AgreedSections.Length > 0)
+        {
+            <h3>Other products</h3>
+        }
+        <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.HasMore)
+            : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
+            : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
+        @{ await WriteProductsAsync(found.Items, found.HasMore, "found"); }
+        @if (Model.AgreedSections.Length > 0 && !Model.IsNarrowed)
+        {
+            <script src="~/js/agreed-products.js" asp-append-version="true" defer></script>
         }
     </section>
 }
@@ -182,7 +232,7 @@ else if (Model.Tab == OrderEntryModel.LowTab)
             <ul class="products" role="list">
                 @foreach (LowProductDto item in low.Items)
                 {
-                    string? quantity = Model.FindLine(item.Product.Id)?.QuantityText;
+                    string? quantity = Model.DescribeQuantity(item.Product.Id);
                     string? replacedBy = quantity is null ? Model.DescribeReplacements(item) : null;
                     bool cannotAdd = quantity is null && replacedBy is null && !item.Product.IsOrderable;
                     <li id="product-@item.Product.Id">
@@ -195,9 +245,14 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                             @if (!cannotAdd)
                             {
                                 <div>@(quantity is not null ? $"Added ({quantity})" : replacedBy is not null ? $"Replaced ({replacedBy})" : item.WasRemoved ? "Removed" : "Not added")</div>
+                                @if (item.Product.IsOrderable || Model.FindLine(item.Product.Id) is not null)
+                                {
+                                    <partial name="_LinePrice" model="Model.PriceOnOrder(item.Product)" />
+                                }
+                                <partial name="_BreakPrompt" model="Model.PriceDraftLine(item.Product)" />
                             }
                         </div>
-                        @{ await WriteQuantityButtonAsync(item.Product); }
+                        @{ await WriteQuantityButtonsAsync(item.Product); }
                         <partial name="_Replacements" model="Model.ListReplacements(item.Product)" />
                     </li>
                 }
@@ -215,21 +270,57 @@ else if (!isEmpty || !isConfirming)
         }
         else
         {
-            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity);
+            bool isBlocked = !isPending && Model.Order.Lines.Any(line => line.Product is null || line.NeedsNewQuantity || line.NeedsNewPrice);
             <ul class="products" role="list">
                 @foreach (DraftOrderLineDto line in Model.Order.Lines)
                 {
                     string name = line.Product?.Name ?? "Unavailable product";
-                    <li id="product-@line.ProductId">
+                    if (line.IsReward)
+                    {
+                        <li id="reward-@line.ProductId">
+                            <div>
+                                <strong>@name</strong> @line.Product?.Sku
+                                <div class="source">@line.QuantityText free with an offer: <strong>@(0m.ToString("C"))</strong></div>
+                            </div>
+                        </li>
+                        continue;
+                    }
+                    <li id="@(line.IsFree ? "free" : "product")-@line.ProductId">
                         <div>
                             <strong>@name</strong> @line.Product?.Sku
-                            @if (line is { UnitPrice: { } price, Total: { } total })
+                            @if (line.IsFree)
                             {
-                                <div class="source">@line.QuantityText at @Units.RateText(price, line.Unit) (@(isPending ? OrderEntryModel.FixedPriceKind : line.Product?.PriceKind)): <strong>@total.ToString("C")</strong></div>
+                                <div class="source">@line.QuantityText free of charge: <strong>@(0m.ToString("C"))</strong></div>
+                            }
+                            else if (!isPending && line is { Product: { } priced, Total: not null })
+                            {
+                                <partial name="_LinePrice" model="Model.PriceOnOrder(priced)" />
+                                <partial name="_BreakPrompt" model="Model.PriceDraftLine(priced)" />
+                            }
+                            else if (line.Total is { } total)
+                            {
+                                <div class="source">@OrderEntryModel.DescribeFixedPrice(line): <strong>@total.ToString("C")</strong></div>
+                                <partial name="_LineOffers" model="Model.DescribeOffers(line)" />
                             }
                             else
                             {
                                 <div class="source">Quantity: @line.QuantityText</div>
+                            }
+                            @if (line.Override is { } lower)
+                            {
+                                <div class="source override-reason">Reason for @lower.Price.ToString("C"): @lower.Reason@(line.IsInOffer ? ". Not used while the product is part of an offer." : lower.Price >= line.ResolvedPrice ? ". Not used, because the price is no higher without it." : null)</div>
+                            }
+                            @if (line.IsInOffer && Model.Order.DiscountPercent > 0m)
+                            {
+                                <div class="source">@DraftOrderLineDto.InOfferText</div>
+                            }
+                            @if (line is { NeedsNewPrice: true, CanLowerPrice: true })
+                            {
+                                <div class="field-validation-error">Your discount allowance goes down to @Units.RateText(line.FloorPrice!.Value, line.Unit) on this now. Choose Price Override to change or remove your price.</div>
+                            }
+                            else if (line.NeedsNewPrice)
+                            {
+                                <div class="field-validation-error">Your discount allowance doesn't cover this price any more. Choose Price Override to remove it.</div>
                             }
                             @if (line.Product is null)
                             {
@@ -245,11 +336,17 @@ else if (!isEmpty || !isConfirming)
                             }
                             else if (line is { NeedsNewQuantity: true, Product: { } changed })
                             {
-                                <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.</div>
+                                <div class="field-validation-error">Now sold @(changed.Measure.IsEach ? "as Each, " : null)@changed.Measure.RuleText. Choose Change to enter the quantity again.@(line.Override is not null && changed.Measure.Unit != line.Unit ? " That removes your Price Override." : null)</div>
                             }
                             @if (line.Product is { IsOrderable: true } onSale)
                             {
                                 <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(onSale)" />
+                                @if (line.IsFree && !onSale.IsDiscontinuing)
+                                {
+                                    <div class="source">@(line.NeedsNewQuantity
+                                        ? "Remove it, because the product isn't being discontinued now."
+                                        : "You can only lower this or remove it, because the product isn't being discontinued now.")</div>
+                                }
                             }
                             @if (line.UsualQuantity is { } usual)
                             {
@@ -257,18 +354,46 @@ else if (!isEmpty || !isConfirming)
                             }
                         </div>
                         <div class="actions">
-                            @if (line.Product is { } sold && (sold.IsOrderable || !line.NeedsNewQuantity))
+                            @if (line.IsFree)
+                            {
+                                @if (line.Product is { } given && (given.IsDiscontinuing || !line.NeedsNewQuantity))
+                                {
+                                    <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)"
+                                       asp-route-freeFor="@line.ProductId" aria-label="Change free quantity: @name">Change</a>
+                                }
+                            }
+                            else if (line.Product is { } sold && (sold.IsOrderable || !line.NeedsNewQuantity))
                             {
                                 <a class="btn btn-secondary" asp-page="./OrderEntry" asp-all-route-data="Model.Here(line.ProductId)"
                                    aria-label="Change quantity: @name">Change</a>
                             }
-                            <form method="post" asp-page="./OrderEntry" asp-page-handler="Remove"
-                                  asp-all-route-data="Model.Here(line.ProductId)">
-                                <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
-                                <button class="btn btn-secondary" type="submit" aria-label="Remove from order: @name">Remove</button>
-                            </form>
+                            @if (line.CanOverride)
+                            {
+                                <a class="btn btn-secondary" id="override-link-@line.ProductId" asp-page="./OrderEntry" asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)"
+                                   asp-route-priceFor="@line.ProductId" aria-label="Price Override: @name">Price Override</a>
+                            }
+                            @if (line is { IsFree: false, Product: { } ending } && Model.FindFreeLine(line.ProductId) is null)
+                            {
+                                await WriteFreeButtonAsync(ending);
+                            }
+                            @if (line.IsFree)
+                            {
+                                <form method="post" asp-page="./OrderEntry" asp-page-handler="RemoveFree"
+                                      asp-all-route-data="Model.AtTab(OrderEntryModel.ReviewTab)" asp-route-freeFor="@line.ProductId">
+                                    <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
+                                    <button class="btn btn-secondary" type="submit" aria-label="Remove free of charge: @name">Remove</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <form method="post" asp-page="./OrderEntry" asp-page-handler="Remove"
+                                      asp-all-route-data="Model.Here(line.ProductId)">
+                                    <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
+                                    <button class="btn btn-secondary" type="submit" aria-label="Remove from order: @name">Remove</button>
+                                </form>
+                            }
                         </div>
-                        @if (line.Product is { } replaced)
+                        @if (line is { IsFree: false, Product: { } replaced })
                         {
                             <partial name="_Replacements" model="Model.ListReplacements(replaced)" />
                         }
@@ -285,21 +410,48 @@ else if (!isEmpty || !isConfirming)
                 {
                     <p>Change the quantity of the products that are now sold differently, or remove them, before you submit the Order.</p>
                 }
+                @if (Model.Order.Lines.Any(line => line.NeedsNewPrice))
+                {
+                    <p>Change or remove the prices that your discount allowance doesn't cover before you submit the Order.</p>
+                }
             }
             else
             {
+                @if (Model.AppliedOffers.Sum(offer => offer.Discount) is > 0m and var discount)
+                {
+                    <p>Taken off by offers: <strong>@discount.ToString("C")</strong></p>
+                }
                 <p class="order-total">Total without tax: <strong>@Model.Total.ToString("C")</strong></p>
+            }
+            @if (Model.Order.DiscountPercent == 0m)
+            {
+                <p class="source">You have no discount allowance, so you can't lower a price. A Sales Manager can give you one.</p>
+            }
+            @if (Model.Order.FreePerMonth > 0)
+            {
+                <p class="source" id="free-remaining">You can give @Units.Format(Model.Order.FreeRemaining) more free of charge this month, out of @Model.Order.FreePerMonth. Only products that are being discontinued can be free.</p>
+            }
+            else if (Model.Order.Lines.Any(line => line.Product is { IsDiscontinuing: true }))
+            {
+                <p class="source" id="free-remaining">You have no allowance to give products free of charge. A Sales Manager can give you one.</p>
             }
             @if (!isBlocked && !isPending)
             {
-                <p>Submitting fixes these prices. The Order is then Pending, and you can edit or cancel it until the next order cut-off, on @Model.Order.CutOffText.</p>
+                <p>Submitting fixes these prices@(Model.AppliedOffers.Length > 0 ? " and offers" : null). The Order is then Pending, and you can edit or cancel it until the next order cut-off, on @Model.Order.CutOffText.</p>
                 <form method="post" asp-page="./OrderEntry" asp-page-handler="Submit" asp-all-route-data="Model.Here()">
-                    @for (int i = 0; i < Model.Order.Lines.Length; i++)
+                    @for (int i = 0; i < Model.OwnLines.Length; i++)
                     {
-                        DraftOrderLineDto line = Model.Order.Lines[i];
+                        DraftOrderLineDto line = Model.OwnLines[i];
                         <input type="hidden" name="Reviewed[@i].ProductId" value="@line.ProductId" />
                         <input type="hidden" name="Reviewed[@i].Quantity" value="@Units.Format(line.Quantity)" />
-                        <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.Product!.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
+                        <input type="hidden" name="Reviewed[@i].UnitPrice" value="@line.UnitPrice!.Value.ToString(CultureInfo.InvariantCulture)" />
+                    }
+                    @for (int i = 0; i < Model.AppliedOffers.Length; i++)
+                    {
+                        DraftOrderOfferDto offer = Model.AppliedOffers[i];
+                        <input type="hidden" name="ReviewedOffers[@i].PromotionId" value="@offer.PromotionId" />
+                        <input type="hidden" name="ReviewedOffers[@i].Quantity" value="@Units.Format(offer.Quantity)" />
+                        <input type="hidden" name="ReviewedOffers[@i].Discount" value="@offer.Discount.ToString(CultureInfo.InvariantCulture)" />
                     }
                     <button class="btn btn-primary" type="submit">Submit Order</button>
                 </form>
@@ -320,6 +472,12 @@ else if (!isEmpty || !isConfirming)
             <input type="hidden" asp-for="SubmissionId" />
             <input type="hidden" name="WasPending" value="@(isPending ? "true" : "false")" />
             <input type="hidden" name="SeenPrice" value="@popover.Product.UnitPrice.ToString(CultureInfo.InvariantCulture)" />
+            @for (int i = 0; i < popover.Product.Breaks.Length; i++)
+            {
+                PriceStepDto step = popover.Product.Breaks[i];
+                <input type="hidden" name="SeenBreaks[@i].FromQuantity" value="@Units.Format(step.FromQuantity)" />
+                <input type="hidden" name="SeenBreaks[@i].Price" value="@step.Price.ToString(CultureInfo.InvariantCulture)" />
+            }
             <partial name="_QuantityPopover" model="popover" />
             <div class="actions">
                 <button class="btn btn-primary" type="submit">@(Model.FindLine(popover.Product.Id) is null ? "Add to order" : "Change quantity")</button>
@@ -329,4 +487,12 @@ else if (!isEmpty || !isConfirming)
         </form>
     </dialog>
     <script src="~/js/popover.js" asp-append-version="true" defer></script>
+}
+@if (Model.Free is not null)
+{
+    <partial name="_GiveFree" model="Model" />
+}
+@if (Model.PriceLine is not null)
+{
+    <partial name="_PriceOverride" model="Model" />
 }

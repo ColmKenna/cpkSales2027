@@ -65,6 +65,22 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
             string.Create(CultureInfo.InvariantCulture, $"{ProductsPath}/{productId}/scheduled-prices/{startsOn:yyyy-MM-dd}"),
             cancellationToken);
 
+    /// <summary>
+    ///     Adds a quantity break. Answers 412 when the product is not sold by the unit now, 409 when it has a break from
+    ///     this quantity already, and 400 when the quantity is not above the least that can be ordered.
+    /// </summary>
+    internal Task<ApiCallResult<QuantityBreakDto>> AddQuantityBreakAsync(
+        Guid productId, decimal fromQuantity, decimal price, string unit, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<QuantityBreakDto>(
+            $"{ProductsPath}/{productId}/quantity-breaks", new { fromQuantity, price, unit }, cancellationToken);
+
+    /// <summary>Removes a quantity break. One that is gone already is not found.</summary>
+    internal Task<ApiCallResult<RemovedQuantityBreakDto>> RemoveQuantityBreakAsync(
+        Guid productId, decimal fromQuantity, string unit, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<RemovedQuantityBreakDto>(
+            $"{ProductsPath}/{productId}/quantity-breaks/{Units.Format(fromQuantity)}?unit={Uri.EscapeDataString(unit)}",
+            cancellationToken);
+
     /// <summary>Changes how a product is sold. Orders already submitted keep their unit.</summary>
     internal Task<ApiCallResult<CatalogItemDto>> SetMeasureAsync(
         Guid productId, MeasureDto measure, CancellationToken cancellationToken) =>

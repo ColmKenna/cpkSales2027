@@ -3,6 +3,7 @@
 @model Sales.Web.Pages.Staff.Rep.HomeModel
 @{
     ViewData["Title"] = "Rep home";
+    TodaysVisitDto[] planned = Model.Home.Today.Visits;
 }
 
 <p class="eyebrow">Field salesperson</p>
@@ -54,14 +55,93 @@
         </details>
     </section>
 }
-<section class="card">
+@if (Model.Home.CycleDecisions > 0)
+{
+    <section class="card">
+        <h2>Cycle End Digest</h2>
+        <p><strong>@(Model.Home.CycleDecisions == 1 ? "1 visit was" : $"{Model.Home.CycleDecisions} visits were") not made in time.</strong> Keep them overdue or mark them as missed.</p>
+        <a class="btn btn-primary" asp-page="./CycleEnd">Open digest</a>
+    </section>
+}
+<section class="card" id="today">
     <h2>Today</h2>
     <p>
         <time datetime="@Model.Home.Today.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Model.Home.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</time>
     </p>
+    @if (planned.Length == 0)
+    {
+        <p>You have no visits scheduled for today.</p>
+    }
+    else if (planned.Length > 1)
+    {
+        <p>Use Move up and Move down to choose your visit sequence<span id="drag-help" hidden>, or drag a visit to its place</span>.</p>
+    }
+    @if (Model.NotMoved is not null)
+    {
+        <div class="alert alert-error planner-message" role="alert">@Model.NotMoved</div>
+    }
+    @if (Model.Moved is not null)
+    {
+        <div class="alert alert-success planner-message" id="visit-moved" role="status">@Model.Moved</div>
+    }
+    <div class="towns" id="visit-sequence">
+        @foreach (TownStop town in Model.Home.Today.Towns)
+        {
+            <h3>@town.Town.Name, @town.Town.County</h3>
+            <ol class="visits" role="list">
+                @for (int i = 0; i < town.Visits.Count; i++)
+                {
+                    TodaysVisitDto visit = town.Visits[i];
+                    int number = town.FirstNumber + i;
+                    bool canMove = planned.Length > 1 && visit.MadeAt is null;
+                    <li id="@HomeModel.VisitId(visit.Stop)" data-visit="@visit.Stop" draggable="@(canMove ? "true" : null)">
+                        @(number). <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                        <div>@visit.Customer</div>
+                        @if (visit.RoleText is { } role)
+                        {
+                            <div><strong>@role</strong></div>
+                        }
+                        @if (visit.DescribeMade(Model.Home.Today.Date) is { } made)
+                        {
+                            <div><strong>Done</strong> @made</div>
+                        }
+                        else
+                        {
+                            <div>Visit due: @visit.Due.DeadlineText</div>
+                        }
+                        <partial name="_OneOff" model="visit.Due.OneOff" />
+                        @foreach (CampaignDto campaign in visit.Campaigns)
+                        {
+                            <partial name="_Campaign" model="campaign" />
+                        }
+                        @if (visit.Activity is { } activity)
+                        {
+                            <partial name="_RecordedActivity" model="activity" />
+                        }
+                        @if (canMove)
+                        {
+                            <form method="post" class="actions">
+                                <input type="hidden" name="stop" value="@visit.Stop" />
+                                <input type="hidden" name="day" value="@PlannerModel.Iso(Model.Home.Today.Date)" />
+                                <button type="submit" class="btn btn-secondary" name="before" id="@HomeModel.MoveId(visit.Stop, isUp: true)"
+                                        asp-page-handler="Sequence" asp-route-isUp="true"
+                                        value="@(number > 1 ? planned[number - 2].Stop : null)" disabled="@(number == 1)"
+                                        aria-label="Move up @visit.Name">Move up</button>
+                                <button type="submit" class="btn btn-secondary" name="before" id="@HomeModel.MoveId(visit.Stop, isUp: false)"
+                                        asp-page-handler="Sequence" asp-route-isUp="false"
+                                        value="@(number + 1 < planned.Length ? planned[number + 1].Stop : null)" disabled="@(number == planned.Length)"
+                                        aria-label="Move down @visit.Name">Move down</button>
+                            </form>
+                        }
+                    </li>
+                }
+            </ol>
+        }
+    </div>
+    <h3>@(Model.Home.Today.Visits.Length == 0 ? "Calls and Orders" : "Other Calls and Orders")</h3>
     @if (Model.Home.Today.Activities.Length == 0)
     {
-        <p>You have no Calls or Orders today.</p>
+        <p>You have no @(Model.Home.Today.Visits.Length == 0 ? null : "other ")Calls or Orders today.</p>
     }
     else
     {
@@ -71,28 +151,83 @@
                 <li>
                     <time datetime="@activity.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@activity.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
                     <div>
-                        <h3><a asp-page="./LocationHub" asp-route-locationId="@activity.LocationId">@activity.Location</a></h3>
+                        <h4><a asp-page="./LocationHub" asp-route-locationId="@activity.LocationId">@activity.Location</a></h4>
                         <p>@activity.Customer, @activity.Town</p>
-                        @if (activity.CallId is { } callId)
-                        {
-                            <p>
-                                @activity.CallText
-                                <a asp-page="./SavedCall" asp-route-locationId="@activity.LocationId" asp-route-callId="@callId"
-                                   aria-label="View Call at @activity.Location">View Call</a>
-                            </p>
-                        }
-                        @foreach (RecordedOrderDto order in activity.Orders)
-                        {
-                            <partial name="_RecordedOrder"
-                                     model="new RecordedOrderRow(activity.LocationId, order, order.DescribeAction(canDraft: true))" />
-                        }
+                        <partial name="_RecordedActivity" model="activity" />
                     </div>
                 </li>
             }
         </ol>
     }
 </section>
-<section class="card">
-    <h2>Visits</h2>
-    <p>Scheduled visits are not available yet.</p>
+@if (Model.Home.Covering.Length > 0)
+{
+    <section class="card">
+        <h2>Covering for other reps</h2>
+        <p>These Locations are open to you while you cover. Choose the days in your <a asp-page="./Planner">Planner</a>.</p>
+        <ul class="visits" role="list">
+            @foreach (CoveredVisitDto visit in Model.Home.Covering)
+            {
+                <li>
+                    <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                    <div>@visit.Customer, @visit.Town</div>
+                    <div><strong>@RepCoverDto.Describe(visit.ForRepName)</strong> until @VisitDueDto.Format(visit.CoverEndsOn)</div>
+                    <div>Visit due: @visit.Due.DeadlineText · @visit.DayText</div>
+                    <partial name="_Campaign" model="visit.Due.Campaign" />
+                    <partial name="_OneOff" model="visit.Due.OneOff" />
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (Model.Home.Left.Length > 0)
+{
+    <section class="card">
+        <h2>@RepHandoverDto.FinishVisit</h2>
+        <p>These Locations went to someone else, but the open visit is still yours. Choose the days in your <a asp-page="./Planner">Planner</a>.</p>
+        <ul class="visits" role="list">
+            @foreach (LeftVisitDto visit in Model.Home.Left)
+            {
+                <li>
+                    <a asp-page="./LocationHub" asp-route-locationId="@visit.LocationId">@visit.Location</a>
+                    <div>@visit.Customer, @visit.Town</div>
+                    <div>@RepHandoverDto.DescribeOwner(visit.OwnerName)</div>
+                    <div>Visit due: @visit.Due.DeadlineText · @visit.DayText</div>
+                    <partial name="_Campaign" model="visit.Due.Campaign" />
+                    <partial name="_OneOff" model="visit.Due.OneOff" />
+                </li>
+            }
+        </ul>
+    </section>
+}
+<section class="card" id="upcoming">
+    <h2>Overdue and due soon</h2>
+    @if (Model.Home.Upcoming.Length == 0)
+    {
+        <p>No @(Model.Home.Today.Visits.Length == 0 ? null : "other ")visits are overdue or due within @VisitPlanRules.DueSoonDays days.</p>
+    }
+    @foreach (IGrouping<string, UpcomingVisitDto> group in Model.Home.Upcoming.GroupBy(visit => visit.DescribeUrgency(Model.Home.Today.Date)).OrderBy(group => group.First().IsForLater(Model.Home.Today.Date)))
+    {
+        UpcomingVisitDto[] visits = [.. group];
+        <h3>@group.Key (@visits.Length)</h3>
+        <partial name="_UpcomingVisits" model="visits[..Math.Min(visits.Length, HomeModel.FirstVisits)]" />
+        @if (visits.Length > HomeModel.FirstVisits)
+        {
+            <details>
+                <summary>Show @(visits.Length - HomeModel.FirstVisits) more</summary>
+                <partial name="_UpcomingVisits" model="visits[HomeModel.FirstVisits..]" />
+            </details>
+        }
+    }
+    <p class="actions"><a class="btn btn-secondary" asp-page="./Planner">Open Planner</a></p>
 </section>
+@if (planned.Length > 1)
+{
+    @* The script fills this in when a visit is dropped in another place. *@
+    <form method="post" id="dropped-visit" hidden asp-page-handler="Sequence">
+        <input type="hidden" name="stop" />
+        <input type="hidden" name="day" value="@PlannerModel.Iso(Model.Home.Today.Date)" />
+        <input type="hidden" name="before" />
+    </form>
+    <script src="~/js/visit-sequence.js" asp-append-version="true" defer></script>
+}
