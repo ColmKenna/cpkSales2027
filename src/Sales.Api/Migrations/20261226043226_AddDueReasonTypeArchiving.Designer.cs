@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226042857_CoverLocationHistoryQueries")]
-partial class _20261226042857_CoverLocationHistoryQueries
+[Migration("20261226043226_AddDueReasonTypeArchiving")]
+partial class _20261226043226_AddDueReasonTypeArchiving
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1612,16 +1612,14 @@ partial class _20261226042857_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -1812,12 +1810,24 @@ partial class _20261226042857_CoverLocationHistoryQueries
                 b.Property<int>("Icon")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(50)
                     .HasColumnType("nvarchar(50)");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
 
                 b.ToTable("DueReasonTypes");
 
@@ -1827,28 +1837,36 @@ partial class _20261226042857_CoverLocationHistoryQueries
                         Id = 1,
                         Colour = 1,
                         Icon = 1,
-                        Name = "Order deadline"
+                        IsArchived = false,
+                        Name = "Order deadline",
+                        NormalizedName = "ORDER DEADLINE"
                     },
                     new
                     {
                         Id = 2,
                         Colour = 4,
                         Icon = 2,
-                        Name = "Range launch"
+                        IsArchived = false,
+                        Name = "Range launch",
+                        NormalizedName = "RANGE LAUNCH"
                     },
                     new
                     {
                         Id = 3,
                         Colour = 3,
                         Icon = 3,
-                        Name = "Promotion"
+                        IsArchived = false,
+                        Name = "Promotion",
+                        NormalizedName = "PROMOTION"
                     },
                     new
                     {
                         Id = 4,
                         Colour = 2,
                         Icon = 4,
-                        Name = "Problem to solve"
+                        IsArchived = false,
+                        Name = "Problem to solve",
+                        NormalizedName = "PROBLEM TO SOLVE"
                     });
             });
 
@@ -1898,6 +1916,8 @@ partial class _20261226042857_CoverLocationHistoryQueries
 
                 b.HasIndex("CallId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
@@ -1905,10 +1925,6 @@ partial class _20261226042857_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId" });
 
                 b.ToTable("LocationOrders");
             });
