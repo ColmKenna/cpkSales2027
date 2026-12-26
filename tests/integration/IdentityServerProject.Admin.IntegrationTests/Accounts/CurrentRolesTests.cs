@@ -66,6 +66,8 @@ public sealed class CurrentRolesTests
         Assert.True(initial.Headers.CacheControl?.NoStore);
         JsonElement profile = await initial.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(id, profile.GetProperty("sub").GetString());
+        Assert.Equal(Email, profile.GetProperty("email").GetString());
+        Assert.True(profile.TryGetProperty("name", out _));
         Assert.Equal(Role, Assert.Single(profile.GetProperty("roles").EnumerateArray()).GetString());
 
         Assert.True((await site.WithUsersAsync(async users =>
@@ -328,6 +330,32 @@ public sealed class CurrentRolesTests
 
             // Served directly from the cached snapshot without re-querying IdentityDb.
             Assert.Equal(1, CountCurrentRolesQueries(site.IdentityCommands));
+        }
+    }
+
+    [Fact]
+    public async Task Should_ImmediatelyReflectProfileChanges_When_FullNameOrEmailChanges()
+    {
+        using var site = new AccountSite();
+        (string id, HttpClient client) = await CreateAuthenticatedStaffClientAsync(site);
+        using (client)
+        {
+            // Warm cache.
+            JsonElement initial = await client.GetFromJsonAsync<JsonElement>("/api/me/roles");
+            Assert.Equal(Email, initial.GetProperty("email").GetString());
+
+            await using (AsyncServiceScope scope = site.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                ApplicationUser user = await db.Users.SingleAsync(u => u.Id == id);
+                user.FullName = "Updated Staff Name";
+                user.Email = "updated-staff@example.com";
+                await db.SaveChangesAsync();
+            }
+
+            JsonElement updated = await client.GetFromJsonAsync<JsonElement>("/api/me/roles");
+            Assert.Equal("Updated Staff Name", updated.GetProperty("name").GetString());
+            Assert.Equal("updated-staff@example.com", updated.GetProperty("email").GetString());
         }
     }
 

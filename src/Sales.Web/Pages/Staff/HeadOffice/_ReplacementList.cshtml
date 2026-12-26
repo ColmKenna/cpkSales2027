@@ -1,0 +1,23 @@
+@model Sales.Web.Pages.Staff.HeadOffice.ReplacementList
+@using Sales.Web.Pages.Staff.HeadOffice
+
+@if (Model.Products.Length > 0)
+{
+    <ul class="places">
+        @foreach (LinkedProductDto product in Model.Products)
+        {
+            <li>
+                <div>
+                    <span><a asp-page="./ProductDetails" asp-route-productId="@product.Id">@product.Name</a> @product.Sku@(product.StateText is { } state ? $" ({state})" : null)</span>
+                    <form method="post" asp-page-handler="UnlinkReplacement"
+                          asp-all-route-data="ReplacementPageModel.RouteFor(Model.ProductId, Model.Replaces, product.Id)">
+                        <button class="btn btn-secondary" type="submit">Remove<span class="sr-only"> the link to @product.Name</span></button>
+                    </form>
+                </div>
+            </li>
+        }
+    </ul>
+}
+<div class="actions">
+    <a class="btn btn-secondary" asp-page="" asp-all-route-data="ReplacementPageModel.RouteFor(Model.ProductId, Model.Replaces)">@(Model.Replaces ? "Link a product that it replaces" : "Link a Replacement")</a>
+</div>

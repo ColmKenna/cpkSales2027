@@ -1,0 +1,40 @@
+@model Sales.Web.Pages.Staff.HeadOffice.PromotionProductSearch
+@using Sales.Web.Pages.Staff.HeadOffice
+<form method="get" role="search" class="form-row" asp-page="@Model.Page">
+    @foreach ((string field, string value) in Model.Route)
+    {
+        <input type="hidden" name="@field" value="@value" />
+    }
+    <div class="field">
+        <label for="find-product">Product name or code</label>
+        <input id="find-product" name="@Model.Field" value="@Model.Text" type="search" required
+               maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+    </div>
+    <button class="btn btn-secondary" type="submit">Search</button>
+</form>
+@if (Model.Found is { } found)
+{
+    <p role="status">@(found.Matching == 0 ? $"No products that can be ordered match '{Model.Text}'"
+        : found.Matching > found.Items.Length ? $"Showing the first {found.Items.Length} of {found.Matching} products. Type more to narrow them down."
+        : ProductCount.Describe(found.Matching))</p>
+    <ul class="products" role="list">
+        @foreach (ProductMatchDto match in found.Items)
+        {
+            <li>
+                <div>
+                    <strong>@match.Item.Name</strong> @match.Item.Sku
+                    <div class="source">Base Price @match.Item.PriceText</div>
+                </div>
+                @if (Model.Choose(match.Item.Id) is { } chosen)
+                {
+                    <a class="btn btn-secondary" asp-page="@Model.Page" aria-label="Choose @match.Item.Name"
+                       asp-all-route-data="chosen">Choose</a>
+                }
+                else
+                {
+                    <span>Chosen</span>
+                }
+            </li>
+        }
+    </ul>
+}

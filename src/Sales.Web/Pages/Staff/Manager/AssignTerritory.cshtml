@@ -22,6 +22,10 @@
     @(place.IsLocation ? $"{place.Customer} · " : null)@place.Level@(path.Length > 1 ? $" in {string.Join(", ", path[..^1].Reverse().Select(p => p.Name))}" : null).
     Effective owner: <strong>@place.OwnerText</strong>
 </p>
+@if (place.IsLocation)
+{
+    <p><a asp-page="./LocationCoverage" asp-route-id="@place.Id">See who has covered it</a></p>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
@@ -82,9 +86,35 @@
                     <li>@Locations(excepted.Count) @Verb(excepted.Count, "stays", "stay") with @excepted.RepName through a more specific assignment</li>
                 }
             </ul>
+            @if (Model.Transfers.Count > 0)
+            {
+                <div class="transfer-offer">
+                    @if (Model.HeldByAnother is { } holder)
+                    {
+                        <p>@holder.RepName already holds @place.Name. Transfer it to move everything that @holder.RepName owns in it, or
+                            only some of it.</p>
+                    }
+                    else
+                    {
+                        <p>Transfer areas to move the Locations that would stay with someone else.</p>
+                    }
+                    <div class="actions">
+                        @foreach (TransferOffer offer in Model.Transfers)
+                        {
+                            <a class="btn btn-secondary" asp-page="./TransferAreas" asp-route-fromRepId="@offer.RepId"
+                               asp-route-toRepId="@chosen.Id" asp-route-places="@offer.Place">Transfer from @offer.RepName to @chosen.Name</a>
+                        }
+                    </div>
+                </div>
+            }
             @if (!place.IsLocation)
             {
                 <p>Locations added to @place.Name later will also go to @chosen.Name, unless they are assigned more specifically.</p>
+            }
+            @if (impact.Moving.Any(moving => moving.RepId is not null))
+            {
+                <p>Open visits go to @chosen.Name too, without the days planned for them. To leave some with the rep who has
+                    them now, use <a asp-page="./ReassignLocations">Reassign Locations</a>.</p>
             }
             <form method="post" class="actions" asp-route-level="@Model.Level" asp-route-id="@Model.Id">
                 <input type="hidden" name="RepId" value="@chosen.Id" />

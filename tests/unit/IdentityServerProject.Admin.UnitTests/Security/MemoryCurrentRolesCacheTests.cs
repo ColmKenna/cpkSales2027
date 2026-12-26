@@ -30,7 +30,7 @@ public sealed class MemoryCurrentRolesCacheTests : IDisposable
         {
             calls++;
             return Task.FromResult<CurrentRolesSnapshot?>(
-                new CurrentRolesSnapshot("user-1", true, null, [$"Role-{calls}"]));
+                new CurrentRolesSnapshot("user-1", "User One", "user1@example.com", true, null, [$"Role-{calls}"]));
         }
 
         CurrentRolesSnapshot? first = await _cache.GetOrFetchAsync("user-1", Fetch);
@@ -72,12 +72,14 @@ public sealed class MemoryCurrentRolesCacheTests : IDisposable
         await _cache.GetOrFetchAsync("user-1", _ =>
         {
             user1Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-1", true, null, ["Rep"]));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-1", "User One", "user1@example.com", true, null, ["Rep"]));
         });
         await _cache.GetOrFetchAsync("user-2", _ =>
         {
             user2Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-2", true, null, ["Manager"]));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-2", "User Two", "user2@example.com", true, null, ["Manager"]));
         });
 
         _cache.InvalidateUser("user-1");
@@ -85,12 +87,14 @@ public sealed class MemoryCurrentRolesCacheTests : IDisposable
         await _cache.GetOrFetchAsync("user-1", _ =>
         {
             user1Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-1", true, null, []));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-1", "User One", "user1@example.com", true, null, []));
         });
         await _cache.GetOrFetchAsync("user-2", _ =>
         {
             user2Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-2", true, null, []));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-2", "User Two", "user2@example.com", true, null, []));
         });
 
         Assert.Equal(2, user1Calls);
@@ -106,7 +110,8 @@ public sealed class MemoryCurrentRolesCacheTests : IDisposable
         await _cache.GetOrFetchAsync("user-1", _ =>
         {
             user1Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-1", true, null, ["OldRole"]));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-1", "User One", "user1@example.com", true, null, ["OldRole"]));
         });
 
         // Start a fetch for user-2 during which InvalidateAll runs before the fetch completes.
@@ -114,19 +119,22 @@ public sealed class MemoryCurrentRolesCacheTests : IDisposable
         {
             user2Calls++;
             _cache.InvalidateAll();
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-2", true, null, ["StaleRole"]));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-2", "User Two", "user2@example.com", true, null, ["StaleRole"]));
         });
 
         // Both user-1 (previously cached) and user-2 (in-flight during epoch bump) must miss.
         CurrentRolesSnapshot? refreshed1 = await _cache.GetOrFetchAsync("user-1", _ =>
         {
             user1Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-1", true, null, []));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-1", "User One", "user1@example.com", true, null, []));
         });
         CurrentRolesSnapshot? refreshed2 = await _cache.GetOrFetchAsync("user-2", _ =>
         {
             user2Calls++;
-            return Task.FromResult<CurrentRolesSnapshot?>(new CurrentRolesSnapshot("user-2", true, null, []));
+            return Task.FromResult<CurrentRolesSnapshot?>(
+                new CurrentRolesSnapshot("user-2", "User Two", "user2@example.com", true, null, []));
         });
 
         Assert.Equal(2, user1Calls);

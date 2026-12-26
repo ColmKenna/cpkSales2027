@@ -12,7 +12,8 @@ it('shows an item that is temporarily unavailable but starts with one that can b
     measure: { unit: 'Each', minimum: 1, step: 1 },
     availability: 'TemporarilyUnavailable',
     runOutRemaining: null,
-    expectedBack: '2027-10-25'
+    expectedBack: '2027-10-25',
+    replacedBy: []
   };
   const other: CatalogItem = { ...item, id: 'item-2', name: 'Gadget Plus', availability: 'Active', expectedBack: null };
 

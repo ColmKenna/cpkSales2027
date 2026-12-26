@@ -7,6 +7,8 @@ namespace IdentityServerProject.Security;
 /// </summary>
 public sealed record CurrentRolesSnapshot(
     string Id,
+    string? FullName,
+    string? Email,
     bool EmailConfirmed,
     DateTimeOffset? LockoutEnd,
     IReadOnlyList<string?> Roles);

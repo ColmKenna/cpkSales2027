@@ -1,0 +1,94 @@
+@page "/head-office/customers/{customerId:int}/locations/{locationId:int}/setup"
+@model Sales.Web.Pages.Staff.HeadOffice.LocationSetupModel
+@{
+    LocationSetupChoicesDto choices = Model.Choices;
+    LocationSetupDto saved = choices.Saved;
+    LocationDto location = choices.Location;
+    ViewData["Title"] = $"Type, Location Profiles and Master Location of {location.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Customers">Customers</a>
+    <a asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId">@choices.Customer.Name</a>
+    <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@Model.LocationId">@location.Name</a>
+    <span aria-current="page">Type, Location Profiles and Master Location</span>
+</nav>
+<h1>Type, Location Profiles and Master Location</h1>
+<p>@location.FullName</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<form method="post" class="card">
+    <input type="hidden" name="Replaces.TypeId" value="@saved.TypeId" />
+    <input type="hidden" name="Replaces.MasterLocationId" value="@saved.MasterLocationId" />
+    @foreach (int profileId in saved.ProfileIds)
+    {
+        <input type="hidden" name="Replaces.ProfileIds" value="@profileId" />
+    }
+    <div class="form-row">
+        <div class="field">
+            <label for="type">Location Type</label>
+            <select id="type" name="Chosen.TypeId">
+                <option value="">None</option>
+                @foreach (TypeChoiceDto type in choices.Types)
+                {
+                    <option value="@type.Id" selected="@(type.Id == saved.TypeId)">@type.Label</option>
+                }
+            </select>
+        </div>
+    </div>
+    @if (choices.Types.Length == 0)
+    {
+        <p>There are no Location Types to choose. <a asp-page="./LocationTypes">Add one</a> first.</p>
+    }
+    @if (choices.Profiles.Length == 0)
+    {
+        <p>There are no Location Profiles yet. <a asp-page="./LocationProfiles">Add one</a> first.</p>
+    }
+    else
+    {
+        <fieldset class="choices" aria-describedby="profiles-help">
+            <legend>Location Profiles</legend>
+            <div class="options">
+                @foreach (NamedChoiceDto profile in choices.Profiles)
+                {
+                    <label><input type="checkbox" name="Chosen.ProfileIds" value="@profile.Id" checked="@saved.ProfileIds.Contains(profile.Id)" /> @profile.Name</label>
+                }
+            </div>
+            <span id="profiles-help">With several, each default is the most demanding one: the most frequent visits, the
+                longest duration and the highest Low Stock Threshold.</span>
+        </fieldset>
+    }
+    @if (choices.BranchCount > 0)
+    {
+        <p>This is the Master Location of @LocationProfileDto.DescribeLocations(choices.BranchCount), so it can't have a
+            Master Location itself.</p>
+    }
+    else if (choices.Masters.Length == 0)
+    {
+        <p>@choices.Customer.Name has no other location that can be the Master Location.</p>
+    }
+    else
+    {
+        <div class="form-row">
+            <div class="field">
+                <label for="master">Master Location</label>
+                <select id="master" name="Chosen.MasterLocationId" aria-describedby="master-help">
+                    <option value="">None</option>
+                    @foreach (LocationDto master in choices.Masters)
+                    {
+                        <option value="@master.Id" selected="@(master.Id == saved.MasterLocationId)">@master.FullName</option>
+                    }
+                </select>
+                <span id="master-help">Only locations of @choices.Customer.Name that are open and aren't branches themselves are listed.</span>
+            </div>
+        </div>
+    }
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Save</button>
+        <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+           asp-route-locationId="@Model.LocationId">Cancel</a>
+    </div>
+</form>

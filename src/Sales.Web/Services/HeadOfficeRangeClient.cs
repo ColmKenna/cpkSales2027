@@ -5,12 +5,29 @@ namespace Sales.Web.Services;
 public sealed class HeadOfficeRangeClient(HttpClient httpClient, ILogger<HeadOfficeRangeClient> logger)
 {
     private const string RangesPath = "/api/v1/staff/head-office/ranges";
+    private const string ProposalsPath = "/api/v1/staff/head-office/range-proposals";
 
     private readonly SalesApiSender _sender = new(httpClient, logger);
 
-    /// <summary>Lists the active Ranges.</summary>
-    internal Task<ApiCallResult<RangeDto[]>> GetRangesAsync(CancellationToken cancellationToken) =>
-        _sender.GetAsync<RangeDto[]>(RangesPath, cancellationToken);
+    /// <summary>Lists either the active Ranges or the archived ones.</summary>
+    internal Task<ApiCallResult<RangeAvailabilityDto[]>> GetRangesAsync(
+        bool archived, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RangeAvailabilityDto[]>(
+            archived ? $"{RangesPath}?archived=true" : RangesPath, cancellationToken);
+
+    /// <summary>Reads the Range Proposals that Head Office has still to decide.</summary>
+    internal Task<ApiCallResult<WaitingRangeProposalsDto>> GetWaitingProposalsAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<WaitingRangeProposalsDto>(ProposalsPath, cancellationToken);
+
+    internal Task<ApiCallResult<RangeProposalDetailsDto>> GetProposalAsync(
+        int proposalId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RangeProposalDetailsDto>(ProposalPath(proposalId), cancellationToken);
+
+    /// <summary>Decides every change of a proposal. Answers 409 when it is not what the caller saw any more.</summary>
+    internal Task<ApiCallResult<RangeProposalDetailsDto>> DecideProposalAsync(
+        int proposalId, RangeDecisionDto[] decisions, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<RangeProposalDetailsDto>(
+            $"{ProposalPath(proposalId)}/decision", new { decisions }, cancellationToken);
 
     internal Task<ApiCallResult<RangeDetailsDto>> GetRangeAsync(
         int rangeId, string? afterSku, CancellationToken cancellationToken) =>
@@ -53,6 +70,9 @@ public sealed class HeadOfficeRangeClient(HttpClient httpClient, ILogger<HeadOff
         _sender.DeleteAsync<RemovedFromRangeDto>(
             $"{RangePath(rangeId)}/products/{productId}?allowUnavailable={(allowUnavailable ? "true" : "false")}",
             cancellationToken);
+
+    private static string ProposalPath(int proposalId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{ProposalsPath}/{proposalId}");
 
     private static string RangePath(int rangeId) =>
         string.Create(CultureInfo.InvariantCulture, $"{RangesPath}/{rangeId}");

@@ -35,6 +35,11 @@
               asp-route-tab="review">Edit or cancel Order</a></p>
     }
     <dl class="summary">
+        @if (order.OrderedBy is { } master)
+        {
+            <dt>Ordered by</dt>
+            <dd>@master, for this branch</dd>
+        }
         <dt>Taken</dt>
         <dd>@{ WriteTime(order.TakenAt); } by @(order.RepName ?? "you")</dd>
         @if (order.SubmittedAt is { } submittedAt)
@@ -65,22 +70,72 @@
         </dd>
     </dl>
 </section>
-<section class="card">
-    <h2>Products</h2>
-    <ul class="products" role="list">
-        @foreach (SavedOrderLineDto line in order.Lines)
-        {
-            <li>
-                <div>
+@if (order.NotSupplied is { } notSupplied)
+{
+    <section class="card not-supplied" id="not-supplied">
+        <h2>Not supplied</h2>
+        <p>Taken off at the order cut-off, because the product was Unavailable by then.</p>
+        <ul class="products" role="list">
+            @foreach (NotSuppliedLineDto line in notSupplied.Lines)
+            {
+                <li>
                     <partial name="_SavedProduct" model="line.Product" />
-                    @if (order.State == "Accepted")
-                    {
-                        <div class="source"><partial name="_DespatchProgress" model="line" /></div>
-                    }
-                </div>
-                <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
-            </li>
+                    <span>@line.Text</span>
+                </li>
+            }
+        </ul>
+        @if (notSupplied.ToldAt is { } toldAt)
+        {
+            <p>@(order.RepName ?? "You") told the customer: @{ WriteTime(toldAt); }</p>
         }
-    </ul>
-    <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
-</section>
+        else if (notSupplied.SettledAt is { } settledAt)
+        {
+            <p>A Call was recorded at the Location after the cut-off: @{ WriteTime(settledAt); }</p>
+        }
+        else
+        {
+            <p>@(order.RepName is { } rep ? $"{rep} has" : "You have") not told the customer yet.</p>
+        }
+        @if (order.CanTell)
+        {
+            <form method="post">
+                @if (notSupplied.ToldAt is null)
+                {
+                    <button type="submit" class="btn btn-primary" asp-page-handler="Told">Told them</button>
+                }
+                else
+                {
+                    <button type="submit" class="btn btn-secondary" asp-page-handler="Undo"
+                            aria-label="Undo Told them">Undo</button>
+                }
+            </form>
+        }
+    </section>
+}
+@if (order.Lines.Length > 0)
+{
+    <section class="card">
+        <h2>Products</h2>
+        <ul class="products" role="list">
+            @foreach (SavedOrderLineDto line in order.Lines)
+            {
+                <li>
+                    <div>
+                        <partial name="_SavedProduct" model="line.Product" />
+                        @if (line.Override?.Reason is { } reason)
+                        {
+                            <div class="source override-reason">Reason for @line.UnitPrice.ToString("C"): @reason</div>
+                        }
+                        @if (order.State == "Accepted")
+                        {
+                            <div class="source"><partial name="_DespatchProgress" model="line" /></div>
+                        }
+                    </div>
+                    <span>@line.OrderedText: <strong>@line.Total.ToString("C")</strong></span>
+                </li>
+            }
+        </ul>
+        <partial name="_OrderOffers" model="order.Offers" />
+        <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+    </section>
+}

@@ -1,0 +1,56 @@
+@using System.Globalization
+@model Sales.Web.Pages.Staff.ClosureCard
+@{
+    ClosureDetailsDto? closure = Model.State.Closure;
+    string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    // Both forms send the closure that the page shows, so that nobody's change is undone unseen.
+    const string firstSeen = nameof(ClosureForm.SeenStartsOn);
+    const string lastSeen = nameof(ClosureForm.SeenEndsOn);
+}
+<section class="card" id="@ClosureCard.Fragment">
+    <h2>Temporary closure</h2>
+    @if (Model.Message is not null)
+    {
+        <div class="alert alert-success" role="status">@Model.Message</div>
+    }
+    @if (Model.Problem is not null)
+    {
+        <div class="alert alert-error" id="closure-problem" role="alert">@Model.Problem</div>
+    }
+    @if (closure is null)
+    {
+        <p>None recorded.</p>
+    }
+    else
+    {
+        <p><strong>@Model.State.Text</strong><br />Last changed @closure.DescribeChange(Model.UnnamedRep)</p>
+    }
+    <details class="closure" open="@(Model.Entered is not null)">
+        <summary>@(closure is null ? "Record a temporary closure" : "Change the days")</summary>
+        <p>Orders are not affected. Visits that are planned on these days need another day.</p>
+        <form method="post" class="form-row" asp-page-handler="Closure" asp-fragment="@ClosureCard.Fragment">
+            <input type="hidden" name="@firstSeen" value="@Iso(closure?.Days.StartsOn)" />
+            <input type="hidden" name="@lastSeen" value="@Iso(closure?.Days.EndsOn)" />
+            <div class="field">
+                <label for="closure-start">First day closed</label>
+                <input id="closure-start" name="@nameof(ClosureForm.StartsOn)" type="date" required value="@Iso(Model.StartsOn)"
+                       aria-describedby="@(Model.Problem is null ? null : "closure-problem")" />
+            </div>
+            <div class="field">
+                <label for="closure-end">Last day closed</label>
+                <input id="closure-end" name="@nameof(ClosureForm.EndsOn)" type="date" required value="@Iso(Model.EndsOn)"
+                       min="@Iso(Model.State.Today)" aria-describedby="@(Model.Problem is null ? null : "closure-problem")" />
+            </div>
+            <button class="btn btn-primary" type="submit">Save closure</button>
+        </form>
+    </details>
+    @if (closure is not null)
+    {
+        <form method="post" asp-page-handler="Reopen" asp-fragment="@ClosureCard.Fragment">
+            <input type="hidden" name="@firstSeen" value="@Iso(closure.Days.StartsOn)" />
+            <input type="hidden" name="@lastSeen" value="@Iso(closure.Days.EndsOn)" />
+            <button class="btn btn-secondary" type="submit">@(Model.State.HasBegun ? "It is open again" : "Cancel this closure")</button>
+        </form>
+    }
+</section>

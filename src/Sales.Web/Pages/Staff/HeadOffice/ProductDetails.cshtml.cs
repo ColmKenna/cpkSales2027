@@ -8,12 +8,13 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     One product, with the forms that change or schedule its base price, say how it is sold, choose its brands,
+///     One product, with the forms that change or schedule its base price, set its quantity breaks, say how it is sold, choose its brands,
 ///     supplier, profile, attributes and restriction group, mark it as Discontinuing, Run-out or Temporarily
-///     Unavailable, and add it to Ranges, and every price it has had.
+///     Unavailable, bring it back once it is retired, add it to Ranges and link its Replacements, and every price it
+///     has had.
 /// </summary>
 public sealed class ProductDetailsModel(
-    HeadOfficeCatalogClient api, HeadOfficeRangeClient ranges) : StaffDataPageModel
+    HeadOfficeCatalogClient catalog, HeadOfficeRangeClient ranges) : ReplacementPageModel(catalog)
 {
     [BindProperty(SupportsGet = true)] public Guid ProductId { get; set; }
 
@@ -25,6 +26,15 @@ public sealed class ProductDetailsModel(
 
     /// <summary>The price that the form showed as current.</summary>
     [BindProperty] public decimal? ReplacesPrice { get; set; }
+
+    /// <summary>The quantity that a new quantity break starts at, as text with a decimal point.</summary>
+    [BindProperty] public string? BreakFrom { get; set; }
+
+    /// <summary>The price of a new quantity break.</summary>
+    [BindProperty] public decimal? BreakPrice { get; set; }
+
+    /// <summary>The unit that the form showed for a quantity break.</summary>
+    [BindProperty] public string? BreakUnit { get; set; }
 
     /// <summary>How the product is sold.</summary>
     [BindProperty] public MeasureForm Measure { get; set; } = new();
@@ -47,36 +57,38 @@ public sealed class ProductDetailsModel(
     /// <summary>Around when a product that is Temporarily Unavailable should be back, or null when nobody knows.</summary>
     [BindProperty, Display(Name = "Expected Back")] public DateOnly? ExpectedBack { get; set; }
 
+    /// <summary>Whether the form showed the product as retired, so that saving it brings the product back.</summary>
+    [BindProperty] public bool BringBack { get; set; }
+
     /// <summary>The Range to add the product to.</summary>
     [BindProperty] public int? RangeId { get; set; }
 
     /// <summary>What to call a new Range that starts with the product.</summary>
     [BindProperty] public string? NewRangeName { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
     [TempData] public string? ErrorMessage { get; set; }
 
     public ProductDetailsDto Product { get; private set; } = null!;
 
-    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
+    public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowPageAsync(cancellationToken);
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         if (ReplacesPrice is not { } replacesPrice)
             return BadRequest();
         if (!ModelState.IsValid)
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         if (StartsOn is { } startsOn)
             return await ScheduleAsync(BasePrice!.Value, startsOn, cancellationToken);
 
         ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            api.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken));
+            Catalog.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(BasePrice),
                 "Someone else changed this price while you had the page open, so yours was not saved. " +
                 "The current price is now shown above. Change it again if yours is still right.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } changed)
@@ -93,7 +105,7 @@ public sealed class ProductDetailsModel(
             return BadRequest();
 
         ApiCallResult<CancelledPriceDto> result = await ReadAccessAsync(
-            api.CancelScheduledPriceAsync(ProductId, startsOn, cancellationToken));
+            Catalog.CancelScheduledPriceAsync(ProductId, startsOn, cancellationToken));
         if (result.Value is not null)
             StatusMessage = $"The price from {FormatDay(startsOn)} is cancelled.";
         else if (result.StatusCode == HttpStatusCode.NotFound)
@@ -103,21 +115,82 @@ public sealed class ProductDetailsModel(
         return RedirectToPage(new { ProductId });
     }
 
+    public async Task<IActionResult> OnPostAddBreakAsync(CancellationToken cancellationToken)
+    {
+        if (!Array.Exists(Units.All, option => option.Unit == BreakUnit))
+            return BadRequest();
+
+        // This form sends no base price, so the page must not ask for one.
+        ModelState.Clear();
+        bool isEach = BreakUnit == Units.Each;
+        decimal? from = Units.Read(BreakFrom);
+        if (from is not { } entered || !Quantities.IsBreak(entered, isWhole: isEach))
+            ModelState.AddModelError(nameof(BreakFrom), isEach
+                ? $"Enter a whole number from 2 to {CallLimits.MaxOrderQuantity}."
+                : $"Enter a number up to {CallLimits.MaxOrderQuantity}, such as 12.5.");
+        if (BreakPrice is not { } price || !CatalogLimits.IsPrice(price))
+            ModelState.AddModelError(nameof(BreakPrice), new PriceAttribute().FormatErrorMessage(nameof(BreakPrice)));
+        if (!ModelState.IsValid)
+            return await ShowPageAsync(cancellationToken);
+
+        ApiCallResult<QuantityBreakDto> result = await ReadAccessAsync(
+            Catalog.AddQuantityBreakAsync(ProductId, from!.Value, BreakPrice!.Value, BreakUnit!, cancellationToken));
+        string? problem = result.StatusCode switch
+        {
+            HttpStatusCode.Conflict =>
+                $"There is already a break at {Units.BreakQuantityText(from.Value, BreakUnit!)}, so yours was not saved. " +
+                "Remove that one below first, or enter another quantity.",
+            HttpStatusCode.PreconditionFailed =>
+                "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
+                "Enter the quantity and price for the unit shown now.",
+            HttpStatusCode.BadRequest =>
+                "Enter more than the least that can be ordered. To change the price of every quantity, change the base price.",
+            _ => null
+        };
+        if (problem is not null)
+        {
+            ModelState.AddModelError(nameof(BreakFrom), problem);
+            return await ShowPageAsync(cancellationToken);
+        }
+
+        if (result.Value is not { } added)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"Saved the quantity break {added.Text}. {added.Warning ?? "It applies from now on."}";
+        return RedirectToPage(new { ProductId });
+    }
+
+    public async Task<IActionResult> OnPostRemoveBreakAsync(CancellationToken cancellationToken)
+    {
+        if (Units.Read(BreakFrom) is not { } from || !Array.Exists(Units.All, option => option.Unit == BreakUnit))
+            return BadRequest();
+
+        ApiCallResult<RemovedQuantityBreakDto> result = await ReadAccessAsync(
+            Catalog.RemoveQuantityBreakAsync(ProductId, from, BreakUnit!, cancellationToken));
+
+        // One that is gone already is what was asked for.
+        if (result.Value is null && result.StatusCode != HttpStatusCode.NotFound)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        StatusMessage = $"The quantity break at {Units.BreakQuantityText(from, BreakUnit!)} is removed.";
+        return RedirectToPage(new { ProductId });
+    }
+
     public async Task<IActionResult> OnPostMeasureAsync(CancellationToken cancellationToken)
     {
         // This form sends no price, so the page must not ask for one.
         ModelState.Clear();
         if (Measure.Read(ModelState, nameof(Measure)) is not { } measure)
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
 
         ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            api.SetMeasureAsync(ProductId, measure, cancellationToken));
+            Catalog.SetMeasureAsync(ProductId, measure, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError($"{nameof(Measure)}.{nameof(MeasureForm.Unit)}",
                 "This product is in Run-out, and what remains is counted in the unit it has now. " +
                 "Mark it as Active or Discontinuing before you change the unit.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } saved)
@@ -141,11 +214,11 @@ public sealed class ProductDetailsModel(
         if (BrandRules.FindProblem(Classification.PrimaryBrandId, Classification.AlternativeBrandIds) is { } problem)
         {
             ModelState.AddModelError(alternatives, problem);
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         ApiCallResult<ProductClassificationDto> result = await ReadAccessAsync(
-            api.SetClassificationAsync(ProductId, Classification.ToDto(), cancellationToken));
+            Catalog.SetClassificationAsync(ProductId, Classification.ToDto(), cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ErrorMessage = "Something you chose has just been archived or deleted, so nothing was saved. Choose again.";
@@ -183,17 +256,24 @@ public sealed class ProductDetailsModel(
             ModelState.AddModelError(nameof(RunOutQuantity), isEach
                 ? $"Enter a whole number from 1 to {Quantities.MaxRunOut}."
                 : $"Enter a number above zero and up to {Quantities.MaxRunOut}, such as 12.5.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         ApiCallResult<MarkedProductDto> result = await ReadAccessAsync(
-            api.MarkProductAsync(
+            Catalog.MarkProductAsync(
                 ProductId,
                 MarkedAs!,
                 quantity,
                 RunOutUnit ?? Units.Each,
                 isTemporary ? ExpectedBack : null,
+                BringBack,
                 cancellationToken));
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ErrorMessage = "Someone else retired this product while you had the page open, so nothing was saved.";
+            return RedirectToPage(new { ProductId });
+        }
+
         if (result.StatusCode == HttpStatusCode.BadRequest && isTemporary)
             return await RefuseDayAsync();
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
@@ -201,20 +281,22 @@ public sealed class ProductDetailsModel(
             ModelState.AddModelError(nameof(RunOutQuantity),
                 "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
                 "Enter the quantity in the unit shown now.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } saved)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
+        StatusMessage = BringBack
+            ? $"The product is no longer retired, and is marked as {AvailabilityNames.Text(saved.MarkedAs)}."
+            : $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
         return RedirectToPage(new { ProductId });
 
         Task<IActionResult> RefuseDayAsync()
         {
             ModelState.AddModelError(nameof(ExpectedBack),
                 "Choose a day after today and less than a year away, or leave this empty.");
-            return LoadAsync(cancellationToken);
+            return ShowPageAsync(cancellationToken);
         }
     }
 
@@ -225,14 +307,14 @@ public sealed class ProductDetailsModel(
             return BadRequest();
 
         ApiCallResult<ProductRestrictionDto> result = await ReadAccessAsync(
-            api.SetRestrictionGroupAsync(ProductId, RestrictionGroupId, cancellationToken));
+            Catalog.SetRestrictionGroupAsync(ProductId, RestrictionGroupId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             // This form sends no price, so the page must not ask for one.
             ModelState.Clear();
             ModelState.AddModelError(nameof(RestrictionGroupId),
                 "Someone else has just archived or deleted that group, so nothing was saved. Choose another one.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } saved)
@@ -254,7 +336,7 @@ public sealed class ProductDetailsModel(
         if (RangeId is not { } rangeId)
         {
             ModelState.AddModelError(nameof(RangeId), "Choose a Range.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         ApiCallResult<AddedToRangeDto> result = await ReadAccessAsync(
@@ -263,7 +345,7 @@ public sealed class ProductDetailsModel(
         {
             ModelState.AddModelError(nameof(RangeId),
                 "That Range is no longer active, so nothing was saved. Choose another one.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } added)
@@ -283,7 +365,7 @@ public sealed class ProductDetailsModel(
         {
             ModelState.AddModelError(nameof(NewRangeName),
                 $"Enter a name of up to {CatalogLimits.MaxRangeNameLength} characters.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         ApiCallResult<RangeDto> result = await ReadAccessAsync(
@@ -292,7 +374,7 @@ public sealed class ProductDetailsModel(
         {
             ModelState.AddModelError(nameof(NewRangeName),
                 "An active Range already has this name. Enter another one, or add the product to that Range instead.");
-            return await LoadAsync(cancellationToken);
+            return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } range)
@@ -308,18 +390,18 @@ public sealed class ProductDetailsModel(
         decimal price, DateOnly startsOn, CancellationToken cancellationToken)
     {
         ApiCallResult<ScheduledPriceDto> result = await ReadAccessAsync(
-            api.SchedulePriceAsync(ProductId, price, startsOn, cancellationToken));
+            Catalog.SchedulePriceAsync(ProductId, price, startsOn, cancellationToken));
         switch (result.StatusCode)
         {
             case HttpStatusCode.Conflict:
                 ModelState.AddModelError(nameof(StartsOn),
                     $"Another price already starts on {FormatDay(startsOn)}, so yours was not saved. " +
                     "Cancel that one below first, or choose another day.");
-                return await LoadAsync(cancellationToken);
+                return await ShowPageAsync(cancellationToken);
             case HttpStatusCode.BadRequest:
                 ModelState.AddModelError(nameof(StartsOn),
                     "Choose a day after today, or leave this empty to change the price now.");
-                return await LoadAsync(cancellationToken);
+                return await ShowPageAsync(cancellationToken);
         }
 
         if (result.Value is not { } scheduled)
@@ -329,9 +411,9 @@ public sealed class ProductDetailsModel(
         return RedirectToPage(new { ProductId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    protected override async Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<ProductDetailsDto> result = await ReadAccessAsync(api.GetProductAsync(ProductId, cancellationToken));
+        ApiCallResult<ProductDetailsDto> result = await ReadAccessAsync(Catalog.GetProductAsync(ProductId, cancellationToken));
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -351,7 +433,7 @@ public sealed class ProductDetailsModel(
             Measure = MeasureForm.For(Product.Item.Measure);
         if (!HasErrorsIn(nameof(Classification)))
             Classification = ClassificationForm.For(Product.Classification);
-        return Page();
+        return await ShowWithPickerAsync(cancellationToken);
     }
 
     private bool HasErrorsIn(string form) =>

@@ -32,10 +32,11 @@ internal static class SqliteOrderingDatabase
 
             services.Remove(services.Single(service => service.ImplementationType == typeof(OrderingDatabaseInitializer)));
 
-            // A shared in-memory database refuses a request while another connection writes, so tests accept orders
-            // and start scheduled prices themselves. The services have their own tests.
+            // A shared in-memory database refuses a request while another connection writes, so tests accept orders,
+            // start scheduled prices and generate visits due themselves. The services have their own tests.
             services.Remove(services.Single(service => service.ImplementationType == typeof(OrderAcceptanceService)));
             services.Remove(services.Single(service => service.ImplementationType == typeof(ScheduledPriceService)));
+            services.Remove(services.Single(service => service.ImplementationType == typeof(VisitDueService)));
             services.AddHostedService(provider => new Initializer(
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 connectionString));

@@ -153,14 +153,11 @@ public class ApplicationDbContext(
                     break;
 
                 case ApplicationUser user when entry.State == EntityState.Modified:
-                    PropertyEntry emailConfirmed = entry.Property(nameof(ApplicationUser.EmailConfirmed));
-                    PropertyEntry lockoutEnd = entry.Property(nameof(ApplicationUser.LockoutEnd));
-                    bool emailConfirmedChanged = emailConfirmed.IsModified
-                        && !Equals(emailConfirmed.CurrentValue, emailConfirmed.OriginalValue);
-                    bool lockoutEndChanged = lockoutEnd.IsModified
-                        && !Equals(lockoutEnd.CurrentValue, lockoutEnd.OriginalValue);
-
-                    if ((emailConfirmedChanged || lockoutEndChanged) && !string.IsNullOrEmpty(user.Id))
+                    if ((HasChanged(entry, nameof(ApplicationUser.EmailConfirmed))
+                            || HasChanged(entry, nameof(ApplicationUser.LockoutEnd))
+                            || HasChanged(entry, nameof(ApplicationUser.FullName))
+                            || HasChanged(entry, nameof(ApplicationUser.Email)))
+                        && !string.IsNullOrEmpty(user.Id))
                     {
                         userIds ??= new HashSet<string>(StringComparer.Ordinal);
                         userIds.Add(user.Id);
@@ -171,6 +168,12 @@ public class ApplicationDbContext(
         }
 
         return new PendingCurrentRolesInvalidations(invalidateAll, userIds);
+    }
+
+    private static bool HasChanged(EntityEntry entry, string propertyName)
+    {
+        PropertyEntry property = entry.Property(propertyName);
+        return property.IsModified && !Equals(property.CurrentValue, property.OriginalValue);
     }
 
     private void ApplyOrDeferInvalidations(PendingCurrentRolesInvalidations pending)

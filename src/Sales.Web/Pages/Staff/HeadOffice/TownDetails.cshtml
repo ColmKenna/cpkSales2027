@@ -1,0 +1,89 @@
+@page "/head-office/geography/towns/{townId:int}"
+@model Sales.Web.Pages.Staff.HeadOffice.TownDetailsModel
+@{
+    TownDto town = Model.Details.Town;
+    ViewData["Title"] = town.Name;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Geography">Regions</a>
+    <a asp-page="./Geography" asp-route-regionId="@Model.Details.RegionId">@town.Region</a>
+    <a asp-page="./Geography" asp-route-regionId="@Model.Details.RegionId" asp-route-countyId="@Model.Details.CountyId">@town.County</a>
+    <span aria-current="page">@town.Name</span>
+</nav>
+<h1>@town.Name</h1>
+@if (Model.Details.IsArchived)
+{
+    <p><strong>Archived.</strong> New Locations can't be in @town.Name.</p>
+}
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.IsConfirmingDelete)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Delete @town.Name?</h2>
+        <p>It has no Locations. You can't undo this.</p>
+        <form method="post" class="actions" asp-page-handler="Delete" asp-route-townId="@Model.TownId">
+            <button class="btn btn-primary" type="submit">Delete town</button>
+            <a class="btn btn-secondary" asp-page="./TownDetails" asp-route-townId="@Model.TownId">Keep @town.Name</a>
+        </form>
+    </section>
+}
+@if (Model.IsConfirmingArchive)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Archive @town.Name?</h2>
+        <p>@Model.UsageText New Locations can't be in @town.Name while it is archived. Locations that are there already
+            stay as they are, with their rep. You can un-archive it later.</p>
+        <form method="post" class="actions" asp-page-handler="Archive" asp-route-townId="@Model.TownId">
+            <button class="btn btn-primary" type="submit">Archive town</button>
+            <a class="btn btn-secondary" asp-page="./TownDetails" asp-route-townId="@Model.TownId">Keep @town.Name active</a>
+        </form>
+    </section>
+}
+<section class="card">
+    <h2>This town</h2>
+    <p>In @town.County, @town.Region. @Model.UsageText</p>
+    <div class="actions">
+        <a class="btn btn-secondary" asp-page="./MoveTown" asp-route-townId="@Model.TownId">Move to another county</a>
+        @if (Model.Details.IsArchived)
+        {
+            <form method="post" asp-page-handler="Unarchive" asp-route-townId="@Model.TownId">
+                <button class="btn btn-secondary" type="submit">Un-archive</button>
+            </form>
+        }
+        @if (Model.Details.CanDelete)
+        {
+            <a class="btn btn-secondary" asp-page="./TownDetails" asp-route-townId="@Model.TownId"
+               asp-route-confirm="true">Delete</a>
+        }
+        else if (!Model.Details.IsArchived)
+        {
+            <a class="btn btn-secondary" asp-page="./TownDetails" asp-route-townId="@Model.TownId"
+               asp-route-confirm="true">Archive</a>
+        }
+    </div>
+</section>
+<section class="card">
+    <h2>Position</h2>
+    <p>When a rep sets the position of a Location in @town.Name from more than @PositionRules.MaxExpectedKm km away, they
+        are asked to confirm it. Copy the middle of the town from a map. Without it, only a Location that has a position
+        already is checked, against that one.</p>
+    <form method="post" class="form-row" asp-route-townId="@Model.TownId">
+        <div class="field">
+            <label asp-for="Position">Latitude and longitude</label>
+            <input asp-for="Position" autocomplete="off" aria-describedby="position-hint position-error"
+                   aria-invalid="@(!ViewData.ModelState.IsValid ? "true" : null)" />
+            <span id="position-hint">Such as 52.9329, -6.2244. Leave it empty to remove the position.</span>
+            <span id="position-error" asp-validation-for="Position"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Save position</button>
+    </form>
+</section>

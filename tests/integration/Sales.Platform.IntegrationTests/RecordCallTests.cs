@@ -200,7 +200,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         string popover = Dialog(await PostPageAsync(browser, Action("Order"), html, call));
         Assert.Contains("Bandage wide", popover);
         Assert.Contains("2, Low", popover);
-        Assert.Matches(@"1\.00</strong> each \(base price", popover);
+        Assert.Matches(@"1\.00 each</strong> — base price", popover);
         Assert.DoesNotMatch(@"name=""OrderQuantity""[^>]*value=""[^""]", popover);
 
         foreach (string wrong in new[] { "", "0", "-1", "1.5", "a lot" })
@@ -381,6 +381,8 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Body("Phone", order: [Ordered(0)]),
             Body("Phone", order: [Ordered(100_000)]),
             Body("Phone", notes: null, order: [Ordered(1)]),
+            Body("Phone", replaced: [new { productId = Guid.NewGuid(), replacementId = product }]),
+            Body("Phone", order: [Ordered(1)], replaced: [new { productId = product, replacementId = product }]),
             Body("Phone", stock: [line], order: [.. Enumerable.Range(0, 100)
                 .Select(_ => new { productId = Guid.NewGuid(), quantity = 1 })])
         ];
@@ -401,8 +403,9 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             Guid? submissionId = null,
             string? notes = "Notes",
             object?[]? stock = null,
-            object?[]? order = null) =>
-            new { submissionId = submissionId ?? Guid.NewGuid(), channel, pitchNotes = notes, stock, order };
+            object?[]? order = null,
+            object[]? replaced = null) =>
+            new { submissionId = submissionId ?? Guid.NewGuid(), channel, pitchNotes = notes, stock, order, replaced };
     }
 
     private static string PageFor(int location) => $"/rep/locations/{location}/calls/new";

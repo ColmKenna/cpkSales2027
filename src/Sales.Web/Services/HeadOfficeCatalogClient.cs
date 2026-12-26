@@ -65,6 +65,22 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
             string.Create(CultureInfo.InvariantCulture, $"{ProductsPath}/{productId}/scheduled-prices/{startsOn:yyyy-MM-dd}"),
             cancellationToken);
 
+    /// <summary>
+    ///     Adds a quantity break. Answers 412 when the product is not sold by the unit now, 409 when it has a break from
+    ///     this quantity already, and 400 when the quantity is not above the least that can be ordered.
+    /// </summary>
+    internal Task<ApiCallResult<QuantityBreakDto>> AddQuantityBreakAsync(
+        Guid productId, decimal fromQuantity, decimal price, string unit, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<QuantityBreakDto>(
+            $"{ProductsPath}/{productId}/quantity-breaks", new { fromQuantity, price, unit }, cancellationToken);
+
+    /// <summary>Removes a quantity break. One that is gone already is not found.</summary>
+    internal Task<ApiCallResult<RemovedQuantityBreakDto>> RemoveQuantityBreakAsync(
+        Guid productId, decimal fromQuantity, string unit, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<RemovedQuantityBreakDto>(
+            $"{ProductsPath}/{productId}/quantity-breaks/{Units.Format(fromQuantity)}?unit={Uri.EscapeDataString(unit)}",
+            cancellationToken);
+
     /// <summary>Changes how a product is sold. Orders already submitted keep their unit.</summary>
     internal Task<ApiCallResult<CatalogItemDto>> SetMeasureAsync(
         Guid productId, MeasureDto measure, CancellationToken cancellationToken) =>
@@ -78,15 +94,44 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
     ///     left and its unit, and answers 412 when the product is sold in another one now. TemporarilyUnavailable can have
     ///     the day it is expected back.
     /// </summary>
+    /// <param name="bringBack">Whether to end the product's retirement. Without it, a retired product answers 409.</param>
     internal Task<ApiCallResult<MarkedProductDto>> MarkProductAsync(
         Guid productId,
         string markedAs,
         decimal? runOutQuantity,
         string unit,
         DateOnly? expectedBack,
+        bool bringBack,
         CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<MarkedProductDto>(
-            $"{ProductsPath}/{productId}/availability", new { markedAs, runOutQuantity, unit, expectedBack }, cancellationToken);
+            $"{ProductsPath}/{productId}/availability",
+            new { markedAs, runOutQuantity, unit, expectedBack, bringBack },
+            cancellationToken);
+
+    /// <summary>Reads what retiring a product would do. The answer is a conflict when it is retired already.</summary>
+    internal Task<ApiCallResult<ProductRetirementDto>> PreviewRetirementAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ProductRetirementDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
+
+    /// <summary>Retires a product. The answer is a conflict when it is retired already.</summary>
+    internal Task<ApiCallResult<RetiredProductDto>> RetireProductAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        _sender.PostAsync<RetiredProductDto>($"{ProductsPath}/{productId}/retirement", cancellationToken);
+
+    /// <summary>
+    ///     Links a product to one that replaces it. Answers 400 when they are the same product, and 409 when the product
+    ///     replaces the other one already.
+    /// </summary>
+    internal Task<ApiCallResult<ReplacementLinkDto>> LinkReplacementAsync(
+        Guid productId, Guid replacementId, CancellationToken cancellationToken) =>
+        _sender.PutAsync<ReplacementLinkDto>(
+            $"{ProductsPath}/{productId}/replacements/{replacementId}", cancellationToken);
+
+    /// <summary>Removes the link between a product and one that replaces it. It is not found when there is none.</summary>
+    internal Task<ApiCallResult<ReplacementLinkDto>> UnlinkReplacementAsync(
+        Guid productId, Guid replacementId, CancellationToken cancellationToken) =>
+        _sender.DeleteAsync<ReplacementLinkDto>(
+            $"{ProductsPath}/{productId}/replacements/{replacementId}", cancellationToken);
 
     /// <summary>Puts a product in a restriction group, or in none when the group is null.</summary>
     internal Task<ApiCallResult<ProductRestrictionDto>> SetRestrictionGroupAsync(

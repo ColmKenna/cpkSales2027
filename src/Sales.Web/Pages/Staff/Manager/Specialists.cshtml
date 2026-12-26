@@ -1,0 +1,48 @@
+@page "/manager/territories/specialists"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.SpecialistsModel
+@{
+    ViewData["Title"] = "Specialists";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Territories">Territories</a>
+    <span aria-current="page">Specialists</span>
+</nav>
+<h1>Specialists</h1>
+<p>A Specialist covers Locations beside their Primary Rep, for example for one brand. The Primary Rep stays the owner.</p>
+<section class="card">
+    <h2 id="specialists-heading">Current Specialists</h2>
+    <div class="actions">
+        <a class="btn btn-primary" asp-page="./AttachSpecialist">Attach a Specialist</a>
+    </div>
+    @if (Model.Assignments.Length == 0)
+    {
+        <p>There are no Specialists now.</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-labelledby="specialists-heading" tabindex="0">
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th scope="col">Rep</th>
+                        <th scope="col">Scope</th>
+                        <th scope="col">Since</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (SpecialistSummaryDto assignment in Model.Assignments)
+                    {
+                        <tr>
+                            <td class="cell-wrap">@assignment.RepName</td>
+                            <td class="cell-wrap"><a asp-page="./SpecialistDetails" asp-route-id="@assignment.Id">@assignment.ScopeText</a></td>
+                            <td><time datetime="@assignment.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@assignment.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

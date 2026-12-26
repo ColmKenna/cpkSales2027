@@ -1,14 +1,19 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     A product as a rep sees it. UnitPrice is its base price now, without tax. One that is unavailable, for
-///     good or temporarily, can be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
+///     A product as a rep sees it. UnitPrice is what one costs now, without tax: the best price for the customer when it
+///     was read for a location, and otherwise its base price. One that is unavailable, for good or temporarily, can
+///     be counted but not ordered. RunOutRemaining is how much is left of one that Head Office put in run-out, in its unit.
 ///     ExpectedBack is around when a temporarily unavailable one should be back. It is null when that is not known or
-///     has passed.
+///     has passed. IsRetired tells an unavailable one that Head Office retired from one that left its ranges or ran out.
+///     IsRemovedAtCutOff says that the order cut-off would take it off a pending order now, which is so when Head Office
+///     took it off sale, but not when it only ran out.
 /// </summary>
 internal sealed record RepProduct(
     Guid Id,
@@ -18,22 +23,75 @@ internal sealed record RepProduct(
     ProductMeasure Measure,
     ProductAvailability Availability = ProductAvailability.Active,
     decimal? RunOutRemaining = null,
-    DateOnly? ExpectedBack = null)
+    DateOnly? ExpectedBack = null,
+    bool IsRetired = false,
+    bool IsRemovedAtCutOff = false)
 {
+    /// <summary>
+    ///     The products that replace this one, without those that the rep may not see. Empty while this one is active.
+    ///     One that is not active either has its own, so that the rep can follow a chain. A product is never listed
+    ///     beneath itself.
+    /// </summary>
+    public IReadOnlyList<RepProduct> Replacements { get; init; } = [];
+
+    /// <summary>
+    ///     The quantity breaks that make it cheaper than UnitPrice here, smallest quantity first. Each has a lower price
+    ///     than the ones before it.
+    /// </summary>
+    public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
+
+    /// <summary>What one costs before the customer's tiers and any quantity break.</summary>
+    public decimal BasePrice { get; init; } = UnitPrice;
+
+    /// <summary>
+    ///     What each of the customer's tiers asks, lowest first, also when that is not below the base price. Empty when
+    ///     the product was not read for a location.
+    /// </summary>
+    public IReadOnlyList<TierCandidate> TierPrices { get; init; } = [];
+
+    /// <summary>
+    ///     Every quantity break for the unit that it is sold by, smallest quantity first. Unlike <see cref="Breaks" />,
+    ///     it has those that make it no cheaper.
+    /// </summary>
+    public IReadOnlyList<PriceStep> AllBreaks { get; init; } = [];
+
+    /// <summary>What one costs on a line with this quantity: the lowest price that the quantity reaches.</summary>
+    internal decimal PriceAt(decimal quantity) =>
+        Breaks.LastOrDefault(step => step.FromQuantity <= quantity)?.Price ?? UnitPrice;
+
     internal bool IsOrderable =>
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
 }
 
 /// <summary>The first products that match a search. HasMore says that others match too.</summary>
-internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool HasMore);
+internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, bool HasMore)
+{
+    /// <summary>
+    ///     What matches in each range that was agreed for the chain of a branch, when that was asked for. The range agreed
+    ///     first comes first. A product is only in the first of them that has it, and then it is not in Items.
+    /// </summary>
+    public IReadOnlyList<AgreedProducts> Agreed { get; init; } = [];
+}
+
+/// <summary>
+///     The first products that match a search in an agreed range. Items can be empty, for example when earlier ranges have
+///     all of its products. HasMore says that others match too.
+/// </summary>
+internal sealed record AgreedProducts(int RangeId, string Name, IReadOnlyList<RepProduct> Items, bool HasMore);
 
 /// <summary>An active range that a rep can look at on the order pad.</summary>
 internal sealed record RepRange(int Id, string Name);
+
+/// <summary>A brand that a rep is a specialist for.</summary>
+internal sealed record RepBrand(int Id, string Name);
 
 /// <summary>Finds products for a rep. Restricted products that the rep has no permission for are never included.</summary>
 internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     public const int PageLimit = 20;
+
+    /// <summary>How many steps of a chain of replacements are read.</summary>
+    public const int MaxReplacementSteps = 5;
 
     /// <summary>The products that the rep may see now: unrestricted ones, and those they have active permission for.</summary>
     public IQueryable<CatalogItem> VisibleTo(string repId) =>
@@ -43,16 +101,26 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Lists products by name: those whose name and code together contain every word of the search, that are
-    ///     in the category or beneath it when one is given, and that are in the active range when one is given. The answer has every page up to the last one asked for.
+    ///     in the category or beneath it when one is given, that are
+    ///     in the active range when one is given, and that have the brand when one is given. The answer has every page up to the last one asked for,
+    ///     of each agreed range too.
     /// </summary>
     /// <param name="excludeUnavailable">Whether to leave out unavailable products. Those that are coming back stay in.</param>
+    /// <param name="locationId">The location to read prices for, or null for base prices.</param>
+    /// <param name="separateAgreed">
+    ///     Whether products in the ranges agreed for the location's chain are listed by range, apart from the others. It
+    ///     changes nothing for a location without a chain.
+    /// </param>
     public async Task<RepProductMatches> SearchAsync(
         string repId,
         string? search,
         int? categoryId = null,
         int? rangeId = null,
+        int? brandId = null,
         int pages = 1,
         bool excludeUnavailable = false,
+        int? locationId = null,
+        bool separateAgreed = false,
         CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> products = VisibleTo(repId);
@@ -69,26 +137,81 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             products = products.Where(item => db.ProductRanges.Any(r =>
                 r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
 
+        if (brandId is { } brand)
+            products = products.WithAnyBrand(db, [brand]);
+
         if (excludeUnavailable)
         {
             IQueryable<CatalogItem> listed = db.ListedItems();
             products = products.Where(item => listed.Any(other => other.Id == item.Id));
         }
 
-        List<RepProduct> rows = await Describe(products
-                .Matching(search)
-                .OrderBy(item => item.Name)
-                .ThenBy(item => item.Sku)
-                .Take(pages * PageLimit + 1))
-            .ToListAsync(cancellationToken);
-        bool hasMore = CursorPagination.TrimLookahead(rows, pages * PageLimit);
-        return new RepProductMatches(rows, hasMore);
+        products = products.Matching(search);
+
+        // Read one by one, because a chain agrees a few ranges at most.
+        List<AgreedProducts> agreed = [];
+        foreach (RepRange own in separateAgreed && locationId is { } chainLocationId
+                     ? await ReadAgreedRangesAsync(repId, chainLocationId, cancellationToken)
+                     : [])
+        {
+            (IReadOnlyList<RepProduct> items, bool more) = await ReadPagesAsync(products.Where(item =>
+                db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id))));
+            agreed.Add(new AgreedProducts(own.Id, own.Name, items, more));
+            products = products.Where(item =>
+                !db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id)));
+        }
+
+        (IReadOnlyList<RepProduct> others, bool hasMore) = await ReadPagesAsync(products);
+        return new RepProductMatches(others, hasMore) { Agreed = agreed };
+
+        async Task<(IReadOnlyList<RepProduct> Items, bool HasMore)> ReadPagesAsync(IQueryable<CatalogItem> matching)
+        {
+            List<RepProduct> rows = await DescribeAsync(
+                repId,
+                matching.OrderBy(item => item.Name).ThenBy(item => item.Sku).Take(pages * PageLimit + 1),
+                locationId,
+                cancellationToken);
+            bool more = CursorPagination.TrimLookahead(rows, pages * PageLimit);
+            return (rows, more);
+        }
     }
 
-    /// <summary>Reads the products with these ids. It leaves out any that the rep may not see now.</summary>
-    public async Task<IReadOnlyList<RepProduct>> ReadAsync(
+    /// <summary>
+    ///     Lists the ranges agreed for the chain of a location, which can be a branch or the Master Location itself, the one
+    ///     agreed first at the top. Archived ones are left out, and so are those that <see cref="RangesOf" /> hides. There
+    ///     are none for a location without a chain, such as a Master Location that has lost its branches.
+    /// </summary>
+    private async Task<IReadOnlyList<RepRange>> ReadAgreedRangesAsync(
+        string repId, int locationId, CancellationToken cancellationToken)
+    {
+        IQueryable<ProductRange> ranges = RangesOf(repId);
+        return await db.AgreedRanges.AsNoTracking()
+            .Where(agreed => ranges.Any(range => range.Id == agreed.RangeId) &&
+                db.Locations.Any(branch => branch.MasterLocationId == agreed.MasterLocationId &&
+                    (branch.Id == locationId || agreed.MasterLocationId == locationId)))
+            .OrderBy(agreed => agreed.AgreedAtUtc)
+            .ThenBy(agreed => agreed.Range.NormalizedName)
+            .ThenBy(agreed => agreed.RangeId)
+            .Select(agreed => new RepRange(agreed.RangeId, agreed.Range.Name))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     Reads the products with these ids, at their base prices. It leaves out any that the rep may not see now.
+    /// </summary>
+    public Task<IReadOnlyList<RepProduct>> ReadAsync(
         string repId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default) =>
-        await Describe(VisibleTo(repId).Where(item => productIds.Contains(item.Id))).ToListAsync(cancellationToken);
+        ReadAtAsync(null, repId, productIds, cancellationToken);
+
+    /// <summary>Reads products as <see cref="ReadAsync" /> does, at the prices for a location.</summary>
+    /// <param name="locationId">The location to read prices for, or null for base prices.</param>
+    public async Task<IReadOnlyList<RepProduct>> ReadAtAsync(
+        int? locationId,
+        string repId,
+        IReadOnlyCollection<Guid> productIds,
+        CancellationToken cancellationToken = default) =>
+        await DescribeAsync(
+            repId, VisibleTo(repId).Where(item => productIds.Contains(item.Id)), locationId, cancellationToken);
 
     /// <summary>
     ///     Lists the categories with at least one product that the rep may see, in the category or beneath it. One
@@ -106,20 +229,69 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         ];
     }
 
+    /// <summary>Whether the rep may link new notes to all the categories that these have.</summary>
+    public async Task<bool> CanSeeCategoriesAsync(
+        string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
+    {
+        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        return categoryIds.Length == 0 ||
+            !categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
+    }
+
     /// <summary>
     ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
     ///     products is left out, because its name could give them away. Every rep has every active range.
     /// </summary>
     public async Task<IReadOnlyList<RepRange>> ReadRangesAsync(
-        string repId, CancellationToken cancellationToken = default)
-    {
-        IQueryable<CatalogItem> visible = VisibleTo(repId);
-        return await db.ProductRanges
-            .Where(range => !range.IsArchived &&
-                range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)))
+        string repId, CancellationToken cancellationToken = default) =>
+        await RangesOf(repId)
             .OrderBy(range => range.NormalizedName)
             .Select(range => new RepRange(range.Id, range.Name))
             .ToListAsync(cancellationToken);
+
+    /// <summary>The ranges that <see cref="ReadRangesAsync" /> lists.</summary>
+    public IQueryable<ProductRange> RangesOf(string repId)
+    {
+        IQueryable<CatalogItem> visible = VisibleTo(repId);
+        return db.ProductRanges.AsNoTracking().Where(range => !range.IsArchived &&
+            range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)));
+    }
+
+    /// <summary>
+    ///     The ranges, archived ones too, whose names the rep may see: all but those that have only restricted products
+    ///     that they have no permission for.
+    /// </summary>
+    public IQueryable<ProductRange> NameableTo(string repId)
+    {
+        IQueryable<CatalogItem> visible = VisibleTo(repId);
+        return db.ProductRanges.AsNoTracking().Where(range =>
+            !range.Products.Any() || range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)));
+    }
+
+    /// <summary>
+    ///     Lists the brands that the rep is a specialist for at a location now. One that has only restricted products is
+    ///     left out, like a range.
+    /// </summary>
+    public async Task<IReadOnlyList<RepBrand>> ReadSpecialistBrandsAsync(
+        string repId, int locationId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<SpecialistMatch> matches =
+            db.SpecialistMatchesNow().Where(match => match.RepId == repId && match.LocationId == locationId);
+        List<RepBrand> brands = await db.Brands.AsNoTracking()
+            .Where(brand => matches.Any(match => match.BrandId == brand.Id))
+            .OrderBy(brand => brand.NormalizedName)
+            .Select(brand => new RepBrand(brand.Id, brand.Name))
+            .ToListAsync(cancellationToken);
+
+        // A specialist is there for a few brands at most.
+        List<RepBrand> visible = [];
+        foreach (RepBrand brand in brands)
+        {
+            if (await VisibleTo(repId).WithAnyBrand(db, [brand.Id]).AnyAsync(cancellationToken))
+                visible.Add(brand);
+        }
+
+        return visible;
     }
 
     /// <summary>
@@ -127,14 +299,15 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     ///     it includes ones that are empty or archived now. It leaves out any whose path has a category that holds
     ///     only products that the rep may not see.
     /// </summary>
+    /// <param name="repId">Null for Head Office, who may see every product.</param>
     public async Task<IReadOnlyDictionary<int, IReadOnlyList<string>>> ReadCategoryPathsAsync(
-        string repId, IReadOnlyCollection<int> categoryIds, CancellationToken cancellationToken = default)
+        string? repId, IReadOnlyCollection<int> categoryIds, CancellationToken cancellationToken = default)
     {
         if (categoryIds.Count == 0)
             return new Dictionary<int, IReadOnlyList<string>>();
 
         CategoryTree all = await LoadTreeAsync(db.CatalogItems, cancellationToken);
-        CategoryTree visible = await LoadTreeAsync(VisibleTo(repId), cancellationToken);
+        CategoryTree visible = repId is null ? all : await LoadTreeAsync(VisibleTo(repId), cancellationToken);
         return categoryIds.Distinct()
             .Select(id => all.PathTo(all.Find(id)!))
             .Where(path => path.All(step =>
@@ -142,12 +315,100 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .ToDictionary(path => path[^1].Id, IReadOnlyList<string> (path) => [.. path.Select(step => step.Name)]);
     }
 
-    private IQueryable<RepProduct> Describe(IQueryable<CatalogItem> products)
+    /// <summary>
+    ///     Names what saved notes are linked to, as far as the rep may see it now. Retired products and archived
+    ///     categories keep their names.
+    /// </summary>
+    /// <param name="repId">Null for Head Office, who may see every product.</param>
+    public async Task<IReadOnlyList<SavedCompetitorNote>> DescribeNotesAsync(
+        string? repId, IReadOnlyList<LinkedNote> notes, CancellationToken cancellationToken = default)
+    {
+        Guid[] productIds = [.. notes.SelectMany(note => note.ProductIds).Distinct()];
+        Dictionary<Guid, SavedProduct> visible = productIds.Length == 0
+            ? []
+            : await (repId is null ? db.CatalogItems.AsNoTracking() : VisibleTo(repId))
+                .Where(item => productIds.Contains(item.Id))
+                .Select(item => new { item.Id, item.Sku, item.Name })
+                .ToDictionaryAsync(item => item.Id, item => new SavedProduct(item.Sku, item.Name), cancellationToken);
+        IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await ReadCategoryPathsAsync(
+            repId, [.. notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+        return
+        [
+            .. notes.Select(note => new SavedCompetitorNote(
+                note.Number,
+                note.Text,
+                note.Link,
+                [.. SavedProduct.InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
+                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
+        ];
+    }
+
+    private async Task<List<RepProduct>> DescribeAsync(
+        string repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
+    {
+        List<RepProduct> rows = await ReadRowsAsync(products, locationId, cancellationToken);
+
+        // Each step of the chains is read at once: first the links, then the products that are not known yet.
+        Dictionary<Guid, RepProduct> known = rows.ToDictionary(row => row.Id);
+        Dictionary<Guid, Guid[]> links = [];
+        Guid[] leaving = [.. known.Keys.Where(HasLeftActive)];
+        for (int step = 0; step < MaxReplacementSteps && leaving.Length > 0; step++)
+        {
+            ILookup<Guid, Guid> found = (await db.ProductReplacements.AsNoTracking()
+                    .Where(link => leaving.Contains(link.ProductId))
+                    .ToListAsync(cancellationToken))
+                .ToLookup(link => link.ProductId, link => link.ReplacementId);
+            foreach (Guid id in leaving)
+                links[id] = [.. found[id]];
+
+            Guid[] replacementIds = [.. found.SelectMany(ids => ids).Distinct()];
+            Guid[] unread = [.. replacementIds.Except(known.Keys)];
+            if (unread.Length > 0)
+            {
+                foreach (RepProduct row in await ReadRowsAsync(
+                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
+                    known[row.Id] = row;
+            }
+
+            leaving = [.. replacementIds.Where(id => HasLeftActive(id) && !links.ContainsKey(id))];
+        }
+
+        return links.Count == 0 ? rows : [.. rows.Select(row => AddReplacements(row, []))];
+
+        bool HasLeftActive(Guid id) =>
+            known.TryGetValue(id, out RepProduct? row) && row.Availability != ProductAvailability.Active;
+
+        // Chains can meet or go round in a circle, so what is above a product is left out beneath it.
+        RepProduct AddReplacements(RepProduct product, Guid[] above)
+        {
+            if (above.Length >= MaxReplacementSteps || !links.TryGetValue(product.Id, out Guid[]? replacementIds))
+                return product;
+
+            Guid[] path = [.. above, product.Id];
+            return product with
+            {
+                Replacements =
+                [
+                    .. replacementIds.Except(path)
+                        .Select(id => known.GetValueOrDefault(id))
+                        .OfType<RepProduct>()
+                        .OrderBy(replacement => replacement.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(replacement => replacement.Sku, StringComparer.Ordinal)
+                        .Select(replacement => AddReplacements(replacement, path))
+                ]
+            };
+        }
+    }
+
+    /// <summary>Reads products without their replacements.</summary>
+    private async Task<List<RepProduct>> ReadRowsAsync(
+        IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
+        IQueryable<CatalogItem> kept = db.KeptItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
-        return products.Select(item => new RepProduct(
+        List<RepProduct> rows = await products.Select(item => new RepProduct(
             item.Id,
             item.Sku,
             item.Name,
@@ -159,7 +420,40 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             item.MarkedAs == ProductAvailability.RunOut
                 ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                 : null,
-            item.ExpectedBack >= today ? item.ExpectedBack : null));
+            item.ExpectedBack >= today ? item.ExpectedBack : null,
+            item.MarkedAs == ProductAvailability.Unavailable,
+            !kept.Any(other => other.Id == item.Id))).ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+            return rows;
+
+        if (locationId is not null)
+        {
+            IReadOnlyDictionary<Guid, CustomerPrice> prices = await db.PriceForCustomerAsync(
+                db.Locations.Where(location => location.Id == locationId).Select(location => location.CustomerId),
+                [.. rows.Select(row => new PricedProduct(row.Id, row.UnitPrice, row.Measure.Unit))],
+                cancellationToken);
+            rows = rows.ConvertAll(row => row with
+            {
+                UnitPrice = prices[row.Id].Price,
+                TierPrices = prices[row.Id].Candidates
+            });
+        }
+
+        Guid[] ids = [.. rows.Select(row => row.Id)];
+        ILookup<(Guid, UnitOfMeasure), PriceStep> breaks = (await db.QuantityBreaks.AsNoTracking()
+                .Where(b => ids.Contains(b.ProductId))
+                .OrderBy(b => b.FromQuantity)
+                .ToListAsync(cancellationToken))
+            .ToLookup(b => (b.ProductId, b.Unit), b => new PriceStep(b.FromQuantity, b.Price));
+
+        // A product without breaks keeps its empty lists, so that it stays equal when it is read again.
+        return rows.ConvertAll(row => breaks.Contains((row.Id, row.Measure.Unit))
+            ? row with
+            {
+                AllBreaks = [.. breaks[(row.Id, row.Measure.Unit)]],
+                Breaks = PriceStep.Below(row.UnitPrice, breaks[(row.Id, row.Measure.Unit)])
+            }
+            : row);
     }
 
     /// <summary>Reads every category, counting only these products.</summary>

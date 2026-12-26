@@ -6,6 +6,9 @@
     LocationDto location = Model.Hub.Location;
     string callName = Model.FollowUpOf is null ? "Call" : "follow-up Call";
     ViewData["Title"] = $"{(Model.IsReview ? "Check" : "Record")} a {callName} at {location.Name}";
+    string? saveAndOrder = Model.Hub.OrderableChain is { } orderable
+        ? $"Save Call, then {orderable.OrderAction.ToLowerInvariant()}"
+        : null;
     string? Invalid(string field) =>
         ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
@@ -33,6 +36,13 @@
         You cannot record a Call here. Nothing on this page has been saved.
     </div>
 }
+else if (location.IsClosed)
+{
+    <div class="alert alert-warning" role="alert">
+        <strong>Closed for good</strong><br />
+        Head Office closed this Location, so you cannot record a Call here. Nothing on this page has been saved.
+    </div>
+}
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">
@@ -50,14 +60,73 @@
         <input type="hidden" asp-for="FollowUpOf" />
         <input type="hidden" asp-for="Channel" />
         <input type="hidden" asp-for="PitchNotes" />
+        <input type="hidden" asp-for="VisitFor" />
+        <input type="hidden" asp-for="AsksVisitFor" />
+        @foreach (int id in Model.AddedRanges)
+        {
+            <input type="hidden" name="AddedRanges" value="@id" />
+        }
+        @foreach (int id in Model.RemovedRanges)
+        {
+            <input type="hidden" name="RemovedRanges" value="@id" />
+        }
         <p>The Call is not saved yet.</p>
         <dl class="summary">
             <dt>Channel</dt>
             <dd>In person</dd>
+            @if (Model.OneOffs.Length > 0)
+            {
+                <dt>What this visit was for</dt>
+                <dd>
+                    @if (Model.ChosenOneOff is { } visited)
+                    {
+                        <partial name="_OneOff" model="visited.OneOff" />
+                        <p class="source">Completes the one-off visit. The usual visit stays due.</p>
+                    }
+                    else
+                    {
+                        @:The usual visit
+                        <p class="source">@(Model.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</p>
+                    }
+                </dd>
+            }
             @if (!string.IsNullOrWhiteSpace(Model.PitchNotes))
             {
                 <dt>Pitch notes</dt>
                 <dd class="typed">@Model.PitchNotes.Trim()</dd>
+            }
+            @if (Model.Campaigns.Length > 0)
+            {
+                <dt>Campaign outcomes</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (CallCampaignDto campaign in Model.Campaigns)
+                        {
+                            CampaignOutcomeDto? outcome = Model.FindOutcome(campaign);
+                            <li>
+                                @campaign.Campaign.Name: <strong>@(outcome?.Name ?? "No outcome")</strong>
+                                <p class="source">@(outcome?.EffectText ?? "The visit stays due")</p>
+                            </li>
+                        }
+                    </ul>
+                </dd>
+            }
+            @if (Model.HasRangeChanges)
+            {
+                <dt>Range Review</dt>
+                <dd>
+                    <ul class="counts">
+                        @foreach (int id in Model.AddedRanges)
+                        {
+                            <li>Add: <strong>@Model.DescribeRange(id)</strong></li>
+                        }
+                        @foreach (int id in Model.RemovedRanges)
+                        {
+                            <li>Remove: <strong>@Model.DescribeRange(id)</strong></li>
+                        }
+                    </ul>
+                    <p class="source">Subject to Head Office confirmation</p>
+                </dd>
             }
             @if (Model.Recorded.Any())
             {
@@ -116,6 +185,10 @@
             <input type="hidden" asp-for="Order[i].ProductId" />
             <input type="hidden" asp-for="Order[i].Quantity" />
             <input type="hidden" asp-for="Order[i].Unit" />
+            @foreach (Guid replaced in Model.Order[i].Replaces)
+            {
+                <input type="hidden" name="@RecordCallModel.ReplacesField(i)" value="@replaced" />
+            }
         }
         @for (int i = 0; i < Model.Stock.Count; i++)
         {
@@ -135,8 +208,17 @@
                 <input type="hidden" name="@RecordCallModel.NoteField(i, nameof(RecordCallModel.CompetitorNote.ProductIds))" value="@productId" />
             }
         }
+        @foreach ((int campaignId, int? outcomeId) in Model.Outcomes)
+        {
+            <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
+        <input type="hidden" name="confirmed" value="true" />
         <div class="actions">
-            <button class="btn btn-primary" type="submit" name="confirmed" value="true">Save Call</button>
+            <button class="btn btn-primary" type="submit">Save Call</button>
+            @if (saveAndOrder is not null)
+            {
+                <button class="btn btn-secondary" type="submit" name="thenBranches" value="true">@saveAndOrder</button>
+            }
             <button class="btn btn-secondary" type="submit" asp-page-handler="Edit"
                     asp-route-locationId="@location.Id">Change</button>
         </div>
@@ -150,7 +232,8 @@ else
         @if (Model.Ordering is { } entering)
         {
             <button type="submit" hidden formnovalidate asp-page-handler="SetOrder" asp-route-locationId="@location.Id"
-                    asp-route-productId="@entering.Id" asp-fragment="order-@entering.Id"></button>
+                    asp-route-productId="@entering.Id" asp-route-replaces="@Model.Replacing?.Id"
+                    asp-fragment="@Model.OrderingFieldId"></button>
         }
         @if (Model.Picker is { } searching)
         {
@@ -175,12 +258,57 @@ else
                 <span id="pitch-error" asp-validation-for="PitchNotes"></span>
             </div>
         </section>
+        @if (Model.OneOffs.Length > 0)
+        {
+            <section class="card" id="visit-for">
+                <input type="hidden" name="AsksVisitFor" value="true" />
+                <fieldset class="choices outcome-choice" aria-describedby="visit-for-error" aria-invalid="@Invalid(nameof(Model.VisitFor))">
+                    <legend>What is this Call for?</legend>
+                    <span id="visit-for-error" asp-validation-for="VisitFor"></span>
+                    <p class="phone-only">A phone Call is not a visit, so every visit stays due.</p>
+                    @foreach (CallOneOffDto item in Model.OneOffs)
+                    {
+                        <label>
+                            <input type="radio" name="VisitFor" value="@item.OneOff.Id" checked="@(item.OneOff.Id == Model.OneOffId)" />
+                            <span>One-off visit@(item.OneOff.ReasonText is { } why ? $": {why}" : null) <small>@item.DueText<span class="in-person-only"> Only this visit is completed.</span></small></span>
+                        </label>
+                    }
+                    <label>
+                        <input type="radio" name="VisitFor" value="@RecordCallModel.UsualVisit" checked="@(Model.VisitFor == RecordCallModel.UsualVisit)" />
+                        <span>The usual visit <small class="in-person-only">@(Model.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</small></span>
+                    </label>
+                </fieldset>
+            </section>
+        }
+        @if (Model.Campaigns.Length > 0)
+        {
+            <section class="card" id="campaigns">
+                <h2>@(Model.Campaigns.Length == 1 ? "Campaign" : "Campaigns")</h2>
+                <p class="phone-only">A phone Call is not a visit, so the visit stays due whatever the outcome.</p>
+                @foreach (CallCampaignDto campaign in Model.Campaigns)
+                {
+                    <partial name="_OutcomeChoice" model="new OutcomeChoice(campaign.Campaign, campaign.DueText, campaign.Outcomes, Model.FindOutcome(campaign)?.Id)" />
+                }
+            </section>
+        }
+        @foreach ((int campaignId, int? outcomeId) in Model.Outcomes.Where(chosen => Model.Campaigns.All(campaign => campaign.Campaign.Id != chosen.Key)))
+        {
+            <input type="hidden" name="@OutcomeChoice.FieldFor(campaignId)" value="@outcomeId" />
+        }
+        @if (Model.ShowsRangeReview)
+        {
+            <partial name="_RangeReview" model="Model" />
+        }
         @* What the rep has recorded about a product stays in sight when they switch channel. *@
         <section class="card stock" id="stock">
             <h2>
                 <span class="in-person-only">Stock Check</span>
                 <span class="phone-only">Stock mentioned</span>
             </h2>
+            @if (Model.Hub.Chain is not null)
+            {
+                <p>Only what @location.Name has itself, not its branches.</p>
+            }
             <div class="in-person-only">
                 @if (Model.LastCheckedAt is { } checkedAt)
                 {
@@ -245,14 +373,7 @@ else
                         <li id="found-@i">
                             <div>
                                 <strong>@product.Name</strong> @product.Sku
-                                @if (!product.IsOrderable)
-                                {
-                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
-                                }
-                                else if (product.Notice is not null)
-                                {
-                                    <div class="notice">@product.Notice</div>
-                                }
+                                <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product, canCount: true)" />
                             </div>
                             @if (onCall is not null)
                             {
@@ -294,6 +415,8 @@ else
                         RecordCallModel.StockLine line = Model.Stock[i];
                         RepProductDto? product = Model.Products.GetValueOrDefault(line.ProductId);
                         string name = product?.Name ?? "Unavailable product";
+                        LowStockHint? hint = LowStockHint.For(
+                            Model.LowStockLevels.GetValueOrDefault(line.ProductId), $"count-{line.ProductId}", line.Count, line.CountUnit);
                         <li class="@(line.IsSuggested ? "suggested" : null)">
                             <input type="hidden" asp-for="Stock[i].ProductId" />
                             <input type="hidden" asp-for="Stock[i].IsSuggested" />
@@ -308,17 +431,17 @@ else
                                 {
                                     <div class="source in-person-only">@suggested.SourceText</div>
                                 }
-                                @if (product is { IsOrderable: false })
+                                @if (product is not null)
                                 {
-                                    <div class="notice">@product.UnavailableNotice. You can still count it.</div>
+                                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product, canCount: true)" />
                                 }
-                                else if (product?.Notice is { } notice)
+                                @if (Model.DescribeReplacements(line.ProductId) is { } replacedBy)
                                 {
-                                    <div class="notice">@notice</div>
+                                    <div>Replaced (@replacedBy)</div>
                                 }
                             </div>
                             <div class="stock-line">
-                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" /> Low</label>
+                                <label><input asp-for="Stock[i].IsLow" aria-label="Low: @name" aria-describedby="@hint?.Id" /> Low</label>
                                 <div class="field">
                                     <label for="count-@line.ProductId">Count@(Units.LabelSuffix(line.CountUnit))</label>
                                     <input asp-for="Stock[i].Count" id="count-@line.ProductId" type="text"
@@ -330,7 +453,7 @@ else
                                     @* A product that is on the Order says so even when it is no longer Low. *@
                                     RecordCallModel.OrderLine? ordered = Model.FindOrdered(line.ProductId);
                                     <button class="btn btn-secondary @(ordered is null ? "low-only" : null)" type="submit" formnovalidate
-                                            id="@(Model.Ordering?.Id == line.ProductId ? null : $"order-{line.ProductId}")" asp-page-handler="Order"
+                                            id="@(Model.OrderingFieldId == $"order-{line.ProductId}" ? null : $"order-{line.ProductId}")" asp-page-handler="Order"
                                             asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                             asp-fragment="order-@line.ProductId"
                                             aria-label="@(ordered is null ? $"Add to order: {name}" : $"On order ({ordered.QuantityText}): {name}, change quantity")">@(ordered is null ? "Add to order" : $"On order ({ordered.QuantityText})")</button>
@@ -338,8 +461,13 @@ else
                                 <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Remove"
                                         asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                         asp-fragment="stock" aria-label="Remove @name">Remove</button>
+                                <partial name="_LowStockHint" model="hint" />
                             </div>
                             <span id="count-error-@i" asp-validation-for="Stock[i].Count"></span>
+                            @if (product is not null)
+                            {
+                                <partial name="_Replacements" model="Model.ListReplacements(product, hasId: true, isInStock: true)" />
+                            }
                         </li>
                     }
                 </ul>
@@ -351,6 +479,10 @@ else
             <section class="card stock" id="draft-order">
                 <h2>Draft Order</h2>
                 <p>It is saved with the Call. Clearing Low or removing a product from the list above does not change it.</p>
+                @if (Model.Hub.Chain is not null)
+                {
+                    <p>It is for @location.Name itself, not for its branches.</p>
+                }
                 <ul class="products" role="list">
                     @for (int i = 0; i < Model.Order.Count; i++)
                     {
@@ -360,7 +492,11 @@ else
                         <li>
                             <input type="hidden" asp-for="Order[i].ProductId" />
                             <input type="hidden" asp-for="Order[i].Quantity" />
-            <input type="hidden" asp-for="Order[i].Unit" />
+                            <input type="hidden" asp-for="Order[i].Unit" />
+                            @foreach (Guid replaced in Model.Order[i].Replaces)
+                            {
+                                <input type="hidden" name="@RecordCallModel.ReplacesField(i)" value="@replaced" />
+                            }
                             <div>
                                 <strong>@name</strong> @product?.Sku
                                 @if (product is null)
@@ -369,19 +505,22 @@ else
                                 }
                                 else if (!product.IsOrderable)
                                 {
-                                    <div class="field-validation-error">@line.QuantityText. @product.AvailabilityText since you added it: @product.UnavailableReason. Remove it before you save the Call.</div>
+                                    <div class="source">Quantity: @line.QuantityText</div>
+                                    <partial name="_AvailabilityNotice" model="@AvailabilityNotice.SinceAdded(product, "Remove it before you save the Call.", isProblem: true)" />
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
-                                    <div class="source">@line.QuantityText at @Units.RateText(product.UnitPrice, line.Unit) (base price)</div>
+                                    var price = new LinePrice(product, line.Amount);
+                                    <partial name="_LinePrice" model="price" />
+                                    <partial name="_BreakPrompt" model="price" />
                                 }
                                 else
                                 {
                                     <div class="source">Quantity: @line.QuantityText. This product is now sold @product.Measure.RuleText.</div>
                                 }
-                                @if (product?.Notice is { } notice)
+                                @if (product is { IsOrderable: true })
                                 {
-                                    <div class="notice">@notice</div>
+                                    <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
                                 }
                             </div>
                             <div class="actions">
@@ -395,6 +534,11 @@ else
                                         asp-route-locationId="@location.Id" asp-route-productId="@line.ProductId"
                                         asp-fragment="stock" aria-label="Remove from order: @name">Remove</button>
                             </div>
+                            @if (product is not null)
+                            {
+                                bool isInStock = Model.Stock.Exists(stock => stock.ProductId == line.ProductId);
+                                <partial name="_Replacements" model="Model.ListReplacements(product, hasId: !isInStock, isInStock: false)" />
+                            }
                         </li>
                     }
                 </ul>
@@ -407,17 +551,21 @@ else
             var popover = new QuantityPopover(
                 ordering,
                 counted is null ? null : SuggestedProductDto.DescribeStock(RecordCallModel.ReadCount(counted), counted.CountUnit, counted.IsLow),
-                Model.OrderQuantity);
-            @* While the popover is open, its box has the id that the product's button has otherwise. A browser that
+                Model.OrderQuantity,
+                Model.Replacing)
+            {
+                FieldId = Model.OrderingFieldId!
+            };
+            @* While the popover is open, its box has the id that the product's button or its Replacements have otherwise. A browser that
                follows the address to that id is then in the right place, whether or not the quantity was accepted. *@
             <dialog open class="popover" id="popover" aria-labelledby="quantity-title">
                 <partial name="_QuantityPopover" model="popover" />
                 <div class="actions">
                     <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="SetOrder"
                             asp-route-locationId="@location.Id" asp-route-productId="@ordering.Id"
-                            asp-fragment="order-@ordering.Id">@(isOnOrder ? "Change quantity" : "Add to order")</button>
+                            asp-route-replaces="@Model.Replacing?.Id" asp-fragment="@Model.OrderingFieldId">@(isOnOrder ? "Change quantity" : "Add to order")</button>
                     <button class="btn btn-secondary" type="submit" formnovalidate asp-page-handler="Edit" id="popover-close"
-                            asp-route-locationId="@location.Id" asp-fragment="order-@ordering.Id">Cancel</button>
+                            asp-route-locationId="@location.Id" asp-fragment="@Model.OrderingFieldId">Cancel</button>
                 </div>
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
@@ -433,7 +581,15 @@ else
             </dialog>
             <script src="~/js/popover.js" asp-append-version="true" defer></script>
         }
-        <p class="in-person-only">You check a summary before an in-person Call is saved.</p>
-        <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.IsAssigned || Model.IsSavedAlready)">Save Call</button>
+        <p class="in-person-only">You check a summary before an in-person Call is saved.@(saveAndOrder is null ? null : " From there you can also go on to an order for the branches.")</p>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit" disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">Save Call</button>
+            @if (saveAndOrder is not null)
+            {
+                <button class="btn btn-secondary phone-only" type="submit" name="thenBranches" value="true"
+                        disabled="@(!Model.Hub.CanRecord || Model.IsSavedAlready)">@saveAndOrder</button>
+            }
+        </div>
     </form>
+    <script src="~/js/low-stock.js" asp-append-version="true" defer></script>
 }

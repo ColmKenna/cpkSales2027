@@ -50,6 +50,38 @@ public sealed record CategoryProductsDto(CategoryLinkDto[] Path, int Matching, C
 public sealed record BasePriceDto(decimal Price, string Unit, DateTimeOffset? EffectiveFromUtc);
 public sealed record ScheduledPriceDto(decimal Price, DateOnly StartsOn);
 public sealed record CancelledPriceDto(DateOnly StartsOn);
+
+/// <summary>
+///     A price that is not above a quantity break. With a quantity it is a break from fewer, with a tier's name it is
+///     that tier's price, and with neither it is the Base Price.
+/// </summary>
+/// <param name="OtherTiers">How many more tiers are not above the break either.</param>
+public sealed record PriceNotAboveDto(decimal Price, decimal? FromQuantity, string? TierName, int OtherTiers);
+
+/// <param name="IsInUse">Whether the product is sold by the break's unit now. Otherwise the break has no effect.</param>
+/// <param name="NotAbove">Why the break may never apply, or null when it can for every Customer.</param>
+public sealed record QuantityBreakDto(
+    decimal FromQuantity, decimal Price, string Unit, bool IsInUse, PriceNotAboveDto? NotAbove)
+{
+    public string QuantityText => Units.BreakQuantityText(FromQuantity, Unit);
+    public string PriceText => Units.PriceText(Price, Unit);
+    public string Text => Units.BreakText(FromQuantity, Price, Unit);
+
+    /// <summary>Warns that the break may never apply, or returns null.</summary>
+    public string? Warning => NotAbove switch
+    {
+        null => null,
+        { TierName: { } tier, OtherTiers: var others } =>
+            $"It may never apply to Customers with {tier}" +
+            $"{(others == 0 ? "" : others == 1 ? " or 1 other Price Tier" : $" or {others} other Price Tiers")}. " +
+            $"In {tier}, the price is {Units.PriceText(NotAbove.Price, Unit)} for any quantity.",
+        { FromQuantity: { } from } =>
+            $"It may never apply, because {Units.BreakText(from, NotAbove.Price, Unit)} is not more expensive.",
+        _ => $"It may never apply, because the Base Price of {Units.PriceText(NotAbove.Price, Unit)} is not more expensive."
+    };
+}
+
+public sealed record RemovedQuantityBreakDto(decimal FromQuantity, string Unit);
 public sealed record ProductRestrictionDto(int? RestrictionGroupId);
 public sealed record ProductListItemDto(int Id, string Name, bool IsArchived);
 
@@ -74,7 +106,7 @@ public sealed record RunOutDto(decimal Quantity, decimal Remaining, DateTimeOffs
 /// <param name="HasPassed">Whether the day is over, so that reps and customers no longer see it.</param>
 public sealed record ExpectedBackDto(DateOnly Day, bool HasPassed);
 /// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
-/// <param name="MarkedAs">What Head Office chose, which is never Unavailable. It shows only while the product is not Unavailable.</param>
+/// <param name="MarkedAs">What Head Office chose, or Unavailable once the product is retired. It shows only while the product is not Unavailable.</param>
 /// <param name="RunOut">Null unless the product is marked as RunOut.</param>
 /// <param name="ExpectedBack">Null unless the product is marked as TemporarilyUnavailable with a day.</param>
 public sealed record ProductDetailsDto(
@@ -86,13 +118,18 @@ public sealed record ProductDetailsDto(
     CategoryLinkDto[] CategoryPath,
     BasePriceDto[] Prices,
     ScheduledPriceDto[] ScheduledPrices,
+    QuantityBreakDto[] QuantityBreaks,
     int? RestrictionGroupId,
     RestrictionGroupDto[] RestrictionGroups,
     ProductClassificationDto Classification,
     ClassificationChoicesDto Choices,
-    ProductRangeChoiceDto[] Ranges)
+    ProductRangeChoiceDto[] Ranges,
+    ProductReplacementsDto Replacements)
 {
     public bool IsUnavailable => Availability == AvailabilityNames.Unavailable;
+
+    /// <summary>Whether the product was retired, which makes it unavailable whatever its Ranges are.</summary>
+    public bool IsRetired => MarkedAs == AvailabilityNames.Unavailable;
 
     /// <summary>Whether nothing is left of a product in run-out, which makes it unavailable whatever its Ranges are.</summary>
     public bool IsSoldOut => RunOut is { Remaining: <= 0m };
@@ -101,7 +138,26 @@ public sealed record ProductDetailsDto(
     public string BackInStockText =>
         AvailabilityNames.BackInStock(ExpectedBack is { HasPassed: false } expected ? expected.Day : null);
 }
+
+/// <summary>A product that replaces another one, or is replaced by it.</summary>
+/// <param name="Availability">Active, Discontinuing, RunOut, TemporarilyUnavailable or Unavailable.</param>
+public sealed record LinkedProductDto(Guid Id, string Sku, string Name, string Availability)
+{
+    /// <summary>The state to show beside the name, or null when the product is Active.</summary>
+    public string? StateText =>
+        Availability == AvailabilityNames.Active ? null : AvailabilityNames.Text(Availability);
+}
+
+/// <param name="ReplacedBy">The products that replace it.</param>
+/// <param name="Replaces">The products that it replaces.</param>
+public sealed record ProductReplacementsDto(LinkedProductDto[] ReplacedBy, LinkedProductDto[] Replaces);
+public sealed record ReplacementLinkDto(Guid ProductId, Guid ReplacementId);
 public sealed record MarkedProductDto(string MarkedAs);
+
+/// <summary>What retiring a product would do.</summary>
+/// <param name="Ranges">The names of the active Ranges that it is in, and stays in.</param>
+public sealed record ProductRetirementDto(UnavailableProductDto Product, string[] Ranges);
+public sealed record RetiredProductDto(Guid Id);
 public sealed record CategoryMatchDto(int Id, string[] Path, bool IsArchived);
 public sealed record CategoryMatchesDto(CategoryMatchDto[] Items, bool HasMore);
 

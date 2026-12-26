@@ -1,0 +1,21 @@
+@model Sales.Web.Services.ProspectVisitDto
+<div class="visit-notes">
+    <strong>@Model.Text</strong>
+    @if (Model.Rating is { } rating)
+    {
+        <p class="typed">Susceptibility: @rating.Susceptibility@(rating.Notes is null ? null : $". {rating.Notes}")</p>
+    }
+    @foreach (SavedCompetitorNoteDto note in Model.Sells)
+    {
+        <p class="typed">Sells: @note.Text</p>
+        <partial name="~/Pages/Staff/Rep/_CompetitorNoteLink.cshtml" model="note" />
+    }
+    @if (Model.Notes is not null)
+    {
+        <p class="typed">Notes: @Model.Notes</p>
+    }
+    @if (Model.Position is not null)
+    {
+        <p>Position: @Model.Position.Text</p>
+    }
+</div>

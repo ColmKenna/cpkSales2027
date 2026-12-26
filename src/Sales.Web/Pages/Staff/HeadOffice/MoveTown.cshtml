@@ -1,0 +1,98 @@
+@page "/head-office/geography/towns/{townId:int}/move"
+@model Sales.Web.Pages.Staff.HeadOffice.MoveTownModel
+@{
+    TownDetailsDto details = Model.Form.Details;
+    TownDto town = details.Town;
+    ViewData["Title"] = $"Move {town.Name}";
+    string Locations(int count) => count == 1 ? "1 Location" : $"{count} Locations";
+    string Verb(int count, string one, string many) => count == 1 ? one : many;
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Geography">Regions</a>
+    <a asp-page="./Geography" asp-route-regionId="@details.RegionId">@town.Region</a>
+    <a asp-page="./Geography" asp-route-regionId="@details.RegionId" asp-route-countyId="@details.CountyId">@town.County</a>
+    <a asp-page="./TownDetails" asp-route-townId="@Model.TownId">@town.Name</a>
+    <span aria-current="page">Move</span>
+</nav>
+<h1>Move @town.Name</h1>
+<p>Now in: <strong>@town.County, @town.Region</strong></p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.Form is { Destination: { } county, Impact: { } impact })
+{
+    <section class="card" aria-labelledby="move-heading">
+        @if (Model.Form.IsNameTaken)
+        {
+            <h2 id="move-heading">@town.Name can't move to @county.Name</h2>
+            <p>There is already a town called @town.Name in @county.Name. It may be archived. Choose another county.</p>
+        }
+        else
+        {
+            <h2 id="move-heading">Move @town.Name to @county.Name?</h2>
+            <ul class="impact">
+                <li>
+                    <strong>@(impact.Locations == 0 ? "No Locations move" : $"{Locations(impact.Locations)} {Verb(impact.Locations, "moves", "move")} to {county.Name}")</strong>
+                </li>
+                @if (impact.RepChange is { } change)
+                {
+                    <li>
+                        <strong>@change</strong>@(impact.Following > 0 && impact.Following < impact.Locations ? $" for {impact.Following} of them" : null)
+                    </li>
+                }
+                @foreach (OwnedLocationsDto kept in impact.Kept)
+                {
+                    <li>@Locations(kept.Count) @Verb(kept.Count, "stays", "stay") with @kept.RepName through a more specific assignment</li>
+                }
+            </ul>
+            @if (impact.IsTownAssigned)
+            {
+                <p>@town.Name has its own Primary Rep, who keeps it in any county.</p>
+            }
+            <p>Calls and Orders already recorded stay with the rep who recorded them. Open visits go to the rep who gets the
+                Location, without the days planned for them.</p>
+            <form method="post" class="actions" asp-page="./MoveTown" asp-route-townId="@Model.TownId">
+                <input type="hidden" name="CountyId" value="@county.Id" />
+                <input type="hidden" name="Agreed.FromCountyId" value="@details.CountyId" />
+                <input type="hidden" name="Agreed.Locations" value="@impact.Locations" />
+                <input type="hidden" name="Agreed.Following" value="@impact.Following" />
+                <input type="hidden" name="Agreed.FromRepId" value="@impact.From?.RepId" />
+                <input type="hidden" name="Agreed.ToRepId" value="@impact.To?.RepId" />
+                <button class="btn btn-primary" type="submit">Move to @county.Name</button>
+                <a class="btn btn-secondary" asp-page="./TownDetails" asp-route-townId="@Model.TownId">Cancel</a>
+            </form>
+        }
+    </section>
+}
+<section class="card">
+    <h2>@(Model.Form.Destination is null ? "Choose a county" : "Choose another county")</h2>
+    @if (Model.Form.Counties.Length == 0)
+    {
+        <p>There is no other county yet. <a asp-page="./Geography">Add one</a> first.</p>
+    }
+    else
+    {
+        <p>Choosing a county shows what would change, and nothing changes until you confirm.</p>
+        <form method="get" class="form-row" asp-page="./MoveTown" asp-route-townId="@Model.TownId">
+            <div class="field">
+                <label for="county">County</label>
+                <select id="county" name="countyId" required>
+                    <option value="">Choose a county</option>
+                    @foreach (IGrouping<string, CountyChoiceDto> region in Model.Form.Counties.GroupBy(choice => choice.Region))
+                    {
+                        <optgroup label="@region.Key">
+                            @foreach (CountyChoiceDto choice in region)
+                            {
+                                <option value="@choice.Id" selected="@(choice.Id == Model.Form.Destination?.Id)">@choice.Name</option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+            </div>
+            <button class="btn btn-secondary" type="submit">Preview move</button>
+        </form>
+    }
+</section>

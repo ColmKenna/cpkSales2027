@@ -1,7 +1,21 @@
+using System.Globalization;
+
 namespace Sales.Web.Services;
 
 public sealed record RepPermissionsDto(string Id, string Name, string? Email, string[] ActiveGroups);
 public sealed record PermissionChangeDto(string Rep, string Group);
+
+/// <param name="Percent">How many % the rep may take off a price. It is 0 when they cannot lower any.</param>
+/// <param name="FreePerMonth">How much the rep may give free of charge in a month. It is 0 when they cannot give any.</param>
+public sealed record RepAllowanceDto(string Id, string Name, string? Email, decimal Percent, int FreePerMonth);
+
+/// <param name="Minutes">How long the rep works on a day.</param>
+/// <param name="TravelMinutes">The Travel Allowance for each visit.</param>
+public sealed record RepWorkingDayDto(string Id, string Name, string? Email, int Minutes, int TravelMinutes)
+{
+    /// <summary>The Working Day in hours, such as "7.5".</summary>
+    public string HoursText => Units.Format(Minutes / 60m);
+}
 
 /// <param name="IsActive">Null when the rep has no permission for the group.</param>
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
@@ -33,3 +47,74 @@ public sealed record AssignmentImpactDto(OwnedLocationsDto[] Moving, int Unchang
 public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, RepDto? Rep, AssignmentImpactDto? Impact);
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
+
+public sealed record BatchLinkDto(int Id, string Name);
+
+/// <summary>The time in which one assignment reached a location, in Irish time.</summary>
+/// <param name="Level">What the rep was assigned to: Region, County, Town or Location.</param>
+/// <param name="Until">When it stopped reaching the location, or null while it still does.</param>
+/// <param name="Effect">OwnerNow, OwnerBefore or NeverOwner.</param>
+/// <param name="Batch">The batch that made the assignment, if any.</param>
+public sealed record AssignmentPeriodDto(
+    string RepName,
+    string Level,
+    string Place,
+    DateTimeOffset From,
+    DateTimeOffset? Until,
+    string Effect,
+    BatchLinkDto? Batch)
+{
+    public string PlaceText => Level == "Location" ? "This Location" : $"{Place} ({Level})";
+
+    public string EffectText => Effect switch
+    {
+        "OwnerNow" => "Owner now",
+        "OwnerBefore" => "Owner before",
+        _ => "Never the owner"
+    };
+}
+
+public sealed record CountyChangeDto(string FromCounty, string ToCounty, DateTimeOffset At);
+
+/// <param name="Brands">The brands that they are there for. Empty when the scope names none.</param>
+public sealed record LocationSpecialistDto(int AssignmentId, string RepName, string[] Brands)
+{
+    public string Text => Brands.Length == 0 ? "Specialist" : $"Specialist for {string.Join(", ", Brands)}";
+}
+
+/// <param name="VisitsDue">Its visits that are overdue, due now or still to come, first deadline first.</param>
+/// <param name="Specialists">Who is attached to the location besides its owner.</param>
+public sealed record LocationCoverageDto(
+    CoveredPlaceDto[] Path,
+    LocationVisitsDto Visits,
+    VisitDueDto[] VisitsDue,
+    LocationSpecialistDto[] Specialists,
+    AssignmentPeriodDto[] Assignments,
+    CountyChangeDto[] TownMoves);
+
+/// <summary>Any region, county, town or location.</summary>
+public sealed record PlaceKeyDto(string Level, int Id)
+{
+    private static readonly string[] _levels = ["Region", "County", "Town", "Location"];
+
+    /// <summary>Reads what ToString writes, such as "County-5". Returns null for anything else.</summary>
+    public static PlaceKeyDto? Parse(string text) =>
+        text.Split('-') is [var level, var number] && _levels.Contains(level, StringComparer.Ordinal) &&
+        int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+            ? new PlaceKeyDto(level, id)
+            : null;
+
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Level}-{Id}");
+}
+
+/// <param name="Within">What the place is in, such as "Wicklow, Leinster". Null for a region.</param>
+/// <param name="HeldBy">The other rep who holds it, or null when it is part of what the chosen rep holds.</param>
+/// <param name="Locations">How many locations the chosen rep owns in it.</param>
+/// <param name="Parts">A region's counties or a county's towns.</param>
+public sealed record HeldAreaDto(
+    PlaceKeyDto Place, string Name, string? Within, string? Customer, string? HeldBy, int Locations, HeldAreaDto[] Parts);
+public sealed record FollowingRegionDto(int Id, string Name);
+public sealed record TransferImpactDto(int Locations, int Kept, HeldAreaDto[] Areas, FollowingRegionDto[] Regions);
+public sealed record TransferFormDto(
+    RepDto[] Holders, RepDto[] Reps, RepDto? From, RepDto? To, HeldAreaDto[] Areas, TransferImpactDto? Impact);
+public sealed record AgreedTransferDto(int Locations, int[] RegionIds);

@@ -35,13 +35,24 @@ public static class AvailabilityNames
 
     /// <summary>What to say about a product that can be ordered, or null when there is nothing to say.</summary>
     /// <param name="runOutRemaining">How much is left of a product in run-out, in the unit, when that is known.</param>
-    internal static string? Notice(string availability, decimal? runOutRemaining, string unit) => availability switch
+    /// <param name="replacedBy">The names of the products that replace it.</param>
+    internal static string? Notice(
+        string availability, decimal? runOutRemaining, string unit, string[] replacedBy) => availability switch
     {
-        Discontinuing => "Being discontinued",
+        Discontinuing => "Being discontinued" + (replacedBy.Length > 0 ? $" — replaced by {JoinNames(replacedBy)}" : null),
         RunOut => "Limited stock, no restock — not guaranteed until confirmed by head office" +
-            (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null),
+            (runOutRemaining is { } remaining ? $". About {Units.Describe(remaining, unit)} left" : null) +
+            ReplacedBySentence(replacedBy),
         _ => null
     };
+
+    /// <summary>What replaces a product, to put after what is said about it, or null when nothing does.</summary>
+    internal static string? ReplacedBySentence(string[] replacedBy) =>
+        replacedBy.Length > 0 ? $". Replaced by {JoinNames(replacedBy)}" : null;
+
+    /// <summary>Lists names that the reader can choose between, such as "A, B or C".</summary>
+    private static string JoinNames(string[] names) =>
+        names.Length == 1 ? names[0] : $"{string.Join(", ", names[..^1])} or {names[^1]}";
 }
 
 /// <summary>A product as the public catalogue shows it.</summary>
@@ -58,6 +69,9 @@ public sealed record PublicCatalogItemDto(
     decimal? RunOutRemaining = null,
     DateOnly? ExpectedBack = null)
 {
+    /// <summary>The names of the products that replace it. Empty while it is Active.</summary>
+    public string[] ReplacedBy { get; init; } = [];
+
     public bool IsOrderable => Availability != AvailabilityNames.TemporarilyUnavailable;
 
     public string PriceText => Units.PriceText(UnitPrice, Measure.Unit);
@@ -66,7 +80,7 @@ public sealed record PublicCatalogItemDto(
     public string Label => Notice is { } notice ? $"{Name} ({notice})" : Name;
 
     private string? Notice => IsOrderable
-        ? AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit)
+        ? AvailabilityNames.Notice(Availability, RunOutRemaining, Measure.Unit, ReplacedBy)
         : AvailabilityNames.BackInStock(ExpectedBack);
 }
 
@@ -127,6 +141,11 @@ public sealed record LineDespatchDto(DateOnly On, decimal Quantity);
 
 public sealed record SavedProductDto(string Sku, string Name);
 
+/// <summary>Says that the rep lowered the price of a line on a submitted order.</summary>
+/// <param name="InsteadOf">What one cost without it.</param>
+/// <param name="Reason">Null when the signed-in rep may not see the product.</param>
+public sealed record SavedOverrideDto(decimal InsteadOf, string? Reason);
+
 /// <param name="Product">Null when the signed-in rep may not see it.</param>
 /// <param name="Unit">What the quantity, the price and the despatches are in, as it was fixed for the order.</param>
 /// <param name="UnitPrice">Without tax, as it was fixed for the order.</param>
@@ -139,11 +158,28 @@ public sealed record SavedOrderLineDto(
     decimal UnitPrice,
     LineDespatchDto[] Despatches)
 {
+    /// <summary>Whether the rep gave it free of charge.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>Whether it is the free reward of an offer.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Null when the rep did not lower the price.</summary>
+    public SavedOverrideDto? Override { get; init; }
+
     /// <summary>How much was not sent yet.</summary>
     public decimal Outstanding => Quantity - Despatches.Sum(despatch => despatch.Quantity);
 
     public decimal Total => Quantities.Cost(Quantity, UnitPrice);
 
-    /// <summary>What was ordered at which price, such as "2.5 kg at €4.80 per kg".</summary>
-    public string OrderedText => $"{Units.Describe(Quantity, Unit)} at {Units.RateText(UnitPrice, Unit)}";
+    /// <summary>
+    ///     What was ordered at which price, such as "2.5 kg at €4.80 per kg", "4 free of charge" or "6 at €9.25 each
+    ///     (Price Override, instead of €10.00)".
+    /// </summary>
+    public string OrderedText => IsReward
+        ? $"{Units.Describe(Quantity, Unit)} free with an offer"
+        : IsFree
+        ? $"{Units.Describe(Quantity, Unit)} free of charge"
+        : $"{Units.Describe(Quantity, Unit)} at {Units.RateText(UnitPrice, Unit)}" +
+            (Override is { } lowered ? $" (Price Override, instead of {lowered.InsteadOf:C})" : null);
 }

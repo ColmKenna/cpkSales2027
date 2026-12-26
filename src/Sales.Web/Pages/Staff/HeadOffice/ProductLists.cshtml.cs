@@ -89,8 +89,11 @@ public sealed class ProductListsModel(HeadOfficeCatalogClient api) : StaffDataPa
             api.DeleteListEntryAsync(Current.Path, entryId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ErrorMessage = $"A product has just started using this {Current.Singular}, so it was not deleted.";
-            return await LoadAsync(cancellationToken);
+            IActionResult page = await LoadAsync(cancellationToken);
+            ErrorMessage = Array.Find(Items, item => item.Id == entryId) is { IsUsed: false } unused
+                ? $"{unused.Name} was not deleted, because a Specialist is or was assigned for it."
+                : $"A product has just started using this {Current.Singular}, so it was not deleted.";
+            return page;
         }
 
         return Finish(result, entry => $"Deleted {entry.Name}.");

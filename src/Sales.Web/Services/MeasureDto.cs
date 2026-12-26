@@ -56,13 +56,23 @@ internal static class Units
     /// <summary>A price beside a quantity, such as "€4.80 per kg" or "€12.00 each".</summary>
     public static string RateText(decimal price, string unit) => unit == Each ? $"{price:C} each" : PriceText(price, unit);
 
+    /// <summary>A quantity break, such as "10+ at €2.00" or "10+ kg at €4.00 per kg".</summary>
+    public static string BreakText(decimal fromQuantity, decimal price, string unit) =>
+        $"{BreakQuantityText(fromQuantity, unit)} at {PriceText(price, unit)}";
+
+    /// <summary>Where a quantity break starts, such as "10+" or "10+ kg".</summary>
+    public static string BreakQuantityText(decimal fromQuantity, string unit) =>
+        $"{Format(fromQuantity)}+{(unit == Each ? string.Empty : $" {NameMany(unit)}")}";
+
     /// <summary>What to add to a label for a quantity, such as " (kg)". Empty for Each.</summary>
     public static string LabelSuffix(string unit) => unit == Each ? string.Empty : $" ({NameMany(unit)})";
 
     /// <summary>A quantity with its unit, such as "2.5 kg" or "3".</summary>
-    public static string Describe(decimal quantity, string unit) => unit == Each
-        ? Format(quantity)
-        : $"{Format(quantity)} {(quantity == 1m ? NameOne(unit) : NameMany(unit))}";
+    public static string Describe(decimal quantity, string unit) => Format(quantity) + Suffix(quantity, unit);
+
+    /// <summary>What <see cref="Describe" /> puts after the number, such as " kg". Empty for Each.</summary>
+    public static string Suffix(decimal quantity, string unit) =>
+        unit == Each ? string.Empty : $" {(quantity == 1m ? NameOne(unit) : NameMany(unit))}";
 
     /// <summary>A quantity without zeros at the end, and with a decimal point whatever the server's language is.</summary>
     public static string Format(decimal quantity) => quantity.ToString("0.###", CultureInfo.InvariantCulture);

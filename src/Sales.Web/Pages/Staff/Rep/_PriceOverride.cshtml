@@ -1,0 +1,55 @@
+@using Microsoft.AspNetCore.Mvc.ModelBinding
+@model Sales.Web.Pages.Staff.Rep.OrderEntryModel
+@{
+    DraftOrderLineDto line = Model.PriceLine!;
+    Dictionary<string, string> here = Model.AtTab(OrderEntryModel.ReviewTab);
+    string? InvalidField(string field) =>
+        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
+}
+<dialog open class="popover" id="popover" aria-labelledby="override-title">
+    <form method="post" asp-page="./OrderEntry" asp-page-handler="Override" asp-all-route-data="here"
+          asp-route-priceFor="@line.ProductId">
+        <input type="hidden" name="WasPending" value="@(Model.Order.IsPending ? "true" : "false")" />
+        <h2 id="override-title">Price Override: @line.Product!.Name</h2>
+        <p>Price without it: <strong>@Units.RateText(line.ResolvedPrice!.Value, line.Unit)</strong>, without tax</p>
+        @if (line.CanLowerPrice)
+        {
+            <p id="override-floor">You can go down to <strong>@Units.RateText(line.FloorPrice!.Value, line.Unit)</strong>. Your discount allowance is @Units.Format(Model.Order.DiscountPercent)%.</p>
+            <div class="field">
+                <label for="override-price">Your price@(Units.Per(line.Unit))</label>
+                <input id="override-price" name="OverridePrice" value="@Model.OverridePrice" type="text" inputmode="decimal"
+                       autocomplete="off" autofocus aria-describedby="override-floor override-price-error" aria-invalid="@InvalidField("OverridePrice")" />
+                <span id="override-price-error">@Html.ValidationMessage("OverridePrice")</span>
+            </div>
+            <div class="field">
+                <label for="override-reason">Reason</label>
+                <input id="override-reason" name="OverrideReason" value="@Model.OverrideReason" type="text"
+                       maxlength="@CallLimits.MaxOverrideReasonLength" autocomplete="off"
+                       aria-describedby="override-reason-error" aria-invalid="@InvalidField("OverrideReason")" />
+                <span id="override-reason-error">@Html.ValidationMessage("OverrideReason")</span>
+            </div>
+        }
+        else if (line.IsInOffer)
+        {
+            <p>@DraftOrderLineDto.InOfferText The price that you gave isn't used meanwhile.</p>
+        }
+        else
+        {
+            <p>Your discount allowance leaves no room for a lower price now.@(Model.Order.IsPending ? " The price that you gave stays unless you remove it." : null)</p>
+        }
+        <div class="actions">
+            @if (line.CanLowerPrice)
+            {
+                <button class="btn btn-primary" type="submit">Apply</button>
+            }
+            @if (line.Override is not null)
+            {
+                <button class="btn btn-secondary" type="submit" asp-page="./OrderEntry" asp-page-handler="RemoveOverride"
+                        asp-all-route-data="here" asp-route-priceFor="@line.ProductId">Remove Price Override</button>
+            }
+            <a class="btn btn-secondary" id="popover-close" asp-page="./OrderEntry" asp-all-route-data="here"
+               asp-fragment="product-@line.ProductId">Cancel</a>
+        </div>
+    </form>
+</dialog>
+<script src="~/js/popover.js" asp-append-version="true" defer></script>
