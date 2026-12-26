@@ -1,8 +1,14 @@
 @page "/manager/campaigns/{id:int}"
+@using System.Globalization
 @model Sales.Web.Pages.Staff.Manager.CampaignDetailsModel
 @{
-    CampaignListItemDto campaign = Model.Details.Campaign;
+    CampaignDetailsDto details = Model.Details;
+    CampaignListItemDto campaign = details.Campaign;
     ViewData["Title"] = campaign.Name;
+    string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    DateOnly earliest = campaign.EndsOn < details.Today ? details.Today : campaign.EndsOn.AddDays(1);
+    CampaignRepVisits[] reps = [.. details.ByRep];
+    int open = details.OpenCount;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -15,46 +21,156 @@
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
+@if (Model.ChangedMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ChangedMessage</div>
+}
+@if (Model.NewEndsOn is { } newEndsOn)
+{
+    <section class="card" id="confirm" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading" tabindex="-1" autofocus>Extend the due date to @VisitDueDto.Format(newEndsOn)?</h2>
+        <ul class="impact">
+            <li><strong>@AbsenceVisitsModel.CountOpenVisits(open) @(open == 1 ? "gets" : "get") until then, instead of @VisitDueDto.Format(campaign.EndsOn)</strong></li>
+            <li>The days that the reps have planned stay as they are</li>
+            <li>A visit that is due later still, because its rep is off, keeps that date</li>
+        </ul>
+        <form method="post" class="actions" asp-page="./CampaignDetails" asp-page-handler="Extend" asp-route-id="@campaign.Id">
+            <input type="hidden" name="seen" value="@Iso(campaign.EndsOn)" />
+            <input type="hidden" name="EndsOn" value="@Iso(newEndsOn)" />
+            <button class="btn btn-primary" type="submit">Extend @AbsenceVisitsModel.CountVisits(open)</button>
+            <a class="btn btn-secondary" asp-page="./CampaignDetails" asp-route-id="@campaign.Id">Keep the due date</a>
+        </form>
+    </section>
+}
+@if (Model.ToCancel.Length > 0)
+{
+    <section class="card" id="confirm" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading" tabindex="-1" autofocus>Cancel @AbsenceVisitsModel.CountVisits(Model.ToCancel.Length)?</h2>
+        <ul class="impact">
+            @foreach (CampaignVisitDto visit in Model.ToCancel)
+            {
+                <li>@visit.Location.FullName (@visit.Customer.Name), @(visit.RepName ?? TeamVisitDetailsDto.NoRep)</li>
+            }
+        </ul>
+        <p>The reps don't have to make these visits any more, and this can't be undone. Other visits due at these Locations
+            stay. A rep who has a Location only because of this visit can't open it any more.</p>
+        <form method="post" class="actions" asp-page="./CampaignDetails" asp-page-handler="Cancel" asp-route-id="@campaign.Id">
+            @foreach (CampaignVisitDto visit in Model.ToCancel)
+            {
+                <input type="hidden" name="VisitIds" value="@visit.Id" />
+            }
+            <button class="btn btn-primary" type="submit">Cancel @AbsenceVisitsModel.CountVisits(Model.ToCancel.Length)</button>
+            <a class="btn btn-secondary" asp-page="./CampaignDetails" asp-route-id="@campaign.Id">Keep @(Model.ToCancel.Length == 1 ? "it" : "them")</a>
+        </form>
+    </section>
+}
+<section class="card" id="progress">
+    <h2>Progress</h2>
+    <p class="campaign-done"><strong>@campaign.Progress.DoneText</strong>@(campaign.Progress.RestText is { } rest ? $" · {rest}" : null)</p>
+    @if (campaign.Progress.Visits > 0)
+    {
+        <progress max="@campaign.Progress.Visits" value="@campaign.Progress.Done" aria-label="Visits done">@campaign.Progress.DoneText</progress>
+    }
+    <h3 id="outcomes-heading">Outcomes</h3>
+    <div class="table-scroll" role="region" aria-labelledby="outcomes-heading" tabindex="0">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th scope="col">Outcome</th>
+                    <th scope="col">What it does</th>
+                    <th scope="col">Visits</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach ((CampaignOutcomeDto? outcome, int count) in details.OutcomeCounts)
+                {
+                    <tr>
+                        <td class="cell-wrap">@(outcome?.Name ?? "No outcome yet")</td>
+                        <td class="cell-wrap">@outcome?.EffectText</td>
+                        <td>@count</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
 <section class="card">
     <h2>About this campaign</h2>
     <dl class="summary">
         <dt>Due Window</dt>
         <dd>@campaign.WindowText</dd>
         <dt>Due Reason</dt>
-        <dd>@(Model.Details.About.ReasonText ?? "None given")</dd>
-        <dt>Outcome List</dt>
-        <dd>
-            <ul>
-                @foreach (CampaignOutcomeDto outcome in Model.Details.Outcomes)
-                {
-                    <li>@outcome.Name: @outcome.EffectText.ToLowerInvariant()</li>
-                }
-            </ul>
-        </dd>
+        <dd>@(details.About.ReasonText ?? "None given")</dd>
     </dl>
+    @if (open > 0)
+    {
+        <h3>Extend the due date</h3>
+        <form method="post" asp-page="./CampaignDetails" asp-page-handler="PreviewExtend" asp-route-id="@campaign.Id">
+            <div class="form-row">
+                <div class="field">
+                    <label for="ends-on">New due date for every open visit</label>
+                    <input id="ends-on" name="EndsOn" type="date" required min="@Iso(earliest)" value="@(Model.EndsOn is { } entered ? Iso(entered) : null)"
+                           aria-describedby="ends-on-hint @(Model.ExtendProblem is null ? null : "ends-on-problem")" aria-invalid="@(Model.ExtendProblem is null ? null : "true")" />
+                    <small id="ends-on-hint">Visits that are done, missed or cancelled stay as they are.</small>
+                    @if (Model.ExtendProblem is not null)
+                    {
+                        <span class="field-validation-error" id="ends-on-problem">@Model.ExtendProblem</span>
+                    }
+                </div>
+                <button class="btn btn-secondary" type="submit">Preview</button>
+            </div>
+        </form>
+    }
 </section>
-<section class="card">
-    <h2 id="visits-heading">Visits (@campaign.Visits)</h2>
-    <p>Open a Location to see the state of its visit.</p>
-    <div class="table-scroll" role="region" aria-labelledby="visits-heading" tabindex="0">
-        <table class="table">
-            <thead>
-                <tr>
-                    <th scope="col">Location</th>
-                    <th scope="col">Customer</th>
-                    <th scope="col">Rep</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (CampaignVisitDto visit in Model.Details.Visits)
-                {
-                    <tr>
-                        <td class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@visit.Location.Id">@visit.Location.FullName</a></td>
-                        <td class="cell-wrap">@visit.Customer.Name</td>
-                        <td class="cell-wrap">@(visit.RepName ?? TeamVisitDetailsDto.NoRep)</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    </div>
+<section class="card" id="visits">
+    <h2>Visits by rep</h2>
+    @if (Model.CancelProblem is not null)
+    {
+        <div class="alert alert-error" id="cancel-problem" role="alert">@Model.CancelProblem</div>
+    }
+    <p>Open a rep to see each visit.@(open > 0 ? " Tick the open visits that nobody has to make any more to cancel them." : null)</p>
+    <form method="post" asp-page="./CampaignDetails" asp-page-handler="PreviewCancel" asp-route-id="@campaign.Id">
+        @foreach (CampaignRepVisits rep in reps)
+        {
+            bool isOpen = reps.Length == 1 || rep.Visits.Any(visit => Model.VisitIds.Contains(visit.Id));
+            <details class="campaign-rep" open="@isOpen">
+                <summary><strong>@rep.Name</strong>: @rep.Progress.DoneText@(rep.Progress.RestText is { } left ? $" · {left}" : null)</summary>
+                <ul class="who-visits" role="list">
+                    @foreach (CampaignVisitDto visit in rep.Visits)
+                    {
+                        <li>
+                            <div>
+                                <a asp-page="./LocationCoverage" asp-route-id="@visit.Location.Id">@visit.Location.FullName</a> (@visit.Customer.Name)
+                                <div>
+                                    @if (visit.IsOverdue)
+                                    {
+                                        <strong>@visit.StateText</strong>
+                                    }
+                                    else
+                                    {
+                                        @visit.StateText
+                                    }
+                                    @(visit.DayText is { } day ? $" · {day}" : null)
+                                </div>
+                                @if (details.FindOutcome(visit) is { } outcome)
+                                {
+                                    <div>Outcome: @outcome</div>
+                                }
+                            </div>
+                            @if (visit.IsOpen)
+                            {
+                                <label><input type="checkbox" name="VisitIds" value="@visit.Id" checked="@Model.VisitIds.Contains(visit.Id)" /> Cancel<span class="sr-only"> the visit to @visit.Location.FullName</span></label>
+                            }
+                        </li>
+                    }
+                </ul>
+            </details>
+        }
+        @if (open > 0)
+        {
+            <div class="actions">
+                <button class="btn btn-secondary" type="submit">Cancel ticked visits</button>
+            </div>
+        }
+    </form>
 </section>

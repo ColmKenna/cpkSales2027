@@ -26,6 +26,14 @@ internal static class CampaignRules
         : last > today.AddYears(1) ? "The last day must be within a year from today."
         : null;
 
+    /// <summary>Says why a campaign can't get a later deadline, or null when it can.</summary>
+    /// <param name="current">The deadline that it has now.</param>
+    public static string? FindExtensionProblem(DateOnly endsOn, DateOnly current, DateOnly today) =>
+        endsOn <= current ? "The new due date must be later than the one now."
+        : endsOn < today ? "The new due date can't be in the past."
+        : endsOn > today.AddYears(1) ? "The new due date must be within a year from today."
+        : null;
+
     /// <summary>
     ///     Says what is wrong with an Outcome List, or null when it can be saved. Without an outcome that completes the
     ///     visit, no visit of the campaign could ever be done.

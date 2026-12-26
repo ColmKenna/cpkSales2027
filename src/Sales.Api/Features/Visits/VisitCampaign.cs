@@ -59,8 +59,8 @@ internal sealed class VisitCampaign
     /// <summary>The first day in Ireland of the Due Window that the visits were created with.</summary>
     public required DateOnly StartsOn { get; init; }
 
-    /// <summary>The last day of that window.</summary>
-    public required DateOnly EndsOn { get; init; }
+    /// <summary>The last day of that window, or a later one when a manager extended it.</summary>
+    public required DateOnly EndsOn { get; set; }
 
     /// <summary>The Due Reason: why the deadline matters. Null when the manager gave none.</summary>
     public required string? Reason { get; init; }

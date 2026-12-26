@@ -155,10 +155,11 @@ public sealed class CampaignStoreTests : IAsyncLifetime
         Assert.Equal([_nobodys, _cobh], await _coverage.OwnedBy(Colm.Id).OrderBy(l => l.Id).Select(l => l.Id).ToArrayAsync());
 
         CampaignDetails details = (await _store.FindAsync(id))!;
-        Assert.Equal(new CampaignListItem(id, "Autumn range launch", Oct(5), Oct(16), 3), details.Campaign);
+        Assert.Equal(new CampaignListItem(id, "Autumn range launch", Oct(5), Oct(16), new CampaignProgress(3, 0, 0, 0, 0)), details.Campaign);
         Assert.Equal(("New sun care", "Range launch"), (details.About.Reason, details.About.ReasonType?.Name));
         Assert.Equal(
-            [new CampaignOutcomeSummary("Accepted", true), new CampaignOutcomeSummary("Closed", false)], details.Outcomes);
+            [("Accepted", true), ("Closed", false)],
+            details.Outcomes.Select(outcome => (outcome.Name, outcome.CompletesVisit)));
         Assert.Equal(
             [(_arklow, "Aoife"), (_nobodys, "Colm"), (_rathdrum, "Brian")],
             details.Visits.Select(visit => (visit.Location.Id, visit.RepName)));
@@ -333,7 +334,183 @@ public sealed class CampaignStoreTests : IAsyncLifetime
 
         Assert.Equal(VisitDueState.Cancelled, (await _db.VisitDues.AsNoTracking().SingleAsync()).State);
         Assert.Empty(await PlannedAsync(Aoife));
-        Assert.Equal(1, Assert.Single((await _store.ListAsync(null)).Items).Visits);
+        Assert.Equal(new CampaignProgress(0, 0, 0, 0, 1), Assert.Single((await _store.ListAsync(null)).Items).Progress);
+        Assert.False(Assert.Single((await _store.FindAsync(1))!.Visits).IsCancelledByManager);
+    }
+
+    [Fact]
+    public async Task Should_ShowHowFarItIs_When_VisitsHaveDifferentStates()
+    {
+        int id = await CreateAsync(Entry(
+            [Visit(_rathdrum, Aoife), Visit(_arklow, Aoife), Visit(_nobodys, Colm, assign: true), Visit(_cobh, Colm)]));
+        int accepted = await _db.VisitCampaigns.SelectMany(c => c.Outcomes).Where(o => o.CompletesVisit)
+            .Select(o => o.Id).SingleAsync();
+        Assert.Equal(SaveCallStatus.Saved, (await _calls.SaveAsync(
+            _rathdrum, Aoife.Id, new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Pitched", [], []))).Status);
+
+        // What recording an outcome on a Call will do.
+        VisitDue made = await DueAsync(_rathdrum);
+        (made.State, made.CallId, made.OutcomeId) =
+            (VisitDueState.Done, await _db.Calls.Select(call => call.Id).SingleAsync(), accepted);
+        VisitDue missed = await DueAsync(_arklow);
+        (missed.State, missed.SettledById, missed.MissedReason) = (VisitDueState.Missed, Aoife.Id, "Shop was shut");
+        await _db.SaveChangesAsync();
+        Assert.Equal(new CancelledVisits(1, 0), await Changes().CancelAsync(id, [(await DueAsync(_cobh)).Id], Fiona));
+        await AssignAsync(_rathdrum, Colm, Aoife.Id);
+        await AssignAsync(_arklow, Colm, Aoife.Id);
+        _clock.Advance(TimeSpan.FromDays(9));
+
+        CampaignDetails details = (await _store.FindAsync(id))!;
+
+        Assert.Equal(Oct(17), details.Today);
+        Assert.Equal(new CampaignProgress(3, 1, 1, 1, 1), details.Campaign.Progress);
+        Assert.Equal(details.Campaign, Assert.Single((await _store.ListAsync(null)).Items));
+
+        // A visit that is made or missed stays with who did that, also when the location has another rep.
+        Assert.Equal(
+            [
+                (_arklow, "Aoife", VisitDueState.Missed, false, null, "Shop was shut", false),
+                (_cobh, "Colm", VisitDueState.Cancelled, false, null, null, true),
+                (_nobodys, "Colm", VisitDueState.Open, true, null, null, false),
+                (_rathdrum, "Aoife", VisitDueState.Done, false, (int?)accepted, (string?)null, false)
+            ],
+            details.Visits.OrderBy(v => v.Location.Name).Select(v => (
+                v.Location.Id, v.RepName!, v.State, v.IsOverdue, v.OutcomeId, v.MissedReason, v.IsCancelledByManager)));
+    }
+
+    [Fact]
+    public async Task Should_GiveOpenVisitsMoreTime_When_TheCampaignIsExtended()
+    {
+        int id = await CreateAsync(Entry([Visit(_rathdrum, Aoife), Visit(_arklow, Aoife), Visit(_cobh, Colm)]));
+        VisitDue missed = await DueAsync(_arklow);
+        missed.State = VisitDueState.Missed;
+        (await DueAsync(_rathdrum)).ScheduledOn = Oct(14);
+        (await DueAsync(_cobh)).SetDeadline(Oct(16), Oct(28));
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(
+            new ExtendCampaignResult(ExtendCampaignStatus.Extended, 2), await Changes().ExtendAsync(id, Oct(16), Oct(23)));
+
+        // Sending it again changes nothing, and the manager has to look again when somebody else extended it.
+        Assert.Equal(
+            new ExtendCampaignResult(ExtendCampaignStatus.Extended, 2), await Changes().ExtendAsync(id, Oct(16), Oct(23)));
+        Assert.Equal(ExtendCampaignStatus.CampaignChanged, (await Changes().ExtendAsync(id, Oct(16), Oct(30))).Status);
+        Assert.Equal(Oct(23), (await _store.FindAsync(id))!.Campaign.EndsOn);
+        Assert.Equal(
+            [
+                (_rathdrum, Oct(23), Oct(23), Oct(14)), (_arklow, Oct(16), Oct(16), null),
+                (_cobh, Oct(28), Oct(23), (DateOnly?)null)
+            ],
+            (await _db.VisitDues.AsNoTracking().OrderBy(due => due.LocationId).ToArrayAsync())
+            .Select(due => (due.LocationId, due.EndsOn, due.PeriodEndsOn, due.ScheduledOn)));
+
+        Assert.Equal(ExtendCampaignStatus.NotFound, (await Changes().ExtendAsync(id + 1, Oct(23), Oct(30))).Status);
+        foreach (DateOnly wrong in new[] { Oct(23), Oct(20), Oct(8).AddYears(1).AddDays(1) })
+            Assert.Equal(ExtendCampaignStatus.NotAllowed, (await Changes().ExtendAsync(id, Oct(23), wrong)).Status);
+        _clock.Advance(TimeSpan.FromDays(20));
+        Assert.Equal(ExtendCampaignStatus.NotAllowed, (await Changes().ExtendAsync(id, Oct(23), Oct(27))).Status);
+
+        await Changes().CancelAsync(id, [(await DueAsync(_rathdrum)).Id, (await DueAsync(_cobh)).Id], Fiona);
+        Assert.Equal(ExtendCampaignStatus.CampaignChanged, (await Changes().ExtendAsync(id, Oct(23), Oct(30))).Status);
+    }
+
+    [Theory]
+    [InlineData(23, nameof(AbsenceDecision.Cover), "Colm")] // While the cover goes on, so does the covering rep's time.
+    [InlineData(16, nameof(AbsenceDecision.Keep), "Aoife")] // It ended on Friday 16, so the visit is Aoife's own again.
+    public async Task Should_KeepOnlyACoverThatGoesOn_When_TheCampaignIsExtended(
+        int lastDayOff, string expected, string expectedRep)
+    {
+        int id = await CreateAsync(Entry([Visit(_rathdrum, Aoife)]));
+        await DecideAsync(lastDayOff, new VisitDecision(AbsenceDecision.Cover, CoveringRep: Colm));
+        _clock.Advance(TimeSpan.FromDays(11));
+
+        Assert.Equal(ExtendCampaignStatus.Extended, (await Changes().ExtendAsync(id, Oct(16), Oct(30))).Status);
+
+        Assert.Equal(expected, $"{await _db.AbsenceVisits.Select(visit => visit.Decision).SingleAsync()}");
+        Assert.Equal(expectedRep, Assert.Single((await _store.FindAsync(id))!.Visits).RepName);
+    }
+
+    [Theory]
+    [InlineData(21, 19, nameof(AbsenceDecision.Extend), 21)] // Still later than the campaign's.
+    [InlineData(21, 30, nameof(AbsenceDecision.Keep), 30)]
+    public async Task Should_DropAnExtensionForAnAbsence_When_TheCampaignGetsALaterDeadline(
+        int extendedTo, int campaignTo, string expected, int deadline)
+    {
+        int id = await CreateAsync(Entry([Visit(_rathdrum, Aoife)]));
+        await DecideAsync(16, new VisitDecision(AbsenceDecision.Extend, Oct(extendedTo)));
+
+        Assert.Equal(ExtendCampaignStatus.Extended, (await Changes().ExtendAsync(id, Oct(16), Oct(campaignTo))).Status);
+
+        Assert.Equal(expected, $"{await _db.AbsenceVisits.Select(visit => visit.Decision).SingleAsync()}");
+        Assert.Equal(Oct(deadline), (await DueAsync(_rathdrum)).EndsOn);
+
+        // Without the absence, the campaign's deadline is what is left.
+        int absence = await _db.PlannedAbsences.Select(a => a.Id).SingleAsync();
+        await _decisions.UpdateDeadlinesAsync([(await DueAsync(_rathdrum)).Id], TestContext.Current.CancellationToken);
+        Assert.Equal(Oct(deadline), (await DueAsync(_rathdrum)).EndsOn);
+        Assert.False(Assert.Single((await _decisions.FindAsync(absence))!.Visits).NeedsDecision);
+    }
+
+    [Fact]
+    public async Task Should_AskAgain_When_TheNewDeadlineIsInALongerAbsence()
+    {
+        int id = await CreateAsync(Entry([Visit(_rathdrum, Aoife)]));
+        await DecideAsync(16, new VisitDecision(AbsenceDecision.Extend, Oct(20)));
+        PlannedAbsence absence = await _db.PlannedAbsences.SingleAsync();
+        absence.EndsOn = Oct(27);
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(ExtendCampaignStatus.Extended, (await Changes().ExtendAsync(id, Oct(16), Oct(26))).Status);
+
+        AffectedVisit visit = Assert.Single((await _decisions.FindAsync(absence.Id))!.Visits);
+        Assert.Equal((null, true, Oct(26)), (visit.Decision, visit.NeedsDecision, visit.EndsOn));
+    }
+
+    [Fact]
+    public async Task Should_TakeTheVisitFromTheRep_When_AManagerCancelsIt()
+    {
+        await SpecialiseAsync(Brian, _wicklow, null);
+        int id = await CreateAsync(Entry([Visit(_rathdrum, Brian), Visit(_arklow, Aoife), Visit(_cobh, Colm)]));
+        int other = await CreateAsync(Entry([Visit(_arklow, Aoife)]));
+        await _specialists.EndAsync(await _db.SpecialistAssignments.Select(a => a.Id).SingleAsync(), Fiona);
+        Assert.True(await _coverage.IsAssignedAsync(_rathdrum, Brian.Id));
+        VisitDue made = await DueAsync(_cobh);
+        made.State = VisitDueState.Done;
+        await _db.SaveChangesAsync();
+        int rathdrum = (await DueAsync(_rathdrum)).Id;
+        int others = await _db.VisitDues.Where(due => due.CampaignId == other).Select(due => due.Id).SingleAsync();
+
+        // One that is made and one of another campaign are left alone.
+        Assert.Equal(new CancelledVisits(1, 2), await Changes().CancelAsync(id, [rathdrum, made.Id, others], Fiona));
+        Assert.Equal(new CancelledVisits(1, 0), await Changes().CancelAsync(id, [rathdrum], Colm.Id));
+        Assert.Null(await Changes().CancelAsync(99, [rathdrum], Fiona));
+
+        VisitDue cancelled = await _db.VisitDues.AsNoTracking().SingleAsync(due => due.Id == rathdrum);
+        Assert.Equal(
+            (VisitDueState.Cancelled, Fiona, _clock.GetUtcNow()),
+            (cancelled.State, cancelled.CancelledById, cancelled.CancelledAtUtc));
+        Assert.Empty(await PlannedAsync(Brian));
+        Assert.Equal([_arklow], await PlannedAsync(Aoife));
+        Assert.False(await _coverage.IsAssignedAsync(_rathdrum, Brian.Id));
+        Assert.Equal(1, await _db.VisitDues.CountAsync(due => due.State == VisitDueState.Cancelled));
+    }
+
+    private CampaignChangeStore Changes() => new(_db, _clock);
+
+    /// <summary>The first campaign's visit at a location.</summary>
+    private Task<VisitDue> DueAsync(int shop) => _db.VisitDues.FirstAsync(due => due.LocationId == shop);
+
+    /// <summary>Aoife is off from Friday 9, and Fiona decides about the one visit that this affects.</summary>
+    private async Task DecideAsync(int lastDayOff, VisitDecision decision)
+    {
+        var days = new AbsentDays(Oct(9), Oct(lastDayOff), null);
+        Assert.Equal(
+            RecordAbsenceStatus.Recorded, (await _absences.RecordAsync(Aoife, days, null, Fiona)).Status);
+        int absence = await _db.PlannedAbsences.Select(a => a.Id).SingleAsync();
+        AffectedVisit visit = Assert.Single((await _decisions.FindAsync(absence))!.Visits);
+        Assert.Equal(
+            DecideVisitsStatus.Decided,
+            (await _decisions.DecideAsync(absence, days, [visit.Id], decision, false, Fiona)).Status);
     }
 
     private static DateOnly Oct(int day) => new DateOnly(2026, 10, 1).AddDays(day - 1);

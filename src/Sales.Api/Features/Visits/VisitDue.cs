@@ -14,7 +14,7 @@ internal enum VisitDueState
     /// <summary>A rep visited.</summary>
     Done,
 
-    /// <summary>The location was closed for good before anyone visited.</summary>
+    /// <summary>The location was closed for good, or a manager cancelled the visit, before anyone made it.</summary>
     Cancelled,
 
     /// <summary>The rep said that nobody will make it any more. See <see cref="CycleEndStore" />.</summary>
@@ -106,6 +106,19 @@ internal sealed class VisitDue
 
     /// <summary>The visit that completed it, or null when it is not done.</summary>
     public int? CallId { get; set; }
+
+    /// <summary>
+    ///     The latest result of a campaign's visit from its Outcome List, or null while a rep has not recorded one. With an
+    ///     outcome that doesn't complete the visit, it is still open.
+    /// </summary>
+    public int? OutcomeId { get; set; }
+
+    public CampaignOutcome? Outcome { get; init; }
+
+    /// <summary>The manager who cancelled this one-off, or null when it was cancelled because the location closed.</summary>
+    public string? CancelledById { get; set; }
+
+    public DateTimeOffset? CancelledAtUtc { get; set; }
 
     /// <summary>The rep who last said, after its last day, whether it stays overdue or was missed.</summary>
     public string? SettledById { get; set; }
