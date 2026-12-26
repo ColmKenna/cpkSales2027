@@ -158,6 +158,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             location.HasIndex(l => new { l.CustomerId, l.NormalizedName, l.TownId }).IsUnique()
                 .IncludeProperties(l => l.Name);
+            location.HasIndex(l => new { l.TownId, l.NormalizedName, l.Id })
+                .IncludeProperties(l => new { l.Name, l.CustomerId });
             location.ToTable(table => table.HasCheckConstraint(
                 "CK_Locations_NotOwnMaster", "MasterLocationId <> Id"));
         });
@@ -365,6 +367,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             assignment.HasIndex(a => a.TownId).IsUnique().HasFilter("TownId IS NOT NULL AND EndedAtUtc IS NULL");
             assignment.HasIndex(a => a.LocationId).IsUnique()
                 .HasFilter("LocationId IS NOT NULL AND EndedAtUtc IS NULL");
+            assignment.HasIndex(a => a.RepId)
+                .HasFilter("EndedAtUtc IS NULL")
+                .IncludeProperties(a => new { a.RegionId, a.CountyId, a.TownId, a.LocationId });
             assignment.ToTable(table => table.HasCheckConstraint(
                 "CK_TerritoryAssignments_OnePlace",
                 "(CASE WHEN RegionId IS NULL THEN 0 ELSE 1 END) + (CASE WHEN CountyId IS NULL THEN 0 ELSE 1 END) + " +

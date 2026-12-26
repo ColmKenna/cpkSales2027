@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226115051_AddProspectConversion";
+    public override string LastMigrationId => "20261226123701_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -756,7 +756,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                b.HasIndex("RepId");
+                var index = b.HasIndex("RepId")
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -941,14 +944,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("MasterLocationId");
 
-                b.HasIndex("TownId");
-
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
+
+                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {

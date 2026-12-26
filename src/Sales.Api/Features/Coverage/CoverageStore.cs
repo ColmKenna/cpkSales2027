@@ -65,8 +65,49 @@ internal sealed class CoverageStore(
         db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
 
     /// <summary>The locations that a rep owns now.</summary>
-    public IQueryable<Location> OwnedBy(string repId) =>
-        db.OwnersNow().Where(owner => owner.RepId == repId).Select(owner => owner.Location);
+    public IQueryable<Location> OwnedBy(string repId)
+    {
+        IQueryable<TerritoryAssignment> current = Current;
+        IQueryable<TerritoryAssignment> mine = current.Where(a => a.RepId == repId);
+        IQueryable<Location> locations = db.Locations.AsNoTracking();
+        IQueryable<Town> towns = db.Towns.AsNoTracking();
+        IQueryable<County> counties = db.Counties.AsNoTracking();
+
+        IQueryable<Location> byLocation =
+            from assignment in mine
+            where assignment.LocationId != null
+            join location in locations on assignment.LocationId equals (int?)location.Id
+            select location;
+
+        IQueryable<Location> byTown =
+            from assignment in mine
+            where assignment.TownId != null
+            join location in locations on assignment.TownId equals (int?)location.TownId
+            where !current.Any(other => other.LocationId != null && other.LocationId == location.Id)
+            select location;
+
+        IQueryable<Location> byCounty =
+            from assignment in mine
+            where assignment.CountyId != null
+            join town in towns on assignment.CountyId equals (int?)town.CountyId
+            where !current.Any(other => other.TownId != null && other.TownId == town.Id)
+            join location in locations on town.Id equals location.TownId
+            where !current.Any(other => other.LocationId != null && other.LocationId == location.Id)
+            select location;
+
+        IQueryable<Location> byRegion =
+            from assignment in mine
+            where assignment.RegionId != null
+            join county in counties on assignment.RegionId equals (int?)county.RegionId
+            where !current.Any(other => other.CountyId != null && other.CountyId == county.Id)
+            join town in towns on county.Id equals town.CountyId
+            where !current.Any(other => other.TownId != null && other.TownId == town.Id)
+            join location in locations on town.Id equals location.TownId
+            where !current.Any(other => other.LocationId != null && other.LocationId == location.Id)
+            select location;
+
+        return byLocation.Concat(byTown).Concat(byCounty).Concat(byRegion);
+    }
 
     /// <summary>
     ///     The locations that a rep may work at now: those they own, those they are a specialist at, those where they cover
@@ -75,14 +116,17 @@ internal sealed class CoverageStore(
     /// </summary>
     public IQueryable<Location> AssignedTo(string repId)
     {
-        IQueryable<Location> owned = OwnedBy(repId);
-        IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
         DateOnly today = new BusinessCalendar(timeProvider).Today;
-        IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
-        IQueryable<VisitDue> elsewhere = db.VisitsElsewhere(repId, today);
-        return db.Locations.AsNoTracking().Where(l =>
-            owned.Any(own => own.Id == l.Id) || matches.Any(match => match.LocationId == l.Id) ||
-            covers.Any(cover => cover.LocationId == l.Id) || elsewhere.Any(due => due.LocationId == l.Id));
+        IQueryable<Location> covered =
+            from cover in db.CoversNow(today)
+            where cover.RepId == repId
+            join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
+            select location;
+        IQueryable<Location> elsewhere =
+            from due in db.VisitsElsewhere(repId, today)
+            join location in db.Locations.AsNoTracking() on due.LocationId equals location.Id
+            select location;
+        return OwnedBy(repId).Union(db.SpecialistLocations(repId)).Union(covered).Union(elsewhere);
     }
 
     /// <summary>

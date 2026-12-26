@@ -324,7 +324,16 @@ internal sealed class MultiBranchOrderStore(
             db.ChangeTracker.Clear();
             if (await FindRefusalAsync(masterLocationId, repId, cancellationToken) is { } refusal)
                 return refusal;
-            MultiBranchOrder? order = await Find(masterLocationId, repId).SingleOrDefaultAsync(cancellationToken);
+            MultiBranchOrder? order;
+            try
+            {
+                order = await Find(masterLocationId, repId).SingleOrDefaultAsync(cancellationToken);
+            }
+            catch (DbQueryConcurrencyException) when (attempt < MaxAttempts)
+            {
+                // Another request of the rep's saved while the split query was reading.
+                continue;
+            }
             if (order is null)
             {
                 if (!canStart)

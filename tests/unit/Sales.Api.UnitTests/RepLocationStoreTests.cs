@@ -76,6 +76,25 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
         Assert.Equal(["Arklow shop", "Own shop"], await SearchAsync(Aoife, null));
     }
 
+    [Fact]
+    public async Task Should_ReturnEachLocationOnce_When_TheSameRepHoldsOverlappingLevels()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        await AddLocationAsync(customer, "Arklow shop", _arklow);
+        await AddLocationAsync(customer, "Rathdrum shop", _rathdrum);
+        PlaceKey own = await AddLocationAsync(customer, "Own shop", _rathdrum);
+        PlaceKey overridden = await AddLocationAsync(customer, "Overridden shop", _rathdrum);
+
+        await AssignAsync(_leinster, Colm);
+        await AssignAsync(_wicklow, Colm);
+        await AssignAsync(_rathdrum, Colm);
+        await AssignAsync(own, Colm);
+        await AssignAsync(overridden, Aoife);
+
+        Assert.Equal(["Arklow shop", "Own shop", "Rathdrum shop"], await SearchAsync(Colm, null));
+        Assert.Equal(["Overridden shop"], await SearchAsync(Aoife, null));
+    }
+
     [Theory]
     [InlineData("murphy")]
     [InlineData("  MURPHY'S  ")]

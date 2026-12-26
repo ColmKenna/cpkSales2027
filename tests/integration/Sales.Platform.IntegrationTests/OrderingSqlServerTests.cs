@@ -2503,7 +2503,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         // Two copies of one call race with two other calls that propose the same.
         CallSubmission[] calls =
         [
-            .. Enumerable.Range(0, 3).Select(_ => new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, null, [], [])
+            .. Enumerable.Range(0, 3).Select(_ => new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Initial notes", [], [])
             {
                 RangeChanges = [new(christmas, RangeChangeKind.Assign), new(everyday, RangeChangeKind.Remove)]
             })
@@ -2532,7 +2532,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             db, CoverageOn(db), products, new OrderCutOff(Options.Create(new OrderCutOffOptions()), TimeProvider.System)).ReadCallAsync(master, colm.Id, call))!;
         Assert.Equal(["Christmas", "Everyday"], record.RangeReview!.Changes.Select(change => change.Name));
         Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, products).CorrectAsync(
-            master, colm.Id, call, new CallCorrection(0, CallChannel.InPerson, null, []) { RangeIds = [christmas] }));
+            master, colm.Id, call, new CallCorrection(0, CallChannel.InPerson, "Initial notes", []) { RangeIds = [christmas] }));
         Assert.Equal(1, await db.Set<ProposedRangeChange>().CountAsync());
 
         // Two people confirm it, with two copies each, while the rep corrects the call again.
@@ -3001,6 +3001,173 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         async Task AssignAsync(PlaceKey place, string repId, ExpectedMove move) => Assert.Equal(
             AssignStatus.Assigned,
             await coverage.AssignAsync(place, new StaffMember(repId, repId, null), "manager", [move]));
+    }
+
+    [Fact]
+    public async Task Should_SeekRepAssignmentsAndBoundReads_When_OtherTerritoriesAreLarge()
+    {
+        await MigrateAsync();
+        await using (OrderingDbContext seed = CreateContext())
+        {
+            var geography = new GeographyStore(seed);
+            int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+            int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+            int rathdrum = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+            int arklow = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+            int customer = (await new CustomerStore(seed).AddAsync("Murphy Group"))!.Id;
+
+            seed.Locations.AddRange(Enumerable.Range(0, 60).Select(i => new Location
+            {
+                CustomerId = customer, TownId = rathdrum, Name = $"Rathdrum {i:D3}", NormalizedName = $"RATHDRUM {i:D3}"
+            }));
+            seed.Locations.AddRange(Enumerable.Range(0, 100).Select(i => new Location
+            {
+                CustomerId = customer, TownId = arklow, Name = $"Arklow {i:D3}", NormalizedName = $"ARKLOW {i:D3}"
+            }));
+            await seed.SaveChangesAsync();
+
+            int overriddenOut = await seed.Locations.AsNoTracking()
+                .Where(l => l.TownId == rathdrum && l.NormalizedName == "RATHDRUM 000")
+                .Select(l => l.Id)
+                .SingleAsync();
+            int overriddenIn = await seed.Locations.AsNoTracking()
+                .Where(l => l.TownId == arklow && l.NormalizedName == "ARKLOW 000")
+                .Select(l => l.Id)
+                .SingleAsync();
+            seed.ChangeTracker.Clear();
+
+            var coverage = new CoverageStore(seed, geography, new RepStore(seed), TimeProvider.System);
+            await AssignOnAsync(coverage, new PlaceKey(CoverageLevel.County, county), "rep-a", new ExpectedMove(null, 160));
+            await AssignOnAsync(coverage, new PlaceKey(CoverageLevel.Town, arklow), "rep-b", new ExpectedMove("rep-a", 100));
+            await AssignOnAsync(
+                coverage, new PlaceKey(CoverageLevel.Location, overriddenOut), "rep-b", new ExpectedMove("rep-a", 1));
+            await AssignOnAsync(
+                coverage, new PlaceKey(CoverageLevel.Location, overriddenIn), "rep-a", new ExpectedMove("rep-b", 1));
+
+            // Seed 10,000 unrelated locations across 20 other towns and reps.
+            await seed.Database.ExecuteSqlRawAsync("""
+                INSERT INTO Regions (Name, NormalizedName) VALUES ('Munster', 'MUNSTER');
+                DECLARE @otherRegion int = SCOPE_IDENTITY();
+
+                INSERT INTO Counties (RegionId, Name, NormalizedName)
+                SELECT @otherRegion, CONCAT('County ', value), CONCAT('COUNTY ', value)
+                FROM GENERATE_SERIES(1, 10);
+
+                INSERT INTO Towns (CountyId, Name, NormalizedName)
+                SELECT c.Id, CONCAT('Town ', c.Id, '-', g.value), CONCAT('TOWN ', c.Id, '-', g.value)
+                FROM Counties c
+                CROSS JOIN GENERATE_SERIES(1, 2) g
+                WHERE c.RegionId = @otherRegion;
+
+                DECLARE @customerId int = (SELECT TOP 1 Id FROM Customers);
+                INSERT INTO Locations (CustomerId, TownId, Name, NormalizedName)
+                SELECT @customerId, t.Id, CONCAT('Other ', t.Id, '-', g.value), CONCAT('OTHER ', t.Id, '-', g.value)
+                FROM Towns t
+                JOIN Counties c ON c.Id = t.CountyId
+                CROSS JOIN GENERATE_SERIES(1, 500) g
+                WHERE c.RegionId = @otherRegion;
+
+                INSERT INTO Reps (Id, Name)
+                SELECT CONCAT('other-rep-', value), CONCAT('Other Rep ', value)
+                FROM GENERATE_SERIES(1, 20);
+
+                WITH OtherTowns AS (
+                    SELECT t.Id, ROW_NUMBER() OVER (ORDER BY t.Id) AS RowNum
+                    FROM Towns t
+                    JOIN Counties c ON c.Id = t.CountyId
+                    WHERE c.RegionId = @otherRegion
+                )
+                INSERT INTO TerritoryAssignments (TownId, RepId, AssignedById, AssignedAtUtc)
+                SELECT Id, CONCAT('other-rep-', RowNum), 'manager', '2026-01-01'
+                FROM OtherTowns;
+
+                WITH OtherLocations AS (
+                    SELECT TOP (1000) l.Id, ROW_NUMBER() OVER (ORDER BY l.Id) AS RowNum
+                    FROM Locations l
+                    JOIN Towns t ON t.Id = l.TownId
+                    JOIN Counties c ON c.Id = t.CountyId
+                    WHERE c.RegionId = @otherRegion
+                )
+                INSERT INTO TerritoryAssignments (LocationId, RepId, AssignedById, AssignedAtUtc, EndedAtUtc)
+                SELECT Id, CONCAT('other-rep-', (RowNum % 20) + 1), 'manager', '2025-01-01',
+                       CASE WHEN RowNum <= 500 THEN '2025-06-01' ELSE NULL END
+                FROM OtherLocations;
+
+                UPDATE STATISTICS Regions WITH FULLSCAN;
+                UPDATE STATISTICS Counties WITH FULLSCAN;
+                UPDATE STATISTICS Towns WITH FULLSCAN;
+                UPDATE STATISTICS Customers WITH FULLSCAN;
+                UPDATE STATISTICS Locations WITH FULLSCAN;
+                UPDATE STATISTICS TerritoryAssignments WITH FULLSCAN;
+                """);
+        }
+
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        var queryCoverage = new CoverageStore(db, new GeographyStore(db), new RepStore(db), TimeProvider.System);
+        var store = new RepLocationStore(
+            db,
+            queryCoverage,
+            new LocationPositionStore(db, queryCoverage, TimeProvider.System),
+            new TemporaryClosureStore(db, queryCoverage, TimeProvider.System),
+            new RepProductStore(db, TimeProvider.System),
+            new ChainStore(
+                db, queryCoverage, new RepProductStore(db, TimeProvider.System), new BusinessCalendar(TimeProvider.System)),
+            new BusinessCalendar(TimeProvider.System));
+
+        RepLocationMatches first = (await store.SearchAsync("rep-a", null, null))!;
+        RepLocationMatches second = (await store.SearchAsync("rep-a", null, first.Next))!;
+
+        RepLocationMatch[] all = [.. first.Items, .. second.Items];
+        Assert.Equal(60, all.Length);
+        Assert.Equal(60, all.DistinctBy(match => match.Id).Count());
+        Assert.Null(second.Next);
+        Assert.Contains(all, match => match.Name == "Arklow 000");
+        Assert.DoesNotContain(all, match => match.Name == "Rathdrum 000");
+
+        var searchCommands = capture.Commands
+            .Where(command => command.Sql.Contains("TerritoryAssignments", StringComparison.Ordinal))
+            .ToArray();
+        var pageCommands = searchCommands
+            .Where(command => command.Sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        Assert.Equal(2, pageCommands.Length);
+
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in searchCommands)
+        {
+            long locationReads = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+                _connectionString, sql, parameters, "Locations");
+            XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(_connectionString, sql, parameters);
+
+            string[] accesses = plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan")
+                .Select(access =>
+                {
+                    string? idx = access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Index")?.Value;
+                    bool isSeek = access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "SeekPredicates") is not null;
+                    return $"{(isSeek ? "Seek" : "Scan")}:{idx}";
+                })
+                .ToArray();
+
+            if (sql.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.True(plan.SeeksIndex("IX_TerritoryAssignments_RepId"),
+                    $"Expected seek on IX_TerritoryAssignments_RepId (Locations reads={locationReads}, accesses=[{string.Join(", ", accesses)}]) for:\n{sql}");
+            }
+
+            bool scansLocations = plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan").Any(access =>
+                access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "SeekPredicates") is null &&
+                access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Table")?.Value == "[Locations]");
+            Assert.False(scansLocations, $"Expected no scan of Locations, but read {locationReads} pages for:\n{sql}");
+            Assert.InRange(locationReads, 1, 200);
+        }
+
+        static async Task AssignOnAsync(CoverageStore coverage, PlaceKey place, string repId, ExpectedMove move) =>
+            Assert.Equal(
+                AssignStatus.Assigned,
+                await coverage.AssignAsync(place, new StaffMember(repId, repId, null), "manager", [move]));
     }
 
     [Theory]

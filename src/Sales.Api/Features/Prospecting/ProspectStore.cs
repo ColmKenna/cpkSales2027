@@ -555,6 +555,7 @@ internal sealed class ProspectStore(
         Prospect prospect, string town, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var locations = await db.Locations.Where(l => l.TownId == prospect.TownId && !l.Customer.IsProspect)
+            .OrderBy(l => l.Id)
             .Select(l => new { l.Id, l.Name, Customer = l.Customer.Name })
             .ToListAsync(cancellationToken);
         var earlier = await db.Prospects.Where(p => p.TownId == prospect.TownId)
