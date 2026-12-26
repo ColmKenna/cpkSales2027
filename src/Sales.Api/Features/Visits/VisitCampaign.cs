@@ -10,7 +10,11 @@ internal enum DueReasonIcon
     Clock = 1,
     Star,
     Tag,
-    Warning
+    Warning,
+    Calendar,
+    Box,
+    Speech,
+    Flag
 }
 
 /// <summary>What colour the icon of a Due Reason Type can have.</summary>
@@ -20,27 +24,34 @@ internal enum DueReasonColour
     Red = 1,
     Amber,
     Green,
-    Purple
+    Purple,
+    Blue,
+    Grey
 }
 
 /// <summary>A kind of reason for asking for a visit, such as "Order deadline".</summary>
 internal sealed class DueReasonType
 {
-    public const int MaxNameLength = 50;
-
-    /// <summary>The types that every database starts with.</summary>
+    /// <summary>The types that every database starts with. Managers can change them in <see cref="DueReasonTypeStore" />.</summary>
     public static readonly DueReasonType[] Initial =
     [
-        new() { Id = 1, Name = "Order deadline", Icon = DueReasonIcon.Clock, Colour = DueReasonColour.Red },
-        new() { Id = 2, Name = "Range launch", Icon = DueReasonIcon.Star, Colour = DueReasonColour.Purple },
-        new() { Id = 3, Name = "Promotion", Icon = DueReasonIcon.Tag, Colour = DueReasonColour.Green },
-        new() { Id = 4, Name = "Problem to solve", Icon = DueReasonIcon.Warning, Colour = DueReasonColour.Amber }
+        Create(1, "Order deadline", DueReasonIcon.Clock, DueReasonColour.Red),
+        Create(2, "Range launch", DueReasonIcon.Star, DueReasonColour.Purple),
+        Create(3, "Promotion", DueReasonIcon.Tag, DueReasonColour.Green),
+        Create(4, "Problem to solve", DueReasonIcon.Warning, DueReasonColour.Amber)
     ];
 
     public int Id { get; init; }
     public required string Name { get; set; }
+    public required string NormalizedName { get; set; }
     public required DueReasonIcon Icon { get; set; }
     public required DueReasonColour Colour { get; set; }
+
+    /// <summary>Whether it can't be chosen any more. What has it already keeps it.</summary>
+    public bool IsArchived { get; init; }
+
+    private static DueReasonType Create(int id, string name, DueReasonIcon icon, DueReasonColour colour) =>
+        new() { Id = id, Name = name, NormalizedName = NameRules.Normalize(name), Icon = icon, Colour = colour };
 }
 
 /// <summary>
@@ -116,6 +127,12 @@ internal sealed record CampaignSummary
 
 internal static class CampaignQueries
 {
+    /// <summary>The Due Reason Types that can be chosen, by name.</summary>
+    public static IQueryable<DueReasonTypeSummary> DueReasonTypeChoices(this OrderingDbContext db) =>
+        db.DueReasonTypes.Where(type => !type.IsArchived)
+            .OrderBy(type => type.NormalizedName)
+            .Select(type => new DueReasonTypeSummary(type.Id, type.Name, type.Icon, type.Colour));
+
     /// <summary>Every campaign, for queries that look up the one that a visit due belongs to.</summary>
     public static IQueryable<CampaignSummary> CampaignSummaries(this OrderingDbContext db) =>
         db.VisitCampaigns.Select(campaign => new CampaignSummary

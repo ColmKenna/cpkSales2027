@@ -48,7 +48,8 @@ internal sealed record RepHandover(string? OwnerName, bool IsVisitOpen);
 ///     is null unless a visit there was left with them. Positions has the location's position and then the one before it, as far as
 ///     there are any, and nothing for a former owner. Closure is null for a former owner too. ClosedAt is since when the
 ///     location is closed for good, in the reps' local time, or null while it is open. VisitsDue has the visits that it is
-///     waiting for now, first deadline first, and nothing for a former owner.
+///     waiting for now, first deadline first, and nothing for a former owner. Chain has the branches of a Master Location,
+///     and is null for any other location and for a former owner.
 /// </summary>
 internal sealed record RepLocation(
     LocationSummary Location,
@@ -62,6 +63,7 @@ internal sealed record RepLocation(
     ClosureState? Closure,
     DateTimeOffset? ClosedAt,
     IReadOnlyList<VisitDueSummary> VisitsDue,
+    Chain? Chain,
     IReadOnlyList<LocationActivity> Recent);
 
 /// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
@@ -71,6 +73,7 @@ internal sealed class RepLocationStore(
     LocationPositionStore positions,
     TemporaryClosureStore closures,
     RepProductStore products,
+    ChainStore chains,
     BusinessCalendar calendar)
 {
     public const int RecentLimit = 10;
@@ -166,6 +169,7 @@ internal sealed class RepLocationStore(
                 .OrderBy(due => due.StartsOn)
                 .Summarize(db, closure.Today, repId)
                 .ToListAsync(cancellationToken);
+        Chain? chain = isAssigned ? await chains.ReadAsync(locationId, repId, cancellationToken) : null;
         DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
             .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
             .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
@@ -189,6 +193,7 @@ internal sealed class RepLocationStore(
                 closure,
                 closedAt,
                 visitsDue,
+                chain,
                 recent))
             .SingleOrDefaultAsync(cancellationToken);
     }

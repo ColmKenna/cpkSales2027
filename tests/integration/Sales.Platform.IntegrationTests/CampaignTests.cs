@@ -133,6 +133,15 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         await AssertAskedAsync("Enter a name for each outcome that completes the visit.", ("Outcomes[0].Name", ""));
         await AssertAskedAsync("Enter each outcome once.", ("Outcomes[1].Name", "accepted"));
 
+        // The Due Reason Type is archived between the preview and the confirmation.
+        string typed = await PreviewAsync(browser, form, area, [ticked]);
+        await SetTypeArchivedAsync(true);
+        string untyped = await PostPageAsync(browser, Page, typed, Hidden(typed));
+        await SetTypeArchivedAsync(false);
+        Assert.Contains("because the Due Reason Type can't be chosen any more.", untyped);
+        Assert.Contains("Choose a type from the list.", untyped);
+        Assert.DoesNotContain(@"id=""impact""", untyped);
+
         // The location goes to somebody else between the preview and the confirmation.
         string preview = await PreviewAsync(browser, form, area, [ticked]);
         await AssignAsync(area.Owned, AddRep("Aoife"));
@@ -142,6 +151,9 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains(@"name=""CampaignName"" value=""Autumn range launch""", changed);
         Assert.Equal(0, await CountVisitsAsync(area));
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, Page, changed, Hidden(changed)));
+
+        Task SetTypeArchivedAsync(bool isArchived) =>
+            WithDbAsync(db => new DueReasonTypeStore(db).SetArchivedAsync(2, isArchived));
 
         async Task AssertAskedAsync(string expected, (string Name, string Value) wrong)
         {

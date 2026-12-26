@@ -1562,6 +1562,26 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_AddADueReasonTypeOnce_When_TwoManagersAddItTogether()
+    {
+        await MigrateAsync();
+
+        MaintainedReasonType?[] added = await Task.WhenAll(AddAsync("Stock take"), AddAsync("STOCK TAKE"));
+
+        // The four that the migrations add keep their names and ids.
+        Assert.True(Assert.Single(added.OfType<MaintainedReasonType>()).Type.Id > 4);
+        Assert.Null(await AddAsync("ORDER DEADLINE"));
+        await using OrderingDbContext db = CreateContext();
+        Assert.Equal(5, (await new DueReasonTypeStore(db).ListAsync()).Count);
+
+        async Task<MaintainedReasonType?> AddAsync(string name)
+        {
+            await using OrderingDbContext own = CreateContext();
+            return await new DueReasonTypeStore(own).AddAsync(name, DueReasonIcon.Box, DueReasonColour.Blue);
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepUsedListEntries_When_DeletingAndArchiving()
     {
         await MigrateAsync();
@@ -2515,6 +2535,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             new LocationPositionStore(db, coverage, TimeProvider.System),
             new TemporaryClosureStore(db, coverage, TimeProvider.System),
             new RepProductStore(db, TimeProvider.System),
+            new ChainStore(
+                db, coverage, new RepProductStore(db, TimeProvider.System), new BusinessCalendar(TimeProvider.System)),
             new BusinessCalendar(TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
@@ -2535,7 +2557,34 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         RepLocation hub = (await store.FindAsync(found.Items[0].Id, "rep-a"))!;
         Assert.True(hub.IsAssigned);
         Assert.Empty(hub.Recent);
+        Assert.Null(hub.Chain);
         Assert.Null(await store.FindAsync(hub.Location.Id, "rep-b"));
+
+        // The same location with a chain of 200 branches in the other rep's town, and one in its own.
+        int master = hub.Location.Id;
+        await db.Locations.Where(l => l.Id != master && (l.NormalizedName == "MURPHY'S 0000"
+                ? l.TownId == rathdrum
+                : l.TownId == arklow && string.Compare(l.NormalizedName, "MURPHY'S 0201") < 0))
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        var range = new ProductRange { Name = "Everyday", NormalizedName = "EVERYDAY" };
+        db.AddRange(
+            new AgreedRange { MasterLocationId = master, RangeId = 0, Range = range, AgreedAtUtc = FixedUtcNow },
+            new RangeProposal
+            {
+                CallId = 0,
+                Call = new Call
+                {
+                    SubmissionId = Guid.NewGuid(), LocationId = master, RepId = "rep-a",
+                    Channel = CallChannel.InPerson, CapturedAtUtc = FixedUtcNow
+                },
+                Changes = [new ProposedRangeChange { RangeId = 0, Range = range, Kind = RangeChangeKind.Remove }]
+            });
+        await db.SaveChangesAsync();
+        Chain chain = (await store.FindAsync(master, "rep-a"))!.Chain!;
+        Assert.Equal(201, chain.Branches.Count);
+        Assert.Equal(1, chain.Branches.Count(branch => branch.CanOpen && branch.IsReaders));
+        Assert.Equal("Everyday", Assert.Single(chain.AgreedRanges).Name);
+        Assert.Equal(["Everyday"], Assert.Single(chain.Proposals).Remove);
 
         // A specialist finds what they are attached to as fast. Their scopes overlap, and one has every kind of condition.
         var brand = new Brand { Name = "SunCo", NormalizedName = "SUNCO" };

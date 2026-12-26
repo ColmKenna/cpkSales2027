@@ -264,6 +264,17 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     }
 
     /// <summary>
+    ///     The ranges, archived ones too, whose names the rep may see: all but those that have only restricted products
+    ///     that they have no permission for.
+    /// </summary>
+    public IQueryable<ProductRange> NameableTo(string repId)
+    {
+        IQueryable<CatalogItem> visible = VisibleTo(repId);
+        return db.ProductRanges.AsNoTracking().Where(range =>
+            !range.Products.Any() || range.Products.Any(link => visible.Any(item => item.Id == link.ProductId)));
+    }
+
+    /// <summary>
     ///     Lists the brands that the rep is a specialist for at a location now. One that has only restricted products is
     ///     left out, like a range.
     /// </summary>

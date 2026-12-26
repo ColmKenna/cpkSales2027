@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226043056_CoverRepProductSearch")]
-partial class _20261226043056_CoverRepProductSearch
+[Migration("20261226052618_CoverRepProductSearch")]
+partial class _20261226052618_CoverRepProductSearch
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1572,6 +1572,24 @@ partial class _20261226043056_CoverRepProductSearch
                 b.ToTable("AbsenceVisits");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.AgreedRange", b =>
+            {
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("AgreedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("MasterLocationId", "RangeId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("AgreedRanges");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1814,12 +1832,24 @@ partial class _20261226043056_CoverRepProductSearch
                 b.Property<int>("Icon")
                     .HasColumnType("int");
 
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(50)
                     .HasColumnType("nvarchar(50)");
 
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
 
                 b.ToTable("DueReasonTypes");
 
@@ -1829,28 +1859,36 @@ partial class _20261226043056_CoverRepProductSearch
                         Id = 1,
                         Colour = 1,
                         Icon = 1,
-                        Name = "Order deadline"
+                        IsArchived = false,
+                        Name = "Order deadline",
+                        NormalizedName = "ORDER DEADLINE"
                     },
                     new
                     {
                         Id = 2,
                         Colour = 4,
                         Icon = 2,
-                        Name = "Range launch"
+                        IsArchived = false,
+                        Name = "Range launch",
+                        NormalizedName = "RANGE LAUNCH"
                     },
                     new
                     {
                         Id = 3,
                         Colour = 3,
                         Icon = 3,
-                        Name = "Promotion"
+                        IsArchived = false,
+                        Name = "Promotion",
+                        NormalizedName = "PROMOTION"
                     },
                     new
                     {
                         Id = 4,
                         Colour = 2,
                         Icon = 4,
-                        Name = "Problem to solve"
+                        IsArchived = false,
+                        Name = "Problem to solve",
+                        NormalizedName = "PROBLEM TO SOLVE"
                     });
             });
 
@@ -2157,6 +2195,46 @@ partial class _20261226043056_CoverRepProductSearch
                 b.HasIndex("RepId", "EndsOn");
 
                 b.ToTable("PlannedAbsences");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.ProposedRangeChange", b =>
+            {
+                b.Property<int>("ProposalId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.Property<int>("Kind")
+                    .HasColumnType("int");
+
+                b.HasKey("ProposalId", "RangeId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("ProposedRangeChanges");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("CallId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("DecidedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CallId")
+                    .IsUnique();
+
+                b.ToTable("RangeProposals");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
@@ -3168,6 +3246,25 @@ partial class _20261226043056_CoverRepProductSearch
                 b.Navigation("CoveringRep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.AgreedRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("MasterLocation");
+
+                b.Navigation("Range");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.Call", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.Call", "FollowUpOf")
@@ -3449,6 +3546,34 @@ partial class _20261226043056_CoverRepProductSearch
                 b.Navigation("Rep");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.ProposedRangeChange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.RangeProposal", null)
+                    .WithMany("Changes")
+                    .HasForeignKey("ProposalId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Range");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
+            {
+                b.HasOne("Sales.Api.Features.Visits.Call", "Call")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Visits.RangeProposal", "CallId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Call");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.RemovedOrderLine", b =>
             {
                 b.HasOne("Sales.Api.Features.Visits.LocationOrder", null)
@@ -3670,6 +3795,11 @@ partial class _20261226043056_CoverRepProductSearch
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderOffer", b =>
             {
                 b.Navigation("Matches");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.RangeProposal", b =>
+            {
+                b.Navigation("Changes");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitCampaign", b =>
