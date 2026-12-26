@@ -67,11 +67,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
         List<LocationSummary> rows = await locations
             .InListOrder()
             .Take(PageLimit + 1)
-            .Select(l => new LocationSummary(
-                l.Id,
-                l.Name,
-                new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
-                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
+            .Select(DirectoryProjections.ToLocationSummary)
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
@@ -104,7 +100,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
 
         TownSummary? town = await db.Towns.AsNoTracking()
             .Where(t => t.Id == townId && !t.IsArchived)
-            .Select(t => new TownSummary(t.Id, t.Name, t.County.Name, t.County.Region.Name))
+            .Select(DirectoryProjections.ToTownSummary)
             .SingleOrDefaultAsync(cancellationToken);
         if (town is null)
             return new AddLocationResult(AddLocationStatus.TownNotFound);
