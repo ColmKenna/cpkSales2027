@@ -34,6 +34,7 @@
                         <div>@incoming</div>
                     }
                     <div class="actions">
+                        <a class="btn btn-primary" asp-page="./AllocateProduct" asp-route-productId="@item.ProductId">Allocate</a>
                         <a class="btn btn-secondary" asp-page="./ProductStock" asp-route-productId="@item.ProductId">Record stock</a>
                     </div>
                 </li>

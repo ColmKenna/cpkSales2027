@@ -58,6 +58,37 @@ internal sealed record ShortProductSummary(
     public DateOnly? NextIncomingOn { get; init; }
 }
 
+internal sealed record AllocationWaitingOrder(
+    int OrderId,
+    int Revision,
+    string Customer,
+    string Location,
+    string Town,
+    string RepName,
+    DateTimeOffset WaitingAt,
+    decimal Outstanding,
+    decimal ProposedQuantity,
+    bool IsSoleBlocker,
+    bool WasPassedOver,
+    bool IsLocationClosed);
+
+internal sealed record AllocationView(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    UnitOfMeasure Unit,
+    bool IsRunOut,
+    decimal? RecordedOnHand,
+    decimal EffectiveOnHand,
+    decimal TotalOutstanding,
+    decimal ShortBy,
+    IReadOnlyList<IncomingDelivery> Incoming,
+    IReadOnlyList<int> IncludedIncomingIds,
+    decimal PoolAvailable,
+    int CompleteOrderCount,
+    int StillShortOrderCount,
+    IReadOnlyList<AllocationWaitingOrder> Orders);
+
 internal sealed record OrderLineDemand(
     Guid ProductId,
     string Sku,
@@ -221,6 +252,245 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
         delivery.RemovedAtUtc = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(cancellationToken);
         return true;
+    }
+
+    /// <summary>
+    ///     Calculates a complete-what-you-can Proposed Split across waiting orders already ordered by priority:
+    ///     first completes whole orders that fit, then assigns any leftover stock to uncompleted orders.
+    /// </summary>
+    public static Dictionary<int, decimal> ComputeProposedSplit(
+        decimal pool, IReadOnlyList<(int OrderId, decimal Outstanding)> sortedOrders)
+    {
+        Dictionary<int, decimal> split = [];
+        decimal remaining = Math.Max(0m, pool);
+
+        foreach ((int orderId, decimal outstanding) in sortedOrders)
+        {
+            if (outstanding > 0m && outstanding <= remaining)
+            {
+                split[orderId] = outstanding;
+                remaining -= outstanding;
+            }
+            else
+            {
+                split[orderId] = 0m;
+            }
+        }
+
+        if (remaining > 0m)
+        {
+            foreach ((int orderId, decimal outstanding) in sortedOrders)
+            {
+                if (remaining <= 0m)
+                    break;
+                decimal gap = outstanding - split[orderId];
+                if (gap <= 0m)
+                    continue;
+                decimal give = Math.Min(remaining, gap);
+                split[orderId] += give;
+                remaining -= give;
+            }
+        }
+
+        return split;
+    }
+
+    /// <summary>
+    ///     Builds the Allocation View (H-10) for one product, ranking Sole Blockers ahead of multi-blocked orders, then
+    ///     oldest waiting order first, and computing the Proposed Split for On Hand plus any included Incoming pools.
+    /// </summary>
+    public async Task<AllocationView?> ReadAllocationViewAsync(
+        Guid productId,
+        IReadOnlyCollection<int>? includeIncomingIds = null,
+        CancellationToken cancellationToken = default)
+    {
+        var item = await db.CatalogItems.AsNoTracking()
+            .Where(i => i.Id == productId)
+            .Select(i => new { i.Id, i.Sku, i.Name, i.Unit, i.MarkedAs, i.RunOutQuantity, i.RunOutSinceUtc })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+            return null;
+
+        var stock = await db.ProductStocks.AsNoTracking()
+            .Where(s => s.ProductId == productId)
+            .Select(s => new { s.OnHand })
+            .SingleOrDefaultAsync(cancellationToken);
+        var incomingRows = await db.IncomingStocks.AsNoTracking()
+            .Where(i => i.ProductId == productId && i.RemovedAtUtc == null)
+            .OrderBy(i => i.ExpectedOn)
+            .ThenBy(i => i.Id)
+            .Select(i => new { i.Id, i.Quantity, i.ExpectedOn, i.Note, i.RecordedAtUtc })
+            .ToListAsync(cancellationToken);
+        List<IncomingDelivery> incoming =
+        [
+            .. incomingRows.Select(i => new IncomingDelivery(
+                i.Id, i.Quantity, item.Unit, i.ExpectedOn, i.Note, BusinessCalendar.ToLocal(i.RecordedAtUtc)))
+        ];
+
+        var headers = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.State == LocationOrderState.Accepted &&
+                order.Despatched != DespatchProgress.All &&
+                order.Lines.Any(line => line.ProductId == productId))
+            .Select(order => new
+            {
+                order.Id,
+                order.Revision,
+                Customer = order.Location.Customer.Name,
+                Location = order.Location.Name,
+                Town = order.Location.Town.Name,
+                RepName = order.Rep.Name,
+                WaitingAt = order.AcceptedAtUtc ?? order.SubmittedAtUtc ?? order.CapturedAtUtc,
+                IsLocationClosed = order.Location.PermanentClosures.Any(c => c.ReopenedAtUtc == null)
+            })
+            .ToListAsync(cancellationToken);
+
+        List<(int OrderId, int Revision, string Customer, string Location, string Town, string RepName,
+            DateTimeOffset WaitingAt, decimal Outstanding, bool IsSoleBlocker, bool IsLocationClosed)> waiting = [];
+
+        if (headers.Count > 0)
+        {
+            int[] orderIds = [.. headers.Select(h => h.Id)];
+            var allLines = await db.LocationOrderLines.AsNoTracking()
+                .Where(line => orderIds.Contains(line.OrderId))
+                .Select(line => new
+                {
+                    line.OrderId, line.ProductId, line.Unit, ProductUnit = line.Product.Unit, line.Quantity
+                })
+                .ToListAsync(cancellationToken);
+            var allDespatches = await db.Despatches.AsNoTracking()
+                .Where(d => orderIds.Contains(d.OrderId))
+                .SelectMany(d => d.Lines, (d, line) => new { d.OrderId, line.ProductId, line.Quantity })
+                .ToListAsync(cancellationToken);
+
+            Dictionary<(int OrderId, Guid ProductId), decimal> ordered = [];
+            foreach (var line in allLines)
+            {
+                if (line.Unit != line.ProductUnit)
+                    continue;
+                var key = (line.OrderId, line.ProductId);
+                ordered[key] = ordered.GetValueOrDefault(key) + line.Quantity;
+            }
+
+            Dictionary<(int OrderId, Guid ProductId), decimal> despatched = [];
+            foreach (var line in allDespatches)
+            {
+                var key = (line.OrderId, line.ProductId);
+                despatched[key] = despatched.GetValueOrDefault(key) + line.Quantity;
+            }
+
+            Dictionary<int, List<Guid>> otherOutstandingByOrder = [];
+            foreach (var ((orderId, otherProductId), qty) in ordered)
+            {
+                if (otherProductId == productId)
+                    continue;
+                decimal remaining = qty - despatched.GetValueOrDefault((orderId, otherProductId));
+                if (remaining <= 0m)
+                    continue;
+                if (!otherOutstandingByOrder.TryGetValue(orderId, out List<Guid>? list))
+                {
+                    list = [];
+                    otherOutstandingByOrder[orderId] = list;
+                }
+                list.Add(otherProductId);
+            }
+
+            HashSet<Guid> shortProductIds = [];
+            if (otherOutstandingByOrder.Count > 0)
+            {
+                IReadOnlyList<ShortProductSummary> shortProducts = await ReadShortProductsAsync(cancellationToken);
+                shortProductIds = [.. shortProducts.Select(p => p.ProductId)];
+            }
+
+            foreach (var header in headers)
+            {
+                decimal outstanding = ordered.GetValueOrDefault((header.Id, productId)) -
+                    despatched.GetValueOrDefault((header.Id, productId));
+                if (outstanding <= 0m)
+                    continue;
+
+                bool isSoleBlocker = !otherOutstandingByOrder.TryGetValue(header.Id, out List<Guid>? others) ||
+                    !others.Any(otherId => shortProductIds.Contains(otherId));
+                waiting.Add((
+                    header.Id,
+                    header.Revision,
+                    header.Customer,
+                    header.Location,
+                    header.Town,
+                    header.RepName,
+                    header.WaitingAt,
+                    outstanding,
+                    isSoleBlocker,
+                    header.IsLocationClosed));
+            }
+        }
+
+        decimal totalOutstanding = waiting.Sum(w => w.Outstanding);
+        decimal effectiveOnHand;
+        if (stock is not null)
+        {
+            effectiveOnHand = stock.OnHand;
+        }
+        else if (item.MarkedAs == ProductAvailability.RunOut && item.RunOutQuantity is { } runOutQty)
+        {
+            Dictionary<Guid, decimal> oversold = await ReadRunOutOversoldAsync(
+                db, [new RunOutCandidate(item.Id, item.Unit, runOutQty, item.RunOutSinceUtc)], cancellationToken);
+            effectiveOnHand = oversold.TryGetValue(item.Id, out decimal excess)
+                ? Math.Max(0m, totalOutstanding - excess)
+                : totalOutstanding;
+        }
+        else
+        {
+            effectiveOnHand = totalOutstanding;
+        }
+
+        HashSet<int> requestedIncoming = includeIncomingIds is null ? [] : [.. includeIncomingIds];
+        List<int> includedIncomingIds = [.. incoming.Where(i => requestedIncoming.Contains(i.Id)).Select(i => i.Id)];
+        decimal poolAvailable = effectiveOnHand + incoming
+            .Where(i => requestedIncoming.Contains(i.Id))
+            .Sum(i => i.Quantity);
+
+        var sortedWaiting = waiting
+            .OrderByDescending(w => w.IsSoleBlocker)
+            .ThenBy(w => w.WaitingAt)
+            .ThenBy(w => w.OrderId)
+            .ToList();
+        Dictionary<int, decimal> proposed = ComputeProposedSplit(
+            poolAvailable, [.. sortedWaiting.Select(w => (w.OrderId, w.Outstanding))]);
+
+        List<AllocationWaitingOrder> orders =
+        [
+            .. sortedWaiting.Select(w => new AllocationWaitingOrder(
+                w.OrderId,
+                w.Revision,
+                w.Customer,
+                w.Location,
+                w.Town,
+                w.RepName,
+                BusinessCalendar.ToLocal(w.WaitingAt),
+                w.Outstanding,
+                proposed.GetValueOrDefault(w.OrderId),
+                w.IsSoleBlocker,
+                WasPassedOver: false,
+                w.IsLocationClosed))
+        ];
+
+        int completeCount = orders.Count(o => o.ProposedQuantity >= o.Outstanding);
+        return new AllocationView(
+            item.Id,
+            item.Sku,
+            item.Name,
+            item.Unit,
+            item.MarkedAs == ProductAvailability.RunOut,
+            stock?.OnHand,
+            effectiveOnHand,
+            totalOutstanding,
+            Math.Max(0m, totalOutstanding - effectiveOnHand),
+            incoming,
+            includedIncomingIds,
+            poolAvailable,
+            completeCount,
+            orders.Count - completeCount,
+            orders);
     }
 
     /// <summary>

@@ -61,3 +61,38 @@ public sealed record ProductStockStateDto(
         ? "1 waiting Order"
         : $"{WaitingOrderCount} waiting Orders";
 }
+
+public sealed record AllocationWaitingOrderDto(
+    int OrderId,
+    int Revision,
+    string Customer,
+    string Location,
+    string Town,
+    string RepName,
+    DateTimeOffset WaitingAt,
+    decimal Outstanding,
+    decimal ProposedQuantity,
+    bool IsSoleBlocker,
+    bool WasPassedOver,
+    bool IsLocationClosed);
+
+public sealed record AllocationViewDto(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    string Unit,
+    bool IsRunOut,
+    decimal? RecordedOnHand,
+    decimal EffectiveOnHand,
+    decimal TotalOutstanding,
+    decimal ShortBy,
+    IncomingDeliveryDto[] Incoming,
+    int[] IncludedIncomingIds,
+    decimal PoolAvailable,
+    int CompleteOrderCount,
+    int StillShortOrderCount,
+    AllocationWaitingOrderDto[] Orders)
+{
+    public static string FormatOrdersSummary(int complete, int stillShort) =>
+        $"{(complete == 1 ? "1 order complete" : $"{complete} orders complete")}, {stillShort} still short";
+}

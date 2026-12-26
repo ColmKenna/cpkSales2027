@@ -1,0 +1,136 @@
+@page "/head-office/short-products/{productId:guid}"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.HeadOffice.AllocateProductModel
+@{
+    AllocationViewDto view = Model.Allocation;
+    string unit = view.Unit;
+    ViewData["Title"] = $"Allocate {view.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./ShortProducts">Short Products</a>
+    <span aria-current="page">@view.Name</span>
+</nav>
+<h1>Allocate: @view.Name</h1>
+<p>@view.Sku · Unit: @unit · <a asp-page="./ProductStock" asp-route-productId="@view.ProductId">Record stock</a> · <a asp-page="./ProductDetails" asp-route-productId="@view.ProductId">Product details</a></p>
+<section class="card" id="allocation-summary">
+    <h2>Allocation summary</h2>
+    @if (view.IsRunOut)
+    {
+        <div class="notice"><span><strong>Run-out product</strong></span></div>
+    }
+    <p id="allocation-live-header" role="status" aria-live="polite"><strong>@Model.LiveHeaderText</strong></p>
+    <div id="allocation-over-warning" class="alert alert-warning" role="alert" hidden="@(!Model.IsOverAllocated)">
+        Over-allocated by <span id="allocation-over-amount">@Units.Describe(Math.Max(0m, Model.AllocatedTotal - Model.PoolAvailable), unit)</span>. Reduce allocations or include an incoming delivery pool.
+    </div>
+    <dl class="summary">
+        <dt>On Hand</dt>
+        <dd>@Units.Describe(view.EffectiveOnHand, unit)</dd>
+        <dt>Pool available</dt>
+        <dd id="pool-available">@Units.Describe(Model.PoolAvailable, unit)</dd>
+        <dt>Allocated</dt>
+        <dd id="pool-allocated">@Units.Describe(Model.AllocatedTotal, unit)</dd>
+        <dt>Remaining in pool</dt>
+        <dd id="pool-remaining">@Units.Describe(Model.PoolRemaining, unit)</dd>
+        <dt>Total outstanding</dt>
+        <dd>@Units.Describe(view.TotalOutstanding, unit)</dd>
+    </dl>
+</section>
+<form method="post"
+      id="allocation-form"
+      data-unit="@unit"
+      data-unit-one="@Units.Suffix(1m, unit)"
+      data-unit-many="@Units.Suffix(2m, unit)"
+      data-on-hand="@Units.Format(view.EffectiveOnHand)">
+    @if (view.Incoming.Length > 0)
+    {
+        <section class="card" id="incoming-pools">
+            <h2>Incoming delivery pools</h2>
+            <p>Check a delivery to include it in this allocation pool.</p>
+            <ul class="visits" role="list">
+                @foreach (IncomingDeliveryDto delivery in view.Incoming)
+                {
+                    bool isIncluded = Model.IncludedIncomingIds.Contains(delivery.Id);
+                    <li>
+                        <label>
+                            <input type="checkbox"
+                                   name="IncludedIncomingIds"
+                                   value="@delivery.Id"
+                                   checked="@isIncluded"
+                                   data-incoming-qty="@Units.Format(delivery.Quantity)" />
+                            Include <strong>@Units.Describe(delivery.Quantity, unit)</strong> arriving
+                            <time datetime="@delivery.ExpectedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@delivery.ExpectedOn.ToString("d MMM yyyy", CultureInfo.InvariantCulture)</time>
+                        </label>
+                        @if (delivery.Note is { } note)
+                        {
+                            <div class="source typed">@note</div>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+    <section class="card" id="waiting-orders">
+        <h2>Waiting Orders (@view.Orders.Length)</h2>
+        <p>Ordered Sole Blockers first, then oldest waiting Order. The Proposed Split completes as many Orders as possible with the available pool.</p>
+        @if (view.Orders.Length == 0)
+        {
+            <p>No waiting Orders need this product right now.</p>
+        }
+        else
+        {
+            <ul class="visits" role="list">
+                @foreach (AllocationWaitingOrderDto order in view.Orders)
+                {
+                    decimal parsed = Model.ParsedAllocations.GetValueOrDefault(order.OrderId);
+                    string? rowError = Model.RowErrors.GetValueOrDefault(order.OrderId);
+                    string rowStatus = parsed >= order.Outstanding
+                        ? "Complete"
+                        : parsed > 0m
+                            ? $"Part ({Units.Describe(order.Outstanding - parsed, unit)} still short)"
+                            : $"Short ({Units.Describe(order.Outstanding, unit)} still short)";
+                    <li id="alloc-order-@order.OrderId"
+                        data-order-row
+                        data-order-id="@order.OrderId"
+                        data-outstanding="@Units.Format(order.Outstanding)"
+                        data-sole-blocker="@(order.IsSoleBlocker ? "true" : "false")">
+                        <a asp-page="./OrderDetails" asp-route-orderId="@order.OrderId"><strong>Order @order.OrderId — @order.Location, @order.Town (@order.Customer)</strong></a>
+                        @if (order.IsSoleBlocker)
+                        {
+                            <div class="notice"><span><strong>Sole Blocker</strong> — this product is the only shortage holding this Order</span></div>
+                        }
+                        @if (order.WasPassedOver)
+                        {
+                            <div class="notice"><span><strong>Passed over previously</strong></span></div>
+                        }
+                        @if (order.IsLocationClosed)
+                        {
+                            <div class="alert alert-warning">Location is permanently closed.</div>
+                        }
+                        <div>Waiting since <time datetime="@order.WaitingAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@order.WaitingAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time> · Rep: @order.RepName · Outstanding: @Units.Describe(order.Outstanding, unit)</div>
+                        <div class="field">
+                            <label for="alloc-@order.OrderId">Allocate@(Units.LabelSuffix(unit))</label>
+                            <input id="alloc-@order.OrderId"
+                                   name="Allocations[@order.OrderId]"
+                                   value="@Model.Allocations.GetValueOrDefault(order.OrderId)"
+                                   type="text"
+                                   inputmode="@Units.InputMode(unit)"
+                                   autocomplete="off"
+                                   data-allocation-input
+                                   aria-describedby="alloc-status-@order.OrderId alloc-err-@order.OrderId"
+                                   aria-invalid="@(rowError is not null ? "true" : null)" />
+                            <div id="alloc-status-@order.OrderId" class="source" data-row-status>@rowStatus</div>
+                            <span id="alloc-err-@order.OrderId" class="field-validation-error">@rowError</span>
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+        <div class="actions">
+            <button class="btn btn-primary" type="submit" asp-page-handler="Recalculate">Recalculate</button>
+            <button class="btn btn-secondary" type="submit" asp-page-handler="ProposedSplit">Reset to Proposed Split</button>
+        </div>
+    </section>
+</form>
+<script src="~/js/allocation.js" asp-append-version="true" defer></script>

@@ -26,7 +26,14 @@ internal static class StockAllocationEndpoints
         stock.MapPost("/incoming", AddIncomingAsync);
         stock.MapDelete("/incoming/{incomingId:int}", RemoveIncomingAsync);
         headOffice.MapGet("/stock-allocation/short-products", ListShortProductsAsync);
+        headOffice.MapGet("/stock-allocation/products/{productId:guid}", GetAllocationViewAsync);
     }
+
+    private static async Task<IResult> GetAllocationViewAsync(
+        Guid productId, int[]? includeIncoming, StockAllocationStore store, CancellationToken cancellationToken) =>
+        await store.ReadAllocationViewAsync(productId, includeIncoming, cancellationToken) is { } view
+            ? Results.Ok(view)
+            : Results.NotFound();
 
     private static async Task<IResult> ListShortProductsAsync(
         StockAllocationStore store, CancellationToken cancellationToken)

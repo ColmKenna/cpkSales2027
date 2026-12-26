@@ -36,6 +36,9 @@
         <div class="alert alert-warning">
             Short by @Units.Describe(stock.ShortBy, unit) against @stock.WaitingOrdersText.
         </div>
+        <div class="actions">
+            <a class="btn btn-primary" asp-page="./AllocateProduct" asp-route-productId="@stock.ProductId">Allocate stock</a>
+        </div>
     }
     <dl class="summary">
         <dt>On Hand</dt>
