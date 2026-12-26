@@ -111,7 +111,8 @@ internal sealed class CoverageStore(
 
     /// <summary>
     ///     The locations that a rep may work at now: those they own, those they are a specialist at, those where they cover
-    ///     a visit for a rep who is off, and those where they finish a visit since the location went to somebody else.
+    ///     a visit for a rep who is off, those where they finish a visit since the location went to somebody else, and those
+    ///     where a manager asked them for a one-off visit.
     /// </summary>
     public IQueryable<Location> AssignedTo(string repId)
     {
@@ -121,16 +122,16 @@ internal sealed class CoverageStore(
             where cover.RepId == repId
             join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
             select location;
-        IQueryable<Location> left =
-            from due in db.LeftVisits(repId, today)
+        IQueryable<Location> elsewhere =
+            from due in db.VisitsElsewhere(repId, today)
             join location in db.Locations.AsNoTracking() on due.LocationId equals location.Id
             select location;
-        return OwnedBy(repId).Union(db.SpecialistLocations(repId)).Union(covered).Union(left);
+        return OwnedBy(repId).Union(db.SpecialistLocations(repId)).Union(covered).Union(elsewhere);
     }
 
     /// <summary>
     ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
-    ///     orders. A specialist, a covering rep and one who finishes a visit may do what the owner may.
+    ///     orders. A specialist, a covering rep and one who has a visit to make there may do what the owner may.
     /// </summary>
     public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
         AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);

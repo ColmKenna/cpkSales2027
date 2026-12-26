@@ -2080,6 +2080,85 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_CreateOneFullCampaign_When_CopiesOfItRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int customer = (await new CustomerStore(db).AddAsync("Murphy Group"))!.Id;
+        db.Locations.AddRange(Enumerable.Range(0, CampaignRules.MaxLocations).Select(i => new Location
+        {
+            CustomerId = customer, TownId = town, Name = $"Murphy's {i:D4}", NormalizedName = $"MURPHY'S {i:D4}"
+        }));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        int[] shops = await db.Locations.OrderBy(l => l.Id).Select(l => l.Id).ToArrayAsync();
+        StaffMember colm = new("colm", "Colm", null), aoife = new("aoife", "Aoife", null);
+        CoverageStore coverage = CoverageOn(db);
+        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Location, shops[0]), colm, "manager", [new ExpectedMove(null, 1)]));
+
+        // Aoife is a Specialist in the first shop and gets that visit. The others have no rep, so they become Colm's.
+        await db.Locations.Where(l => l.Id == shops[0])
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.Name, "Specialist's shop"));
+        var specialists = new SpecialistStore(
+            db, new RepStore(db), new RepProductStore(db, TimeProvider.System), TimeProvider.System);
+        await specialists.AssignAsync(
+            aoife, (await specialists.ResolveAsync([new ScopeGroupEntry("Murphy Group", null, null, null, [])])).Groups, "manager");
+        HashSet<string> reps = [colm.Id, aoife.Id];
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        CampaignChoices choices = await StoreOn(db).FindLocationsAsync(
+            "manager", new CampaignFilter("murphy", false, region, county, null, null, null), reps);
+        Assert.Equal((shops.Length, shops.Length), (choices.Matching, choices.Locations.Count));
+        Assert.All(choices.Locations, item => Assert.Equal(aoife.Id, Assert.Single(item.Specialists).Id));
+        var entry = new CampaignEntry(
+            Guid.NewGuid(), "Autumn range launch", today, today.AddDays(14), "Order deadline", 1,
+            [("Accepted", true), ("Closed", false)], null,
+            [.. shops.Select((id, i) => new CampaignVisitEntry(id, i == 0 ? aoife : colm, AssignsLocation: i > 0))]);
+
+        CreateCampaignResult[] results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await StoreOn(own).CreateAsync(entry, reps, "manager");
+        }));
+
+        CreateCampaignResult first = results[0];
+        Assert.Equal(CreateCampaignStatus.Created, first.Status);
+        Assert.All(results, result => Assert.Equal(first, result));
+        CampaignDetails details = (await StoreOn(db).FindAsync(first.Id!.Value))!;
+        Assert.Equal((shops.Length, shops.Length), (details.Campaign.Visits, details.Visits.Count));
+        Assert.Single(details.Visits, visit => visit.RepName == "Aoife");
+        Assert.Equal(shops.Length, await coverage.OwnedBy(colm.Id).CountAsync());
+        Assert.Equal(shops.Length, await db.TerritoryAssignments.CountAsync());
+
+        // Every page that lists visits reads them from SQL Server.
+        var calendar = new BusinessCalendar(TimeProvider.System);
+        var home = new RepHomeStore(db, calendar);
+        Assert.Equal(shops.Length - 1, (await home.ReadUpcomingAsync(colm.Id)).Count);
+        UpcomingVisit routed = Assert.Single(await home.ReadUpcomingAsync(aoife.Id));
+        Assert.Equal((shops[0], "Order deadline"), (routed.LocationId, routed.Due.Campaign?.ReasonType?.Name));
+        await db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.ScheduledOn, today));
+        Assert.Equal(
+            "Autumn range launch",
+            Assert.Single(Assert.Single((await home.ReadTodayAsync(aoife.Id)).Visits).Campaigns).Name);
+        var workingDays = new RepWorkingDayStore(db, new RepStore(db));
+        Assert.Single((await new PlannerStore(db, new LocationSetupStore(db), workingDays, calendar)
+            .ReadAsync(aoife.Id, null)).Locations);
+        Assert.Empty((await new CycleEndStore(db, TimeProvider.System).ReadAsync(aoife.Id)).Waiting);
+
+        static CoverageStore CoverageOn(OrderingDbContext context) =>
+            new(context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+
+        static CampaignStore StoreOn(OrderingDbContext context) =>
+            new(context, new ManagedAreaStore(context), new RepStore(context), TimeProvider.System);
+    }
+
+    [Fact]
     public async Task Should_ReadEachRepsOwnDay_When_SubjectIdsDifferOnlyByCase()
     {
         await MigrateAsync();

@@ -99,6 +99,7 @@ else if (!Model.Hub.IsAssigned)
     @foreach (VisitDueDto due in Model.Hub.VisitsDue)
     {
         <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
+        <partial name="_Campaign" model="due.Campaign" />
     }
 </section>
 @if (Model.Hub.IsAssigned)

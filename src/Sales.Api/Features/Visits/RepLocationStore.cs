@@ -89,8 +89,8 @@ internal sealed class RepLocationStore(
             .AnyAsync(a => a.RepId == repId && a.EndedAtUtc == null, cancellationToken);
         bool hasCover = await db.AbsenceVisits.AsNoTracking()
             .AnyAsync(v => v.Decision == AbsenceDecision.Cover && v.CoveringRepId == repId, cancellationToken);
-        bool hasLeft = await db.VisitDues.AsNoTracking()
-            .AnyAsync(due => due.LeftWithId == repId, cancellationToken);
+        bool hasElsewhere = await db.VisitDues.AsNoTracking()
+            .AnyAsync(due => due.LeftWithId == repId || due.RoutedToId == repId, cancellationToken);
         IQueryable<Location> assigned = owned;
         if (hasSpecialist)
             assigned = assigned.Union(db.SpecialistLocations(repId));
@@ -103,13 +103,13 @@ internal sealed class RepLocationStore(
                 select location;
             assigned = assigned.Union(covered);
         }
-        if (hasLeft)
+        if (hasElsewhere)
         {
-            IQueryable<Location> left =
-                from due in db.LeftVisits(repId, calendar.Today)
+            IQueryable<Location> elsewhere =
+                from due in db.VisitsElsewhere(repId, calendar.Today)
                 join location in db.Locations.AsNoTracking() on due.LocationId equals location.Id
                 select location;
-            assigned = assigned.Union(left);
+            assigned = assigned.Union(elsewhere);
         }
         IQueryable<Location> locations = assigned;
         foreach (string word in NameRules.SplitWords(search))
@@ -136,7 +136,7 @@ internal sealed class RepLocationStore(
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
-        if ((hasSpecialist || hasCover || hasLeft) && rows.Count > 0)
+        if ((hasSpecialist || hasCover || hasElsewhere) && rows.Count > 0)
         {
             int[] pageIds = [.. rows.Select(row => row.Id)];
             HashSet<int> specialistOnlyIds = [];
@@ -149,7 +149,7 @@ internal sealed class RepLocationStore(
                         .Select(l => l.Id)
                         .ToListAsync(cancellationToken)
                 ];
-                if (hasCover || hasLeft)
+                if (hasCover || hasElsewhere)
                 {
                     List<int> matchedIds = await db.SpecialistMatchesNow()
                         .Where(match => match.RepId == repId && pageIds.Contains(match.LocationId))
@@ -176,7 +176,7 @@ internal sealed class RepLocationStore(
             }
 
             HashSet<int> leftIds = [];
-            if (hasLeft)
+            if (hasElsewhere)
             {
                 leftIds =
                 [
@@ -219,12 +219,13 @@ internal sealed class RepLocationStore(
         RepCover? cover = PlannerStore.Describe(await db.CoversNow(calendar.Today)
             .Where(c => c.RepId == repId && c.LocationId == locationId)
             .ToListAsync(cancellationToken));
-        VisitDueState[] left = await db.LeftVisits(repId, calendar.Today)
+        var elsewhere = await db.VisitsElsewhere(repId, calendar.Today)
             .Where(due => due.LocationId == locationId)
-            .Select(due => due.State)
+            .Select(due => new { due.State, IsLeft = due.LeftWithId == repId })
             .ToArrayAsync(cancellationToken);
+        VisitDueState[] left = [.. elsewhere.Where(due => due.IsLeft).Select(due => due.State)];
         bool isAssigned =
-            isSpecialist || cover is not null || left.Length > 0 || ownership == RepOwnership.Current;
+            isSpecialist || cover is not null || elsewhere.Length > 0 || ownership == RepOwnership.Current;
         IReadOnlyList<LocationActivity> recent =
             await ReadRecentAsync(locationId, repId, isAssigned, cancellationToken);
         if (ownership == RepOwnership.Never && !isAssigned && recent.Count == 0)
@@ -252,7 +253,7 @@ internal sealed class RepLocationStore(
             ? []
             : await db.OpenVisitDues(locationId, closure.Today).AsNoTracking()
                 .OrderBy(due => due.StartsOn)
-                .Summarize(closure.Today, repId)
+                .Summarize(db, closure.Today, repId)
                 .ToListAsync(cancellationToken);
         DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
             .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
