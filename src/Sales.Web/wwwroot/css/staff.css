@@ -82,7 +82,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a:not(.btn), .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn), #outcome a {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a:not(.btn), .impact a, .table a, .places div a:not(.btn), .products div a:not(.btn), .notice a:not(.btn), #outcome a {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -842,6 +842,22 @@ a[href^="tel:"] {
 
 .agreed-products > .products {
     margin-top: 0;
+}
+
+/* Orders for several branches that were made together, in a customer's order history. */
+.together > details {
+    flex: 1 1 100%;
+    min-width: 0;
+}
+
+.together summary {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.together .products {
+    margin-top: .75rem;
+    padding-left: 1rem;
 }
 
 /* One order for several branches of a chain. */

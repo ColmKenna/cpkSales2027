@@ -7,6 +7,10 @@
 {
     <p><a asp-page="./Index">Change location</a></p>
 }
+@if (Model.Account.Locations.Length > 0)
+{
+    <p><a asp-page="./History" asp-route-locationId="@(Model.Account.Locations.Length > 1 ? Model.Selected?.Id : null)">Order history</a></p>
+}
 @if (Model.Waiting.Length > 0)
 {
     <section class="card" aria-labelledby="waiting-heading">

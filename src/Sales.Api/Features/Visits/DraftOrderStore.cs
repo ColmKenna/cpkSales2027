@@ -289,13 +289,13 @@ internal sealed class DraftOrderStore(
     }
 
     /// <summary>
-    ///     Reads an order that a buyer placed, also once it can't be changed any more. Returns null when they have no such
-    ///     order at the location or did not place it yet.
+    ///     Reads an order for a buyer, whoever took it, also once it can't be changed any more. Returns null when it is a
+    ///     draft or not for the location. The caller knows that the buyer may see it.
     /// </summary>
     public async Task<DraftOrder?> ReadPlacedAsync(
         int locationId, OrderTaker buyer, int orderId, CancellationToken cancellationToken = default)
     {
-        LocationOrder? order = await OrdersOf(buyer).AsNoTracking()
+        LocationOrder? order = await db.LocationOrders.AsNoTracking()
             .Include(o => o.Lines).Include(o => o.Offers).ThenInclude(offer => offer.Matches)
             .AsSplitQuery()
             .SingleOrDefaultAsync(

@@ -16,12 +16,14 @@ internal sealed record WaitingOrder(
 /// <summary>What was taken off an order at its cut-off. Product is null when it is not offered online any more.</summary>
 internal sealed record BuyerNotSupplied(string? Product, decimal Quantity, UnitOfMeasure Unit);
 
-/// <summary>An order that a buyer placed, as it is now. The times are in Irish time.</summary>
+/// <summary>An order for one of a buyer's locations, as it is now. The times are in Irish time.</summary>
 /// <param name="Order">Its lines at their fixed prices, and its offers. Its CutOffAt is when it is or was processed.</param>
 /// <param name="IsWaiting">Whether its cut-off is still to come.</param>
 /// <param name="CanChange">Whether the buyer can change its products now.</param>
 /// <param name="CanCancel">Whether the buyer can cancel it now.</param>
 /// <param name="RejectionReason">Why we rejected it, or null.</param>
+/// <param name="IsOwn">Whether the buyer placed it themselves. Only then can they change or cancel it.</param>
+/// <param name="Colleague">The other buyer who placed it. Null for the buyer's own order and for one that a rep took.</param>
 internal sealed record BuyerPlacedOrder(
     int Id,
     int LocationId,
@@ -35,11 +37,14 @@ internal sealed record BuyerPlacedOrder(
     bool CanCancel,
     string? RejectionReason,
     IReadOnlyList<BuyerNotSupplied> NotSupplied,
-    CompanyContact Contact);
+    CompanyContact Contact,
+    DespatchProgress Despatched,
+    bool IsOwn,
+    string? Colleague);
 
 /// <summary>
-///     Shows a customer's buyer the orders that they placed, and lets them change or cancel one until its cut-off as far as
-///     <see cref="OnlineOrderOptions.ChangesBeforeCutOff" /> allows. An order that was placed for several branches is one
+///     Shows a customer's buyer the orders for their locations, and lets them change or cancel one that they placed until its
+///     cut-off as far as <see cref="OnlineOrderOptions.ChangesBeforeCutOff" /> allows. An order that was placed for several branches is one
 ///     order for each of them here.
 /// </summary>
 internal static class BuyerPlacedOrders
@@ -90,7 +95,7 @@ internal static class BuyerPlacedOrders
     {
         if (await CustomerAuthentication.CurrentAsync(http, db, clock, token) is not { } account)
             return Results.Unauthorized();
-        var found = await PlacedBy(db, account).Where(o => o.Id == orderId)
+        var found = await BuyerOrderHistory.Visible(db, account).Where(o => o.Id == orderId)
             .Select(o => new
             {
                 o.LocationId,
@@ -98,6 +103,9 @@ internal static class BuyerPlacedOrders
                 Town = o.Location.Town.Name,
                 o.SubmittedAtUtc,
                 o.RejectionReason,
+                o.Despatched,
+                o.CustomerContactId,
+                Buyer = o.CustomerContact!.Name,
                 NotSupplied = o.NotSuppliedLines
                     .Select(line => new
                     {
@@ -114,7 +122,11 @@ internal static class BuyerPlacedOrders
             return Results.NotFound();
 
         bool isWaiting = order.State == LocationOrderState.Pending && found.SubmittedAtUtc >= cutOff.LatestUtc;
-        OnlineOrderChanges allowed = options.Value.ChangesBeforeCutOff;
+        bool isOwn = found.CustomerContactId == account.ContactId;
+        OnlineOrderChanges allowed = isOwn ? options.Value.ChangesBeforeCutOff : OnlineOrderChanges.None;
+        ILookup<Guid, LineDespatch>? despatches = found.Despatched == DespatchProgress.None
+            ? null
+            : await DespatchStore.ReadAsync(db, orderId, token);
         return Results.Ok(new BuyerPlacedOrder(
             orderId,
             found.LocationId,
@@ -122,7 +134,7 @@ internal static class BuyerPlacedOrders
             found.Town,
             order.State,
             BusinessCalendar.ToLocal(found.SubmittedAtUtc!.Value),
-            BuyerOrder.From(order),
+            BuyerOrder.From(order, despatches),
             isWaiting,
             isWaiting && allowed == OnlineOrderChanges.ChangeAndCancel,
             isWaiting && allowed != OnlineOrderChanges.None,
@@ -132,7 +144,10 @@ internal static class BuyerPlacedOrders
                     .ThenBy(line => line.Product, StringComparer.OrdinalIgnoreCase)
                     .Select(line => new BuyerNotSupplied(line.Product, line.Quantity, line.Unit))
             ],
-            options.Value.Contact));
+            options.Value.Contact,
+            found.Despatched,
+            isOwn,
+            isOwn ? null : found.Buyer));
     }
 
     private static Task<IResult> SetLineAsync(HttpContext http, int orderId, Guid productId, SetQuantity request,
@@ -196,10 +211,6 @@ internal static class BuyerPlacedOrders
     }
 
     /// <summary>What a buyer placed themselves, for the locations that they may still order for.</summary>
-    private static IQueryable<LocationOrder> PlacedBy(OrderingDbContext db, CustomerAccess account)
-    {
-        IQueryable<Location> scope = BuyerLocations.Scope(db, account);
-        return db.LocationOrders.AsNoTracking().Where(o => o.CustomerContactId == account.ContactId &&
-            o.State != LocationOrderState.Draft && scope.Any(l => l.Id == o.LocationId));
-    }
+    private static IQueryable<LocationOrder> PlacedBy(OrderingDbContext db, CustomerAccess account) =>
+        BuyerOrderHistory.Visible(db, account).Where(o => o.CustomerContactId == account.ContactId);
 }
