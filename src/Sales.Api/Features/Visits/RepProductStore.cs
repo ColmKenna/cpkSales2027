@@ -463,8 +463,20 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         ];
     }
 
+    internal IQueryable<CatalogItem> Unrestricted => db.CatalogItems.AsNoTracking().Where(i => i.RestrictionGroupId == null);
+
+    internal Task<List<RepProduct>> ReadForBuyerAsync(int locationId, IReadOnlyCollection<Guid> ids, CancellationToken token) =>
+        DescribeAsync(null, Unrestricted.Where(item => ids.Contains(item.Id)), locationId, token);
+
+    internal async Task<CategoryMatch[]> BuyerCategoriesAsync(CancellationToken token)
+    {
+        CategoryTree tree = await LoadTreeAsync(Unrestricted, token);
+        return [.. tree.InTreeOrder().Where(node => tree.CountBeneath(node) > 0)
+            .Select(node => new CategoryMatch(node.Id, [.. tree.PathTo(node).Select(step => step.Name)]))];
+    }
+
     private async Task<List<RepProduct>> DescribeAsync(
-        string repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
+        string? repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
         List<RepProduct> rows = await ReadRowsAsync(products, locationId, cancellationToken);
 
@@ -486,7 +498,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             if (unread.Length > 0)
             {
                 foreach (RepProduct row in await ReadRowsAsync(
-                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
+                             (repId == null ? Unrestricted : VisibleTo(repId)).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
                     known[row.Id] = row;
             }
 
