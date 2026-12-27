@@ -60,6 +60,8 @@ public sealed class CustomerSignInTests(StaffSite site) : IClassFixture<StaffSit
             string queue = assigned ? "/rep/home" : "/manager/online-ordering";
             string requests = await ReadAsync(owner, queue);
             Assert.Equal(2, requests.Split("Send new invitation").Length);
+            if (assigned)
+                Assert.Contains("<summary>1 expired invitation</summary>", requests);
             using var other = site.Browser(assigned ? manager : rep);
             Assert.DoesNotContain("Send new invitation", await ReadAsync(other, assigned ? "/manager/online-ordering" : "/rep/home"));
             await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(owner, queue + "?handler=Renew",
