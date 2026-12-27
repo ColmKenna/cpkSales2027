@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227112912_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261227121751_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2667,7 +2667,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(200)");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2700,6 +2699,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
 
+                b.HasIndex("CustomerContactId", "LocationId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL AND State = 1");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2713,11 +2716,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
 
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById", "CustomerContactId" });
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
-                b.ToTable("LocationOrders");
+                b.ToTable("LocationOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_LocationOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderLine", b =>
@@ -4568,7 +4574,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("CallId")
                     .OnDelete(DeleteBehavior.Restrict);
 
-                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
                     .WithMany()
                     .HasForeignKey("CustomerContactId")
                     .OnDelete(DeleteBehavior.Restrict);
@@ -4587,12 +4593,13 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("Location");
 
