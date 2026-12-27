@@ -150,6 +150,14 @@ public sealed class RepPerformanceTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains("Small Target", units);
         Assert.DoesNotContain("Large Target", units);
         Assert.Contains("1.00 of 5.00", units);
+
+        string captures = await ReadAsync(browser, page + "&captured=true");
+        Assert.Contains("<h2>Captured By</h2>", captures);
+        Assert.Contains($"Captured: {3100m:C}", captures);
+        Assert.Contains($"Attributed: {3000m:C}", captures);
+        Assert.Contains("For location:", captures);
+        Assert.DoesNotContain("For location:", points);
+        Assert.DoesNotContain("Percentage points behind", captures);
     }
 
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");

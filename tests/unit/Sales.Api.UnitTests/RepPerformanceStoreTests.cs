@@ -246,6 +246,31 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         Assert.Equal(new TeamActual(Aoife.Id, 300m, 3m), Assert.Single(team.Actuals));
     }
 
+    [Fact]
+    public async Task CapturesIncludeSpecialistSalesWithoutMovingBranchCredit()
+    {
+        var calendar = new BusinessCalendar(_clock);
+        var targets = new RepTargetStore(_db, new TargetRepFilter(_db, new ManagedAreaStore(_db)),
+            new RepStore(_db), calendar, _clock);
+        var sheet = await targets.ReadSheetAsync(Fiona, [Aoife, Colm], null, true);
+        var now = _clock.GetUtcNow();
+        var customer = await _db.Locations.Where(l => l.Id == _aoifeBranch).Select(l => l.CustomerId).SingleAsync();
+        _db.SpecialistAssignments.Add(new SpecialistAssignment
+        {
+            RepId = Colm.Id, AssignedById = Fiona, AssignedAtUtc = now.AddDays(-1),
+            Groups = [new SpecialistScopeGroup { CustomerId = customer }]
+        });
+        await _db.SaveChangesAsync();
+        await AddOrderAsync(_aoifeBranch, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 3m, 100m, false), attributedTo: Aoife.Id);
+        var store = new TeamPerformanceStore(_db, calendar);
+        Assert.Empty((await store.ReadAsync(sheet)).Captures);
+        var team = await store.ReadAsync(sheet, captured: true);
+        Assert.Equal(Aoife.Id, Assert.Single(team.Actuals).RepId);
+        var order = Assert.Single(team.Captures);
+        Assert.Equal((Colm.Id, "Specialist", 300m, 3m), (order.RepId, order.Role, order.Value, order.Units));
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         string capturedBy,

@@ -4,8 +4,8 @@
     ViewData["Title"] = "Team performance";
     var sheet = Model.Team.Sheet;
     var period = sheet.Period;
-    string Link(string? code, bool everywhere, bool value) =>
-        Url.Page("./Performance", new { period = code, everywhere, sort = value ? "value" : "points" })!;
+    string Link(string? code, bool everywhere, bool value, bool? capture = null) =>
+        Url.Page("./Performance", new { period = code, everywhere, captured = capture ?? Model.Captured, sort = value ? "value" : "points" })!;
     string PeriodLink(string? code) => Link(code, sheet.Everywhere, Model.ByValue);
 }
 <nav class="path" aria-label="Breadcrumb">
@@ -33,6 +33,53 @@
         <a href="@Link(period.Code, false, Model.ByValue)" aria-current="@(!sheet.Everywhere ? "page" : null)">My area</a>
         <a href="@Link(period.Code, true, Model.ByValue)" aria-current="@(sheet.Everywhere ? "page" : null)">Everywhere</a>
     </nav>
+}
+<nav class="tabs" aria-label="Order credit">
+    <a href="@Link(period.Code, sheet.Everywhere, Model.ByValue, false)" aria-current="@(!Model.Captured ? "page" : null)">Attributed</a>
+    <a href="@Link(period.Code, sheet.Everywhere, Model.ByValue, true)" aria-current="@(Model.Captured ? "page" : null)">Captured By</a>
+</nav>
+@if (Model.Captured)
+{
+    var captured = Model.Team.Captures.ToLookup(o => o.RepId);
+    var attributed = Model.Team.Actuals.ToDictionary(a => a.RepId);
+    <h2>Captured By</h2>
+    <p>These are accepted orders each rep took. Only attributed sales count towards targets.
+        Cover and specialist labels are estimates from recorded assignments and current location details.</p>
+    @if (sheet.Reps.Length == 0)
+    {
+        <p>No reps in this area.</p>
+    }
+    @foreach (var rep in sheet.Reps)
+    {
+        var orders = captured[rep.RepId];
+        var credit = attributed.GetValueOrDefault(rep.RepId);
+        <section>
+            <h3>@rep.Name</h3>
+            <p><strong>Captured: @orders.Sum(o => o.Value).ToString("C")</strong> · @orders.Sum(o => o.Units).ToString("N2") units</p>
+            <p>Attributed: @((credit?.Value ?? 0m).ToString("C")) · @((credit?.Units ?? 0m).ToString("N2")) units</p>
+            @foreach (var group in orders.GroupBy(o => o.Role))
+            {
+                <details>
+                    <summary>@group.Key (@group.Count()) · @group.Sum(o => o.Value).ToString("C")</summary>
+                    <ul>
+                        @foreach (var order in group)
+                        {
+                            <li>
+                                #@order.Id · @order.Day.ToString("d MMM yyyy") · @order.Value.ToString("C")
+                                <p>For location: @order.Location
+                                @if (order.OrderedBy != null)
+                                {
+                                    <span> · Ordered by: @order.OrderedBy</span>
+                                }
+                                · Attributed to: @(order.AttributedTo ?? "Unassigned")</p>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
+        </section>
+    }
+    return;
 }
 <p>Accepted orders count towards the rep responsible for the location at acceptance. Only reps with a target appear in each section.</p>
 @foreach (bool units in new[] { false, true })
