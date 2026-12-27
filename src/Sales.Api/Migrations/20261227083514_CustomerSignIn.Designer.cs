@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227083510_CoverRepOwnedLocations")]
-partial class _20261227083510_CoverRepOwnedLocations
+[Migration("20261227083514_CustomerSignIn")]
+partial class _20261227083514_CustomerSignIn
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -761,10 +761,7 @@ partial class _20261227083510_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -929,12 +926,25 @@ partial class _20261227083510_CoverRepOwnedLocations
                 b.Property<DateTime?>("ExpiresAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<int>("Failures")
+                    .HasColumnType("int");
+
                 b.Property<string>("InvitationHash")
                     .HasMaxLength(64)
                     .HasColumnType("nvarchar(64)");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("LockedUntilUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("PasswordHash")
+                    .HasMaxLength(512)
+                    .HasColumnType("nvarchar(512)");
+
+                b.Property<bool>("RenewalRequested")
+                    .HasColumnType("bit");
 
                 b.Property<DateTime>("RequestedAtUtc")
                     .HasColumnType("datetime2");
@@ -949,12 +959,21 @@ partial class _20261227083510_CoverRepOwnedLocations
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("SessionEndsUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SessionHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
                 b.Property<int>("State")
                     .HasColumnType("int");
 
                 b.HasKey("ContactId");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("SessionHash");
 
                 b.HasIndex("State", "RequestedBy");
 
@@ -1001,16 +1020,14 @@ partial class _20261227083510_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
