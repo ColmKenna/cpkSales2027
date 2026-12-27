@@ -1,0 +1,58 @@
+@model BranchQuantityView
+@{
+    BranchOrder order = Model.Order;
+    RepProductDto product = Model.Product;
+    MeasureDto measure = product.Measure;
+    string rule = measure.IsEach ? "" : "quantity-rule ";
+}
+<form method="post" class="card branch-quantities" action="@Model.SaveUrl" asp-antiforgery="true"
+      data-minimum="@Units.Format(measure.Minimum)" data-step="@Units.Format(measure.Step)" data-maximum="@CallLimits.MaxOrderQuantity"
+      data-one="@Units.Suffix(1m, measure.Unit)" data-many="@Units.Suffix(2m, measure.Unit)">
+    <h2>@product.Name</h2>
+    <p>@product.Sku</p>
+    <partial name="_BranchProductDetails" model="product" />
+    @if (product.Breaks.Length > 0)
+    {
+        <p>Quantity breaks: @product.BreaksText. Each branch's own quantity counts.</p>
+    }
+    <input type="hidden" name="OrderUnit" value="@measure.Unit" />
+    <div class="field">
+        <label for="all-quantity">Quantity for every branch@(Units.LabelSuffix(measure.Unit))</label>
+        <input id="all-quantity" name="AllQuantity" value="@Model.Form.ForAll" type="text" inputmode="@Units.InputMode(measure.Unit)"
+               autocomplete="off" autofocus aria-describedby="@(rule)all-quantity-error" />
+        @if (!measure.IsEach)
+        {
+            <span id="quantity-rule" class="source">Sold @measure.RuleText</span>
+        }
+        <span id="all-quantity-error">@Html.ValidationMessage("AllQuantity")</span>
+    </div>
+    <p id="branch-summary" class="branch-summary" role="status">@(Model.Form.Summarize(measure, order.ChosenIds) ?? $"For {QuantitySummary.Branches(order.ChosenIds.Length)}")</p>
+    <h3>Adjust a branch</h3>
+    <p>Leave a branch empty to give it the quantity for every branch. Enter 0 to give it none.</p>
+    <ul class="products" role="list">
+        @{ int index = 0; }
+        @foreach (ChainBranchDto branch in order.ChosenBranches)
+        {
+            string name = BranchQuantityForm.KeyFor(branch.Id);
+            <li>
+                <div>
+                    <label for="@name">@branch.Name, @branch.Town</label>
+                    @if (branch.DescribeClosure(order.Today) is { } closed)
+                    {
+                        <span class="notice">@closed</span>
+                    }
+                </div>
+                <input type="hidden" name="Entries[@index].BranchId" value="@branch.Id" />
+                <input id="@name" class="branch-quantity" name="Entries[@index].Quantity" value="@Model.Form.EntryFor(branch.Id)" type="text" inputmode="@Units.InputMode(measure.Unit)"
+                       autocomplete="off" placeholder="@(string.IsNullOrWhiteSpace(Model.Form.ForAll) ? "Same" : Model.Form.ForAll)" aria-describedby="@(rule)@name-error" />
+                <span id="@name-error" class="branch-error">@Html.ValidationMessage(name)</span>
+            </li>
+            index++;
+        }
+    </ul>
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">@(order.Find(product.Id) is null ? "Add to order" : "Save quantities")</button>
+        <a class="btn btn-secondary" href="@Model.CancelUrl">Cancel</a>
+    </div>
+</form>
+<script src="~/js/multi-branch-order.js" asp-append-version="true" defer></script>

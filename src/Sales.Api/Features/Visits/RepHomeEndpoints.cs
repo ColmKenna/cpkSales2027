@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.SelfService;
 
 namespace Sales.Api.Features.Visits;
 
@@ -11,6 +12,7 @@ internal static class RepHomeEndpoints
         services.AddSingleton<BusinessCalendar>();
         services.AddOptions<OrderCutOffOptions>().BindConfiguration(OrderCutOffOptions.SectionName).ValidateOnStart();
         services.AddSingleton<OrderCutOff>();
+        services.AddOptions<OnlineOrderOptions>().BindConfiguration(OnlineOrderOptions.SectionName).ValidateOnStart();
         services.AddScoped<OrderAcceptanceStore>();
         services.AddScoped<OrderHoldStore>();
         services.AddHostedService<OrderAcceptanceService>();
@@ -31,6 +33,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<DueReasonTypeStore>();
         services.AddScoped<ChainStore>();
         services.AddScoped<MultiBranchOrderStore>();
+        services.AddScoped<BuyerBranchOrderStore>();
         services.AddScoped<RangeProposalStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();

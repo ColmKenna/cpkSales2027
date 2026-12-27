@@ -123,8 +123,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     ///     Whether products in the ranges agreed for the location's chain are listed by range, apart from the others. It
     ///     changes nothing for a location without a chain.
     /// </param>
+    /// <param name="outsideRangeId">A range whose products are left out, whether it is active or not.</param>
     public async Task<RepProductMatches> SearchAsync(
-        string repId,
+        string? repId,
         string? search,
         int? categoryId = null,
         int? rangeId = null,
@@ -133,6 +134,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         bool excludeUnavailable = false,
         int? locationId = null,
         bool separateAgreed = false,
+        int? outsideRangeId = null,
         CancellationToken cancellationToken = default)
     {
         RepProductCursor? after = null;
@@ -161,6 +163,10 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         if (rangeId is { } range)
             products = products.Where(item => db.ProductRanges.Any(r =>
                 r.Id == range && !r.IsArchived && r.Products.Any(link => link.ProductId == item.Id)));
+
+        if (outsideRangeId is { } outside)
+            products = products.Where(item =>
+                !db.RangeProducts.Any(link => link.RangeId == outside && link.ProductId == item.Id));
 
         if (brandId is { } brand)
             products = products.WithAnyBrand(db, [brand]);
@@ -206,8 +212,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     ///     agreed first at the top. Archived ones are left out, and so are those that <see cref="RangesOf" /> hides. There
     ///     are none for a location without a chain, such as a Master Location that has lost its branches.
     /// </summary>
-    private async Task<IReadOnlyList<RepRange>> ReadAgreedRangesAsync(
-        string repId, int locationId, CancellationToken cancellationToken)
+    /// <param name="repId">Null for a customer's buyer.</param>
+    public async Task<IReadOnlyList<RepRange>> ReadAgreedRangesAsync(
+        string? repId, int locationId, CancellationToken cancellationToken = default)
     {
         IQueryable<ProductRange> ranges = RangesOf(repId);
         return await db.AgreedRanges.AsNoTracking()
@@ -326,7 +333,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             .ToListAsync(cancellationToken);
 
     /// <summary>The ranges that <see cref="ReadRangesAsync" /> lists.</summary>
-    public IQueryable<ProductRange> RangesOf(string repId)
+    public IQueryable<ProductRange> RangesOf(string? repId)
     {
         IQueryable<CatalogItem> visible = VisibleTo(repId);
         return db.ProductRanges.AsNoTracking().Where(range => !range.IsArchived &&

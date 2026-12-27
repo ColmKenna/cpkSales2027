@@ -419,7 +419,7 @@ public sealed record RepProductDto(
     public RepProductDto[] Replacements { get; init; } = [];
 
     /// <summary>The names of the products that replace it, without those that are Unavailable.</summary>
-    private string[] ReplacedBy =>
+    internal string[] ReplacedBy =>
     [
         .. Replacements.Where(product => product.Availability != AvailabilityNames.Unavailable)
             .Select(product => product.Name)
