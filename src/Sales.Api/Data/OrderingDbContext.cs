@@ -525,6 +525,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             order.HasIndex(o => new { o.OrderedById, o.RepId }).HasFilter("OrderedById IS NOT NULL");
             order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne<Contact>().WithMany().HasForeignKey(o => o.CustomerContactId).OnDelete(DeleteBehavior.Restrict);
+            order.HasIndex(o => new { o.CustomerContactId, o.CapturedAtUtc }).HasFilter("CustomerContactId IS NOT NULL");
             order.HasOne(o => o.AttributedRep).WithMany().HasForeignKey(o => o.AttributedRepId)
                 .OnDelete(DeleteBehavior.Restrict);
             order.HasOne(o => o.Call).WithMany(c => c.Orders).HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);

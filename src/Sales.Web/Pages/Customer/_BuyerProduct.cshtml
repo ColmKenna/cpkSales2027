@@ -1,0 +1,15 @@
+@model BuyerProduct
+<div>
+    <strong>@Model.Name</strong> · @Model.Sku
+    <p>@Units.RateText(Model.UnitPrice, Model.Measure.Unit) · @Model.Status</p>
+    @if (Model.Replacements.Length > 0)
+    {
+        <p>Replacements</p>
+        <ul>
+            @foreach (var replacement in Model.Replacements)
+            {
+                <li><partial name="_BuyerProduct" model="replacement" /></li>
+            }
+        </ul>
+    }
+</div>
