@@ -39,8 +39,13 @@ public sealed class StaffSite : IAsyncLifetime
     {
         internal ConcurrentQueue<(string? Recipient, string Path)> Messages { get; } = new();
 
+        /// <summary>Whether the mail server refuses what is sent.</summary>
+        internal bool IsDown { get; set; }
+
         public Task SendAsync(string? recipient, string path, CancellationToken token)
         {
+            if (IsDown)
+                throw new IOException("The mail server is down.");
             Messages.Enqueue((recipient, path));
             return Task.CompletedTask;
         }

@@ -57,10 +57,8 @@ public sealed class CustomerAccessTests(StaffSite site) : IClassFixture<StaffSit
         using var reviewer = site.Browser(manager);
         string queue = await ReadAsync(reviewer, message.Path);
         Assert.Contains(email, queue);
-        var pending = await db.CustomerAccesses.SingleAsync(a => a.ContactId == id);
-        pending.State = AccessState.Declined;
-        pending.DecisionReason = "Verify the address";
-        await db.SaveChangesAsync();
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(reviewer, message.Path + "?handler=Decline", queue,
+            ("contactId", id.ToString()), ("revision", account.Revision.ToString()), ("reason", "Verify the address")));
         string home = await ReadAsync(browser, "/rep/home");
         Assert.Contains("Verify the address", home);
         Assert.DoesNotContain(email, home);

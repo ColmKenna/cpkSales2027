@@ -181,6 +181,7 @@ manager.MapDueReasonTypeEndpoints();
 manager.MapAbsenceVisitEndpoints();
 manager.MapTargetEndpoints();
 manager.MapCustomerAccess(manager: true);
+manager.MapCustomerAccessDecisions();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapCycleEndEndpoints();

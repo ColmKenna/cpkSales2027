@@ -1,7 +1,14 @@
 namespace Sales.Web.Services;
 
 public sealed record OrderingContact(int Id, string Name, bool Unavailable);
-public sealed record CustomerRequest(int ContactId, string Name, string Location, string? Email, string? DecisionReason, bool RenewalRequested);
+
+/// <param name="Email">Only for a manager.</param>
+/// <param name="RequestedBy">The rep's name, or null when a manager invited the customer directly.</param>
+/// <param name="IsUnsent">Whether the request was approved, but the invitation could not be sent yet.</param>
+/// <param name="CanInvite">False once the contact has left the location, or the location closed for good.</param>
+public sealed record CustomerRequest(int ContactId, string Name, string Location, string? Email, string? DecisionReason,
+    bool RenewalRequested, DateTimeOffset RequestedAt, string? RequestedBy, bool IsUnsent, bool CanInvite, int Revision);
+
 internal sealed record SetupReceipt(int ContactId);
 
 public sealed class CustomerAccessClient(HttpClient httpClient, ILogger<CustomerAccessClient> logger)
@@ -18,6 +25,14 @@ public sealed class CustomerAccessClient(HttpClient httpClient, ILogger<Customer
 
     internal Task<ApiCallResult<SetupReceipt>> RenewAsync(bool manager, int contactId, CancellationToken token) =>
         _sender.PostJsonAsync<SetupReceipt>($"{Root(manager)}/online-ordering/{contactId}/renew", new { }, token);
+
+    internal Task<ApiCallResult<SetupReceipt>> ApproveAsync(int contactId, int revision, CancellationToken token) =>
+        _sender.PostJsonAsync<SetupReceipt>($"{Root(true)}/online-ordering/{contactId}/approval", new { revision }, token);
+
+    internal Task<ApiCallResult<SetupReceipt>> DeclineAsync(int contactId, int revision, string reason,
+        CancellationToken token) =>
+        _sender.PostJsonAsync<SetupReceipt>($"{Root(true)}/online-ordering/{contactId}/decline",
+            new { revision, reason }, token);
 
     internal Task<ApiCallResult<SetupReceipt>> SetupAsync(bool manager, int locationId, int contactId, string? email,
         CancellationToken token) =>
