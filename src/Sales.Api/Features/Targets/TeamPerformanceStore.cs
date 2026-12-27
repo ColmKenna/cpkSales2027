@@ -49,7 +49,7 @@ internal sealed class TeamPerformanceStore(OrderingDbContext db, BusinessCalenda
             .OrderByDescending(o => o.CapturedAtUtc).ThenByDescending(o => o.Id)
             .Select(o => new
             {
-                o.Id, o.RepId, o.LocationId, o.Location.Name, o.CapturedAtUtc, o.AttributedRepId,
+                o.Id, RepId = o.RepId!, o.LocationId, o.Location.Name, o.CapturedAtUtc, o.AttributedRepId,
                 OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name,
                 AttributedTo = o.AttributedRep == null ? null : o.AttributedRep.Name,
                 Specialist = db.SpecialistScopeGroups.Any(g =>

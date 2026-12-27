@@ -4,6 +4,7 @@
     int location = Model.Selected!.Id;
     bool searching = !string.IsNullOrWhiteSpace(Model.Search);
 }
+<p><a class="btn @(Model.Order!.OwnLines.Length > 0 ? "btn-primary" : "btn-secondary")" asp-page="./Order" asp-route-locationId="@location">Your order (@Model.Order!.CountText)</a></p>
 <h2>@(catalogue.Landing ? "Usual products" : searching ? "Search results" : Model.All ? "All products" : "Your catalogue")</h2>
 <form method="get">
     <input type="hidden" name="locationId" value="@location" />
@@ -41,7 +42,7 @@
     <ul class="products" role="list">
         @foreach (var match in group)
         {
-            <li><partial name="_BuyerProduct" model="match.Product" /></li>
+            <li id="product-@match.Product.Id"><partial name="_BuyerProduct" model="(Model, match.Product)" /></li>
         }
     </ul>
 }
