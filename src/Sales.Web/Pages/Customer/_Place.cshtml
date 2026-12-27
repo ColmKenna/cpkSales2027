@@ -1,0 +1,6 @@
+@model BuyerLocation
+<strong>@Model.Name</strong> · @Model.Town
+@if (Model.ClosedThrough is { } through)
+{
+    <span> · Temporarily closed through @through.ToString("d MMM yyyy")</span>
+}
