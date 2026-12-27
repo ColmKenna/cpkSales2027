@@ -1,0 +1,40 @@
+@page "/customer/invitation/{contactId:int}"
+@model InvitationModel
+@{
+    ViewData["Title"] = "Set up online ordering";
+}
+@if (Model.Invalid)
+{
+    <p role="alert">This link is no longer available. Open your most recent invitation or <a asp-page="./SignIn">sign in</a>.</p>
+}
+else if (Model.Requested)
+{
+    <p role="status">Your request is with our team. Look out for a new invitation by email.</p>
+}
+else
+{
+    <form method="post" class="card" id="invitation">
+        <input type="hidden" asp-for="Code" />
+        @if (Model.Checking)
+        {
+            <p>Checking your invitation…</p>
+            <noscript>Enable JavaScript and reopen the link in your email.</noscript>
+            <script src="~/js/invitation.js" asp-append-version="true" defer></script>
+        }
+        else if (Model.Expired)
+        {
+            <p>This invitation has expired.</p>
+            <button type="submit" class="btn btn-primary" name="operation" value="renew">Request a new invitation</button>
+        }
+        else
+        {
+            @if (Model.Problem != null)
+            {
+                <p role="alert">@Model.Problem</p>
+            }
+            <label for="password">Create a password (12 to 128 characters)</label>
+            <input id="password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required />
+            <button type="submit" class="btn btn-primary" name="operation" value="accept">Set password and sign in</button>
+        }
+    </form>
+}

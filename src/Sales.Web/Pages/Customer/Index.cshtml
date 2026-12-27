@@ -1,0 +1,11 @@
+@page "/customer"
+@model IndexModel
+@{
+    ViewData["Title"] = $"Welcome, {Model.Account!.Name}";
+}
+<section class="card">
+    <p>Keep your account number <strong>@Model.Account.ContactId</strong> for the next time you sign in.</p>
+    <form method="post" asp-page-handler="SignOut">
+        <button type="submit" class="btn btn-secondary">Sign out</button>
+    </form>
+</section>
