@@ -26,6 +26,7 @@
 
 <p class="eyebrow">Sales manager</p>
 <h1>Visit planning overview</h1>
+<p><a asp-page="./CustomerRequests">Customer requests</a></p>
 <p>
     <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere"><strong>@TransferAreasModel.CountLocations(team.Unassigned) unassigned</strong></a>
     @(hasArea && !Model.Everywhere ? "in your area" : "everywhere")

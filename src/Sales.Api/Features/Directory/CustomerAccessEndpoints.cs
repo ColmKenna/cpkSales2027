@@ -1,0 +1,121 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
+
+namespace Sales.Api.Features.Directory;
+
+internal static class CustomerAccessEndpoints
+{
+    internal sealed record Setup(int ContactId, string? Email);
+
+    public static void MapCustomerAccess(this RouteGroupBuilder group, bool manager)
+    {
+        const string path = "/locations/{locationId:int}/online-ordering";
+        group.MapGet(path, async (int locationId, HttpContext context, OrderingDbContext db,
+            CoverageStore coverage, CancellationToken token) =>
+        {
+            if (!manager && !await coverage.IsAssignedAsync(locationId, context.GetStaffMember().Id, token))
+                return Results.NotFound();
+            var contacts = await Eligible(db, locationId)
+                .OrderBy(link => link.Contact.Name)
+                .Select(link => new
+                {
+                    Id = link.ContactId, link.Contact.Name,
+                    Unavailable = db.CustomerAccesses.Any(a => a.ContactId == link.ContactId &&
+                        a.State != AccessState.Declined && a.EmailSent)
+                }).ToListAsync(token);
+            return Results.Ok(contacts);
+        });
+
+        group.MapPost(path, async (int locationId, Setup input, HttpContext context, OrderingDbContext db,
+            CoverageStore coverage, IOrderingMail mail, TimeProvider clock, ILogger<CustomerAccess> logger,
+            CancellationToken token) =>
+        {
+            string actor = context.GetStaffMember().Id;
+            string email = input.Email?.Trim() ?? "";
+            if (!ValidEmail(email))
+                return ValidationProblems.SingleField("Email", "Enter one valid email address.");
+            if ((!manager && !await coverage.IsAssignedAsync(locationId, actor, token)) ||
+                !await Eligible(db, locationId).AnyAsync(l => l.ContactId == input.ContactId, token))
+                return Results.NotFound();
+
+            var account = await db.CustomerAccesses.FindAsync([input.ContactId], token);
+            if (account == null)
+            {
+                account = new CustomerAccess
+                {
+                    ContactId = input.ContactId, LocationId = locationId, RequestedBy = actor, Email = email
+                };
+                db.CustomerAccesses.Add(account);
+            }
+            else if (account.State != AccessState.Declined &&
+                (account.EmailSent || account.State == AccessState.Active || account.RequestedBy != actor ||
+                 account.LocationId != locationId || account.State != (manager ? AccessState.Invited : AccessState.Pending)))
+                return Results.Conflict();
+
+            account.LocationId = locationId;
+            account.RequestedBy = actor;
+            account.Email = email;
+            account.RequestedAtUtc = clock.GetUtcNow();
+            account.State = AccessState.Pending;
+            account.DecisionReason = null;
+            account.EmailSent = false;
+            account.Revision++;
+            string link = manager ? OrderingInvitations.Prepare(account, account.RequestedAtUtc)
+                : "/manager/online-ordering";
+            try
+            {
+                await db.SaveChangesAsync(token);
+            }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            catch (DbUpdateException) when (db.Entry(account).State == EntityState.Added)
+            {
+                if (await db.CustomerAccesses.AnyAsync(a => a.ContactId == input.ContactId, token))
+                    return Results.Conflict();
+                throw;
+            }
+
+            try
+            {
+                await mail.SendAsync(manager ? email : null, link, token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning("Ordering email failed for contact {Id} ({Type})", input.ContactId, ex.GetType().Name);
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+            account.EmailSent = true;
+            account.Revision++;
+            try { await db.SaveChangesAsync(token); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.Ok(new { account.ContactId });
+        });
+
+        group.MapGet("/online-ordering", async (HttpContext context, OrderingDbContext db, CancellationToken token) =>
+        {
+            string actor = context.GetStaffMember().Id;
+            var rows = await db.CustomerAccesses.AsNoTracking()
+                .Where(a => !a.Location.Customer.IsProspect && a.Contact.IsActive &&
+                    (manager ? a.State == AccessState.Pending :
+                        a.RequestedBy == actor && (a.State == AccessState.Pending || a.State == AccessState.Declined)))
+                .OrderByDescending(a => a.RequestedAtUtc)
+                .Select(a => new
+                {
+                    a.ContactId, a.Contact.Name, Location = a.Location.Name,
+                    Email = manager ? a.Email : null, a.DecisionReason
+                }).ToListAsync(token);
+            return Results.Ok(rows);
+        });
+    }
+
+    private static IQueryable<LocationContact> Eligible(OrderingDbContext db, int locationId) =>
+        db.LocationContacts.AsNoTracking().Where(l => l.LocationId == locationId &&
+            l.Contact.IsActive && !l.Location.Customer.IsProspect &&
+            l.Location.PermanentClosures.All(c => c.ReopenedAtUtc != null));
+
+    internal static bool ValidEmail(string email) =>
+        email.Length <= 254 && !email.Any(char.IsWhiteSpace) && new EmailAddressAttribute().IsValid(email) &&
+        System.Net.Mail.MailAddress.TryCreate(email, out var address) && address.Address == email;
+}
