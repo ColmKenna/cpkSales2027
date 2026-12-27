@@ -29,6 +29,9 @@ internal enum LocationOrderState
 internal sealed class LocationOrder
 {
     public int Id { get; init; }
+    /// <summary>The buyer who placed a self-service order. Staff orders have no buyer account.</summary>
+    public int? CustomerContactId { get; init; }
+
     public required int LocationId { get; init; }
     public Location Location { get; init; } = null!;
 

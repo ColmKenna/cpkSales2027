@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227091124_CoverLocationHistoryQueries")]
-partial class _20261227091124_CoverLocationHistoryQueries
+[Migration("20261227112912_CoverLocationHistoryQueries")]
+partial class _20261227112912_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2621,6 +2621,9 @@ partial class _20261227091124_CoverLocationHistoryQueries
                 b.Property<DateTime>("CapturedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
+
                 b.Property<int>("Despatched")
                     .HasColumnType("int");
 
@@ -2691,6 +2694,9 @@ partial class _20261227091124_CoverLocationHistoryQueries
 
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
+
+                b.HasIndex("CustomerContactId", "CapturedAtUtc")
+                    .HasFilter("CustomerContactId IS NOT NULL");
 
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
@@ -4558,6 +4564,11 @@ partial class _20261227091124_CoverLocationHistoryQueries
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
                     .WithMany("Orders")
                     .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")

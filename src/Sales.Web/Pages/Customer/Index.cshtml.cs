@@ -8,6 +8,13 @@ public sealed class IndexModel(BuyerClient api) : PageModel
 {
     public BuyerAccount? Account { get; private set; }
 
+    [BindProperty(SupportsGet = true)] public string? Search { get; set; }
+    [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
+    [BindProperty(SupportsGet = true)] public bool All { get; set; }
+    [BindProperty(SupportsGet = true)] public bool Browse { get; set; }
+    [BindProperty(SupportsGet = true)] public int Number { get; set; } = 1;
+    public BuyerCatalogue? Catalogue { get; private set; }
+
     public BuyerLocation? Selected { get; private set; }
     public BuyerChain? Chain { get; private set; }
     [BindProperty(SupportsGet = true)] public int[] Branches { get; set; } = [];
@@ -34,6 +41,20 @@ public sealed class IndexModel(BuyerClient api) : PageModel
                 ? Account.Locations[0] : Account.Locations.SingleOrDefault(l => l.Id == locationId);
             if (locationId != null && Selected == null)
                 return NotFound();
+            if (Selected != null)
+            {
+                if (Search?.Length > 120 || Number is < 1 or > 100000)
+                    return BadRequest();
+                string path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+                    $"locations/{Selected.Id}/products", new Dictionary<string, string?>
+                    {
+                        ["search"] = Search, ["categoryId"] = CategoryId?.ToString(),
+                        ["all"] = All.ToString(), ["browse"] = Browse.ToString(), ["page"] = Number.ToString()
+                    });
+                Catalogue = await api.SendAsync<BuyerCatalogue>(HttpContext, path);
+                if (Catalogue == null)
+                    return NotFound();
+            }
         }
         return Page();
     }

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227091124_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261227112912_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2623,6 +2623,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("CapturedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
+
                 b.Property<int>("Despatched")
                     .HasColumnType("int");
 
@@ -2693,6 +2696,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
+
+                b.HasIndex("CustomerContactId", "CapturedAtUtc")
+                    .HasFilter("CustomerContactId IS NOT NULL");
 
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
@@ -4560,6 +4566,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
                     .WithMany("Orders")
                     .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")

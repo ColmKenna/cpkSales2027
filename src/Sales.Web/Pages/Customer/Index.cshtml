@@ -11,8 +11,7 @@
 {
     <section class="card">
         <p><partial name="_Place" model="place" /></p>
-        <h2>Usual products</h2>
-        <p>Products you order regularly will appear here.</p>
+        <partial name="_Catalogue" model="Model" />
     </section>
 }
 else if (Model.Chain is { } chain)
