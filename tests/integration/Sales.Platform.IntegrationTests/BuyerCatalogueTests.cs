@@ -48,7 +48,7 @@ public sealed class BuyerCatalogueTests(StaffSite site) : IClassFixture<StaffSit
         db.AgreedRanges.Add(new AgreedRange { MasterLocationId = location, RangeId = range.Id, AgreedAtUtc = now });
         void Buy(int? contact, int months, params Guid[] products) => db.LocationOrders.Add(new LocationOrder
         {
-            LocationId = location, RepId = rep.Subject, CustomerContactId = contact, State = LocationOrderState.Accepted,
+            LocationId = location, RepId = contact is null ? rep.Subject : null, CustomerContactId = contact, State = LocationOrderState.Accepted,
             CapturedAtUtc = now.AddMonths(-months),
             Lines = products.Select(id => new LocationOrderLine { ProductId = id, Quantity = 1, UnitPrice = 3.50m }).ToList()
         });

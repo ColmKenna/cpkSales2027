@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227114823_CoverRepProductSearch")]
-partial class _20261227114823_CoverRepProductSearch
+[Migration("20261227113324_BuyerOrders")]
+partial class _20261227113324_BuyerOrders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261227114823_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2667,7 +2663,6 @@ partial class _20261227114823_CoverRepProductSearch
                     .HasColumnType("nvarchar(200)");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2702,6 +2697,10 @@ partial class _20261227114823_CoverRepProductSearch
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
 
+                b.HasIndex("CustomerContactId", "LocationId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL AND State = 1");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2715,7 +2714,10 @@ partial class _20261227114823_CoverRepProductSearch
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
-                b.ToTable("LocationOrders");
+                b.ToTable("LocationOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_LocationOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderLine", b =>
@@ -4566,7 +4568,7 @@ partial class _20261227114823_CoverRepProductSearch
                     .HasForeignKey("CallId")
                     .OnDelete(DeleteBehavior.Restrict);
 
-                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
                     .WithMany()
                     .HasForeignKey("CustomerContactId")
                     .OnDelete(DeleteBehavior.Restrict);
@@ -4585,12 +4587,13 @@ partial class _20261227114823_CoverRepProductSearch
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("Location");
 

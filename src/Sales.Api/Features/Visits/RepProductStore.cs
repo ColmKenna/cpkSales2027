@@ -105,7 +105,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         StrictUtf8.GetMaxByteCount(CatalogLimits.MaxSkuLength);
 
     /// <summary>The products that the rep may see now: unrestricted ones, and those they have active permission for.</summary>
-    public IQueryable<CatalogItem> VisibleTo(string repId) =>
+    /// <param name="repId">Null for a customer's buyer, who sees unrestricted ones only.</param>
+    public IQueryable<CatalogItem> VisibleTo(string? repId) => repId is null ? Unrestricted :
         db.CatalogItems.AsNoTracking().Where(item => item.RestrictionGroupId == null ||
             db.RestrictionPermissions.Any(p => p.RepId == repId && p.RestrictionGroupId == item.RestrictionGroupId &&
                 p.IsActive && !p.RestrictionGroup.IsArchived));
@@ -279,9 +280,10 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>Reads products as <see cref="ReadAsync" /> does, at the prices for a location.</summary>
     /// <param name="locationId">The location to read prices for, or null for base prices.</param>
+    /// <param name="repId">Null for a customer's buyer, as in <see cref="VisibleTo" />.</param>
     public async Task<IReadOnlyList<RepProduct>> ReadAtAsync(
         int? locationId,
-        string repId,
+        string? repId,
         IReadOnlyCollection<Guid> productIds,
         CancellationToken cancellationToken = default) =>
         await DescribeAsync(
@@ -465,9 +467,6 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     internal IQueryable<CatalogItem> Unrestricted => db.CatalogItems.AsNoTracking().Where(i => i.RestrictionGroupId == null);
 
-    internal Task<List<RepProduct>> ReadForBuyerAsync(int locationId, IReadOnlyCollection<Guid> ids, CancellationToken token) =>
-        DescribeAsync(null, Unrestricted.Where(item => ids.Contains(item.Id)), locationId, token);
-
     internal async Task<CategoryMatch[]> BuyerCategoriesAsync(CancellationToken token)
     {
         CategoryTree tree = await LoadTreeAsync(Unrestricted, token);
@@ -498,7 +497,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             if (unread.Length > 0)
             {
                 foreach (RepProduct row in await ReadRowsAsync(
-                             (repId == null ? Unrestricted : VisibleTo(repId)).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
+                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
                     known[row.Id] = row;
             }
 

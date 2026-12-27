@@ -3168,6 +3168,69 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_KeepOneOrder_When_ABuyerStartsAndPlacesItAtTheSameTime()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        int mary = (await new ContactStore(db).AddAsync(customer, location, "Mary")).Contact!.Id;
+        db.CustomerAccesses.Add(new CustomerAccess
+        {
+            ContactId = mary, LocationId = location, Email = "mary@example.org", RequestedBy = "manager",
+            RequestedAtUtc = FixedUtcNow, State = AccessState.Active
+        });
+        await db.SaveChangesAsync();
+        List<Guid> products = [];
+        for (int i = 0; i < 4; i++)
+            products.Add((await new CatalogStore(db, TimeProvider.System).TryAddAsync($"PLA-{i}", $"Plasters {i}", 2m)).Item!.Id);
+
+        // Pages that each add a first product at the same time share the one order in progress.
+        DraftOrderResult[] starts = await Task.WhenAll(products.Select(product => RunAsync((store, taker) =>
+            store.StartAsync(location, taker, Guid.NewGuid(), new OrderEntry(product, 3m)))));
+        int order = Assert.Single(starts.Select(start => start.OrderId).OfType<int>().Distinct());
+        foreach (Guid product in products)
+            Assert.Equal(DraftOrderStatus.Done,
+                (await RunAsync((store, taker) => store.SetLineAsync(location, taker, order, new OrderEntry(product, 3m)))).Status);
+
+        ReviewedLine[] reviewed = [.. products.Select(product => new ReviewedLine(product, 3m, 2m))];
+        DraftOrderResult[] placed = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => RunAsync((store, taker) =>
+            store.SubmitAsync(location, taker, order, reviewed))));
+        Assert.All(placed, result => Assert.Equal(DraftOrderStatus.Done, result.Status));
+        LocationOrder saved = await db.LocationOrders.AsNoTracking().Include(o => o.Lines).SingleAsync();
+        Assert.Equal(
+            (LocationOrderState.Pending, (string?)null, (int?)mary, 4),
+            (saved.State, saved.RepId, saved.CustomerContactId, saved.Lines.Count));
+
+        // The next order is a new one, and an order always has one person who took it.
+        Assert.NotEqual(order, (await RunAsync((store, taker) =>
+            store.StartAsync(location, taker, Guid.NewGuid(), new OrderEntry(products[0], 1m)))).OrderId);
+        db.LocationOrders.Add(new LocationOrder
+        {
+            LocationId = location, RepId = "rep-a", CustomerContactId = mary, State = LocationOrderState.Accepted, CapturedAtUtc = FixedUtcNow
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+
+        async Task<DraftOrderResult> RunAsync(Func<DraftOrderStore, OrderTaker, Task<DraftOrderResult>> act)
+        {
+            await using OrderingDbContext own = CreateContext();
+            CustomerAccess account = await own.CustomerAccesses.Include(a => a.Contact).Include(a => a.Location)
+                .SingleAsync(a => a.ContactId == mary);
+            return await act(new DraftOrderStore(
+                own,
+                new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System),
+                new RepProductStore(own, TimeProvider.System),
+                TestCutOff.FarAway(),
+                TimeProvider.System), OrderTaker.From(account));
+        }
+    }
+
+    [Fact]
     public async Task Should_TakeEveryOrder_When_TheyAreSubmittedAtOnceForMoreThanRemains()
     {
         await MigrateAsync();
