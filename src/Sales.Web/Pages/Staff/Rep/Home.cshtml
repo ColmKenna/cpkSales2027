@@ -14,6 +14,16 @@
     <a class="btn btn-secondary" asp-page="./Prospects">My Prospects</a>
     <a class="btn btn-secondary" asp-page="./Performance">My Performance</a>
 </p>
+@if (Model.Requests.Length > 0)
+{
+    <section class="card">
+        <h2>Customer requests</h2>
+        @foreach (var row in Model.Requests)
+        {
+            <p>@row.Name · @row.Location · @(row.DecisionReason is null ? "Awaiting approval" : $"Declined — {row.DecisionReason}")</p>
+        }
+    </section>
+}
 @if (Model.Home.NotSupplied.Length > 0)
 {
     <section class="card">

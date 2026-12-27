@@ -23,6 +23,7 @@
     <span aria-current="page">@location.Name</span>
 </nav>
 <h1>@location.Name</h1>
+<p><a asp-page="./OnlineOrdering" asp-route-locationId="@location.Id">Set up online ordering</a></p>
 <p>@location.Customer · @string.Join(", ", path[..^1].Reverse().Select(place => place.Name))</p>
 @if (Model.StatusMessage is not null)
 {

@@ -19,6 +19,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Sales.Api;
 using Sales.Api.Auth;
+using Sales.Api.Features.Directory;
 using Sales.Web;
 using Sales.Web.Services;
 
@@ -34,6 +35,19 @@ public sealed class StaffSite : IAsyncLifetime
     private readonly WebApplicationFactory<SalesApiEntryPoint> _api;
     private readonly WebApplicationFactory<SalesWebEntryPoint> _web;
 
+    internal sealed class Mailbox : IOrderingMail
+    {
+        internal ConcurrentQueue<(string? Recipient, string Path)> Messages { get; } = new();
+
+        public Task SendAsync(string? recipient, string path, CancellationToken token)
+        {
+            Messages.Enqueue((recipient, path));
+            return Task.CompletedTask;
+        }
+    }
+
+    internal Mailbox Mail { get; } = new();
+
     public StaffSite()
     {
         _api = new WebApplicationFactory<SalesApiEntryPoint>().WithWebHostBuilder(builder =>
@@ -42,6 +56,7 @@ public sealed class StaffSite : IAsyncLifetime
             builder.UseSetting("OrderCutOff:Time", TestCutOff.FarAwayTime());
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<IOrderingMail>(Mail);
                 services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
                 {
                     options.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
@@ -86,6 +101,7 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<HeadOfficeStockAllocationClient>();
                 AddTestApiClient<ManagerClient>();
                 AddTestApiClient<RepClient>();
+                AddTestApiClient<CustomerAccessClient>();
                 AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });
