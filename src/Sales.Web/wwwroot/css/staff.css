@@ -1128,7 +1128,7 @@ a[href^="tel:"] {
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
+.requests > summary, .not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);

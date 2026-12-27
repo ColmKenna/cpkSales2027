@@ -6,8 +6,14 @@ public sealed record OrderingContact(int Id, string Name, bool Unavailable);
 /// <param name="RequestedBy">The rep's name, or null when a manager invited the customer directly.</param>
 /// <param name="IsUnsent">Whether the request was approved, but the invitation could not be sent yet.</param>
 /// <param name="CanInvite">False once the contact has left the location, or the location closed for good.</param>
-public sealed record CustomerRequest(int ContactId, string Name, string Location, string? Email, string? DecisionReason,
-    bool RenewalRequested, DateTimeOffset RequestedAt, string? RequestedBy, bool IsUnsent, bool CanInvite, int Revision);
+/// <param name="CanRequestAgain">Whether it was declined, and the signed-in rep can still request the account.</param>
+public sealed record CustomerRequest(int ContactId, string Name, int LocationId, string Location, string? Email,
+    string? DecisionReason, bool RenewalRequested, DateTimeOffset RequestedAt, string? RequestedBy, bool IsUnsent,
+    bool CanInvite, bool CanRequestAgain, int Revision)
+{
+    /// <summary>Whether it waits for a manager, so that the rep has nothing to do.</summary>
+    public bool IsAwaiting => !RenewalRequested && DecisionReason is null;
+}
 
 internal sealed record SetupReceipt(int ContactId);
 

@@ -94,7 +94,8 @@ internal static class CustomerAccessEndpoints
             return Results.Ok(new { account.ContactId });
         });
 
-        group.MapGet("/online-ordering", async (HttpContext context, OrderingDbContext db, CancellationToken token) =>
+        group.MapGet("/online-ordering", async (HttpContext context, OrderingDbContext db, CoverageStore coverage,
+            CancellationToken token) =>
         {
             string actor = context.GetStaffMember().Id;
             var assigned = RenewalLocations(db, manager, actor);
@@ -102,6 +103,7 @@ internal static class CustomerAccessEndpoints
                 .Where(a => !a.Location.Customer.IsProspect && a.Contact.IsActive);
             var awaiting = db.CustomerAccesses.Where(CustomerAccessDecisions.Awaiting(db));
             var eligible = db.LocationContacts.Where(l => l.Location.PermanentClosures.All(c => c.ReopenedAtUtc != null));
+            var workplaces = coverage.AssignedTo(actor);
             // Every manager sees what waits for any of them, and a rep sees their own requests.
             var rows = await requests.Where(a =>
                     a.RenewalRequested && assigned.Contains(a.LocationId) ||
@@ -109,19 +111,21 @@ internal static class CustomerAccessEndpoints
                     !manager && a.RequestedBy == actor && a.State == AccessState.Declined)
                 .Select(a => new
                 {
-                    a.ContactId, a.Contact.Name, Location = a.Location.Name,
+                    a.ContactId, a.Contact.Name, a.LocationId, Location = a.Location.Name,
                     Email = manager ? a.Email : null, a.DecisionReason, a.RenewalRequested, a.RequestedAtUtc,
                     RequestedBy = db.Reps.Where(r => r.Id == a.RequestedBy).Select(r => r.Name).FirstOrDefault(),
                     IsUnsent = a.State == AccessState.Invited && !a.EmailSent,
                     CanInvite = eligible.Any(l => l.LocationId == a.LocationId && l.ContactId == a.ContactId),
+                    IsWorkplace = workplaces.Any(l => l.Id == a.LocationId),
                     a.Revision
                 }).ToListAsync(token);
             // A manager works through the queue from the request that waits longest. A rep looks for the latest answer.
             var ordered = manager ? rows.OrderBy(a => a.RequestedAtUtc) : rows.OrderByDescending(a => a.RequestedAtUtc);
             return Results.Ok(ordered.Select(a => new
             {
-                a.ContactId, a.Name, a.Location, a.Email, a.DecisionReason, a.RenewalRequested,
-                RequestedAt = BusinessCalendar.ToLocal(a.RequestedAtUtc), a.RequestedBy, a.IsUnsent, a.CanInvite, a.Revision
+                a.ContactId, a.Name, a.LocationId, a.Location, a.Email, a.DecisionReason, a.RenewalRequested,
+                RequestedAt = BusinessCalendar.ToLocal(a.RequestedAtUtc), a.RequestedBy, a.IsUnsent, a.CanInvite,
+                CanRequestAgain = a.DecisionReason != null && a.CanInvite && a.IsWorkplace, a.Revision
             }));
         });
 

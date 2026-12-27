@@ -61,10 +61,18 @@ public sealed class CustomerRequestDecisionTests(StaffSite site) : IClassFixture
         Assert.Empty(site.Mail.Messages);
         Assert.DoesNotContain(request.Name, await ReadAsync(manager, Queue));
         using HttpClient rep = site.Browser(request.Rep);
-        Assert.Contains("Declined — Ask for the shop's own address", await ReadAsync(rep, "/rep/home"));
+        string home = await ReadAsync(rep, "/rep/home");
+        Assert.Contains("Declined — Ask for the shop's own address", home);
+        Assert.Contains("<summary>1 declined</summary>", home);
+        string again = $"/rep/locations/{request.Location}/online-ordering";
+        Assert.Contains($"{again}#contact-{request.Contact}", home);
+        Assert.Contains($"id=\"contact-{request.Contact}\"", await ReadAsync(rep, again));
 
         await SetUpAsync(request);
-        Assert.Contains("Awaiting approval", await ReadAsync(rep, "/rep/home"));
+        home = await ReadAsync(rep, "/rep/home");
+        Assert.Contains("Awaiting approval", home);
+        Assert.Contains("<summary>1 awaiting approval</summary>", home);
+        Assert.DoesNotContain("Request again", home);
         Assert.Contains(request.Name, await ReadAsync(manager, Queue));
     }
 
@@ -133,6 +141,46 @@ public sealed class CustomerRequestDecisionTests(StaffSite site) : IClassFixture
         Assert.Empty(site.Mail.Messages);
         await AssertStatusAsync(HttpStatusCode.Redirect, DecideAsync(manager, "Decline", queue, request, ("reason", "Has left")));
         Assert.Equal(AccessState.Declined, (await AccountAsync(request)).State);
+        using HttpClient rep = site.Browser(request.Rep);
+        string home = await ReadAsync(rep, "/rep/home");
+        Assert.Contains("Declined — Has left", home);
+        Assert.DoesNotContain("Request again", home);
+    }
+
+    [Fact]
+    public async Task ARepWhoLostTheLocationSeesTheDeclineButCannotAskAgain()
+    {
+        Request request = await RequestAsync();
+        using HttpClient manager = site.Browser(request.Manager);
+        await AssertStatusAsync(HttpStatusCode.Redirect, DecideAsync(
+            manager, "Decline", await ReadAsync(manager, Queue), request, ("reason", "Wrong address")));
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().TerritoryAssignments
+                .Where(a => a.LocationId == request.Location)
+                .ExecuteUpdateAsync(set => set.SetProperty(a => a.EndedAtUtc, DateTimeOffset.UtcNow));
+
+        using HttpClient rep = site.Browser(request.Rep);
+        string home = await ReadAsync(rep, "/rep/home");
+        Assert.Contains("Declined — Wrong address", home);
+        Assert.DoesNotContain("Request again", home);
+    }
+
+    [Fact]
+    public async Task AnExpiredInvitationIsNotOfferedAgainOnceTheContactLeft()
+    {
+        Request request = await RequestAsync();
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            await db.CustomerAccesses.Where(a => a.ContactId == request.Contact).ExecuteUpdateAsync(set => set
+                .SetProperty(a => a.State, AccessState.Invited).SetProperty(a => a.RenewalRequested, true));
+            await db.LocationContacts.Where(l => l.ContactId == request.Contact).ExecuteDeleteAsync();
+        }
+
+        using HttpClient rep = site.Browser(request.Rep);
+        string home = await ReadAsync(rep, "/rep/home");
+        Assert.Contains($"{request.Name} is no longer a contact at", home);
+        Assert.DoesNotContain("Send new invitation", home);
     }
 
     [Fact]
