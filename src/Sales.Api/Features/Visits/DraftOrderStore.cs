@@ -289,6 +289,23 @@ internal sealed class DraftOrderStore(
     }
 
     /// <summary>
+    ///     Reads an order that a buyer placed, also once it can't be changed any more. Returns null when they have no such
+    ///     order at the location or did not place it yet.
+    /// </summary>
+    public async Task<DraftOrder?> ReadPlacedAsync(
+        int locationId, OrderTaker buyer, int orderId, CancellationToken cancellationToken = default)
+    {
+        LocationOrder? order = await OrdersOf(buyer).AsNoTracking()
+            .Include(o => o.Lines).Include(o => o.Offers).ThenInclude(offer => offer.Matches)
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(
+                o => o.Id == orderId && o.LocationId == locationId && o.State != LocationOrderState.Draft, cancellationToken);
+        return order is null
+            ? null
+            : await DescribeAsync(locationId, buyer, order, isAssigned: false, canDraft: false, cancellationToken);
+    }
+
+    /// <summary>
     ///     Describes a draft that a buyer would have at a location, without saving it. The caller knows that they may order
     ///     there.
     /// </summary>
@@ -895,8 +912,8 @@ internal sealed class DraftOrderStore(
 
     /// <summary>Cancels a submitted order that is not accepted yet. Cancelling it again changes nothing.</summary>
     public Task<DraftOrderResult> CancelAsync(
-        int locationId, string repId, int orderId, CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, LocationOrderState.Pending, order =>
+        int locationId, OrderTaker taker, int orderId, CancellationToken cancellationToken = default) =>
+        ChangeAsync(locationId, taker, orderId, LocationOrderState.Pending, order =>
         {
             order.State = LocationOrderState.Cancelled;
             return Task.FromResult(DraftOrderStatus.Done);

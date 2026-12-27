@@ -65,9 +65,10 @@
         <ul class="products" role="list">
             @foreach (PlacedBranchOrder one in placed.Orders)
             {
-                <li><span>@one.Branch, @one.Town</span> <strong>Order number @one.Id</strong></li>
+                <li><span>@one.Branch, @one.Town</span> <a asp-page="./PlacedOrder" asp-route-orderId="@one.Id">Order number @one.Id</a></li>
             }
         </ul>
+        <partial name="_Contact" model="placed.Contact" />
     </section>
     <p><a class="btn btn-secondary" asp-page="./Branches" asp-route-chainId="@Model.ChainId">Start another order for multiple branches</a></p>
     return;

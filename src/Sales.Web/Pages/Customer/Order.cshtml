@@ -8,17 +8,10 @@
 <p><a asp-page="./Index" asp-route-locationId="@Model.LocationId">Usual products</a> · <a asp-page="./Index" asp-route-locationId="@Model.LocationId" asp-route-browse="true">Browse products</a></p>
 <p><partial name="_Place" model="Model.Location" /></p>
 <partial name="_Messages" model="Model" />
-@if (Model.PlacedText is { } placed)
-{
-    <section class="card" role="status">
-        <h2>Thank you, your order is placed</h2>
-        <p>@placed</p>
-    </section>
-}
 @if (order.Lines.Length == 0)
 {
     <section class="card">
-        <h2>@(Model.PlacedText is null ? "Your order is empty" : "Start another order")</h2>
+        <h2>Your order is empty</h2>
         <p>Add products from your usual products or the catalogue. We keep your order here until you place it.</p>
         <a class="btn btn-primary" asp-page="./Index" asp-route-locationId="@Model.LocationId">Choose products</a>
     </section>

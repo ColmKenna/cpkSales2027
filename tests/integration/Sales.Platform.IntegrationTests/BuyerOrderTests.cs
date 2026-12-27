@@ -55,14 +55,11 @@ public sealed partial class BuyerOrderTests(StaffSite site) : IClassFixture<Staf
         Assert.DoesNotContain("(online)", await ReadAsync(repBrowser, hub));
 
         await PlaceAsync(buyer, order, location);
-        string placed = await ReadAsync(buyer, Order(location));
-        Assert.Contains("Thank you, your order is placed", placed);
-        Assert.Contains("Start another order", placed);
+        Assert.Contains("Your order is empty", await ReadAsync(buyer, Order(location)));
 
         // Sending the form again finds the same order, and starts no other.
         await PlaceAsync(buyer, order, location);
         LocationOrder saved = await db.LocationOrders.AsNoTracking().Include(o => o.Lines).SingleAsync(o => o.LocationId == location);
-        Assert.Contains($"Your order number is {saved.Id}.", placed);
         Assert.Equal((LocationOrderState.Pending, null, 0.5m), (saved.State, saved.RepId, Assert.Single(saved.Lines).UnitPrice));
         Assert.Equal(saved.SubmittedAtUtc, saved.CapturedAtUtc);
 
@@ -211,7 +208,17 @@ public sealed partial class BuyerOrderTests(StaffSite site) : IClassFixture<Staf
         Assert.Matches("Offers save you <strong>.15\\.00</strong>", earned);
         Assert.Matches("Total without tax: <strong>.85\\.00</strong>", earned);
         await PlaceAsync(buyer, earned, location);
-        Assert.Contains("your order is placed", await ReadAsync(buyer, Order(location)));
+        int orderId = await db.LocationOrders.Where(o => o.LocationId == location).Select(o => o.Id).SingleAsync();
+        string placed = await ReadAsync(buyer, $"/customer/orders/{orderId}");
+        Assert.Contains($"{key} spring", placed);
+        Assert.Matches("Total without tax: <strong>.85\\.00</strong>", placed);
+
+        // Too little for the offer now, so it goes, and the page says so.
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(buyer, $"/customer/orders/{orderId}?handler=Set", placed,
+            ("productId", product.ToString()), ("quantity", "60"), ("unit", "Each")));
+        string less = await ReadAsync(buyer, $"/customer/orders/{orderId}");
+        Assert.Contains($"{key} spring no longer applies.", less);
+        Assert.Matches("Total without tax: <strong>.60\\.00</strong>", less);
     }
 
     private static string Key() => Guid.NewGuid().ToString("N")[..8];

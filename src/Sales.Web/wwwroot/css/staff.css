@@ -709,6 +709,10 @@ main > .notice {
     flex-basis: 100%;
 }
 
+a[href^="tel:"] {
+    white-space: nowrap;
+}
+
 /* A price that opens the ones that it was chosen from. */
 .line-price > summary {
     min-height: 2.75rem;

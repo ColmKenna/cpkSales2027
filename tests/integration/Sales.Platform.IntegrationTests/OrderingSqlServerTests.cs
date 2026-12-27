@@ -8,9 +8,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api;
 using Sales.Api.Auth;
@@ -3367,7 +3367,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 orders,
                 new BuyerBranchOrderStore(
                     own, orders, new DraftOrderStore(own, coverage, products, cutOff, TimeProvider.System), cutOff,
-                    TimeProvider.System),
+                    Options.Create(new OnlineOrderOptions()), TimeProvider.System),
                 account);
         }
     }
