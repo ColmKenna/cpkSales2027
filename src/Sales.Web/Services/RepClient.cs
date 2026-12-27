@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 {
     private const string RepHomePath = "/api/v1/staff/rep/home";
+    private const string RepPerformancePath = "/api/v1/staff/rep/performance";
     private const string RepPlannerPath = "/api/v1/staff/rep/planner";
     private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
@@ -19,6 +20,18 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <summary>Reads what the signed-in rep has recorded today, and which orders of theirs lost products.</summary>
     internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
+
+    /// <summary>Reads the signed-in rep's own targets, Range targets, per-Location breakdown, and Unfulfilled Note.</summary>
+    internal Task<ApiCallResult<RepPerformanceViewDto>> GetRepPerformanceAsync(
+        string? period, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepPerformanceViewDto>(
+            QueryHelpers.AddQueryString(
+                RepPerformancePath,
+                new Dictionary<string, string?>
+                {
+                    ["period"] = string.IsNullOrWhiteSpace(period) ? null : period
+                }),
+            cancellationToken);
 
     /// <summary>
     ///     Moves one of the signed-in rep's visits in today's sequence. Sending it again is safe. The answer is 409 when

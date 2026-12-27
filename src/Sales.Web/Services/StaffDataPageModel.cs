@@ -13,9 +13,15 @@ public abstract class StaffDataPageModel : PageModel
     ///     Awaits a role-protected call and records the areas it reported. The page is refused unless one
     ///     of its calls confirms access.
     /// </summary>
-    private protected async Task<ApiCallResult<T>> ReadAccessAsync<T>(Task<ApiCallResult<T>> call)
+    private protected async Task<ApiCallResult<T>> ReadAccessAsync<T>(Task<ApiCallResult<T>> call) =>
+        RecordAccess(await call);
+
+    /// <summary>
+    ///     Records the areas reported by a completed role-protected call on the request thread. Use this after
+    ///     <see cref="Task.WhenAll(Task[])" /> so <see cref="HttpContext.Features" /> is not mutated concurrently.
+    /// </summary>
+    private protected ApiCallResult<T> RecordAccess<T>(ApiCallResult<T> result)
     {
-        ApiCallResult<T> result = await call;
         if (result.StaffRoles is { } roles)
             HttpContext.Features.Set(StaffNavigation.For(roles, PageContext.ActionDescriptor.ViewEnginePath));
 

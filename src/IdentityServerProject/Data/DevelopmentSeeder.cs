@@ -24,13 +24,14 @@ public static class DevelopmentSeeder
         IHostEnvironment environment,
         ApplicationDbContext identityDb,
         ConfigurationDbContext configDb,
-        PersistedGrantDbContext operationalDb)
+        PersistedGrantDbContext operationalDb,
+        CancellationToken cancellationToken = default)
     {
         if (!environment.IsDevelopment()) return;
 
-        await identityDb.Database.MigrateAsync();
-        await configDb.Database.MigrateAsync();
-        await operationalDb.Database.MigrateAsync();
+        await identityDb.Database.MigrateAsync(cancellationToken);
+        await configDb.Database.MigrateAsync(cancellationToken);
+        await operationalDb.Database.MigrateAsync(cancellationToken);
     }
 
     public static async Task SeedIfDevelopmentAsync(IHostEnvironment environment, Func<Task> seed)
@@ -40,12 +41,27 @@ public static class DevelopmentSeeder
         await seed();
     }
 
+    public static async Task SeedIfDevelopmentAsync(
+        IHostEnvironment environment,
+        Func<CancellationToken, Task> seed,
+        CancellationToken cancellationToken = default)
+    {
+        if (!environment.IsDevelopment()) return;
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await seed(cancellationToken);
+    }
+
     public static Task SeedDevelopmentDataAsync(
         IHostEnvironment environment,
         IServiceProvider services,
-        IConfiguration configuration) =>
-        SeedIfDevelopmentAsync(environment, async () =>
+        IConfiguration configuration,
+        CancellationToken cancellationToken = default) =>
+        SeedIfDevelopmentAsync(environment, async ct =>
         {
+            ct.ThrowIfCancellationRequested();
+
             using IServiceScope scope = services.CreateScope();
             IServiceProvider scopedServices = scope.ServiceProvider;
 
@@ -60,6 +76,8 @@ public static class DevelopmentSeeder
                 configuration.Required("Seed:SysAdminEmail"),
                 configuration.Required("Seed:SysAdminPassword"));
 
+            ct.ThrowIfCancellationRequested();
+
             if (!string.IsNullOrWhiteSpace(configuration["Seed:TestUserPassword"]))
                 await SeedData.SeedTestUserAsync(
                     userManager,
@@ -71,6 +89,7 @@ public static class DevelopmentSeeder
                 await SeedData.SeedClientsAndResourcesAsync(
                     scopedServices.GetRequiredService<ConfigurationDbContext>(),
                     seedClients,
-                    TokenLifetimes.FromConfiguration(configuration));
-        });
+                    TokenLifetimes.FromConfiguration(configuration),
+                    ct);
+        }, cancellationToken);
 }

@@ -178,6 +178,7 @@ rep.MapMultiBranchOrderEndpoints();
 rep.MapSavedRecordEndpoints();
 rep.MapLeadEndpoints();
 rep.MapProspectEndpoints();
+rep.MapRepPerformanceEndpoints();
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

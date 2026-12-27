@@ -3,7 +3,8 @@
 <div class="form-row">
     <div class="field">
         <label asp-for="Search">Name or code contains</label>
-        <input asp-for="Search" maxlength="@CatalogLimits.MaxNameLength" />
+        <input asp-for="Search" maxlength="@CatalogLimits.MaxNameLength" aria-describedby="@Model.SearchErrorId"
+               aria-invalid="@(Model.HasSearchError ? "true" : null)" autofocus="@Model.HasSearchError" />
     </div>
     <div class="field">
         <label asp-for="BrandId">Brand (primary or alternative)</label>
