@@ -17,19 +17,9 @@ public sealed class BuyerLocationTests(StaffSite site) : IClassFixture<StaffSite
         await using var scope = site.ApiServices.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
         var head = await db.Locations.SingleAsync(l => l.Id == master);
-        int buyer = (await new ContactStore(db).AddAsync(head.CustomerId, master, "Mary")).Contact!.Id;
-        var now = DateTimeOffset.UtcNow;
-        var account = new CustomerAccess
-        {
-            ContactId = buyer, LocationId = master, Email = "buyer@example.org",
-            RequestedBy = "manager", RequestedAtUtc = now, EmailSent = true
-        };
-        var parts = OrderingInvitations.Prepare(account, now).Split("#code=");
-        db.CustomerAccesses.Add(account);
-        await db.SaveChangesAsync();
         using var browser = site.Browser();
-        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, parts[0], await ReadAsync(browser, parts[0]),
-            ("Code", parts[1]), ("operation", "accept"), ("password", "A sufficiently long password")));
+        int buyer = await browser.InviteBuyerAsync(db, master);
+        var now = DateTimeOffset.UtcNow;
         string single = await ReadAsync(browser, "/customer");
         Assert.Contains("Usual products", single);
         Assert.DoesNotContain("My locations", single);
