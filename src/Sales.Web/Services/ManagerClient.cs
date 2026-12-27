@@ -62,10 +62,11 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
 
     internal Task<ApiCallResult<TeamPerformanceDto>> GetTeamPerformanceAsync(
-        string? period, bool everywhere, CancellationToken cancellationToken) =>
+        string? period, bool everywhere, bool captured, CancellationToken cancellationToken) =>
         _sender.GetAsync<TeamPerformanceDto>(
             QueryHelpers.AddQueryString("/api/v1/staff/manager/performance", new Dictionary<string, string?>
             {
+                ["captured"] = captured ? "true" : null,
                 ["period"] = string.IsNullOrWhiteSpace(period) ? null : period,
                 ["everywhere"] = everywhere ? "true" : null
             }),

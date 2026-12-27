@@ -13,17 +13,19 @@ public sealed class PerformanceModel(ManagerClient api) : StaffDataPageModel
     }
 
     internal TeamPerformanceDto Team { get; private set; } = null!;
+    public bool Captured { get; private set; }
     public bool ByValue { get; private set; }
     public Row[] Values { get; private set; } = [];
     public Row[] Units { get; private set; } = [];
 
     public async Task<IActionResult> OnGetAsync(string? period, string? sort, CancellationToken cancellationToken,
-        bool everywhere = false)
+        bool everywhere = false, bool captured = false)
     {
         if (!string.IsNullOrWhiteSpace(period) && !TargetPeriod.TryParse(period, out _))
             return NotFound();
 
-        var result = await ReadAccessAsync(api.GetTeamPerformanceAsync(period, everywhere, cancellationToken));
+        Captured = captured;
+        var result = await ReadAccessAsync(api.GetTeamPerformanceAsync(period, everywhere, captured, cancellationToken));
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 

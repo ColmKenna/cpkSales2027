@@ -32,6 +32,10 @@
                 bool isRejecting = Model.Rejecting?.OrderId == order.Id;
                 <li id="held-@order.Id">
                     <a asp-page="./OrderDetails" asp-route-orderId="@order.Id"><strong>Order @order.Id — @order.Location, @order.Town (@order.Customer)</strong></a>
+                    @if (order.LargeAnnotation is { } large)
+                    {
+                        <strong>· @large</strong>
+                    }
                     @if (order.IsProspect)
                     {
                         <div class="notice"><span><strong>@ProspectOrders.Annotation</strong></span></div>

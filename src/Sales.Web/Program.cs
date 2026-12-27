@@ -37,6 +37,7 @@ AddAuthorizedApiClient<HeadOfficeOrdersClient>();
 AddAuthorizedApiClient<HeadOfficeStockAllocationClient>();
 AddAuthorizedApiClient<ManagerClient>();
 AddAuthorizedApiClient<RepClient>();
+AddAuthorizedApiClient<CustomerAccessClient>();
 
 builder.Services.AddScoped<StaffAccessFilter>();
 builder.Services.AddRazorPages(options =>

@@ -123,6 +123,10 @@ else if (!Model.Hub.IsAssigned)
     {
         <p>Main contact: <strong>None yet</strong></p>
     }
+    @if (!Model.Hub.IsProspect && Model.Hub.ClosedAt is null)
+    {
+        <p><a asp-page="./OnlineOrdering" asp-route-locationId="@location.Id">Set up online ordering</a></p>
+    }
     @foreach (VisitDueDto due in Model.Hub.VisitsDue)
     {
         <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>

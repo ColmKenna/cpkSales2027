@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227002640_CoverRepOwnedLocations")]
-partial class _20261227002640_CoverRepOwnedLocations
+[Migration("20261227081333_CustomerOrderingAccess")]
+partial class _20261227081333_CustomerOrderingAccess
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -761,10 +761,7 @@ partial class _20261227002640_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -909,6 +906,58 @@ partial class _20261227002640_CoverRepOwnedLocations
                 b.ToTable("Customers");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<string>("DecisionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("nvarchar(254)");
+
+                b.Property<bool>("EmailSent")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime?>("ExpiresAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("InvitationHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RequestedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RequestedBy")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("State", "RequestedBy");
+
+                b.ToTable("CustomerAccesses");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
             {
                 var id = b.Property<int>("Id")
@@ -949,16 +998,14 @@ partial class _20261227002640_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -3751,6 +3798,25 @@ partial class _20261227002640_CoverRepOwnedLocations
                     .IsRequired();
 
                 b.Navigation("Region");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "Contact")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.CustomerAccess", "ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Contact");
+
+                b.Navigation("Location");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
