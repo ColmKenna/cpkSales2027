@@ -301,6 +301,16 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         Assert.Equal((BaselineSource.PriorYear, 3.2m), (baselines[historical].Source, baselines[historical].Multiple));
     }
 
+    [Fact]
+    public void LargeOrderThresholdUsesUnroundedRatio()
+    {
+        var baseline = new LargeBaseline(new DateOnly(2026, 10, 1), 1000m, 3000m, BaselineSource.Location);
+        Assert.Null(HeadOfficeOrderStore.DescribeLarge(null));
+        Assert.Null(HeadOfficeOrderStore.DescribeLarge(baseline));
+        Assert.Equal("Large: 3.2× expected pace for October.",
+            HeadOfficeOrderStore.DescribeLarge(baseline with { Gross = 3200m }));
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         string capturedBy,

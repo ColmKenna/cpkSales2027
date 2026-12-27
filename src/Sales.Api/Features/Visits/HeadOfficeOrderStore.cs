@@ -3,6 +3,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.StockAllocation;
+using Sales.Api.Features.Targets;
 
 namespace Sales.Api.Features.Visits;
 
@@ -18,6 +19,7 @@ internal sealed record HeadOfficeOrder(
 {
     /// <summary>Whether the location is a prospect's, which accepting the order makes a customer's.</summary>
     public bool IsProspect { get; init; }
+    public string? LargeAnnotation { get; init; }
 
     /// <summary>Current revision of the order, sent back on Hold/Release/Reject requests.</summary>
     public int Revision { get; init; }
@@ -93,6 +95,7 @@ internal sealed record HeadOfficeOrderDetails(
 
     /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
     public bool IsFlagged { get; init; }
+    public string? LargeAnnotation { get; init; }
 
     /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
     public string? FlagNote { get; init; }
@@ -125,8 +128,21 @@ internal sealed record HeadOfficeOrderDetails(
 ///     Reads submitted orders for Head Office, which sees every location and product. A draft is still the rep's own,
 ///     so it is never found.
 /// </summary>
-internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cutOff, BusinessCalendar calendar)
+internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cutOff, BusinessCalendar calendar,
+    LargeBaselineStore? baselineStore = null)
 {
+    private readonly LargeBaselineStore _baselines = baselineStore ?? new LargeBaselineStore(db);
+    private const decimal LargeThreshold = 3m;
+
+    internal static string? DescribeLarge(LargeBaseline? baseline)
+    {
+        if (baseline == null || baseline.Multiple <= LargeThreshold)
+            return null;
+
+        string scope = baseline.Source == BaselineSource.Range ? "Large (matching Range lines)" : "Large";
+        return FormattableString.Invariant($"{scope}: {baseline.Multiple:0.0}× expected pace for {baseline.Month:MMMM}.");
+    }
+
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
     /// <summary>
@@ -193,6 +209,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             })
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
+        var baselines = await _baselines.ReadAsync([.. rows.Select(row => row.Id)], cancellationToken);
         return new HeadOfficeOrderList(
             rows.ConvertAll(row => new HeadOfficeOrder(
                 row.Id,
@@ -203,6 +220,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 BusinessCalendar.ToLocal(row.SubmittedAtUtc!.Value),
                 row.Despatched)
             {
+                LargeAnnotation = DescribeLarge(baselines.GetValueOrDefault(row.Id)),
                 IsProspect = row.IsProspect,
                 Revision = row.Revision,
                 HeldAt = row.HeldAtUtc is { } held ? BusinessCalendar.ToLocal(held) : null,
@@ -404,6 +422,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
         }
 
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
+        var baselines = await _baselines.ReadAsync([orderId], cancellationToken);
         return new HeadOfficeOrderDetails(
             orderId,
             order.Revision,
@@ -448,6 +467,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
                     prospect.ConvertedByOrderId == orderId)
                 : null,
+            LargeAnnotation = DescribeLarge(baselines.GetValueOrDefault(orderId)),
             IsFlagged = order.IsFlagged,
             FlagNote = order.FlagNote,
             IsNewLocation = isNewLocation,
