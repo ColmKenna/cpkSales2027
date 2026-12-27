@@ -184,6 +184,25 @@ public sealed class RepPerformanceTests(StaffSite site) : IClassFixture<StaffSit
         await db.SaveChangesAsync();
         var store = scope.ServiceProvider.GetRequiredService<LargeBaselineStore>();
         Assert.Equal(3.2m, (await store.ReadAsync([order.Id]))[order.Id].Multiple);
+
+        using var browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        const string note = "Large: 3.2× expected pace for October.";
+        string queue = await ReadAsync(browser, "/head-office/orders?state=Accepted");
+        string detail = await ReadAsync(browser, $"/head-office/orders/{order.Id}");
+        Assert.Contains(note, queue);
+        Assert.Contains(note, detail);
+
+        var held = MakeAccepted(location, rep.Subject, rep.Subject, product.Id, 32, at, DespatchProgress.None);
+        held.State = LocationOrderState.Held;
+        held.AttributedRepId = null;
+        held.AcceptedAtUtc = null;
+        held.HeldAtUtc = at;
+        held.HeldById = "office";
+        held.HoldNote = "Check quantities";
+        db.LocationOrders.Add(held);
+        await db.SaveChangesAsync();
+        string heldQueue = await ReadAsync(browser, "/head-office/held-orders");
+        Assert.Contains(note, heldQueue);
     }
 
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
