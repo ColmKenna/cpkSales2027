@@ -116,8 +116,7 @@ internal sealed class MultiBranchOrderStore(
         }
 
         int all = await db.Locations.CountAsync(l => l.MasterLocationId == masterLocationId, cancellationToken);
-        MultiBranchOrder? order = await Find(masterLocationId, taker).AsNoTracking()
-            .SingleOrDefaultAsync(cancellationToken);
+        MultiBranchOrder? order = await ReadWholeAsync(Find(masterLocationId, taker).AsNoTracking(), cancellationToken);
         HashSet<int> stored = [.. order?.Branches.Select(branch => branch.LocationId) ?? []];
         int[] chosen = [.. branches.Select(branch => branch.Id).Where(stored.Contains)];
         return (MultiBranchStatus.Done, new OpenMultiBranchOrder(
@@ -358,7 +357,7 @@ internal sealed class MultiBranchOrderStore(
     {
         if (await FindRefusalAsync(masterLocationId, taker, cancellationToken) is { } refusal)
             return (refusal, 0, null);
-        if (await Find(masterLocationId, taker).AsNoTracking().SingleOrDefaultAsync(cancellationToken) is not { } order)
+        if (await ReadWholeAsync(Find(masterLocationId, taker).AsNoTracking(), cancellationToken) is not { } order)
             return (MultiBranchStatus.Closed, 0, null);
         IReadOnlyList<LocationOrder>? drafts = await SplitAsync(
             order, await ReadChosenAsync(order, taker, cancellationToken), cancellationToken);
@@ -433,6 +432,27 @@ internal sealed class MultiBranchOrderStore(
             : there.Where(o => o.RepId == taker.RepId);
     }
 
+    /// <summary>
+    ///     Reads an order with its branches and lines, which takes several queries. It reads again when another request
+    ///     changed the order between them and the parts no longer fit together.
+    /// </summary>
+    private async Task<MultiBranchOrder?> ReadWholeAsync(
+        IQueryable<MultiBranchOrder> orders, CancellationToken cancellationToken)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await orders.SingleOrDefaultAsync(cancellationToken);
+            }
+            catch (DbQueryConcurrencyException) when (attempt < MaxAttempts)
+            {
+                // Forget the parts that were read before it failed.
+                db.ChangeTracker.Clear();
+            }
+        }
+    }
+
     private async Task<MultiBranchStatus?> FindRefusalAsync(
         int masterLocationId, OrderTaker taker, CancellationToken cancellationToken)
     {
@@ -461,7 +481,7 @@ internal sealed class MultiBranchOrderStore(
             db.ChangeTracker.Clear();
             if (await FindRefusalAsync(masterLocationId, taker, cancellationToken) is { } refusal)
                 return refusal;
-            MultiBranchOrder? order = await Find(masterLocationId, taker).SingleOrDefaultAsync(cancellationToken);
+            MultiBranchOrder? order = await ReadWholeAsync(Find(masterLocationId, taker), cancellationToken);
             if (order is null)
             {
                 if (!canStart)

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -2460,6 +2461,82 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             return new MultiBranchOrderStore(
                 context, coverage, new ChainStore(context, coverage, products, calendar), products, calendar,
                 TimeProvider.System);
+        }
+    }
+
+    [Fact]
+    public async Task Should_ReadTheWholeMultiBranchOrder_When_AProductIsAddedWhileItIsRead()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
+        int arklow = (await customers.AddLocationAsync(customer, "Arklow", town)).Location!.Id;
+        await db.Locations.Where(l => l.Id == arklow)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        StaffMember colm = new("colm", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System)
+            .AssignAsync(new PlaceKey(CoverageLevel.Location, master), colm, "manager", [new ExpectedMove(null, 1)]));
+
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid balm = (await catalog.TryAddAsync("BALM-1", "Balm", 12m)).Item!.Id;
+        Guid oil = (await catalog.TryAddAsync("OIL-1", "Oil", 12m)).Item!.Id;
+        Assert.Equal(MultiBranchStatus.Done, await StoreOn(db).SetBranchesAsync(master, colm.Id, [arklow]));
+        await AddAsync(balm);
+
+        // The new product isn't there when the lines are read, but its adjustment is there when those are.
+        var adding = new BeforeAdjustmentsAreRead(() => AddAsync(oil));
+        await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(adding).Options);
+
+        OpenMultiBranchOrder order = (await StoreOn(own).ReadAsync(master, colm.Id)).Order!;
+
+        Assert.True(adding.HasRun);
+        Assert.Equal([balm, oil], order.Lines.Select(line => line.ProductId));
+        Assert.All(order.Lines, line => Assert.Equal(new BranchQuantity(arklow, 12m), Assert.Single(line.Adjustments)));
+
+        async Task AddAsync(Guid product)
+        {
+            await using OrderingDbContext other = CreateContext();
+            Assert.Equal(MultiBranchStatus.Done, await StoreOn(other).SetLineAsync(
+                master, colm.Id, product, 24m, UnitOfMeasure.Each, [new BranchQuantity(arklow, 12m)]));
+        }
+
+        static MultiBranchOrderStore StoreOn(OrderingDbContext context)
+        {
+            var calendar = new BusinessCalendar(TimeProvider.System);
+            var products = new RepProductStore(context, TimeProvider.System);
+            var coverage = new CoverageStore(
+                context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+            return new MultiBranchOrderStore(
+                context, coverage, new ChainStore(context, coverage, products, calendar), products, calendar,
+                TimeProvider.System);
+        }
+    }
+
+    /// <summary>Does something once, just before the adjustments of a multi-branch order are read.</summary>
+    private sealed class BeforeAdjustmentsAreRead(Func<Task> actAsync) : DbCommandInterceptor
+    {
+        public bool HasRun { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!HasRun && command.CommandText.Contains("JOIN [MultiBranchOrderAdjustments]", StringComparison.Ordinal))
+            {
+                HasRun = true;
+                await actAsync();
+            }
+
+            return result;
         }
     }
 
