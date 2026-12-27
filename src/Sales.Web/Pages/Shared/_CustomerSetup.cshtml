@@ -1,0 +1,34 @@
+@model Sales.Web.Pages.Staff.CustomerSetupPageModel
+<h1>Set up online ordering</h1>
+<p>One account covers all locations linked to the contact. Confirm their email address before continuing.</p>
+@if (Model.StatusMessage is not null)
+{
+    <div role="status" class="alert alert-success">@Model.StatusMessage</div>
+}
+@if (Model.Problem is not null)
+{
+    <div role="alert" class="alert alert-error">@Model.Problem</div>
+}
+@if (Model.Contacts.Length == 0)
+{
+    <p>No active contacts available.</p>
+}
+@foreach (var contact in Model.Contacts)
+{
+    <section class="card">
+        <h2>@contact.Name</h2>
+        @if (contact.Unavailable)
+        {
+            <p>Request or account already on file.</p>
+        }
+        else
+        {
+            <form method="post">
+                <input type="hidden" name="contactId" value="@contact.Id" />
+                <label for="email-@contact.Id">Email for @contact.Name</label>
+                <input id="email-@contact.Id" type="email" name="email" maxlength="254" required autocomplete="off" />
+                <button class="btn btn-primary" type="submit">@(Model.Manager ? "Send invitation" : "Request approval")</button>
+            </form>
+        }
+    </section>
+}

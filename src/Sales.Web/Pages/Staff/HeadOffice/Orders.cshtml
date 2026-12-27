@@ -42,6 +42,10 @@
                             {
                                 <strong>· @ProspectOrders.Annotation</strong>
                             }
+                            @if (order.LargeAnnotation is { } large)
+                            {
+                                <strong>· @large</strong>
+                            }
                             @if (DespatchProgressNames.Describe(order.Despatched) is { } progress)
                             {
                                 <strong>· @progress</strong>

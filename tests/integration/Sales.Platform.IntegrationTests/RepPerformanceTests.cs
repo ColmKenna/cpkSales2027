@@ -160,6 +160,51 @@ public sealed class RepPerformanceTests(StaffSite site) : IClassFixture<StaffSit
         Assert.DoesNotContain("Percentage points behind", captures);
     }
 
+    [Fact]
+    public async Task LargeBaselineResolvesForReceivingLocationWithoutRepCredit()
+    {
+        var (rep, location) = await site.AddRepAsync();
+        await using var scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        DateTimeOffset at = new(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
+        var product = new CatalogItem
+        {
+            Id = Guid.NewGuid(), Sku = $"PACE-{Guid.NewGuid():N}"[..12], Name = "Lotion",
+            UnitPrice = 100m, Unit = UnitOfMeasure.Each
+        };
+        db.CatalogItems.Add(product);
+        db.LocationTargets.Add(new LocationTarget
+        {
+            LocationId = location, Year = 2026, PeriodNumber = 4, PeriodKind = TargetPeriodKind.Quarter,
+            ValueTarget = 3000m, UpdatedById = "mgr", UpdatedAtUtc = at
+        });
+        var order = MakeAccepted(location, rep.Subject, rep.Subject, product.Id, 32, at, DespatchProgress.None);
+        order.AttributedRepId = null;
+        db.LocationOrders.Add(order);
+        await db.SaveChangesAsync();
+        var store = scope.ServiceProvider.GetRequiredService<LargeBaselineStore>();
+        Assert.Equal(3.2m, (await store.ReadAsync([order.Id]))[order.Id].Multiple);
+
+        using var browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        const string note = "Large: 3.2× expected pace for October.";
+        string queue = await ReadAsync(browser, "/head-office/orders?state=Accepted");
+        string detail = await ReadAsync(browser, $"/head-office/orders/{order.Id}");
+        Assert.Contains(note, queue);
+        Assert.Contains(note, detail);
+
+        var held = MakeAccepted(location, rep.Subject, rep.Subject, product.Id, 32, at, DespatchProgress.None);
+        held.State = LocationOrderState.Held;
+        held.AttributedRepId = null;
+        held.AcceptedAtUtc = null;
+        held.HeldAtUtc = at;
+        held.HeldById = "office";
+        held.HoldNote = "Check quantities";
+        db.LocationOrders.Add(held);
+        await db.SaveChangesAsync();
+        string heldQueue = await ReadAsync(browser, "/head-office/held-orders");
+        Assert.Contains(note, heldQueue);
+    }
+
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
 
     private static LocationOrder MakeAccepted(

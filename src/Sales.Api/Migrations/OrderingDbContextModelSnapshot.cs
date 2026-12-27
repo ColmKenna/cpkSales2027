@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227005200_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261227083533_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -906,6 +906,58 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
                 b.ToTable("Customers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<string>("DecisionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("nvarchar(254)");
+
+                b.Property<bool>("EmailSent")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime?>("ExpiresAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("InvitationHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RequestedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RequestedBy")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("State", "RequestedBy");
+
+                b.ToTable("CustomerAccesses");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
@@ -3752,6 +3804,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Region");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "Contact")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.CustomerAccess", "ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Contact");
+
+                b.Navigation("Location");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>

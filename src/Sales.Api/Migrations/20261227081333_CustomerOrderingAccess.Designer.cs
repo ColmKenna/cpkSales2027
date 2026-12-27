@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227005200_CoverLocationHistoryQueries")]
-partial class _20261227005200_CoverLocationHistoryQueries
+[Migration("20261227081333_CustomerOrderingAccess")]
+partial class _20261227081333_CustomerOrderingAccess
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -904,6 +904,58 @@ partial class _20261227005200_CoverLocationHistoryQueries
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
 
                 b.ToTable("Customers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<string>("DecisionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("nvarchar(254)");
+
+                b.Property<bool>("EmailSent")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime?>("ExpiresAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("InvitationHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RequestedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RequestedBy")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("State", "RequestedBy");
+
+                b.ToTable("CustomerAccesses");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
@@ -2265,16 +2317,14 @@ partial class _20261227005200_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2618,6 +2668,8 @@ partial class _20261227005200_CoverLocationHistoryQueries
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2628,10 +2680,6 @@ partial class _20261227005200_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
@@ -3750,6 +3798,25 @@ partial class _20261227005200_CoverLocationHistoryQueries
                     .IsRequired();
 
                 b.Navigation("Region");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "Contact")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.CustomerAccess", "ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Contact");
+
+                b.Navigation("Location");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>

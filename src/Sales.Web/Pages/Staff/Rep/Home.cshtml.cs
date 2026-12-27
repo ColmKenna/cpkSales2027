@@ -9,8 +9,10 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     Where the signed-in rep goes today and what they have recorded, which visits are overdue or due soon, and what was
 ///     not supplied on their orders.
 /// </summary>
-public sealed class HomeModel(RepClient api) : StaffDataPageModel
+public sealed class HomeModel(RepClient api, CustomerAccessClient access) : StaffDataPageModel
 {
+    public CustomerRequest[] Requests { get; private set; } = [];
+
     /// <summary>How many overdue visits, and how many due soon, are in view before the rep asks for the others.</summary>
     public const int FirstVisits = 10;
 
@@ -32,6 +34,10 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Home = result.Value;
+        var requests = await ReadAccessAsync(access.RequestsAsync(false, cancellationToken));
+        if (requests.Value == null)
+            return StaffAccessFilter.Failure(requests.StatusCode);
+        Requests = requests.Value;
         return Page();
     }
 
