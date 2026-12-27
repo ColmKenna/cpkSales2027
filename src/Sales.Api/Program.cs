@@ -1,4 +1,7 @@
 using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+using Sales.Api.Features.SelfService;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Sales;
@@ -20,6 +23,13 @@ builder.AddServiceDefaults();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddProblemDetails();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("customer-login", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+});
 builder.Services.AddOpenApi();
 
 string authority = builder.Configuration["Auth:Authority"] ?? "https://localhost:7201";
@@ -92,8 +102,10 @@ app.UseExceptionHandler();
 app.UseDefaultSecurityHeaders(includeFrameOptions: false);
 
 app.UseHttpsRedirection();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapCustomerAuthentication();
 
 if (app.Environment.IsDevelopment())
     app.MapOpenApi().AllowAnonymous();

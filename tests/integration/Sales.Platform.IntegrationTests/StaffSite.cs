@@ -102,6 +102,7 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<ManagerClient>();
                 AddTestApiClient<RepClient>();
                 AddTestApiClient<CustomerAccessClient>();
+                AddTestApiClient<BuyerClient>(intercept: false);
                 AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });

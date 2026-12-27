@@ -8,6 +8,10 @@
 
 <p class="eyebrow">Field salesperson</p>
 <h1>Rep home</h1>
+@if (Model.RenewalMessage != null)
+{
+    <p role="status">@Model.RenewalMessage</p>
+}
 <p class="actions">
     <a class="btn btn-primary" asp-page="./Locations">Find a Location</a>
     <a class="btn btn-secondary" asp-page="./Leads">My Leads</a>
@@ -20,7 +24,8 @@
         <h2>Customer requests</h2>
         @foreach (var row in Model.Requests)
         {
-            <p>@row.Name · @row.Location · @(row.DecisionReason is null ? "Awaiting approval" : $"Declined — {row.DecisionReason}")</p>
+            <p>@row.Name · @row.Location</p>
+            <partial name="_RequestStatus" model="row" />
         }
     </section>
 }

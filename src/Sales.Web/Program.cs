@@ -16,6 +16,9 @@ builder.Services.AddHttpClient<SalesPublicApiClient>(client =>
     client.BaseAddress = new Uri("https+http://sales-api");
 });
 
+builder.Services.AddHttpClient<BuyerClient>(client => client.BaseAddress = new Uri("https://sales-api"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+
 void AddAuthorizedApiClient<TClient>() where TClient : class =>
     builder.Services.AddHttpClient<TClient>(client =>
     {

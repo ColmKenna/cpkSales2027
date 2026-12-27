@@ -16,5 +16,11 @@ internal sealed class CustomerAccess
     public string? InvitationHash { get; set; }
     public DateTimeOffset? ExpiresAtUtc { get; set; }
     public bool EmailSent { get; set; }
+    public bool RenewalRequested { get; set; }
+    public string? PasswordHash { get; set; }
+    public string? SessionHash { get; set; }
+    public DateTimeOffset? SessionEndsUtc { get; set; }
+    public int Failures { get; set; }
+    public DateTimeOffset? LockedUntilUtc { get; set; }
     public int Revision { get; set; }
 }
