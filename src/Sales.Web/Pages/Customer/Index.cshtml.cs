@@ -19,46 +19,32 @@ public sealed class IndexModel(BuyerClient api) : BuyerPageModel(api)
     public BuyerOrder? Order { get; private set; }
 
     public BuyerLocation? Selected { get; private set; }
-    public BuyerChain? Chain { get; private set; }
-    [BindProperty(SupportsGet = true)] public int[] Branches { get; set; } = [];
 
-    public async Task<IActionResult> OnGetAsync(int? locationId, int? chainId)
+    public async Task<IActionResult> OnGetAsync(int? locationId)
     {
         Account = await Api.SendAsync<BuyerAccount>(HttpContext, "account");
         if (Account == null)
             return RedirectToPage("./SignIn");
-        if (!ModelState.IsValid || locationId != null && chainId != null)
+        if (!ModelState.IsValid)
             return BadRequest();
-        if (chainId != null)
+        Selected = locationId == null && Account.Locations.Length == 1
+            ? Account.Locations[0] : Account.Locations.SingleOrDefault(l => l.Id == locationId);
+        if (locationId != null && Selected == null)
+            return NotFound();
+        if (Selected != null)
         {
-            Chain = Account.Chains.SingleOrDefault(c => c.Id == chainId);
-            if (Chain == null || Branches.Any(id => !Account.Locations.Any(l => l.Id == id && l.ChainId == chainId)))
-                return NotFound();
-            Branches = Branches.Distinct().ToArray();
-        }
-        else
-        {
-            if (Branches.Length != 0)
+            if (Search?.Length > 120 || Number is < 1 or > 100000)
                 return BadRequest();
-            Selected = locationId == null && Account.Locations.Length == 1
-                ? Account.Locations[0] : Account.Locations.SingleOrDefault(l => l.Id == locationId);
-            if (locationId != null && Selected == null)
+            string path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+                $"locations/{Selected.Id}/products", new Dictionary<string, string?>
+                {
+                    ["search"] = Search, ["categoryId"] = CategoryId?.ToString(),
+                    ["all"] = All.ToString(), ["browse"] = Browse.ToString(), ["page"] = Number.ToString()
+                });
+            Catalogue = await Api.SendAsync<BuyerCatalogue>(HttpContext, path);
+            Order = await Api.SendAsync<BuyerOrder>(HttpContext, $"locations/{Selected.Id}/order");
+            if (Catalogue == null || Order == null)
                 return NotFound();
-            if (Selected != null)
-            {
-                if (Search?.Length > 120 || Number is < 1 or > 100000)
-                    return BadRequest();
-                string path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
-                    $"locations/{Selected.Id}/products", new Dictionary<string, string?>
-                    {
-                        ["search"] = Search, ["categoryId"] = CategoryId?.ToString(),
-                        ["all"] = All.ToString(), ["browse"] = Browse.ToString(), ["page"] = Number.ToString()
-                    });
-                Catalogue = await Api.SendAsync<BuyerCatalogue>(HttpContext, path);
-                Order = await Api.SendAsync<BuyerOrder>(HttpContext, $"locations/{Selected.Id}/order");
-                if (Catalogue == null || Order == null)
-                    return NotFound();
-            }
         }
         return Page();
     }

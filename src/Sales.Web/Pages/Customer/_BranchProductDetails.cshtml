@@ -1,0 +1,6 @@
+@model RepProductDto
+<div class="source">@Units.RateText(Model.UnitPrice, Model.Measure.Unit)@(Model.Breaks.Length > 0 ? $" · {Model.BreaksText}" : null)</div>
+@if (Model.Availability != AvailabilityNames.Active)
+{
+    <div class="source">@BuyerProduct.DescribeStatus(Model.Availability, Model.ExpectedBack)@AvailabilityNames.ReplacedBySentence(Model.ReplacedBy)</div>
+}

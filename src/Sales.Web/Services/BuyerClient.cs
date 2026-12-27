@@ -3,7 +3,7 @@ using System.Net;
 namespace Sales.Web.Services;
 
 public sealed record BuyerLocation(int Id, string Name, string Town, int? ChainId, DateOnly? ClosedThrough);
-public sealed record BuyerChain(int Id, string Name, int BranchCount);
+public sealed record BuyerChain(int Id, string Name, int BranchCount, bool IsOrderStarted = false);
 public sealed record BuyerAccount(int ContactId, string Name, BuyerLocation[] Locations, BuyerChain[] Chains);
 internal sealed record InvitationStatus(bool Expired, bool RenewalRequested);
 internal sealed record BuyerSession(string Secret);

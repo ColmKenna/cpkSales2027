@@ -1,0 +1,308 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Visits;
+using static Sales.Platform.IntegrationTests.StaffForms;
+
+namespace Sales.Platform.IntegrationTests;
+
+public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixture<StaffSite>
+{
+    [GeneratedRegex(@"<input type=""hidden"" name=""(orderId|seen)"" value=""([^""]*)""")]
+    private static partial Regex ReviewField();
+
+    [Fact]
+    public async Task Should_PlaceAnOrderForEachBranch_When_TheBuyerOrdersForSeveral()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        Guid[] products = await site.AddProductsAsync($"{key} cream", $"{key} gel");
+        int[] branches = await AddBranchesAsync(db, master, "Arklow shop", "Bray shop", "Carlow shop");
+        db.Add(new QuantityBreak { ProductId = products[0], Unit = UnitOfMeasure.Each, FromQuantity = 10m, Price = 0.5m });
+        await db.SaveChangesAsync();
+        using HttpClient buyer = site.Browser();
+        int mary = await buyer.InviteBuyerAsync(db, master, $"Mary {key}");
+
+        Assert.Contains("Order for multiple branches", await ReadAsync(buyer, "/customer"));
+        string page = await ReadAsync(buyer, Page(master));
+        Assert.Equal(3, Regex.Count(page, "name=\"BranchIds\"[^>]* checked"));
+        Assert.DoesNotContain("No rep yet", page);
+        await ChooseAsync(buyer, page, master, branches);
+        Assert.Contains("Continue your order for multiple branches", await ReadAsync(buyer, "/customer"));
+
+        // The grid saves a row, and the form for narrow screens a product. Carlow gets none of either.
+        string list = await ReadAsync(buyer, $"{Page(master)}&step=products&search={key}");
+        Assert.Contains("branch-grid.js", list);
+        using (HttpResponseMessage row = await PostAsync(buyer, $"{Page(master)}&handler=Row", list,
+                   Quantities(products[0], "12", (branches[1], "4"), (branches[2], "0"))))
+            Assert.Equal("{\"isOnOrder\":true}", await row.Content.ReadAsStringAsync());
+        string open = await ReadAsync(buyer, $"{Page(master)}&step=products&productId={products[1]}");
+        Assert.Contains("multi-branch-order.js", open);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(buyer, $"{Page(master)}&handler=Set&productId={products[1]}", open,
+            Quantities(products[1], "", (branches[1], "3"))));
+
+        // Each branch has the price for its own quantity: 12 at 0.50, and 4 at 1.00 with 3 at 1.00.
+        string review = await ReadAsync(buyer, $"{Page(master)}&step=review");
+        Assert.Matches("Arklow shop.*</h3>\\s*<span>1 line, 12 units · .6\\.00</span>", review);
+        Assert.Matches("Bray shop.*</h3>\\s*<span>2 lines, 7 units · .7\\.00</span>", review);
+        Assert.Matches("Carlow shop.*</h3>\\s*<span>No order</span>", review);
+        Assert.Matches("Total for all branches without tax: <strong>.13\\.00</strong>", review);
+        foreach (string hidden in new[] { "tier", "Override", "free of charge", "allowance", "Capturing", "Rep:" })
+            Assert.DoesNotContain(hidden, review, StringComparison.OrdinalIgnoreCase);
+        Assert.False(await db.LocationOrders.AnyAsync(o => branches.Contains(o.LocationId)));
+
+        // Sending it twice places the orders once.
+        await PlaceAsync(buyer, review, master, HttpStatusCode.Redirect);
+        await PlaceAsync(buyer, review, master, HttpStatusCode.Redirect);
+        LocationOrder[] placed = await db.LocationOrders.AsNoTracking().Include(o => o.Lines)
+            .Where(o => o.OrderedById == master).OrderBy(o => o.LocationId).ToArrayAsync();
+        Assert.Equal([branches[0], branches[1]], placed.Select(o => o.LocationId));
+        Assert.All(placed, o => Assert.Equal((LocationOrderState.Pending, null, mary), (o.State, o.RepId, o.CustomerContactId)));
+        Assert.Equal(0.5m, Assert.Single(placed[0].Lines).UnitPrice);
+        int split = Assert.Single(placed.Select(o => o.SplitFromId!.Value).Distinct());
+        string thanks = await ReadAsync(buyer, $"/customer/branches?chainId={master}&placedId={split}");
+        Assert.Contains("your 2 orders are placed", thanks);
+        Assert.All(placed, o => Assert.Contains($"Order number {o.Id}", thanks));
+        Assert.Contains(">Choose products</button>", await ReadAsync(buyer, Page(master)));
+
+        // Staff see who ordered it, and for whom.
+        using HttpClient headOffice = site.Browser(site.CreateAccount(["Head Office User"]));
+        Assert.Contains($"by Mary {key} (online)", await ReadAsync(headOffice, $"/head-office/orders/{placed[1].Id}"));
+        using HttpClient repBrowser = site.Browser(rep);
+        await AssertStatusAsync(HttpStatusCode.OK, repBrowser.GetAsync($"/rep/locations/{master}"));
+
+        // Another buyer of the chain finds neither the order nor what was placed.
+        using HttpClient tom = site.Browser();
+        await tom.InviteBuyerAsync(db, master, "Tom");
+        await AssertStatusAsync(HttpStatusCode.NotFound, tom.GetAsync($"/customer/branches?chainId={master}&placedId={split}"));
+    }
+
+    [Fact]
+    public async Task Should_KeepABranch_When_ItStillGetsProducts()
+    {
+        (_, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        Guid[] products = await site.AddProductsAsync($"{key} cream", $"{key} gel");
+        int[] branches = await AddBranchesAsync(db, master, "Arklow shop", "Bray shop", "Carlow shop");
+        using HttpClient buyer = site.Browser();
+        await buyer.InviteBuyerAsync(db, master);
+        string page = await ReadAsync(buyer, Page(master));
+        await ChooseAsync(buyer, page, master, branches);
+        await SaveRowAsync(buyer, page, master, Quantities(products[0], "5", (branches[1], "2")));
+        await SaveRowAsync(buyer, page, master, Quantities(products[1], "", (branches[1], "3")));
+
+        (string, string)[] onlyArklow = [("BranchIds", $"{branches[0]}")];
+        string refused = await PostPageAsync(buyer, $"{Page(master)}&handler=Branches", page, onlyArklow);
+        Assert.Matches("Bray shop, .* still gets products", refused);
+        Assert.Contains($"name=\"Own[{products[0]}]\" value=\"2\"", refused);
+        Assert.Contains($"name=\"Own[{products[1]}]\" value=\"3\"", refused);
+        Assert.Equal(3, await CountBranchesAsync());
+
+        // A wrong quantity changes nothing. What is left keeps the branch on the order.
+        string correct = $"{Page(master)}&handler=Correct&branchId={branches[1]}";
+        string wrong = await PostPageAsync(buyer, correct, refused,
+            [.. onlyArklow, ($"Own[{products[0]}]", "0"), ($"Own[{products[1]}]", "many")]);
+        Assert.Contains("value=\"many\"", wrong);
+        Assert.Contains("field-validation-error", wrong);
+        string left = await PostPageAsync(buyer, correct, refused,
+            [.. onlyArklow, ($"Own[{products[0]}]", "0"), ($"Own[{products[1]}]", "1")]);
+        Assert.Matches("Bray shop, .* still gets products", left);
+        Assert.DoesNotContain($"Own[{products[0]}]", left);
+        Assert.Contains($"name=\"Own[{products[1]}]\" value=\"1\"", left);
+
+        // One branch at a time. The gel leaves the order with the last branch that got it.
+        string next = await PostPageAsync(buyer, correct, left, [.. onlyArklow, ("allZero", "true")]);
+        Assert.Matches("Carlow shop, .* still gets products", next);
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            buyer, $"{Page(master)}&handler=Correct&branchId={branches[2]}", next, [.. onlyArklow, ("allZero", "true")]));
+        Assert.Equal(1, await CountBranchesAsync());
+        MultiBranchOrderLine kept = Assert.Single(await db.MultiBranchOrders.AsNoTracking().Where(o => o.MasterLocationId == master)
+            .SelectMany(o => o.Lines).Include(l => l.Adjustments).ToListAsync());
+        Assert.Equal((products[0], 5m), (kept.ProductId, kept.Quantity));
+        Assert.Empty(kept.Adjustments);
+
+        Task<int> CountBranchesAsync() =>
+            db.MultiBranchOrders.Where(o => o.MasterLocationId == master).SelectMany(o => o.Branches).CountAsync();
+    }
+
+    [Fact]
+    public async Task Should_SwitchRangesAndKeepWhatWasEntered_When_TheChainHasSeveral()
+    {
+        (_, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        Guid[] products = await site.AddProductsAsync($"{key} balm", $"{key} card", $"{key} other", $"{key} secret");
+        int[] branches = await AddBranchesAsync(db, master, "Arklow shop", "Bray shop");
+        int everyday = await AgreeAsync(db, master, $"{key} everyday", 1, products[0], products[1], products[3]);
+        int gifts = await AgreeAsync(db, master, $"{key} gifts", 9, products[1]);
+        await AgreeAsync(db, master, $"{key} hidden", 10, products[3]);
+        await site.RestrictAsync(products[3]);
+        using HttpClient buyer = site.Browser();
+        await buyer.InviteBuyerAsync(db, master);
+        string page = await ReadAsync(buyer, Page(master));
+        await ChooseAsync(buyer, page, master, branches);
+
+        // The oldest range comes first until the buyer chooses another one.
+        string first = await ReadAsync(buyer, Products());
+        Assert.Matches($"<option value=\"{everyday}\" selected", first);
+        AssertListed(first, products[0], products[1]);
+        await SaveRowAsync(buyer, page, master, Quantities(products[1], "6"));
+        string second = await ReadAsync(buyer, Products($"&rangeId={gifts}"));
+        Assert.Contains("On this order", second);
+        AssertListed(second, products[1]);
+        AssertListed(await ReadAsync(buyer, Products()), products[1], products[0]);
+
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(buyer, $"{Page(master)}&handler=StartRange", second, ("startRangeId", $"{gifts}")));
+        Assert.Contains($"You start with {key} gifts.", await ReadAsync(buyer, Products()));
+        using (HttpClient tom = site.Browser())
+        {
+            await tom.InviteBuyerAsync(db, master, "Tom");
+            await ChooseAsync(tom, await ReadAsync(tom, Page(master)), master, branches);
+            Assert.Matches($"<option value=\"{everyday}\" selected", await ReadAsync(tom, Products()));
+        }
+
+        // A search finds what the range has first, and then everything else that the buyer may order.
+        string search = await ReadAsync(buyer, Products($"&search={key}"));
+        Assert.True(search.IndexOf($"{key} card", StringComparison.Ordinal) < search.IndexOf($"{key} other", StringComparison.Ordinal));
+        Assert.Contains("Other products", search);
+        Assert.DoesNotContain($"{key} secret", search);
+        Assert.DoesNotContain($"{key} hidden", search);
+        AssertListed(search, products[1], products[0], products[2]);
+
+        // A range that is not agreed any more is not where the buyer starts.
+        await db.AgreedRanges.Where(a => a.RangeId == gifts).ExecuteDeleteAsync();
+        Assert.Matches($"<option value=\"{everyday}\" selected", await ReadAsync(buyer, Products()));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(buyer, $"{Page(master)}&handler=StartRange", second));
+        Assert.False(await db.BuyerStartRanges.AnyAsync(s => s.RangeId == gifts));
+
+        string Products(string more = "") => $"{Page(master)}&step=products{more}";
+
+        // Each product has one row in the grid, what is on the order first.
+        static void AssertListed(string html, params Guid[] expected) => Assert.Equal(
+            expected.Select(id => id.ToString()), Regex.Matches(html, "<tr[^>]* data-product=\"([^\"]+)\"").Select(row => row.Groups[1].Value));
+    }
+
+    [Fact]
+    public async Task Should_PlaceNothing_When_SomethingChangedSinceTheReview()
+    {
+        (_, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        Guid[] products = await site.AddProductsAsync($"{key} cream", $"{key} gel");
+        int[] branches = await AddBranchesAsync(db, master, "Arklow shop", "Bray shop");
+        using HttpClient buyer = site.Browser();
+        await buyer.InviteBuyerAsync(db, master);
+        string page = await ReadAsync(buyer, Page(master));
+        await ChooseAsync(buyer, page, master, branches);
+        await SaveRowAsync(buyer, page, master, Quantities(products[0], "2"));
+        await SaveRowAsync(buyer, page, master, Quantities(products[1], "3"));
+        string review = await ReadReviewAsync();
+
+        await db.CatalogItems.Where(i => i.Id == products[0]).ExecuteUpdateAsync(i => i.SetProperty(p => p.UnitPrice, 1.25m));
+        string repriced = await PlaceAsync(buyer, review, master, HttpStatusCode.OK);
+        Assert.Contains("Your orders were not placed, because the order, a price or an offer changed", repriced);
+        Assert.Matches("Total for all branches without tax: <strong>.11\\.00</strong>", repriced);
+
+        // An offer that a branch earns changes what the buyer agrees to as well.
+        int customer = await db.Locations.Where(l => l.Id == master).Select(l => l.CustomerId).SingleAsync();
+        db.Promotions.Add(new SpendThresholdPromotion
+        {
+            Name = $"{key} spring", NormalizedName = $"{key} SPRING".ToUpperInvariant(), MinimumSpend = 5m, OrderDiscount = 1m,
+            StartsOn = new DateOnly(2020, 1, 1), CreatedAtUtc = DateTimeOffset.UtcNow,
+            Customers = [new PromotionCustomer { CustomerId = customer }]
+        });
+        await db.SaveChangesAsync();
+        string offered = await PlaceAsync(buyer, repriced, master, HttpStatusCode.OK);
+        Assert.Matches("Total for all branches without tax: <strong>.9\\.00</strong>", offered);
+
+        await db.PermanentClosures.AddAsync(
+            new PermanentClosure { LocationId = branches[1], ClosedById = "office", ClosedAtUtc = DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync();
+        string closed = await PlaceAsync(buyer, offered, master, HttpStatusCode.OK);
+        Assert.Contains("1 branch that you chose can't be ordered for any more", closed);
+
+        await db.CatalogItems.Where(i => i.Id == products[1])
+            .ExecuteUpdateAsync(i => i.SetProperty(p => p.MarkedAs, ProductAvailability.Unavailable));
+        string blocked = await PlaceAsync(buyer, closed, master, HttpStatusCode.OK);
+        Assert.Contains($"Some products need your attention first: {key} gel", blocked);
+        Assert.DoesNotContain("name=\"seen\"", blocked);
+        Assert.False(await db.LocationOrders.AnyAsync(o => o.OrderedById == master));
+
+        await SaveRowAsync(buyer, page, master, Quantities(products[1], ""));
+        await PlaceAsync(buyer, await ReadReviewAsync(), master, HttpStatusCode.Redirect);
+        Assert.Equal(branches[0], (await db.LocationOrders.SingleAsync(o => o.OrderedById == master)).LocationId);
+
+        Task<string> ReadReviewAsync() => ReadAsync(buyer, $"{Page(master)}&step=review");
+    }
+
+    private static string Key() => Guid.NewGuid().ToString("N")[..8];
+
+    private static string Page(int master) => $"/customer/branches?chainId={master}";
+
+    private static Task ChooseAsync(HttpClient browser, string html, int master, int[] branches) => AssertStatusAsync(
+        HttpStatusCode.Redirect,
+        PostAsync(browser, $"{Page(master)}&handler=Branches", html, [.. branches.Select(id => ("BranchIds", $"{id}"))]));
+
+    private static (string, string)[] Quantities(Guid product, string all, params (int Branch, string Quantity)[] own) =>
+    [
+        ("ProductId", $"{product}"), ("OrderUnit", "Each"), ("AllQuantity", all),
+        .. own.SelectMany((entry, i) => new[]
+        {
+            ($"Entries[{i}].BranchId", $"{entry.Branch}"), ($"Entries[{i}].Quantity", entry.Quantity)
+        })
+    ];
+
+    private static Task SaveRowAsync(HttpClient browser, string html, int master, (string, string)[] fields) =>
+        AssertStatusAsync(HttpStatusCode.OK, PostAsync(browser, $"{Page(master)}&handler=Row", html, fields));
+
+    private static async Task<string> PlaceAsync(HttpClient browser, string html, int master, HttpStatusCode expected)
+    {
+        using HttpResponseMessage response = await PostAsync(browser, $"{Page(master)}&step=review&handler=Place", html,
+            [.. ReviewField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))]);
+        Assert.Equal(expected, response.StatusCode);
+        return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+    }
+
+    private static async Task<int[]> AddBranchesAsync(OrderingDbContext db, int master, params string[] names)
+    {
+        Location head = await db.Locations.AsNoTracking().SingleAsync(l => l.Id == master);
+        Location[] added =
+        [
+            .. names.Select(name => new Location
+            {
+                CustomerId = head.CustomerId, Name = name, NormalizedName = name.ToUpperInvariant(), TownId = head.TownId,
+                MasterLocationId = master
+            })
+        ];
+        db.Locations.AddRange(added);
+        await db.SaveChangesAsync();
+        return [.. added.Select(branch => branch.Id)];
+    }
+
+    private static async Task<int> AgreeAsync(OrderingDbContext db, int master, string name, int month, params Guid[] items)
+    {
+        ProductRange range = db.ProductRanges.Add(new ProductRange
+        {
+            Name = name, NormalizedName = name.ToUpperInvariant(), Products = [.. items.Select(id => new RangeProduct { ProductId = id })]
+        }).Entity;
+        await db.SaveChangesAsync();
+        db.AgreedRanges.Add(new AgreedRange
+        {
+            MasterLocationId = master, RangeId = range.Id, AgreedAtUtc = new DateTimeOffset(2026, month, 1, 9, 0, 0, TimeSpan.Zero)
+        });
+        await db.SaveChangesAsync();
+        return range.Id;
+    }
+}

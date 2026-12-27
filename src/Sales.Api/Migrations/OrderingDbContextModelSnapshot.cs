@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227113324_BuyerOrders";
+    public override string LastMigrationId => "20261227122413_BuyerBranchOrders";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1890,6 +1890,26 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ProspectSusceptibilityRatings");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId", "MasterLocationId");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("BuyerStartRanges");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.Property<Guid>("ProductId")
@@ -2854,11 +2874,13 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
+
                 b.Property<int>("MasterLocationId")
                     .HasColumnType("int");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2872,12 +2894,22 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("CustomerContactId");
+
                 b.HasIndex("RepId");
 
-                b.HasIndex("MasterLocationId", "RepId")
-                    .IsUnique();
+                b.HasIndex("MasterLocationId", "CustomerContactId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL");
 
-                b.ToTable("MultiBranchOrders");
+                b.HasIndex("MasterLocationId", "RepId")
+                    .IsUnique()
+                    .HasFilter("RepId IS NOT NULL");
+
+                b.ToTable("MultiBranchOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_MultiBranchOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderAdjustment", b =>
@@ -4240,6 +4272,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                    .WithMany()
+                    .HasForeignKey("ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4658,6 +4711,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
                     .WithMany()
                     .HasForeignKey("MasterLocationId")
@@ -4667,8 +4725,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("MasterLocation");
 
