@@ -226,6 +226,26 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         Assert.Equal(0m, view.Locations[^1].ActualValue);
     }
 
+    [Fact]
+    public async Task TeamPaceUsesCalendarDaysAndFrozenAttribution()
+    {
+        var calendar = new BusinessCalendar(_clock);
+        var targets = new RepTargetStore(_db, new TargetRepFilter(_db, new ManagedAreaStore(_db)),
+            new RepStore(_db), calendar, _clock);
+        var sheet = await targets.ReadSheetAsync(Fiona, [Aoife, Colm], null, true);
+        var now = _clock.GetUtcNow();
+        await AddOrderAsync(_aoifeBranch, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 3m, 100m, false), attributedTo: Aoife.Id);
+        await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Held, now,
+            (_sunProduct, 2m, 100m, false), attributedTo: Colm.Id);
+        await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Accepted, now.AddMonths(-3),
+            (_sunProduct, 2m, 100m, false), attributedTo: Colm.Id);
+
+        var team = await new TeamPerformanceStore(_db, calendar).ReadAsync(sheet);
+        Assert.Equal(57m / 92, team.Pace);
+        Assert.Equal(new TeamActual(Aoife.Id, 300m, 3m), Assert.Single(team.Actuals));
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         string capturedBy,

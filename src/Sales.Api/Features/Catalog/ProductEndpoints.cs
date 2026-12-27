@@ -339,7 +339,7 @@ internal static class ProductEndpoints
     {
         string? note = request.IsWatched && !string.IsNullOrWhiteSpace(request.Note) ? request.Note.Trim() : null;
         if (note?.Length > CatalogLimits.MaxWatchedNoteLength)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(request.Note), $"Enter a note of up to {CatalogLimits.MaxWatchedNoteLength} characters.");
 
         return await products.SetWatchedAsync(productId, request.IsWatched, note, cancellationToken)

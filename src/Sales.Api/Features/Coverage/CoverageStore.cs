@@ -89,10 +89,8 @@ internal sealed class CoverageStore(
     ///     Whether a rep may work at a location now, which means to see everything recorded there, record calls and take
     ///     orders. A specialist, a covering rep and one who has a visit to make there may do what the owner may.
     /// </summary>
-    public async Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
-        await OwnsAsync(locationId, repId, cancellationToken) ||
-        await db.SpecialistMatchesNow().AnyAsync(
-            match => match.RepId == repId && match.LocationId == locationId, cancellationToken);
+    public Task<bool> IsAssignedAsync(int locationId, string repId, CancellationToken cancellationToken = default) =>
+        AssignedTo(repId).AnyAsync(l => l.Id == locationId, cancellationToken);
 
     /// <summary>The locations that nobody owns now.</summary>
     public IQueryable<Location> Unassigned()
