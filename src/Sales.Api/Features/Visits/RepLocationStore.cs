@@ -372,7 +372,7 @@ internal sealed class RepLocationStore(
                 OrderedBy = order.OrderedBy!.Name,
                 CanDraftForChain = order.OrderedById != null && draftable.Any(o => o.Id == order.Id),
                 order.RepId,
-                RepName = order.Rep.Name
+                RepName = order.Rep != null ? order.Rep.Name : order.CustomerContact!.Name + " (online)"
             })
             .ToListAsync(cancellationToken);
 

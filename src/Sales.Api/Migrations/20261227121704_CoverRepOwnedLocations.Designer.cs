@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227113509_CoverRepOwnedLocations")]
-partial class _20261227113509_CoverRepOwnedLocations
+[Migration("20261227121704_CoverRepOwnedLocations")]
+partial class _20261227121704_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2668,7 +2668,6 @@ partial class _20261227113509_CoverRepOwnedLocations
                     .HasColumnType("nvarchar(200)");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2703,6 +2702,10 @@ partial class _20261227113509_CoverRepOwnedLocations
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
 
+                b.HasIndex("CustomerContactId", "LocationId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL AND State = 1");
+
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
 
@@ -2716,7 +2719,10 @@ partial class _20261227113509_CoverRepOwnedLocations
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
-                b.ToTable("LocationOrders");
+                b.ToTable("LocationOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_LocationOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderLine", b =>
@@ -4567,7 +4573,7 @@ partial class _20261227113509_CoverRepOwnedLocations
                     .HasForeignKey("CallId")
                     .OnDelete(DeleteBehavior.Restrict);
 
-                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
                     .WithMany()
                     .HasForeignKey("CustomerContactId")
                     .OnDelete(DeleteBehavior.Restrict);
@@ -4586,12 +4592,13 @@ partial class _20261227113509_CoverRepOwnedLocations
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("Location");
 

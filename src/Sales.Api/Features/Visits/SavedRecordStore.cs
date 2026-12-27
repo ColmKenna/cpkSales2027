@@ -253,6 +253,12 @@ internal sealed record SavedOrderRecord(
     /// <summary>Whether the location is a prospect's, which accepting an order makes a customer's.</summary>
     public bool IsProspect { get; init; }
 
+    /// <summary>Whether the customer placed it online, so that no rep took it. RepName is then the buyer.</summary>
+    public bool IsOnline { get; init; }
+
+    /// <summary>Whether it is for the reader to tell the customer what was not supplied.</summary>
+    public bool IsReadersToTell { get; init; }
+
     /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
     public bool IsFlagged { get; init; }
 
@@ -421,7 +427,7 @@ internal sealed class SavedRecordStore(
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
                 o.RepId,
-                RepName = o.Rep.Name,
+                RepName = o.Rep != null ? o.Rep.Name : o.CustomerContact!.Name + " (online)",
                 o.Location.Customer.IsProspect,
                 o.IsFlagged,
                 o.FlagNote,
@@ -513,6 +519,10 @@ internal sealed class SavedRecordStore(
             SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines))
         {
             IsProspect = order.IsProspect,
+            IsOnline = order.RepId is null,
+            IsReadersToTell = order.RepId is { } takenBy
+                ? takenBy == repId
+                : await coverage.OwnedBy(repId).AnyAsync(l => l.Id == locationId, cancellationToken),
             IsFlagged = order.IsFlagged,
             FlagNote = order.FlagNote,
             RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,

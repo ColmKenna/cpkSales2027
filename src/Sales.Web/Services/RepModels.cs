@@ -935,11 +935,20 @@ public sealed record SavedOrderRecordDto(
     /// <summary>Reason shown when Head Office rejects the Order. HoldNote is never sent to reps.</summary>
     public string? RejectionReason { get; init; }
 
+    /// <summary>Whether the customer placed it online. RepName is then the buyer.</summary>
+    public bool IsOnline { get; init; }
+
+    /// <summary>Whether it is for the signed-in rep to tell the customer what was not supplied.</summary>
+    public bool IsReadersToTell { get; init; }
+
     /// <summary>Only the rep who took the order can change it, until it is accepted.</summary>
     public bool CanEdit => RepName is null && State == "Pending";
 
-    /// <summary>Only the rep who took the order says whether they told the customer, until a call settles it.</summary>
-    public bool CanTell => RepName is null && NotSupplied is { SettledAt: null };
+    /// <summary>
+    ///     Only the rep who took the order, or who has the location when it was placed online, says whether they told the
+    ///     customer, until a call settles it.
+    /// </summary>
+    public bool CanTell => IsReadersToTell && NotSupplied is { SettledAt: null };
 
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 

@@ -530,8 +530,15 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             order.HasIndex(o => new { o.OrderedById, o.RepId }).HasFilter("OrderedById IS NOT NULL");
             order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
-            order.HasOne<Contact>().WithMany().HasForeignKey(o => o.CustomerContactId).OnDelete(DeleteBehavior.Restrict);
+            order.HasOne(o => o.CustomerContact).WithMany().HasForeignKey(o => o.CustomerContactId).OnDelete(DeleteBehavior.Restrict);
             order.HasIndex(o => new { o.CustomerContactId, o.CapturedAtUtc }).HasFilter("CustomerContactId IS NOT NULL");
+
+            // A buyer has one order in progress for each location. 1 is Draft.
+            order.HasIndex(o => new { o.CustomerContactId, o.LocationId }).IsUnique()
+                .HasFilter("CustomerContactId IS NOT NULL AND State = 1");
+            order.ToTable(table => table.HasCheckConstraint(
+                "CK_LocationOrders_Taker",
+                "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)"));
             order.HasOne(o => o.AttributedRep).WithMany().HasForeignKey(o => o.AttributedRepId)
                 .OnDelete(DeleteBehavior.Restrict);
             order.HasOne(o => o.Call).WithMany(c => c.Orders).HasForeignKey(o => o.CallId).OnDelete(DeleteBehavior.Restrict);
