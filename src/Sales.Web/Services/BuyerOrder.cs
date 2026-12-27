@@ -16,7 +16,7 @@ public sealed record BuyerOrderLine(
     bool IsReward,
     LineOfferDto[] Offers)
 {
-    /// <summary>Whether our sales rep gave it free of charge. Only an order that a rep took has any.</summary>
+    /// <summary>Whether our rep gave it free of charge. Only an order that a rep took has any.</summary>
     public bool IsFree { get; init; }
 
     /// <summary>What was sent of it, earliest first, with one entry for each day.</summary>

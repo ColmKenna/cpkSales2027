@@ -36,7 +36,7 @@ internal static class BuyerOrderText
 
     /// <summary>Says who placed an order, such as "by you". Which rep took it stays with us.</summary>
     public static string DescribePlacer(bool isOwn, string? colleague) =>
-        isOwn ? "by you" : colleague is null ? "through our sales rep" : $"by {colleague}";
+        isOwn ? "by you" : colleague is null ? "through our rep" : $"by {colleague}";
 }
 
 /// <summary>An order for one of the customer's locations, as it is now.</summary>

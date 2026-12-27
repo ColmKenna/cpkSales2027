@@ -60,7 +60,7 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
         string text = Text(html);
         Assert.Matches($"Order number {own} Placed on [^O]* by you Waiting to be processed We process it on", text);
         Assert.Matches($"Order number {colleagues} Placed on [^O]* by Tom Cancelled", text);
-        Assert.Matches($"Order number {reps} Placed on [^O]* through our sales rep Accepted", text);
+        Assert.Matches($"Order number {reps} Placed on [^O]* through our rep Accepted", text);
         Assert.DoesNotContain(RepName, text);
 
         // One location needs no choice.
@@ -149,7 +149,7 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
         Assert.Equal(2, Regex.Count(html, "<details"));
         string text = Text(html);
         Assert.Matches("Order for 2 branches Placed on [^O]* by you · 1 accepted, 1 sent", text);
-        Assert.Matches("Order for 2 branches Placed on [^O]* through our sales rep · 1 accepted, 1 waiting to be processed", text);
+        Assert.Matches("Order for 2 branches Placed on [^O]* through our rep · 1 accepted, 1 waiting to be processed", text);
 
         string bray = await ReadAsync(buyer, $"{History}?locationId={branches[1]}");
         Assert.Equal([reps[1], online[1]], NumbersIn(bray));
