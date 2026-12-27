@@ -28,7 +28,7 @@ public sealed class CustomerAccessTests(StaffSite site) : IClassFixture<StaffSit
         using var browser = site.Browser(direct ? manager : rep);
         string source = direct ? $"/manager/territories/location/{location}/coverage" : $"/rep/locations/{location}";
         string hub = await ReadAsync(browser, source);
-        Assert.Contains(path, hub);
+        Assert.Contains(direct ? path : $"{path}#contact-{id}", hub);
         string form = await ReadAsync(browser, path);
         Assert.Contains("Mary", form);
         using var outsider = site.Api(site.CreateAccount([StaffRoles.Rep]));

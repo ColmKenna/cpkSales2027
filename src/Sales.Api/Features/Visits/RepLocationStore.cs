@@ -79,6 +79,9 @@ internal sealed record RepLocation(
 
     /// <summary>The prospect that the reader saved and that this is the location of, or null. It stays after it became a customer.</summary>
     public int? ProspectId { get; init; }
+
+    /// <summary>Its contacts and how far each is with ordering online. Empty for a former owner and for a prospect.</summary>
+    public IReadOnlyList<ContactAccount> Contacts { get; init; } = [];
 }
 
 /// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
@@ -187,6 +190,9 @@ internal sealed class RepLocationStore(
                 .Summarize(db, closure.Today, repId)
                 .ToListAsync(cancellationToken);
         Chain? chain = isAssigned ? await chains.ReadAsync(locationId, repId, cancellationToken) : null;
+        IReadOnlyList<ContactAccount> contacts = isAssigned
+            ? await db.ReadContactAccountsAsync(locationId, repId, calendar.Now, cancellationToken)
+            : [];
         DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
             .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
             .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
@@ -216,7 +222,8 @@ internal sealed class RepLocationStore(
                 IsProspect = l.Customer.IsProspect,
                 ProspectId = db.Prospects.Where(p => p.LocationId == l.Id && p.RepId == repId)
                     .Select(p => (int?)p.Id)
-                    .FirstOrDefault()
+                    .FirstOrDefault(),
+                Contacts = contacts
             })
             .SingleOrDefaultAsync(cancellationToken);
     }

@@ -60,7 +60,7 @@
                     <label for="@id-reason">Reason for declining</label>
                     <input id="@id-reason" name="reason" value="@(problem != null ? Model.Declining!.Value.Reason : null)" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
                            aria-describedby="@id-hint @id-error" aria-invalid="@(problem != null ? "true" : null)" />
-                    <small id="@id-hint">Shown to the rep on their home page.</small>
+                    <small id="@id-hint">Shown to the reps who work at this Location.</small>
                     <span id="@id-error" class="field-validation-error">@problem</span>
                 </div>
                 <button class="btn btn-secondary" type="submit" aria-label="Decline request for @row.Name">Decline request</button>

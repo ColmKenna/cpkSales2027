@@ -77,6 +77,53 @@ public sealed class CustomerRequestDecisionTests(StaffSite site) : IClassFixture
     }
 
     [Fact]
+    public async Task TheLocationShowsHowFarTheAccountIs()
+    {
+        Request request = await RequestAsync();
+        string hub = $"/rep/locations/{request.Location}";
+        string setUp = $"{hub}/online-ordering#contact-{request.Contact}";
+        using HttpClient manager = site.Browser(request.Manager);
+        using HttpClient rep = site.Browser(request.Rep);
+        string page = await ReadAsync(rep, hub);
+        Assert.Contains(request.Name, page);
+        Assert.Contains("Awaiting approval", page);
+        Assert.DoesNotContain(setUp, page);
+
+        await AssertStatusAsync(HttpStatusCode.Redirect, DecideAsync(
+            manager, "Decline", await ReadAsync(manager, Queue), request, ("reason", "Wrong address")));
+        page = await ReadAsync(rep, hub);
+        Assert.Contains("Declined — Wrong address", page);
+        Assert.Contains("Request again", page);
+        Assert.Contains(setUp, page);
+
+        await SetUpAsync(request);
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            DecideAsync(manager, "Approve", await ReadAsync(manager, Queue), request));
+        Assert.True(site.Mail.Messages.TryDequeue(out _));
+        page = await ReadAsync(rep, hub);
+        Assert.Contains("Invited, but not signed in yet", page);
+        Assert.Contains("The invitation expires on", page);
+        Assert.DoesNotContain(request.Email, page);
+
+        await ChangeAsync(set => set.SetProperty(a => a.RenewalRequested, true));
+        page = await ReadAsync(rep, hub);
+        string link = $"/rep/home#request-{request.Contact}-name";
+        Assert.Contains(link, page);
+        Assert.Contains($"id=\"{link.Split('#')[1]}\"", await ReadAsync(rep, "/rep/home"));
+
+        await ChangeAsync(set => set
+            .SetProperty(a => a.RenewalRequested, false).SetProperty(a => a.State, AccessState.Active));
+        Assert.Contains("Online ordering: <strong>Active</strong>", await ReadAsync(rep, hub));
+
+        async Task ChangeAsync(Action<Microsoft.EntityFrameworkCore.Query.UpdateSettersBuilder<CustomerAccess>> change)
+        {
+            await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().CustomerAccesses
+                .Where(a => a.ContactId == request.Contact).ExecuteUpdateAsync(change);
+        }
+    }
+
+    [Fact]
     public async Task AFailedInvitationStaysInTheQueueUntilItIsSentOrDeclined()
     {
         Request request = await RequestAsync();

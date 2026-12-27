@@ -145,7 +145,7 @@ internal static class CustomerAccessEndpoints
         });
     }
 
-    private static IQueryable<int> RenewalLocations(OrderingDbContext db, bool manager, string actor) =>
+    internal static IQueryable<int> RenewalLocations(OrderingDbContext db, bool manager, string actor) =>
         db.OwnersNow().Where(owner => manager ? owner.RepId == null : owner.RepId == actor)
             .Select(owner => owner.Location.Id);
 
