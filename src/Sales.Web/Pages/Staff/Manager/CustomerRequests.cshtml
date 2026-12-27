@@ -1,13 +1,19 @@
 @page "/manager/online-ordering"
+@using System.Globalization
 @model Sales.Web.Pages.Staff.Manager.CustomerRequestsModel
 @{
     ViewData["Title"] = "Customer requests";
 }
 <nav class="path" aria-label="Breadcrumb"><a asp-page="./Visits">Visit planning</a></nav>
 <h1>Customer requests</h1>
-@if (Model.RenewalMessage != null)
+<p>Approving a request emails the customer an invitation to order online. It covers all locations linked to the contact.</p>
+@if (Model.StatusMessage != null)
 {
-    <p role="status">@Model.RenewalMessage</p>
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ProblemMessage != null)
+{
+    <div class="alert alert-error" role="alert">@Model.ProblemMessage</div>
 }
 @if (Model.Requests.Length == 0)
 {
@@ -15,9 +21,50 @@
 }
 @foreach (var row in Model.Requests)
 {
-    <section class="card">
-        <h2>@row.Name</h2>
+    string id = $"request-{row.ContactId}";
+    string? problem = Model.Declining is { } declining && declining.ContactId == row.ContactId ? declining.Problem : null;
+    <section class="card" id="@id" aria-labelledby="@id-name">
+        <h2 id="@id-name">@row.Name</h2>
         <p>@row.Location · @row.Email</p>
-        <partial name="_RequestStatus" model="row" />
+        @if (row.RenewalRequested)
+        {
+            <partial name="_RequestStatus" model="row" />
+            continue;
+        }
+        <p>
+            Requested@(row.RequestedBy is { } rep ? $" by {rep}" : null) on
+            <time datetime="@row.RequestedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@row.RequestedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>
+        </p>
+        @if (!row.CanInvite)
+        {
+            <p><strong>Can't be approved:</strong> @row.Name is no longer a contact at @row.Location, or it has closed.</p>
+        }
+        else
+        {
+            if (row.IsUnsent)
+            {
+                <p><strong>Approved, but the invitation is not sent yet.</strong></p>
+            }
+            <form method="post" class="actions" asp-page-handler="Approve">
+                <input type="hidden" name="contactId" value="@row.ContactId" />
+                <input type="hidden" name="revision" value="@row.Revision" />
+                <button class="btn btn-primary" type="submit" aria-describedby="@id-name">@(row.IsUnsent ? "Send invitation again" : "Approve and send invitation")</button>
+            </form>
+        }
+        <details class="revert" open="@(problem != null)">
+            <summary aria-label="Decline @row.Name">Decline</summary>
+            <form method="post" asp-page-handler="Decline">
+                <input type="hidden" name="contactId" value="@row.ContactId" />
+                <input type="hidden" name="revision" value="@row.Revision" />
+                <div class="field">
+                    <label for="@id-reason">Reason for declining</label>
+                    <input id="@id-reason" name="reason" value="@(problem != null ? Model.Declining!.Value.Reason : null)" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
+                           aria-describedby="@id-hint @id-error" aria-invalid="@(problem != null ? "true" : null)" />
+                    <small id="@id-hint">Shown to the rep on their home page.</small>
+                    <span id="@id-error" class="field-validation-error">@problem</span>
+                </div>
+                <button class="btn btn-secondary" type="submit" aria-label="Decline request for @row.Name">Decline request</button>
+            </form>
+        </details>
     </section>
 }
