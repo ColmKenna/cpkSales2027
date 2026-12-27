@@ -43,7 +43,7 @@
     var captured = Model.Team.Captures.ToLookup(o => o.RepId);
     var attributed = Model.Team.Actuals.ToDictionary(a => a.RepId);
     <h2>Captured By</h2>
-    <p>These are accepted orders each rep took. Only attributed sales count towards targets.
+    <p>These are accepted orders each rep took. Only attributed amounts count towards targets.
         Cover and specialist labels are estimates from recorded assignments and current location details.</p>
     @if (sheet.Reps.Length == 0)
     {
@@ -86,7 +86,7 @@
 {
     var rows = units ? Model.Units : Model.Values;
     string Format(decimal amount) => amount.ToString(units ? "N2" : "C");
-    <h2>@(units ? "Units" : "Sales value")</h2>
+    <h2>@(units ? "Units" : "Order value")</h2>
     @if (rows.Length == 0)
     {
         <p>No @(units ? "units" : "value") targets set for this period.</p>
