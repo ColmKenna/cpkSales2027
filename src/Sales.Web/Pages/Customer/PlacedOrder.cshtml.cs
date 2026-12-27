@@ -6,8 +6,8 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Customer;
 
 /// <summary>
-///     Shows an order that the customer placed with how to reach us, and confirms it right after they placed it. Until its
-///     cut-off they can change or cancel it here, as far as that is allowed.
+///     Shows an order for one of the customer's locations with what was sent of it and how to reach us, and confirms it right
+///     after they placed it. Until its cut-off they can change or cancel their own order here, as far as that is allowed.
 /// </summary>
 public sealed class PlacedOrderModel(BuyerClient api) : BuyerPageModel(api)
 {

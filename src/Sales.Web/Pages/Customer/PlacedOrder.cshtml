@@ -7,7 +7,7 @@
     bool isConfirming = Model.Confirm && placed.CanCancel;
     ViewData["Title"] = $"Order number {placed.Id}";
 }
-<p><a asp-page="./Index" asp-route-locationId="@placed.LocationId">Usual products</a> · <a asp-page="./Order" asp-route-locationId="@placed.LocationId">Start another order</a></p>
+<p><a asp-page="./Index" asp-route-locationId="@placed.LocationId">Usual products</a> · <a asp-page="./Order" asp-route-locationId="@placed.LocationId">Start another order</a> · <a asp-page="./History">Order history</a></p>
 <p><strong>@placed.Location</strong> · @placed.Town</p>
 <partial name="_Messages" model="Model" />
 @if (isConfirming)
@@ -23,7 +23,7 @@
 }
 <section class="card" role="@(Model.IsNew ? "status" : null)">
     <h2>@(Model.IsNew && placed.IsWaiting ? "Thank you, your order is placed" : placed.StateName)</h2>
-    <p>Order number <strong>@placed.Id</strong>, placed on @placed.PlacedAt.ToString("d MMM yyyy 'at' HH:mm", CultureInfo.InvariantCulture).</p>
+    <p>Order number <strong>@placed.Id</strong>, placed on @placed.PlacedAt.ToString("d MMM yyyy 'at' HH:mm", CultureInfo.InvariantCulture) @placed.PlacerText.</p>
     <p>@placed.StateText</p>
     @if (placed.RejectionReason is { } reason)
     {
@@ -42,7 +42,7 @@
         <ul class="products" role="list">
             @foreach (BuyerOrderLine line in order.Lines)
             {
-                string name = line.Product?.Name ?? "Product no longer offered online";
+                string name = line.Product?.Name ?? "Product not offered online";
                 bool canChange = placed.CanChange && !line.IsReward;
                 <li>
                     <div>
@@ -51,6 +51,10 @@
                         {
                             <div class="source">@line.QuantityText free with an offer: <strong>@(0m.ToString("C"))</strong></div>
                         }
+                        else if (line.IsFree)
+                        {
+                            <div class="source">@line.QuantityText free of charge: <strong>@(0m.ToString("C"))</strong></div>
+                        }
                         else
                         {
                             <div class="source">@line.QuantityText at @Units.RateText(line.UnitPrice!.Value, line.Unit): <strong>@(line.Total?.ToString("C"))</strong></div>
@@ -58,6 +62,19 @@
                             {
                                 <div class="source">@offer</div>
                             }
+                        }
+                        @if (placed.State == "Accepted")
+                        {
+                            <div class="source">
+                                @foreach (LineDespatchDto day in line.Sent)
+                                {
+                                    <text>@Units.Describe(day.Quantity, line.Unit) sent <time datetime="@day.On.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@day.On.ToString("d MMM", CultureInfo.InvariantCulture)</time>@(day != line.Sent[^1] || line.Outstanding > 0m ? " · " : null)</text>
+                                }
+                                @if (line.Outstanding > 0m)
+                                {
+                                    @:@Units.Describe(line.Outstanding, line.Unit) outstanding
+                                }
+                            </div>
                         }
                         @if (canChange && line.Product is { Availability: not "Active" } limited)
                         {
@@ -101,7 +118,7 @@
         <ul class="products" role="list">
             @foreach (BuyerNotSupplied line in placed.NotSupplied)
             {
-                <li><strong>@(line.Product ?? "Product no longer offered online")</strong> <span>@Units.Describe(line.Quantity, line.Unit)</span></li>
+                <li><strong>@(line.Product ?? "Product not offered online")</strong> <span>@Units.Describe(line.Quantity, line.Unit)</span></li>
             }
         </ul>
     </section>

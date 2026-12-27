@@ -247,7 +247,7 @@ public sealed partial class BuyerPlacedOrderTests(StaffSite site) : IClassFixtur
     }
 
     [Fact]
-    public async Task Should_HideAnOrder_When_TheBuyerDidNotPlaceItOrLostTheLocation()
+    public async Task Should_OnlyLetItsBuyerChangeAnOrder_When_AColleagueReadsIt()
     {
         (_, int location) = await site.AddRepAsync();
         string key = Key();
@@ -260,13 +260,19 @@ public sealed partial class BuyerPlacedOrderTests(StaffSite site) : IClassFixtur
         int orderId = await OrderAtAsync(location);
         string page = await ReadAsync(mary, Detail(orderId));
 
-        await AssertStatusAsync(HttpStatusCode.NotFound, tom.GetAsync(Detail(orderId)));
+        string seen = await ReadAsync(tom, Detail(orderId));
+        Assert.Contains("by Mary.", seen);
+        Assert.Contains("To change or cancel it before then, contact us.", seen);
+        AssertReadOnly(seen);
         string own = await ReadAsync(tom, "/customer");
         Assert.DoesNotContain("Orders you placed", own);
         await AssertStatusAsync(HttpStatusCode.NotFound, PostAsync(tom, $"{Detail(orderId)}?handler=Cancel", own));
+        await AssertStatusAsync(HttpStatusCode.NotFound, PostAsync(tom, $"{Detail(orderId)}?handler=Set", own,
+            ("productId", product.ToString()), ("quantity", "9"), ("unit", "Each")));
         using HttpClient nobody = site.Browser();
         await AssertStatusAsync(HttpStatusCode.Redirect, nobody.GetAsync(Detail(orderId)));
 
+        // Whoever loses the location loses its orders too.
         await _db.LocationContacts.Where(link => link.ContactId == contact).ExecuteDeleteAsync();
         await AssertStatusAsync(HttpStatusCode.NotFound, mary.GetAsync(Detail(orderId)));
         await AssertStatusAsync(HttpStatusCode.NotFound, PostAsync(mary, $"{Detail(orderId)}?handler=Cancel", page));

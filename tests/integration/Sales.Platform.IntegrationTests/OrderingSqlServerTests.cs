@@ -3353,6 +3353,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.All(placed, o => Assert.Equal(LocationOrderState.Pending, o.State));
         Assert.False(await db.MultiBranchOrders.AnyAsync());
 
+        // Their history has them as one entry, and each by itself for its branch.
+        CustomerAccess reader = await db.CustomerAccesses.Include(a => a.Contact).SingleAsync(a => a.ContactId == mary);
+        OrderCutOff far = TestCutOff.FarAway();
+        HistoryEntry together = Assert.Single((await BuyerOrderHistory.ReadAsync(db, reader, far, null, null))!.Entries);
+        Assert.Equal(["Arklow", "Bray"], together.Orders.Select(o => o.Location));
+        HistoryEntry alone = Assert.Single((await BuyerOrderHistory.ReadAsync(db, reader, far, bray, null))!.Entries);
+        Assert.Null(alone.TogetherId);
+        Assert.Empty((await BuyerOrderHistory.ReadAsync(db, reader, far, null, together.Orders.Max(o => o.Id)))!.Entries);
+
         async Task<T> RunAsync<T>(Func<MultiBranchOrderStore, BuyerBranchOrderStore, CustomerAccess, Task<T>> act)
         {
             await using OrderingDbContext own = CreateContext();
