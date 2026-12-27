@@ -1410,6 +1410,11 @@ a[href^="tel:"] {
     font-weight: 600;
 }
 
+#contacts h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
 .visits > li {
     border-left: .25rem solid var(--border);
     margin-top: .5rem;
