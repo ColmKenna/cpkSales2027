@@ -17,11 +17,7 @@ internal static class CustomerAuthentication
         var group = app.MapGroup("/api/v1/customer").AllowAnonymous();
         group.MapPost("/invitation/{action}", InvitationAsync).RequireRateLimiting("customer-login");
         group.MapPost("/sign-in", LoginAsync).RequireRateLimiting("customer-login");
-        group.MapGet("/account", async (HttpContext http, OrderingDbContext db, TimeProvider clock, CancellationToken token) =>
-        {
-            var account = await CurrentAsync(http, db, clock, token);
-            return account == null ? Results.Unauthorized() : Results.Ok(new { account.ContactId, account.Contact.Name });
-        });
+        group.MapGet("/account", BuyerLocations.ReadAsync);
         group.MapPost("/sign-out", async (HttpContext http, OrderingDbContext db, TimeProvider clock, CancellationToken token) =>
         {
             if (await CurrentAsync(http, db, clock, token) is { } account)
