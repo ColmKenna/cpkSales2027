@@ -20,6 +20,7 @@ internal static class CustomerAuthentication
         group.MapGet("/account", BuyerLocations.ReadAsync);
         group.MapGet("/locations/{locationId:int}/products", BuyerCatalogue.ReadAsync);
         group.MapBuyerOrders();
+        group.MapBuyerBranchOrders();
         group.MapPost("/sign-out", async (HttpContext http, OrderingDbContext db, TimeProvider clock, CancellationToken token) =>
         {
             if (await CurrentAsync(http, db, clock, token) is { } account)

@@ -9,6 +9,7 @@ using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Targets;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -52,6 +53,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
     public DbSet<AgreedRange> AgreedRanges => Set<AgreedRange>();
+    public DbSet<BuyerStartRange> BuyerStartRanges => Set<BuyerStartRange>();
     public DbSet<RangeProposal> RangeProposals => Set<RangeProposal>();
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
     public DbSet<PriceTier> PriceTiers => Set<PriceTier>();
@@ -633,7 +635,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             order.HasOne(o => o.Rep).WithMany().HasForeignKey(o => o.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(order.Property(o => o.RepId).HasMaxLength(Order.MaxSubjectIdLength));
-            order.HasIndex(o => new { o.MasterLocationId, o.RepId }).IsUnique();
+            order.HasOne(o => o.CustomerContact).WithMany().HasForeignKey(o => o.CustomerContactId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasIndex(o => new { o.MasterLocationId, o.RepId }).IsUnique().HasFilter("RepId IS NOT NULL");
+            order.HasIndex(o => new { o.MasterLocationId, o.CustomerContactId }).IsUnique()
+                .HasFilter("CustomerContactId IS NOT NULL");
+            order.ToTable(table => table.HasCheckConstraint(
+                "CK_MultiBranchOrders_Taker",
+                "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)"));
             order.Property(o => o.StartedAtUtc).HasConversion(UtcDateTime);
             order.Property(o => o.Revision).IsConcurrencyToken();
             order.HasMany(o => o.Branches).WithOne().HasForeignKey(b => b.OrderId).OnDelete(DeleteBehavior.Cascade);
@@ -823,6 +832,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             link.HasKey(l => new { l.RangeId, l.ProductId });
             link.HasOne<CatalogItem>().WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<BuyerStartRange>(start =>
+        {
+            start.HasKey(s => new { s.ContactId, s.MasterLocationId });
+            start.HasOne<Contact>().WithMany().HasForeignKey(s => s.ContactId).OnDelete(DeleteBehavior.Restrict);
+            start.HasOne<Location>().WithMany().HasForeignKey(s => s.MasterLocationId).OnDelete(DeleteBehavior.Restrict);
+            start.HasOne<ProductRange>().WithMany().HasForeignKey(s => s.RangeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<AgreedRange>(agreed =>

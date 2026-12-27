@@ -50,16 +50,19 @@ public sealed class BuyerLocationTests(StaffSite site) : IClassFixture<StaffSite
         string chosen = await ReadAsync(browser, $"/customer?locationId={branches[0].Id}");
         Assert.Contains("Usual products", chosen);
         Assert.Contains("Shop 1", chosen);
-        string chain = await ReadAsync(browser, $"/customer?chainId={master}&Branches={branches[0].Id}&Branches={branches[1].Id}");
-        Assert.Contains("Branches selected · 2", chain);
+        string chain = await ReadAsync(browser, $"/customer/branches?chainId={master}");
+        Assert.Contains("Temporarily closed until", chain);
         Assert.Contains("Shop 12", chain);
+        Assert.DoesNotContain("Former branch", chain);
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer?locationId={closed.Id}"));
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer?locationId={unrelated.Id}"));
-        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer?chainId={master}&Branches={unrelated.Id}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer/branches?chainId={unrelated.Id}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer/branches?chainId={branches[0].Id}"));
         db.LocationContacts.Remove(await db.LocationContacts.SingleAsync(l => l.ContactId == buyer));
         await db.SaveChangesAsync();
         string empty = await ReadAsync(browser, "/customer");
         Assert.Contains("No locations are available", empty);
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer?locationId={branches[0].Id}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"/customer/branches?chainId={master}"));
     }
 }

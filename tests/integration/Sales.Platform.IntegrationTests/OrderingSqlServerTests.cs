@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -21,6 +22,7 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -2463,6 +2465,82 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_ReadTheWholeMultiBranchOrder_When_AProductIsAddedWhileItIsRead()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
+        int arklow = (await customers.AddLocationAsync(customer, "Arklow", town)).Location!.Id;
+        await db.Locations.Where(l => l.Id == arklow)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        StaffMember colm = new("colm", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System)
+            .AssignAsync(new PlaceKey(CoverageLevel.Location, master), colm, "manager", [new ExpectedMove(null, 1)]));
+
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        Guid balm = (await catalog.TryAddAsync("BALM-1", "Balm", 12m)).Item!.Id;
+        Guid oil = (await catalog.TryAddAsync("OIL-1", "Oil", 12m)).Item!.Id;
+        Assert.Equal(MultiBranchStatus.Done, await StoreOn(db).SetBranchesAsync(master, colm.Id, [arklow]));
+        await AddAsync(balm);
+
+        // The new product isn't there when the lines are read, but its adjustment is there when those are.
+        var adding = new BeforeAdjustmentsAreRead(() => AddAsync(oil));
+        await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(adding).Options);
+
+        OpenMultiBranchOrder order = (await StoreOn(own).ReadAsync(master, colm.Id)).Order!;
+
+        Assert.True(adding.HasRun);
+        Assert.Equal([balm, oil], order.Lines.Select(line => line.ProductId));
+        Assert.All(order.Lines, line => Assert.Equal(new BranchQuantity(arklow, 12m), Assert.Single(line.Adjustments)));
+
+        async Task AddAsync(Guid product)
+        {
+            await using OrderingDbContext other = CreateContext();
+            Assert.Equal(MultiBranchStatus.Done, await StoreOn(other).SetLineAsync(
+                master, colm.Id, product, 24m, UnitOfMeasure.Each, [new BranchQuantity(arklow, 12m)]));
+        }
+
+        static MultiBranchOrderStore StoreOn(OrderingDbContext context)
+        {
+            var calendar = new BusinessCalendar(TimeProvider.System);
+            var products = new RepProductStore(context, TimeProvider.System);
+            var coverage = new CoverageStore(
+                context, new GeographyStore(context), new RepStore(context), TimeProvider.System);
+            return new MultiBranchOrderStore(
+                context, coverage, new ChainStore(context, coverage, products, calendar), products, calendar,
+                TimeProvider.System);
+        }
+    }
+
+    /// <summary>Does something once, just before the adjustments of a multi-branch order are read.</summary>
+    private sealed class BeforeAdjustmentsAreRead(Func<Task> actAsync) : DbCommandInterceptor
+    {
+        public bool HasRun { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!HasRun && command.CommandText.Contains("JOIN [MultiBranchOrderAdjustments]", StringComparison.Ordinal))
+            {
+                HasRun = true;
+                await actAsync();
+            }
+
+            return result;
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneProposalAndOneDecision_When_SeveralAreMadeAtOnce()
     {
         await MigrateAsync();
@@ -3227,6 +3305,70 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 new RepProductStore(own, TimeProvider.System),
                 TestCutOff.FarAway(),
                 TimeProvider.System), OrderTaker.From(account));
+        }
+    }
+
+    [Fact]
+    public async Task Should_PlaceOneOrderForEachBranch_When_ABuyerPlacesThemMoreThanOnceAtTheSameTime()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
+        int arklow = (await customers.AddLocationAsync(customer, "Arklow", town)).Location!.Id;
+        int bray = (await customers.AddLocationAsync(customer, "Bray", town)).Location!.Id;
+        await db.Locations.Where(l => l.Id != master)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        int mary = (await new ContactStore(db).AddAsync(customer, master, "Mary")).Contact!.Id;
+        db.CustomerAccesses.Add(new CustomerAccess
+        {
+            ContactId = mary, LocationId = master, Email = "mary@example.org", RequestedBy = "manager",
+            RequestedAtUtc = FixedUtcNow, State = AccessState.Active
+        });
+        await db.SaveChangesAsync();
+        Guid balm = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("BALM-1", "Balm", 12.5m)).Item!.Id;
+
+        // Pages that start at the same time share the one order in progress.
+        Assert.All(
+            await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => RunAsync((orders, _, buyer) =>
+                orders.SetBranchesAsync(master, OrderTaker.From(buyer), [arklow, bray])))),
+            status => Assert.Equal(MultiBranchStatus.Done, status));
+        Assert.Equal(MultiBranchStatus.Done, await RunAsync((orders, _, buyer) => orders.SetLineAsync(
+            master, OrderTaker.From(buyer), balm, 24m, UnitOfMeasure.Each, [new BranchQuantity(bray, 12m)])));
+        SplitReview review = (await RunAsync((_, placing, buyer) => placing.ReviewAsync(master, buyer))).Review!;
+        Assert.Equal([arklow, bray], review.Branches.Select(branch => branch.BranchId));
+
+        Assert.All(
+            await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => RunAsync((_, placing, buyer) =>
+                placing.PlaceAsync(master, buyer, review.Id, review.Seen)))),
+            status => Assert.Equal(MultiBranchStatus.Done, status));
+        List<LocationOrder> placed = await db.LocationOrders.AsNoTracking().Include(o => o.Lines)
+            .OrderBy(o => o.LocationId).ToListAsync();
+        Assert.Equal([(arklow, 24m), (bray, 12m)], placed.Select(o => (o.LocationId, Assert.Single(o.Lines).Quantity)));
+        Assert.All(placed, o => Assert.Equal(LocationOrderState.Pending, o.State));
+        Assert.False(await db.MultiBranchOrders.AnyAsync());
+
+        async Task<T> RunAsync<T>(Func<MultiBranchOrderStore, BuyerBranchOrderStore, CustomerAccess, Task<T>> act)
+        {
+            await using OrderingDbContext own = CreateContext();
+            CustomerAccess account = await own.CustomerAccesses.Include(a => a.Contact).SingleAsync(a => a.ContactId == mary);
+            var calendar = new BusinessCalendar(TimeProvider.System);
+            var products = new RepProductStore(own, TimeProvider.System);
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            var orders = new MultiBranchOrderStore(
+                own, coverage, new ChainStore(own, coverage, products, calendar), products, calendar, TimeProvider.System);
+            OrderCutOff cutOff = TestCutOff.FarAway();
+            return await act(
+                orders,
+                new BuyerBranchOrderStore(
+                    own, orders, new DraftOrderStore(own, coverage, products, cutOff, TimeProvider.System), cutOff,
+                    TimeProvider.System),
+                account);
         }
     }
 

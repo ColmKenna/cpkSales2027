@@ -3,7 +3,7 @@
 @{
     ViewData["Title"] = $"Welcome, {Model.Account!.Name}";
 }
-@if (Model.Account.Locations.Length > 1 && (Model.Selected != null || Model.Chain != null))
+@if (Model.Account.Locations.Length > 1 && Model.Selected != null)
 {
     <p><a asp-page="./Index">Change location</a></p>
 }
@@ -13,29 +13,6 @@
         <p><partial name="_Place" model="place" /></p>
         <partial name="_Messages" model="Model" />
         <partial name="_Catalogue" model="Model" />
-    </section>
-}
-else if (Model.Chain is { } chain)
-{
-    <section class="card">
-        <h2>Order for multiple branches</h2>
-        <p>@chain.Name</p>
-        <form method="get">
-            <input type="hidden" name="chainId" value="@chain.Id" />
-            <fieldset>
-                <legend>Choose branches</legend>
-                @foreach (var branch in Model.Account.Locations.Where(l => l.ChainId == chain.Id))
-                {
-                    <p><label><input type="checkbox" name="Branches" value="@branch.Id" checked="@Model.Branches.Contains(branch.Id)" />
-                        <partial name="_Place" model="branch" /></label></p>
-                }
-            </fieldset>
-            <button type="submit" class="btn btn-primary">Review branches</button>
-        </form>
-        @if (Model.Branches.Length > 0)
-        {
-            <p role="status">Branches selected · @Model.Branches.Length</p>
-        }
     </section>
 }
 else
@@ -49,7 +26,7 @@ else
         @foreach (var group in Model.Account.Chains)
         {
             <p>@group.Name · @group.BranchCount branches</p>
-            <a class="btn btn-primary" asp-page="./Index" asp-route-chainId="@group.Id">Order for multiple branches</a>
+            <a class="btn btn-primary" asp-page="./Branches" asp-route-chainId="@group.Id">@(group.IsOrderStarted ? "Continue your order for multiple branches" : "Order for multiple branches")</a>
         }
         @foreach (var location in Model.Account.Locations)
         {
