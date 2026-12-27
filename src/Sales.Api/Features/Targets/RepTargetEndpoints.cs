@@ -27,6 +27,7 @@ internal static class RepTargetEndpoints
         services.AddScoped<RepRangeTargetStore>();
         services.AddScoped<LocationTargetStore>();
         services.AddScoped<RepPerformanceStore>();
+        services.AddScoped<TeamPerformanceStore>();
         return services;
     }
 
@@ -35,6 +36,7 @@ internal static class RepTargetEndpoints
 
     public static void MapTargetEndpoints(this RouteGroupBuilder manager)
     {
+        manager.MapGet("/performance", GetTeamAsync);
         RouteGroupBuilder reps = manager.MapGroup("/targets/reps");
         reps.MapGet("/", GetRepsAsync);
         reps.MapPut("/", SaveRepsAsync);
@@ -50,6 +52,26 @@ internal static class RepTargetEndpoints
         locations.MapGet("/{locationId:int}", GetLocationAsync);
         locations.MapPut("/{locationId:int}", SaveLocationAsync);
         locations.MapPost("/{locationId:int}/carry-forward", CarryForwardLocationAsync);
+    }
+
+    private static async Task<IResult> GetTeamAsync(
+        string? period,
+        HttpContext context,
+        StaffRoleClient client,
+        RepTargetStore store,
+        TeamPerformanceStore performance,
+        CancellationToken cancellationToken,
+        bool everywhere = false)
+    {
+        if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
+            return error!;
+
+        if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        RepTargetSheet sheet = await store.ReadSheetAsync(
+            context.GetStaffMember().Id, reps, parsed, everywhere, cancellationToken);
+        return Results.Ok(await performance.ReadAsync(sheet, cancellationToken));
     }
 
     private static async Task<IResult> GetRepsAsync(

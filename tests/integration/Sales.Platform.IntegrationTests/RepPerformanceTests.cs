@@ -106,6 +106,52 @@ public sealed class RepPerformanceTests(StaffSite site) : IClassFixture<StaffSit
         }
     }
 
+    [Fact]
+    public async Task ManagerCanRankByPointsOrMoneyAndSeeUnitsSeparately()
+    {
+        const string page = "/manager/performance?period=2024-01";
+        var (small, shop) = await site.AddRepAsync();
+        var (large, branch) = await site.AddRepAsync();
+        small.Name = "Small Target";
+        large.Name = "Large Target";
+        using HttpClient denied = site.Browser(small), deniedApi = site.Api(small);
+        await AssertStatusAsync(HttpStatusCode.Forbidden, denied.GetAsync(page));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, deniedApi.GetAsync("/api/v1/staff" + page));
+
+        await using var scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        DateTimeOffset at = new(2024, 1, 15, 12, 0, 0, TimeSpan.Zero);
+        var product = new CatalogItem
+        {
+            Id = Guid.NewGuid(), Sku = $"TEAM-{Guid.NewGuid():N}"[..12], Name = "Lotion",
+            UnitPrice = 100m, Unit = UnitOfMeasure.Each
+        };
+        db.CatalogItems.Add(product);
+        foreach (var rep in new[] { small, large })
+            db.RepTargets.Add(new RepTarget
+            {
+                RepId = rep.Subject, PeriodKind = TargetPeriodKind.Month, Year = 2024, PeriodNumber = 1,
+                ValueTarget = rep == small ? 500m : 5000m, UnitsTarget = rep == small ? 5m : null,
+                UpdatedAtUtc = at, UpdatedById = "mgr"
+            });
+        db.LocationOrders.AddRange(
+            MakeAccepted(shop, large.Subject, small.Subject, product.Id, 1m, at, DespatchProgress.None),
+            MakeAccepted(branch, large.Subject, large.Subject, product.Id, 30m, at, DespatchProgress.None));
+        await db.SaveChangesAsync();
+
+        using var browser = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+        string points = await ReadAsync(browser, page);
+        string money = await ReadAsync(browser, page + "&sort=value");
+        Assert.Contains("Small Target", points);
+        Assert.Contains("Large Target", points);
+        Assert.True(points.IndexOf("Small Target", StringComparison.Ordinal) < points.IndexOf("Large Target", StringComparison.Ordinal));
+        Assert.True(money.IndexOf("Large Target", StringComparison.Ordinal) < money.IndexOf("Small Target", StringComparison.Ordinal));
+        string units = points.Split("<h2>Units</h2>")[1];
+        Assert.Contains("Small Target", units);
+        Assert.DoesNotContain("Large Target", units);
+        Assert.Contains("1.00 of 5.00", units);
+    }
+
     private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
 
     private static LocationOrder MakeAccepted(

@@ -61,6 +61,16 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.PutJsonAsync<RepWorkingDayDto>(
             $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
 
+    internal Task<ApiCallResult<TeamPerformanceDto>> GetTeamPerformanceAsync(
+        string? period, bool everywhere, CancellationToken cancellationToken) =>
+        _sender.GetAsync<TeamPerformanceDto>(
+            QueryHelpers.AddQueryString("/api/v1/staff/manager/performance", new Dictionary<string, string?>
+            {
+                ["period"] = string.IsNullOrWhiteSpace(period) ? null : period,
+                ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
+
     /// <summary>Reads rep targets for a quarter or month, with prior-period values for carry-forward.</summary>
     internal Task<ApiCallResult<RepTargetSheetDto>> GetRepTargetsAsync(
         string? period, bool everywhere, CancellationToken cancellationToken) =>
