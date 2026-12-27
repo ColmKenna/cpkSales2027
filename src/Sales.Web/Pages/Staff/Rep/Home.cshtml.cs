@@ -27,6 +27,15 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
     /// <summary>Why a visit was not moved.</summary>
     [TempData] public string? NotMoved { get; set; }
 
+    [TempData] public string? RenewalMessage { get; set; }
+
+    public async Task<IActionResult> OnPostRenewAsync(int contactId, CancellationToken token)
+    {
+        var result = await ReadAccessAsync(access.RenewAsync(false, contactId, token));
+        RenewalMessage = result.Value != null ? "New invitation sent." : "Unable to send. Check the request and try again.";
+        return RedirectToPage();
+    }
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RepHomeDto> result = await ReadAccessAsync(api.GetRepHomeAsync(cancellationToken));

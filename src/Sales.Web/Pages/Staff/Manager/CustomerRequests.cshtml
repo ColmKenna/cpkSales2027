@@ -5,6 +5,10 @@
 }
 <nav class="path" aria-label="Breadcrumb"><a asp-page="./Visits">Visit planning</a></nav>
 <h1>Customer requests</h1>
+@if (Model.RenewalMessage != null)
+{
+    <p role="status">@Model.RenewalMessage</p>
+}
 @if (Model.Requests.Length == 0)
 {
     <p>No requests awaiting approval.</p>
@@ -14,6 +18,6 @@
     <section class="card">
         <h2>@row.Name</h2>
         <p>@row.Location · @row.Email</p>
-        <p>Awaiting approval</p>
+        <partial name="_RequestStatus" model="row" />
     </section>
 }

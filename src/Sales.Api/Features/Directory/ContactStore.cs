@@ -267,6 +267,12 @@ internal sealed class ContactStore(OrderingDbContext db)
                 newMain = replaced.Contact;
             }
 
+            if (!isActive && await db.CustomerAccesses.FindAsync([contactId], cancellation) is { } account)
+            {
+                account.SessionHash = null;
+                account.SessionEndsUtc = null;
+                account.Revision++;
+            }
             contact.IsActive = isActive;
             await db.SaveChangesAsync(cancellation);
 

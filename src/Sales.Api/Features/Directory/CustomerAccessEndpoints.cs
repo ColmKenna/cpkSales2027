@@ -96,19 +96,54 @@ internal static class CustomerAccessEndpoints
         group.MapGet("/online-ordering", async (HttpContext context, OrderingDbContext db, CancellationToken token) =>
         {
             string actor = context.GetStaffMember().Id;
+            var assigned = RenewalLocations(db, manager, actor);
             var rows = await db.CustomerAccesses.AsNoTracking()
                 .Where(a => !a.Location.Customer.IsProspect && a.Contact.IsActive &&
-                    (manager ? a.State == AccessState.Pending :
-                        a.RequestedBy == actor && (a.State == AccessState.Pending || a.State == AccessState.Declined)))
+                    (a.RenewalRequested && assigned.Contains(a.LocationId) ||
+                     (manager ? a.State == AccessState.Pending :
+                        a.RequestedBy == actor && (a.State == AccessState.Pending || a.State == AccessState.Declined))))
                 .OrderByDescending(a => a.RequestedAtUtc)
                 .Select(a => new
                 {
                     a.ContactId, a.Contact.Name, Location = a.Location.Name,
-                    Email = manager ? a.Email : null, a.DecisionReason
+                    Email = manager ? a.Email : null, a.DecisionReason, a.RenewalRequested
                 }).ToListAsync(token);
             return Results.Ok(rows);
         });
+
+        group.MapPost("/online-ordering/{contactId:int}/renew", async (int contactId, HttpContext context,
+            OrderingDbContext db, TimeProvider clock, IOrderingMail mail, CancellationToken token) =>
+        {
+            var assigned = RenewalLocations(db, manager, context.GetStaffMember().Id);
+            // OwnersNow is read-only. Track the outer row so the replacement consumes this request.
+            var account = await db.CustomerAccesses.Where(a => a.ContactId == contactId &&
+                a.State == AccessState.Invited && a.RenewalRequested && assigned.Contains(a.LocationId))
+                .AsTracking().SingleOrDefaultAsync(token);
+            if (account == null || !await Eligible(db, account.LocationId).AnyAsync(l => l.ContactId == contactId, token))
+                return Results.NotFound();
+
+            var link = OrderingInvitations.Prepare(account, clock.GetUtcNow());
+            account.EmailSent = false;
+            account.Revision++;
+            try { await db.SaveChangesAsync(token); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            try { await mail.SendAsync(account.Email, link, token); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+            account.EmailSent = true;
+            account.RenewalRequested = false;
+            account.Revision++;
+            try { await db.SaveChangesAsync(token); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.Ok(new { account.ContactId });
+        });
     }
+
+    private static IQueryable<int> RenewalLocations(OrderingDbContext db, bool manager, string actor) =>
+        db.OwnersNow().Where(owner => manager ? owner.RepId == null : owner.RepId == actor)
+            .Select(owner => owner.Location.Id);
 
     private static IQueryable<LocationContact> Eligible(OrderingDbContext db, int locationId) =>
         db.LocationContacts.AsNoTracking().Where(l => l.LocationId == locationId &&

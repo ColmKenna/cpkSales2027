@@ -1,0 +1,43 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.Features.SelfService;
+
+internal sealed record BuyerLocation(int Id, string Name, string Town, int? ChainId, DateOnly? ClosedThrough);
+internal sealed record BuyerChain(int Id, string Name, int BranchCount);
+
+internal static class BuyerLocations
+{
+    // Do not infer access from a shared customer or from a sibling branch.
+    internal static IQueryable<Location> Scope(OrderingDbContext db, CustomerAccess account)
+    {
+        var direct = db.LocationContacts.Where(link => link.ContactId == account.ContactId && link.Contact.IsActive)
+            .Select(link => link.LocationId);
+        return db.Locations.AsNoTracking().NotClosedForGood()
+            .Where(l => l.CustomerId == account.Contact.CustomerId && !l.Customer.IsProspect &&
+                (direct.Contains(l.Id) || l.MasterLocationId != null && direct.Contains(l.MasterLocationId.Value)));
+    }
+
+    internal static BuyerChain[] Chains(IReadOnlyList<BuyerLocation> places) =>
+        places.Select(l => new BuyerChain(l.Id, l.Name, places.Count(b => b.ChainId == l.Id)))
+            .Where(c => c.BranchCount >= 2).ToArray();
+
+    internal static async Task<IResult> ReadAsync(HttpContext http, OrderingDbContext db, TimeProvider clock,
+        CancellationToken token)
+    {
+        var account = await CustomerAuthentication.CurrentAsync(http, db, clock, token);
+        if (account == null)
+            return Results.Unauthorized();
+        var today = BusinessCalendar.DayOf(clock.GetUtcNow());
+        var direct = db.LocationContacts.Where(l => l.ContactId == account.ContactId).Select(l => l.LocationId);
+        var locations = await Scope(db, account).OrderBy(l => l.Name).ThenBy(l => l.Town.Name).ThenBy(l => l.Id)
+            .Select(l => new BuyerLocation(l.Id, l.Name, l.Town.Name,
+                l.MasterLocationId != null && direct.Contains(l.MasterLocationId.Value) ? l.MasterLocationId : null,
+                db.TemporaryClosures.Where(c => c.LocationId == l.Id && c.StartsOn <= today && c.EndsOn >= today)
+                    .Select(c => (DateOnly?)c.EndsOn).FirstOrDefault()))
+            .ToArrayAsync(token);
+        return Results.Ok(new { account.ContactId, account.Contact.Name, locations, chains = Chains(locations) });
+    }
+}
