@@ -30,6 +30,10 @@
         <p><strong>Reason:</strong> @reason</p>
     }
     <partial name="_Contact" model="placed.Contact" />
+    @if (!isConfirming && (order.OwnLines.Length > 0 || placed.NotSupplied.Length > 0))
+    {
+        <p><a class="btn btn-secondary" asp-page="./Repeat" asp-route-orderId="@placed.Id">Repeat this order</a></p>
+    }
     @if (placed.CanCancel && !isConfirming)
     {
         <p><a class="btn btn-secondary" asp-page="./PlacedOrder" asp-route-orderId="@placed.Id" asp-route-confirm="true">Cancel order</a></p>
