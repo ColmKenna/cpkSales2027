@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227121751_CoverLocationHistoryQueries")]
-partial class _20261227121751_CoverLocationHistoryQueries
+[Migration("20261227130926_CoverLocationHistoryQueries")]
+partial class _20261227130926_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1888,6 +1888,26 @@ partial class _20261227121751_CoverLocationHistoryQueries
                 b.ToTable("ProspectSusceptibilityRatings");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId", "MasterLocationId");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("BuyerStartRanges");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.Property<Guid>("ProductId")
@@ -2856,11 +2876,13 @@ partial class _20261227121751_CoverLocationHistoryQueries
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
+
                 b.Property<int>("MasterLocationId")
                     .HasColumnType("int");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2874,12 +2896,22 @@ partial class _20261227121751_CoverLocationHistoryQueries
 
                 b.HasKey("Id");
 
+                b.HasIndex("CustomerContactId");
+
                 b.HasIndex("RepId");
 
-                b.HasIndex("MasterLocationId", "RepId")
-                    .IsUnique();
+                b.HasIndex("MasterLocationId", "CustomerContactId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL");
 
-                b.ToTable("MultiBranchOrders");
+                b.HasIndex("MasterLocationId", "RepId")
+                    .IsUnique()
+                    .HasFilter("RepId IS NOT NULL");
+
+                b.ToTable("MultiBranchOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_MultiBranchOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderAdjustment", b =>
@@ -4242,6 +4274,27 @@ partial class _20261227121751_CoverLocationHistoryQueries
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                    .WithMany()
+                    .HasForeignKey("ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4660,6 +4713,11 @@ partial class _20261227121751_CoverLocationHistoryQueries
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
                     .WithMany()
                     .HasForeignKey("MasterLocationId")
@@ -4669,8 +4727,9 @@ partial class _20261227121751_CoverLocationHistoryQueries
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("MasterLocation");
 

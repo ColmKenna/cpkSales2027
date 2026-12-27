@@ -6,7 +6,9 @@ using Sales.Api.Features.Visits;
 namespace Sales.Api.Features.SelfService;
 
 internal sealed record BuyerLocation(int Id, string Name, string Town, int? ChainId, DateOnly? ClosedThrough);
-internal sealed record BuyerChain(int Id, string Name, int BranchCount);
+
+/// <param name="IsOrderStarted">Whether the buyer has an order for several of its branches to go on with.</param>
+internal sealed record BuyerChain(int Id, string Name, int BranchCount, bool IsOrderStarted = false);
 
 internal static class BuyerLocations
 {
@@ -18,6 +20,17 @@ internal static class BuyerLocations
         return db.Locations.AsNoTracking().NotClosedForGood()
             .Where(l => l.CustomerId == account.Contact.CustomerId && !l.Customer.IsProspect &&
                 (direct.Contains(l.Id) || l.MasterLocationId != null && direct.Contains(l.MasterLocationId.Value)));
+    }
+
+    /// <summary>
+    ///     The branches that a buyer may order for at a Master Location. There are none unless they are linked to the Master
+    ///     Location itself and it is open.
+    /// </summary>
+    internal static IQueryable<Location> Branches(OrderingDbContext db, CustomerAccess account, int masterLocationId)
+    {
+        IQueryable<Location> scope = Scope(db, account);
+        return scope.Where(l => l.MasterLocationId == masterLocationId && scope.Any(master => master.Id == masterLocationId) &&
+            db.LocationContacts.Any(link => link.ContactId == account.ContactId && link.LocationId == masterLocationId));
     }
 
     internal static BuyerChain[] Chains(IReadOnlyList<BuyerLocation> places) =>
@@ -38,6 +51,10 @@ internal static class BuyerLocations
                 db.TemporaryClosures.Where(c => c.LocationId == l.Id && c.StartsOn <= today && c.EndsOn >= today)
                     .Select(c => (DateOnly?)c.EndsOn).FirstOrDefault()))
             .ToArrayAsync(token);
-        return Results.Ok(new { account.ContactId, account.Contact.Name, locations, chains = Chains(locations) });
+        int[] started = await db.MultiBranchOrders.Where(o => o.CustomerContactId == account.ContactId)
+            .Select(o => o.MasterLocationId).ToArrayAsync(token);
+        BuyerChain[] chains =
+            [.. Chains(locations).Select(chain => chain with { IsOrderStarted = started.Contains(chain.Id) })];
+        return Results.Ok(new { account.ContactId, account.Contact.Name, locations, chains });
     }
 }
