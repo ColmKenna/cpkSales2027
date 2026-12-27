@@ -28,6 +28,7 @@ internal static class RepTargetEndpoints
         services.AddScoped<LocationTargetStore>();
         services.AddScoped<RepPerformanceStore>();
         services.AddScoped<TeamPerformanceStore>();
+        services.AddScoped<LargeBaselineStore>();
         return services;
     }
 
