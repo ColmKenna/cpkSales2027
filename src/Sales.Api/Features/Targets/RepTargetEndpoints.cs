@@ -61,7 +61,8 @@ internal static class RepTargetEndpoints
         RepTargetStore store,
         TeamPerformanceStore performance,
         CancellationToken cancellationToken,
-        bool everywhere = false)
+        bool everywhere = false,
+        bool captured = false)
     {
         if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
             return error!;
@@ -71,7 +72,7 @@ internal static class RepTargetEndpoints
 
         RepTargetSheet sheet = await store.ReadSheetAsync(
             context.GetStaffMember().Id, reps, parsed, everywhere, cancellationToken);
-        return Results.Ok(await performance.ReadAsync(sheet, cancellationToken));
+        return Results.Ok(await performance.ReadAsync(sheet, cancellationToken, captured));
     }
 
     private static async Task<IResult> GetRepsAsync(
