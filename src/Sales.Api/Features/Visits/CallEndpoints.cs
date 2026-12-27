@@ -273,7 +273,7 @@ internal static class CallEndpoints
             : Results.Ok(await store.SearchAsync(
                 user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, pages ?? 1, excludeUnavailable,
                 await FindPricedLocationAsync(locationId, user, orders, cancellationToken), separateAgreed,
-                cancellationToken));
+                cancellationToken: cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

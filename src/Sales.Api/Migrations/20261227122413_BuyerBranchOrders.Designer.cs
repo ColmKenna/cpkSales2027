@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227121704_CoverRepOwnedLocations")]
-partial class _20261227121704_CoverRepOwnedLocations
+[Migration("20261227122413_BuyerBranchOrders")]
+partial class _20261227122413_BuyerBranchOrders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -761,10 +761,7 @@ partial class _20261227121704_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -1023,16 +1020,14 @@ partial class _20261227121704_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -1891,6 +1886,26 @@ partial class _20261227121704_CoverRepOwnedLocations
                 b.HasIndex("ProspectId");
 
                 b.ToTable("ProspectSusceptibilityRatings");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId", "MasterLocationId");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("BuyerStartRanges");
             });
 
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
@@ -2857,11 +2872,13 @@ partial class _20261227121704_CoverRepOwnedLocations
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
+
                 b.Property<int>("MasterLocationId")
                     .HasColumnType("int");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2875,12 +2892,22 @@ partial class _20261227121704_CoverRepOwnedLocations
 
                 b.HasKey("Id");
 
+                b.HasIndex("CustomerContactId");
+
                 b.HasIndex("RepId");
 
-                b.HasIndex("MasterLocationId", "RepId")
-                    .IsUnique();
+                b.HasIndex("MasterLocationId", "CustomerContactId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL");
 
-                b.ToTable("MultiBranchOrders");
+                b.HasIndex("MasterLocationId", "RepId")
+                    .IsUnique()
+                    .HasFilter("RepId IS NOT NULL");
+
+                b.ToTable("MultiBranchOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_MultiBranchOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderAdjustment", b =>
@@ -4243,6 +4270,27 @@ partial class _20261227121704_CoverRepOwnedLocations
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                    .WithMany()
+                    .HasForeignKey("ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4661,6 +4709,11 @@ partial class _20261227121704_CoverRepOwnedLocations
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
                     .WithMany()
                     .HasForeignKey("MasterLocationId")
@@ -4670,8 +4723,9 @@ partial class _20261227121704_CoverRepOwnedLocations
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("MasterLocation");
 

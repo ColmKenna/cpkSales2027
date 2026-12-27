@@ -99,9 +99,12 @@ internal sealed class ChainStore(
     ///     Lists the branches that are not closed for good. All of them are read, not a page, because these are one chain's
     ///     shops.
     /// </summary>
-    /// <param name="repId">The reader. The caller knows that they may work at the Master Location.</param>
+    /// <param name="repId">
+    ///     The reader. The caller knows that they may work at the Master Location. Null for a customer's buyer, who is not
+    ///     told which rep has a branch.
+    /// </param>
     public async Task<IReadOnlyList<ChainBranch>> ReadBranchesAsync(
-        int masterLocationId, string repId, CancellationToken cancellationToken = default)
+        int masterLocationId, string? repId, CancellationToken cancellationToken = default)
     {
         DateOnly today = calendar.Today;
         IQueryable<Location> open = db.Locations.AsNoTracking()
@@ -120,6 +123,9 @@ internal sealed class ChainStore(
                     .FirstOrDefault()
             })
             .ToListAsync(cancellationToken);
+        if (repId is null)
+            return [.. rows.Select(row => new ChainBranch(row.Id, row.Name, row.Town, row.Closure, null, false, false))];
+
         var owners = await db.OwnersNow()
             .Where(owner => open.Any(l => l.Id == owner.Location.Id))
             .Join(db.Reps, owner => owner.RepId, rep => rep.Id, (owner, rep) => new

@@ -279,13 +279,37 @@ internal sealed class DraftOrderStore(
                 return (DraftOrderStatus.Closed, null);
         }
 
-        LocationOrderState state = order?.State ?? LocationOrderState.Draft;
         bool isAssigned = repId is not null && await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         bool canDraft = order is null
             ? await CanDraftAsync(locationId, taker, cancellationToken)
             : await CanChangeDraftAsync(order.Id, taker, cancellationToken);
-        if (order is null && !canDraft)
-            return (DraftOrderStatus.Closed, null);
+        return order is null && !canDraft
+            ? (DraftOrderStatus.Closed, null)
+            : (DraftOrderStatus.Done, await DescribeAsync(locationId, taker, order, isAssigned, canDraft, cancellationToken));
+    }
+
+    /// <summary>
+    ///     Describes a draft that a buyer would have at a location, without saving it. The caller knows that they may order
+    ///     there.
+    /// </summary>
+    public Task<DraftOrder> PreviewAsync(
+        LocationOrder order, CustomerAccess buyer, CancellationToken cancellationToken = default) =>
+        DescribeAsync(
+            order.LocationId, OrderTaker.From(buyer), order, isAssigned: false, canDraft: true, cancellationToken);
+
+    /// <param name="order">Null for an order that is not started.</param>
+    /// <param name="isAssigned">Whether the location is the rep's now.</param>
+    /// <param name="canDraft">Whether the taker can change the order while it is a draft.</param>
+    private async Task<DraftOrder> DescribeAsync(
+        int locationId,
+        OrderTaker taker,
+        LocationOrder? order,
+        bool isAssigned,
+        bool canDraft,
+        CancellationToken cancellationToken)
+    {
+        string? repId = taker.RepId;
+        LocationOrderState state = order?.State ?? LocationOrderState.Draft;
 
         // An order taken without a call carries on from whatever the location's latest call found. A rep who
         // no longer has the location sees only their own calls there, and a buyer sees none.
@@ -345,7 +369,7 @@ internal sealed class DraftOrderStore(
             : await DescribeOffersAsync(earned, repId, cancellationToken);
         Dictionary<(Guid, UnitOfMeasure), decimal> usual = isAssigned
             ? await ReadUsualQuantitiesAsync(
-                locationId, orderId, [.. lines.Where(IsPaid).Select(line => line.ProductId)], cancellationToken)
+                locationId, order?.Id, [.. lines.Where(IsPaid).Select(line => line.ProductId)], cancellationToken)
             : [];
         ILookup<Guid, Guid> replacements = (order?.Replacements ?? []).ToLookup(r => r.ProductId, r => r.ReplacementId);
         HashSet<Guid> removed = [.. (order?.RemovedLines ?? []).Select(line => line.ProductId)];
@@ -375,7 +399,7 @@ internal sealed class DraftOrderStore(
                 .SingleAsync(cancellationToken);
         }
 
-        return (DraftOrderStatus.Done, new DraftOrder(
+        return new DraftOrder(
             order?.Id,
             state,
             canEdit,
@@ -415,7 +439,7 @@ internal sealed class DraftOrderStore(
             FreeRemaining = freeRemaining,
             Offers = offers,
             WithinReach = withinReach
-        });
+        };
 
         DraftOrderLine Describe(LocationOrderLine line, RepProduct? product)
         {
@@ -792,65 +816,82 @@ internal sealed class DraftOrderStore(
         IReadOnlyCollection<ReviewedLine> reviewed,
         IReadOnlyCollection<ReviewedOffer>? reviewedOffers = null,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, async order =>
-        {
-            Guid[] productIds = [.. order.Lines.Select(line => line.ProductId).Distinct()];
-            Dictionary<Guid, RepProduct> sold = (await products.ReadAtAsync(locationId, taker.RepId, productIds, cancellationToken))
-                .ToDictionary(product => product.Id);
-            if (sold.Count != productIds.Length)
-                return DraftOrderStatus.ProductUnavailable;
-
-            // A buyer has agreed nothing with a rep yet, so there is no reason to let them buy what is off sale.
-            if (taker.Buyer is not null && sold.Values.Any(product => !product.IsOrderable))
-                return DraftOrderStatus.ProductUnavailable;
-            if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
-                return DraftOrderStatus.Changed;
-
-            IReadOnlyList<OrderOffer> offers =
-                [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)];
-            if (!(reviewedOffers ?? []).ToHashSet().SetEquals(offers.Select(offer =>
-                    new ReviewedOffer(offer.Promotion.Id, offer.Quantity, offer.Discount))))
-                return DraftOrderStatus.Changed;
-
-            // An offer takes no other discount, so a lower price from the rep ends here.
-            HashSet<Guid> inOffer = [.. offers.SelectMany(offer => offer.ProductIds)];
-            foreach (LocationOrderLine line in order.Lines.Where(line => IsPaid(line) && inOffer.Contains(line.ProductId)))
-                ClearOverride(line);
-
-            decimal discountPercent = await ReadDiscountPercentAsync(taker.RepId, cancellationToken);
-            if (order.Lines.Any(line =>
-                    line.OverridePrice < DiscountAllowance.FloorFor(Resolve(line), discountPercent)))
-                return DraftOrderStatus.Changed;
-            if (!reviewed.ToHashSet().SetEquals(order.Lines.Select(line => new ReviewedLine(
-                    line.ProductId, line.Quantity, LowerOf(line.OverridePrice, Resolve(line))!.Value))))
-                return DraftOrderStatus.Changed;
-
-            foreach (LocationOrderLine line in order.Lines)
-            {
-                decimal price = Resolve(line);
-                if (line.OverridePrice < price)
-                    (line.UnitPrice, line.PriceBeforeOverride) = (line.OverridePrice, price);
-                else
-                {
-                    line.UnitPrice = price;
-                    ClearOverride(line);
-                }
-            }
-
-            FixOffers(order, offers);
-            order.State = LocationOrderState.Pending;
-            order.SubmittedAtUtc = timeProvider.GetUtcNow();
-
-            // A buyer can leave products in an order for weeks, and buys them only by placing it.
-            if (taker.Buyer is not null)
-                order.CapturedAtUtc = order.SubmittedAtUtc.Value;
-            return DraftOrderStatus.Done;
-
-            decimal Resolve(LocationOrderLine line) =>
-                line.IsFree ? 0m : sold[line.ProductId].PriceAt(line.Quantity);
-        }, cancellationToken, order => order.State != LocationOrderState.Cancelled && reviewed.ToHashSet().SetEquals(order.Lines
+        ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, order => FixAsync(
+            order,
+            taker,
+            (lines, offers) => reviewed.ToHashSet().SetEquals(lines) && (reviewedOffers ?? []).ToHashSet().SetEquals(offers),
+            cancellationToken), cancellationToken, order => order.State != LocationOrderState.Cancelled && reviewed.ToHashSet().SetEquals(order.Lines
             .Where(line => line is { UnitPrice: not null, IsReward: false })
             .Select(line => new ReviewedLine(line.ProductId, line.Quantity, line.UnitPrice!.Value))));
+
+    /// <summary>
+    ///     Submits a draft without saving it: fixes its prices, units and offers and makes it pending. Unless it is Done,
+    ///     the order must not be saved.
+    /// </summary>
+    /// <param name="isReviewed">
+    ///     Tells whether these lines, without the free rewards of offers, and these offers are what the taker reviewed.
+    /// </param>
+    public async Task<DraftOrderStatus> FixAsync(
+        LocationOrder order,
+        OrderTaker taker,
+        Func<IReadOnlyList<ReviewedLine>, IReadOnlyList<ReviewedOffer>, bool> isReviewed,
+        CancellationToken cancellationToken = default)
+    {
+        Guid[] productIds = [.. order.Lines.Select(line => line.ProductId).Distinct()];
+        Dictionary<Guid, RepProduct> sold =
+            (await products.ReadAtAsync(order.LocationId, taker.RepId, productIds, cancellationToken))
+            .ToDictionary(product => product.Id);
+        if (sold.Count != productIds.Length)
+            return DraftOrderStatus.ProductUnavailable;
+
+        // A buyer has agreed nothing with a rep yet, so there is no reason to let them buy what is off sale.
+        if (taker.Buyer is not null && sold.Values.Any(product => !product.IsOrderable))
+            return DraftOrderStatus.ProductUnavailable;
+        if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
+            return DraftOrderStatus.Changed;
+
+        IReadOnlyList<OrderOffer> offers =
+            [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)];
+
+        // An offer takes no other discount, so a lower price from the rep ends here.
+        HashSet<Guid> inOffer = [.. offers.SelectMany(offer => offer.ProductIds)];
+        foreach (LocationOrderLine line in order.Lines.Where(line => IsPaid(line) && inOffer.Contains(line.ProductId)))
+            ClearOverride(line);
+
+        decimal discountPercent = await ReadDiscountPercentAsync(taker.RepId, cancellationToken);
+        if (order.Lines.Any(line => line.OverridePrice < DiscountAllowance.FloorFor(Resolve(line), discountPercent)))
+            return DraftOrderStatus.Changed;
+        if (!isReviewed(
+                [
+                    .. order.Lines.Select(line => new ReviewedLine(
+                        line.ProductId, line.Quantity, LowerOf(line.OverridePrice, Resolve(line))!.Value))
+                ],
+                [.. offers.Select(offer => new ReviewedOffer(offer.Promotion.Id, offer.Quantity, offer.Discount))]))
+            return DraftOrderStatus.Changed;
+
+        foreach (LocationOrderLine line in order.Lines)
+        {
+            decimal price = Resolve(line);
+            if (line.OverridePrice < price)
+                (line.UnitPrice, line.PriceBeforeOverride) = (line.OverridePrice, price);
+            else
+            {
+                line.UnitPrice = price;
+                ClearOverride(line);
+            }
+        }
+
+        FixOffers(order, offers);
+        order.State = LocationOrderState.Pending;
+        order.SubmittedAtUtc = timeProvider.GetUtcNow();
+
+        // A buyer can leave products in an order for weeks, and buys them only by placing it.
+        if (taker.Buyer is not null)
+            order.CapturedAtUtc = order.SubmittedAtUtc.Value;
+        return DraftOrderStatus.Done;
+
+        decimal Resolve(LocationOrderLine line) => line.IsFree ? 0m : sold[line.ProductId].PriceAt(line.Quantity);
+    }
 
     /// <summary>Cancels a submitted order that is not accepted yet. Cancelling it again changes nothing.</summary>
     public Task<DraftOrderResult> CancelAsync(
