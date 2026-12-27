@@ -63,7 +63,7 @@ internal static class HeadOfficeOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Note?.Trim() is not { Length: > 0 and <= CallLimits.MaxHoldNoteLength } note)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(HoldOrder.Note), $"Enter a hold note of up to {CallLimits.MaxHoldNoteLength} characters.");
 
         return await store.HoldAsync(orderId, user.FindFirstValue("sub")!, request.Revision, note, cancellationToken) switch
@@ -95,7 +95,7 @@ internal static class HeadOfficeOrderEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Reason?.Trim() is not { Length: > 0 and <= CallLimits.MaxRejectionReasonLength } reason)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(RejectOrder.Reason),
                 $"Enter a reason of up to {CallLimits.MaxRejectionReasonLength} characters.");
 

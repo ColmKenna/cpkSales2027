@@ -197,7 +197,7 @@ internal static class DraftOrderEndpoints
     {
         string? note = request.IsFlagged && !string.IsNullOrWhiteSpace(request.Note) ? request.Note.Trim() : null;
         if (note?.Length > CallLimits.MaxOrderFlagNoteLength)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(SetFlag.Note), $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
 
         return Describe(await store.SetFlagAsync(
