@@ -48,6 +48,6 @@ public sealed record SplitReview(int Id, string Seen, DateTimeOffset CutOffAt, B
 public sealed record PlacedBranchOrder(int Id, string Branch, string Town);
 
 /// <summary>The orders that were placed together.</summary>
-public sealed record PlacedSplit(int Id, DateTimeOffset CutOffAt, PlacedBranchOrder[] Orders);
+public sealed record PlacedSplit(int Id, DateTimeOffset CutOffAt, PlacedBranchOrder[] Orders, CompanyContact Contact);
 
 internal sealed record ChangedBranchOrder(int LocationId);

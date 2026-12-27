@@ -20,6 +20,9 @@ public sealed class IndexModel(BuyerClient api) : BuyerPageModel(api)
 
     public BuyerLocation? Selected { get; private set; }
 
+    /// <summary>The orders that are not processed yet: those for the selected location, or all of them without one.</summary>
+    public WaitingOrder[] Waiting { get; private set; } = [];
+
     public async Task<IActionResult> OnGetAsync(int? locationId)
     {
         Account = await Api.SendAsync<BuyerAccount>(HttpContext, "account");
@@ -31,6 +34,11 @@ public sealed class IndexModel(BuyerClient api) : BuyerPageModel(api)
             ? Account.Locations[0] : Account.Locations.SingleOrDefault(l => l.Id == locationId);
         if (locationId != null && Selected == null)
             return NotFound();
+        Waiting =
+        [
+            .. (await Api.SendAsync<WaitingOrder[]>(HttpContext, "orders/waiting") ?? [])
+                .Where(order => Selected == null || order.LocationId == Selected.Id)
+        ];
         if (Selected != null)
         {
             if (Search?.Length > 120 || Number is < 1 or > 100000)

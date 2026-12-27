@@ -18,8 +18,13 @@ public sealed record BuyerOrderLine(
 {
     public string QuantityText => Units.Describe(Quantity, Unit);
 
-    /// <summary>What the line costs, or null when today's price is for another unit than the quantity.</summary>
-    public decimal? Total => UnitPrice is { } price && Product?.Measure.Unit == Unit ? Quantities.Cost(Quantity, price) : null;
+    /// <summary>
+    ///     What the line costs, or null when today's price is for another unit than the quantity. A placed order has a fixed
+    ///     price also for a product that is not offered online any more.
+    /// </summary>
+    public decimal? Total => UnitPrice is { } price && (Product is null || Product.Measure.Unit == Unit)
+        ? Quantities.Cost(Quantity, price)
+        : null;
 
     /// <summary>Why the order can't be placed with this line, or null when it can.</summary>
     public string? Problem => IsReward ? null
@@ -29,7 +34,7 @@ public sealed record BuyerOrderLine(
         : null;
 
     /// <summary>What to gain by ordering a little more, or null.</summary>
-    internal BreakPrompt? Prompt => Total is null || IsReward ? null : BreakPrompt.Find(Product!.Priced, Quantity);
+    internal BreakPrompt? Prompt => Total is null || IsReward || Product is null ? null : BreakPrompt.Find(Product.Priced, Quantity);
 }
 
 /// <summary>The order that a buyer is building for a location. Id is null until it has a product.</summary>

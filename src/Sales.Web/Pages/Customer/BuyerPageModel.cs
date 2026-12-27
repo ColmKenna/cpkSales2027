@@ -35,7 +35,7 @@ public abstract class BuyerPageModel(BuyerClient api) : PageModel
             HttpContext, $"locations/{locationId}/order/lines/{productId}/removal", new { }),
         "The product was removed from your order.");
 
-    private IActionResult? Report(BuyerReply<ChangedOrderDto> reply, string done)
+    private protected IActionResult? Report(BuyerReply<ChangedOrderDto> reply, string done)
     {
         if (reply.Value is { } changed)
         {
