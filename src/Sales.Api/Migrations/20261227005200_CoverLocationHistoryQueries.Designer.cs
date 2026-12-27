@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226234218_CoverLocationHistoryQueries")]
-partial class _20261226234218_CoverLocationHistoryQueries
+[Migration("20261227005200_CoverLocationHistoryQueries")]
+partial class _20261227005200_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2536,6 +2536,11 @@ partial class _20261226234218_CoverLocationHistoryQueries
                 b.Property<DateTime?>("AcceptedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<string>("AttributedRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<int?>("CallId")
                     .HasColumnType("int");
 
@@ -2606,6 +2611,8 @@ partial class _20261226234218_CoverLocationHistoryQueries
 
                 b.HasKey("Id");
 
+                b.HasIndex("AttributedRepId");
+
                 b.HasIndex("CallId");
 
                 b.HasIndex("HeldAtUtc")
@@ -2625,6 +2632,8 @@ partial class _20261226234218_CoverLocationHistoryQueries
                 var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById" });
+
+                b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
                 b.ToTable("LocationOrders");
             });
@@ -4448,6 +4457,11 @@ partial class _20261226234218_CoverLocationHistoryQueries
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "AttributedRep")
+                    .WithMany()
+                    .HasForeignKey("AttributedRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
                     .WithMany("Orders")
                     .HasForeignKey("CallId")
@@ -4469,6 +4483,8 @@ partial class _20261226234218_CoverLocationHistoryQueries
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
 

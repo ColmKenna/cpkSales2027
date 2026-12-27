@@ -257,6 +257,92 @@ public sealed class CoverageStoreTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Should_CheckCurrentOwnershipWithMostSpecificPrecedence_When_AssignmentsOverlap()
+    {
+        PlaceKey shop = (await AddLocationsAsync(_rathdrum, 1))[0];
+        Assert.False(await _store.OwnsAsync(shop.Id, Colm.Id));
+        Assert.False(await _store.OwnsAsync(int.MaxValue, Colm.Id));
+
+        await AssignAsync(_leinster, Colm);
+        Assert.True(await _store.OwnsAsync(shop.Id, Colm.Id));
+
+        await AssignAsync(_wicklow, Aoife);
+        Assert.False(await _store.OwnsAsync(shop.Id, Colm.Id));
+        Assert.True(await _store.OwnsAsync(shop.Id, Aoife.Id));
+
+        await AssignAsync(_rathdrum, Brian);
+        Assert.False(await _store.OwnsAsync(shop.Id, Aoife.Id));
+        Assert.True(await _store.OwnsAsync(shop.Id, Brian.Id));
+
+        await AssignAsync(shop, Colm);
+        Assert.False(await _store.OwnsAsync(shop.Id, Brian.Id));
+        Assert.True(await _store.OwnsAsync(shop.Id, Colm.Id));
+
+        // Replacing the location assignment makes Colm a former owner, not current.
+        await AssignAsync(shop, Aoife);
+        Assert.False(await _store.OwnsAsync(shop.Id, Colm.Id));
+        Assert.True(await _store.OwnsAsync(shop.Id, Aoife.Id));
+
+        var capture = new SqlCaptureInterceptor();
+        await using OrderingDbContext observed = _database.CreateContext(capture);
+        Assert.True(await StoreOn(observed).OwnsAsync(shop.Id, Aoife.Id));
+        string sql = Assert.Single(capture.Commands);
+        Assert.Contains("EndedAtUtc", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("IS NULL", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Should_DistinguishCurrentFormerOverriddenFormerAndNever_When_ReadingOwnership()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero));
+        CoverageStore store = StoreOn(_db, clock);
+        PlaceKey shop = (await AddLocationsAsync(_rathdrum, 1))[0];
+
+        // Day 1: Colm owns Wicklow county -> owns shop.
+        await AssignWithClockAsync(store, _wicklow, Colm);
+        // Day 2: Aoife takes Rathdrum town -> Colm's county assignment is still active, but Colm is now Former for shop.
+        clock.Advance(TimeSpan.FromDays(1));
+        await AssignWithClockAsync(store, _rathdrum, Aoife);
+        // Day 3: Brian takes Leinster region -> always shadowed by Rathdrum town, so Brian never owned shop.
+        clock.Advance(TimeSpan.FromDays(1));
+        await AssignWithClockAsync(store, _leinster, Brian);
+        // Day 4: Brian's region assignment is replaced -> still overridden-former (Never) for shop.
+        clock.Advance(TimeSpan.FromDays(1));
+        await AssignWithClockAsync(store, _leinster, Colm);
+
+        var capture = new SqlCaptureInterceptor();
+        await using OrderingDbContext observed = _database.CreateContext(capture);
+        CoverageStore observedStore = StoreOn(observed, clock);
+
+        // Current owner returns in a single current-only query without reading assignment history.
+        Assert.Equal(RepOwnership.Current, await observedStore.ReadOwnershipAsync(shop.Id, Aoife.Id));
+        string currentSql = Assert.Single(capture.Commands);
+        Assert.Contains("EndedAtUtc", currentSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("IS NULL", currentSql, StringComparison.OrdinalIgnoreCase);
+
+        // Former owner via overridden ancestor assignment.
+        Assert.Equal(RepOwnership.Former, await observedStore.ReadOwnershipAsync(shop.Id, Colm.Id));
+        // Overridden-former owner (had region assignment, but town was always assigned to Aoife).
+        Assert.Equal(RepOwnership.Never, await observedStore.ReadOwnershipAsync(shop.Id, Brian.Id));
+
+        // Unrelated rep short-circuits after the current check, location/town-move lookups, and RepId check without loading full place history.
+        capture.Commands.Clear();
+        Assert.Equal(RepOwnership.Never, await observedStore.ReadOwnershipAsync(shop.Id, "rep-never"));
+        Assert.Equal(4, capture.Commands.Count);
+        Assert.Contains("RepId", capture.Commands[^1], StringComparison.OrdinalIgnoreCase);
+
+        // Missing location returns Never.
+        Assert.Equal(RepOwnership.Never, await observedStore.ReadOwnershipAsync(int.MaxValue, Aoife.Id));
+
+        static async Task AssignWithClockAsync(CoverageStore coverage, PlaceKey place, StaffMember rep)
+        {
+            AssignmentImpact impact = (await coverage.PreviewAsync(place, rep.Id))!;
+            Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+                place, rep, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        }
+    }
+
     private static string? Describe(EffectiveOwner? owner) =>
         owner is null ? null : $"{owner.RepName} via {owner.ViaName}";
 

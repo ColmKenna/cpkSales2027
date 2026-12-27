@@ -8,7 +8,7 @@
 }
 
 <nav class="path" aria-label="Breadcrumb">
-    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./Visits">Visit planning</a>
     <a asp-page="./Territories" asp-all-route-data="@TerritoriesModel.RouteTo([])"
        aria-current="@(path.Length == 0 ? "page" : null)">Territories</a>
     @for (int i = 0; i < path.Length; i++)
