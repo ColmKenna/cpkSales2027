@@ -69,6 +69,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<LocationType> LocationTypes => Set<LocationType>();
     public DbSet<ContactType> ContactTypes => Set<ContactType>();
+    public DbSet<CustomerAccess> CustomerAccesses => Set<CustomerAccess>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<LocationContact> LocationContacts => Set<LocationContact>();
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
@@ -113,6 +114,22 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<CustomerAccess>(access =>
+        {
+            access.HasKey(a => a.ContactId);
+            access.Property(a => a.ContactId).ValueGeneratedNever();
+            access.HasOne(a => a.Contact).WithOne().HasForeignKey<CustomerAccess>(a => a.ContactId).OnDelete(DeleteBehavior.Restrict);
+            access.HasOne(a => a.Location).WithMany().HasForeignKey(a => a.LocationId).OnDelete(DeleteBehavior.Restrict);
+            access.Property(a => a.Email).HasMaxLength(254);
+            UseCaseSensitiveCollation(access.Property(a => a.RequestedBy).HasMaxLength(Order.MaxSubjectIdLength));
+            access.Property(a => a.RequestedAtUtc).HasConversion(UtcDateTime);
+            access.Property(a => a.ExpiresAtUtc).HasConversion(UtcDateTime);
+            access.Property(a => a.DecisionReason).HasMaxLength(500);
+            access.Property(a => a.InvitationHash).HasMaxLength(64);
+            access.Property(a => a.Revision).IsConcurrencyToken();
+            access.HasIndex(a => new { a.State, a.RequestedBy });
+        });
+
         modelBuilder.Entity<Region>(region =>
         {
             region.Property(r => r.Name).HasMaxLength(GeographyLevel.MaxNameLength);

@@ -1,0 +1,19 @@
+@page "/manager/online-ordering"
+@model Sales.Web.Pages.Staff.Manager.CustomerRequestsModel
+@{
+    ViewData["Title"] = "Customer requests";
+}
+<nav class="path" aria-label="Breadcrumb"><a asp-page="./Visits">Visit planning</a></nav>
+<h1>Customer requests</h1>
+@if (Model.Requests.Length == 0)
+{
+    <p>No requests awaiting approval.</p>
+}
+@foreach (var row in Model.Requests)
+{
+    <section class="card">
+        <h2>@row.Name</h2>
+        <p>@row.Location · @row.Email</p>
+        <p>Awaiting approval</p>
+    </section>
+}

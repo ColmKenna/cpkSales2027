@@ -246,6 +246,71 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         Assert.Equal(new TeamActual(Aoife.Id, 300m, 3m), Assert.Single(team.Actuals));
     }
 
+    [Fact]
+    public async Task CapturesIncludeSpecialistSalesWithoutMovingBranchCredit()
+    {
+        var calendar = new BusinessCalendar(_clock);
+        var targets = new RepTargetStore(_db, new TargetRepFilter(_db, new ManagedAreaStore(_db)),
+            new RepStore(_db), calendar, _clock);
+        var sheet = await targets.ReadSheetAsync(Fiona, [Aoife, Colm], null, true);
+        var now = _clock.GetUtcNow();
+        var customer = await _db.Locations.Where(l => l.Id == _aoifeBranch).Select(l => l.CustomerId).SingleAsync();
+        _db.SpecialistAssignments.Add(new SpecialistAssignment
+        {
+            RepId = Colm.Id, AssignedById = Fiona, AssignedAtUtc = now.AddDays(-1),
+            Groups = [new SpecialistScopeGroup { CustomerId = customer }]
+        });
+        await _db.SaveChangesAsync();
+        await AddOrderAsync(_aoifeBranch, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 3m, 100m, false), attributedTo: Aoife.Id);
+        var store = new TeamPerformanceStore(_db, calendar);
+        Assert.Empty((await store.ReadAsync(sheet)).Captures);
+        var team = await store.ReadAsync(sheet, captured: true);
+        Assert.Equal(Aoife.Id, Assert.Single(team.Actuals).RepId);
+        var order = Assert.Single(team.Captures);
+        Assert.Equal((Colm.Id, "Specialist", 300m, 3m), (order.RepId, order.Role, order.Value, order.Units));
+    }
+
+    [Fact]
+    public async Task BaselinesPreferLocationThenOwnerRangeThenSameLocationLastYear()
+    {
+        var at = new DateTimeOffset(2026, 9, 30, 23, 30, 0, TimeSpan.Zero);
+        _db.LocationTargets.Add(new LocationTarget
+        {
+            LocationId = _shopLow, Year = 2026, PeriodNumber = 10, PeriodKind = TargetPeriodKind.Month,
+            ValueTarget = 1000m, UpdatedById = Fiona, UpdatedAtUtc = at
+        });
+        _db.RepRangeTargets.Add(new RepRangeTarget
+        {
+            RepId = Colm.Id, RangeId = _summerRange, Year = 2026, PeriodNumber = 4,
+            PeriodKind = TargetPeriodKind.Quarter, ValueTarget = 6000m, UpdatedById = Fiona, UpdatedAtUtc = at
+        });
+        await _db.SaveChangesAsync();
+        int direct = await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Pending, at, (_sunProduct, 32, 100, false));
+        int range = await AddOrderAsync(_shopMid, Aoife.Id, LocationOrderState.Pending, at, (_sunProduct, 32, 100, false));
+        int historical = await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Held, at, (_generalProduct, 32, 100, false));
+        int none = await AddOrderAsync(_shopUntargeted, Colm.Id, LocationOrderState.Pending, at, (_generalProduct, 32, 100, false));
+        await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Accepted, at.AddYears(-1), (_generalProduct, 10, 100, false));
+        await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Pending, at.AddYears(-1), (_generalProduct, 20, 100, false));
+
+        var baselines = await new LargeBaselineStore(_db).ReadAsync([direct, range, historical, none]);
+        Assert.Equal(3, baselines.Count);
+        Assert.Equal(new DateOnly(2026, 10, 1), baselines[direct].Month);
+        Assert.Equal((BaselineSource.Location, 3.2m), (baselines[direct].Source, baselines[direct].Multiple));
+        Assert.Equal((BaselineSource.Range, 1.6m), (baselines[range].Source, baselines[range].Multiple));
+        Assert.Equal((BaselineSource.PriorYear, 3.2m), (baselines[historical].Source, baselines[historical].Multiple));
+    }
+
+    [Fact]
+    public void LargeOrderThresholdUsesUnroundedRatio()
+    {
+        var baseline = new LargeBaseline(new DateOnly(2026, 10, 1), 1000m, 3000m, BaselineSource.Location);
+        Assert.Null(HeadOfficeOrderStore.DescribeLarge(null));
+        Assert.Null(HeadOfficeOrderStore.DescribeLarge(baseline));
+        Assert.Equal("Large: 3.2× expected pace for October.",
+            HeadOfficeOrderStore.DescribeLarge(baseline with { Gross = 3200m }));
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         string capturedBy,
