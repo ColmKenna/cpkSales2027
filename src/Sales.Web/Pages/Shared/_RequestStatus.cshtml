@@ -1,0 +1,12 @@
+@model CustomerRequest
+@if (Model.RenewalRequested)
+{
+    <form method="post" asp-page-handler="Renew">
+        <input type="hidden" name="contactId" value="@Model.ContactId" />
+        <button class="btn btn-primary" type="submit">Send new invitation</button>
+    </form>
+}
+else
+{
+    <p>@(Model.DecisionReason is null ? "Awaiting approval" : $"Declined — {Model.DecisionReason}")</p>
+}

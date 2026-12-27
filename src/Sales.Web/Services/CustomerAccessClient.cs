@@ -1,7 +1,7 @@
 namespace Sales.Web.Services;
 
 public sealed record OrderingContact(int Id, string Name, bool Unavailable);
-public sealed record CustomerRequest(int ContactId, string Name, string Location, string? Email, string? DecisionReason);
+public sealed record CustomerRequest(int ContactId, string Name, string Location, string? Email, string? DecisionReason, bool RenewalRequested);
 internal sealed record SetupReceipt(int ContactId);
 
 public sealed class CustomerAccessClient(HttpClient httpClient, ILogger<CustomerAccessClient> logger)
@@ -15,6 +15,9 @@ public sealed class CustomerAccessClient(HttpClient httpClient, ILogger<Customer
 
     internal Task<ApiCallResult<OrderingContact[]>> ContactsAsync(bool manager, int locationId, CancellationToken token) =>
         _sender.GetAsync<OrderingContact[]>($"{Root(manager)}/locations/{locationId}/online-ordering", token);
+
+    internal Task<ApiCallResult<SetupReceipt>> RenewAsync(bool manager, int contactId, CancellationToken token) =>
+        _sender.PostJsonAsync<SetupReceipt>($"{Root(manager)}/online-ordering/{contactId}/renew", new { }, token);
 
     internal Task<ApiCallResult<SetupReceipt>> SetupAsync(bool manager, int locationId, int contactId, string? email,
         CancellationToken token) =>

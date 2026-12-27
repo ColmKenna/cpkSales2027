@@ -126,6 +126,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             access.Property(a => a.ExpiresAtUtc).HasConversion(UtcDateTime);
             access.Property(a => a.DecisionReason).HasMaxLength(500);
             access.Property(a => a.InvitationHash).HasMaxLength(64);
+            access.Property(a => a.SessionHash).HasMaxLength(64);
+            access.HasIndex(a => a.SessionHash);
+            access.Property(a => a.PasswordHash).HasMaxLength(512);
+            access.Property(a => a.SessionEndsUtc).HasConversion(UtcDateTime);
+            access.Property(a => a.LockedUntilUtc).HasConversion(UtcDateTime);
             access.Property(a => a.Revision).IsConcurrencyToken();
             access.HasIndex(a => new { a.State, a.RequestedBy });
         });

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227083633_CoverRepProductSearch";
+    public override string LastMigrationId => "20261227091315_CoverRepProductSearch";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -932,12 +932,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("ExpiresAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<int>("Failures")
+                    .HasColumnType("int");
+
                 b.Property<string>("InvitationHash")
                     .HasMaxLength(64)
                     .HasColumnType("nvarchar(64)");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("LockedUntilUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("PasswordHash")
+                    .HasMaxLength(512)
+                    .HasColumnType("nvarchar(512)");
+
+                b.Property<bool>("RenewalRequested")
+                    .HasColumnType("bit");
 
                 b.Property<DateTime>("RequestedAtUtc")
                     .HasColumnType("datetime2");
@@ -952,12 +965,21 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("SessionEndsUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SessionHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
                 b.Property<int>("State")
                     .HasColumnType("int");
 
                 b.HasKey("ContactId");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("SessionHash");
 
                 b.HasIndex("State", "RequestedBy");
 

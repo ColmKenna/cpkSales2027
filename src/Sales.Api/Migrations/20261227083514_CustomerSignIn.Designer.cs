@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227083633_CoverRepProductSearch")]
-partial class _20261227083633_CoverRepProductSearch
+[Migration("20261227083514_CustomerSignIn")]
+partial class _20261227083514_CustomerSignIn
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261227083633_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -930,12 +926,25 @@ partial class _20261227083633_CoverRepProductSearch
                 b.Property<DateTime?>("ExpiresAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<int>("Failures")
+                    .HasColumnType("int");
+
                 b.Property<string>("InvitationHash")
                     .HasMaxLength(64)
                     .HasColumnType("nvarchar(64)");
 
                 b.Property<int>("LocationId")
                     .HasColumnType("int");
+
+                b.Property<DateTime?>("LockedUntilUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("PasswordHash")
+                    .HasMaxLength(512)
+                    .HasColumnType("nvarchar(512)");
+
+                b.Property<bool>("RenewalRequested")
+                    .HasColumnType("bit");
 
                 b.Property<DateTime>("RequestedAtUtc")
                     .HasColumnType("datetime2");
@@ -950,12 +959,21 @@ partial class _20261227083633_CoverRepProductSearch
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<DateTime?>("SessionEndsUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SessionHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
                 b.Property<int>("State")
                     .HasColumnType("int");
 
                 b.HasKey("ContactId");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("SessionHash");
 
                 b.HasIndex("State", "RequestedBy");
 
