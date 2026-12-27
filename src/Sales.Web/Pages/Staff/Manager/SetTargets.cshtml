@@ -23,6 +23,7 @@
     <span aria-current="page">Set targets</span>
 </nav>
 <h1>Set targets</h1>
+<a asp-page="./Performance" asp-route-period="@period.Code" asp-route-everywhere="@everywhere">Team performance</a>
 <p>Set value and/or unit targets for your reps on one screen. Leave a field blank when a rep has no target — blank never means zero.</p>
 <nav class="tabs" aria-label="Target type">
     <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere" aria-current="page">Rep targets</a>

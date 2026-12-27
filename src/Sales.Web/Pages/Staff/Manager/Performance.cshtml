@@ -1,0 +1,66 @@
+@page "/manager/performance"
+@model Sales.Web.Pages.Staff.Manager.PerformanceModel
+@{
+    ViewData["Title"] = "Team performance";
+    var sheet = Model.Team.Sheet;
+    var period = sheet.Period;
+    string Link(string? code, bool everywhere, bool value) =>
+        Url.Page("./Performance", new { period = code, everywhere, sort = value ? "value" : "points" })!;
+    string PeriodLink(string? code) => Link(code, sheet.Everywhere, Model.ByValue);
+}
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Visit planning</a>
+    <span aria-current="page">Team performance</span>
+</nav>
+<h1>Team performance</h1>
+<a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="@sheet.Everywhere">Set targets</a>
+<h2>@period.Title</h2>
+<p>@period.RangeText · Expected pace through today: <strong>@Model.Team.Pace.ToString("P1")</strong></p>
+<nav class="tabs" aria-label="Period">
+    @if (period.PreviousCode != null)
+    {
+        <a href="@PeriodLink(period.PreviousCode)">← @period.PreviousTitle</a>
+    }
+    <a href="@PeriodLink(period.AlternateModeCode)">@(period.IsQuarter ? "View month" : "View quarter")</a>
+    @if (period.NextCode != null)
+    {
+        <a href="@PeriodLink(period.NextCode)">@period.NextTitle →</a>
+    }
+</nav>
+@if (sheet.Area.Length > 0)
+{
+    <nav class="tabs" aria-label="Team">
+        <a href="@Link(period.Code, false, Model.ByValue)" aria-current="@(!sheet.Everywhere ? "page" : null)">My area</a>
+        <a href="@Link(period.Code, true, Model.ByValue)" aria-current="@(sheet.Everywhere ? "page" : null)">Everywhere</a>
+    </nav>
+}
+<p>Accepted orders count towards the rep responsible for the location at acceptance. Only reps with a target appear in each section.</p>
+@foreach (bool units in new[] { false, true })
+{
+    var rows = units ? Model.Units : Model.Values;
+    string Format(decimal amount) => amount.ToString(units ? "N2" : "C");
+    <h2>@(units ? "Units" : "Sales value")</h2>
+    @if (rows.Length == 0)
+    {
+        <p>No @(units ? "units" : "value") targets set for this period.</p>
+        continue;
+    }
+    <p>Team: <strong>@Format(rows.Sum(r => r.Actual)) of @Format(rows.Sum(r => r.Target))</strong></p>
+    @if (!units)
+    {
+        <nav class="tabs" aria-label="Sort by gap to pace">
+            <a href="@Link(period.Code, sheet.Everywhere, false)" aria-current="@(!Model.ByValue ? "page" : null)">Percentage points behind</a>
+            <a href="@Link(period.Code, sheet.Everywhere, true)" aria-current="@(Model.ByValue ? "page" : null)">€ behind</a>
+        </nav>
+    }
+    <ol>
+        @foreach (var row in rows)
+        {
+            string gap = !units && Model.ByValue ? Format(Math.Abs(row.Gap)) : $"{Math.Abs(row.Points):N1} pp";
+            <li>
+                <strong>@row.Name</strong> · @(row.Gap == 0 ? "On pace" : gap + (row.Gap > 0 ? " behind" : " ahead"))
+                <p>@Format(row.Actual) of @Format(row.Target) · @row.Attainment.ToString("P1")</p>
+            </li>
+        }
+    </ol>
+}

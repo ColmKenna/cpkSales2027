@@ -26,11 +26,17 @@ internal static class RepTargetEndpoints
         services.AddScoped<RepTargetStore>();
         services.AddScoped<RepRangeTargetStore>();
         services.AddScoped<LocationTargetStore>();
+        services.AddScoped<RepPerformanceStore>();
+        services.AddScoped<TeamPerformanceStore>();
         return services;
     }
 
+    public static void MapRepPerformanceEndpoints(this RouteGroupBuilder rep) =>
+        rep.MapGet("/performance", GetRepPerformanceAsync);
+
     public static void MapTargetEndpoints(this RouteGroupBuilder manager)
     {
+        manager.MapGet("/performance", GetTeamAsync);
         RouteGroupBuilder reps = manager.MapGroup("/targets/reps");
         reps.MapGet("/", GetRepsAsync);
         reps.MapPut("/", SaveRepsAsync);
@@ -46,6 +52,26 @@ internal static class RepTargetEndpoints
         locations.MapGet("/{locationId:int}", GetLocationAsync);
         locations.MapPut("/{locationId:int}", SaveLocationAsync);
         locations.MapPost("/{locationId:int}/carry-forward", CarryForwardLocationAsync);
+    }
+
+    private static async Task<IResult> GetTeamAsync(
+        string? period,
+        HttpContext context,
+        StaffRoleClient client,
+        RepTargetStore store,
+        TeamPerformanceStore performance,
+        CancellationToken cancellationToken,
+        bool everywhere = false)
+    {
+        if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
+            return error!;
+
+        if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        RepTargetSheet sheet = await store.ReadSheetAsync(
+            context.GetStaffMember().Id, reps, parsed, everywhere, cancellationToken);
+        return Results.Ok(await performance.ReadAsync(sheet, cancellationToken));
     }
 
     private static async Task<IResult> GetRepsAsync(
@@ -304,6 +330,18 @@ internal static class RepTargetEndpoints
         if (unitsTarget is { } units && !TargetRules.IsValidUnitsTarget(units))
             errors[$"{prefix}.UnitsTarget"] =
                 [$"Enter a quantity above zero and up to {TargetRules.MaxUnitsTarget:0}, with at most {Quantities.MaxDecimals} decimal places, or leave blank."];
+    }
+
+    private static async Task<IResult> GetRepPerformanceAsync(
+        HttpContext context,
+        RepPerformanceStore store,
+        CancellationToken cancellationToken,
+        string? period = null)
+    {
+        if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
+            return error!;
+
+        return Results.Ok(await store.ReadAsync(context.GetStaffMember().Id, parsed, cancellationToken));
     }
 
     private static bool TryParseOptionalPeriod(string? period, out TargetPeriod? parsed, out IResult? error)
