@@ -705,6 +705,15 @@ main > .notice {
     gap: .5rem 1rem;
 }
 
+/* A product to tick, with its details beneath its name. */
+.products li.choices {
+    margin: 0;
+}
+
+.products li.choices .source {
+    display: block;
+}
+
 .products li > .field-validation-error {
     flex-basis: 100%;
 }

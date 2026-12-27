@@ -82,6 +82,10 @@ internal static class BuyerOrders
     // Unit is the one that the buyer saw, so that a quantity never ends up in another unit than they meant.
     private sealed record SetQuantity(decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
+    private sealed record AddedLine(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+
+    private sealed record AddLines(AddedLine[]? Lines);
+
     // What the buyer saw. Lines leaves out the free rewards of offers, which Offers says.
     private sealed record PlaceOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
 
@@ -93,6 +97,7 @@ internal static class BuyerOrders
     {
         RouteGroupBuilder order = customer.MapGroup("/locations/{locationId:int}/order");
         order.MapGet("/", ReadAsync);
+        order.MapPost("/lines", AddLinesAsync);
         order.MapPost("/lines/{productId:guid}", SetLineAsync);
         order.MapPost("/lines/{productId:guid}/removal", RemoveLineAsync);
         order.MapPost("/{orderId:int}/placement", PlaceAsync);
@@ -128,6 +133,24 @@ internal static class BuyerOrders
             Guid.Empty,
             new OrderEntry(productId, request.Quantity, request.Unit),
             cancellationToken: token));
+    }
+
+    private static async Task<IResult> AddLinesAsync(HttpContext http, int locationId, AddLines request,
+        OrderingDbContext db, DraftOrderStore store, TimeProvider clock, CancellationToken token)
+    {
+        if (await CustomerAuthentication.CurrentAsync(http, db, clock, token) is not { } account)
+            return Results.Unauthorized();
+        if (!await IsInScopeAsync(db, account, locationId, token))
+            return Results.NotFound();
+        if (request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines || lines.Any(line => line is null) ||
+            lines.DistinctBy(line => line.ProductId).Count() != lines.Length)
+            return ValidationProblems.SingleField(
+                nameof(AddLines.Lines), $"Send 1 to {CallLimits.MaxOrderLines} different products.");
+        return Describe(await store.AddLinesAsync(
+            locationId,
+            account,
+            [.. lines.Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))],
+            token));
     }
 
     private static async Task<IResult> RemoveLineAsync(HttpContext http, int locationId, Guid productId,

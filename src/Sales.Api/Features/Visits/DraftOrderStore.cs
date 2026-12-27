@@ -567,6 +567,70 @@ internal sealed class DraftOrderStore(
             : FindStartedOrderAsync(taker.RepId!, submissionId, cancellationToken);
     }
 
+    /// <summary>
+    ///     Puts products on the order that a buyer has in progress for a location, and starts one when there is none. A
+    ///     product that is on it already keeps its quantity, so doing this again changes nothing. When one of the others
+    ///     can't be ordered like this, nothing is added.
+    /// </summary>
+    /// <param name="entries">Each for another product.</param>
+    public async Task<DraftOrderResult> AddLinesAsync(
+        int locationId, CustomerAccess buyer, IReadOnlyList<OrderEntry> entries, CancellationToken cancellationToken = default)
+    {
+        OrderTaker taker = OrderTaker.From(buyer);
+        if (await FindBuyerDraftAsync(locationId, buyer.ContactId, cancellationToken) is { } started)
+            return await AddToAsync(started);
+        if (!await CanDraftAsync(locationId, taker, cancellationToken))
+            return new DraftOrderResult(DraftOrderStatus.Closed);
+
+        var order = new LocationOrder
+        {
+            LocationId = locationId,
+            RepId = null,
+            CustomerContactId = buyer.ContactId,
+            State = LocationOrderState.Draft,
+            CapturedAtUtc = timeProvider.GetUtcNow()
+        };
+        DraftOrderStatus status = await AddMissingAsync(order);
+        if (status != DraftOrderStatus.Done)
+            return new DraftOrderResult(status);
+
+        // Another page can start the order at the same time. The index lets one in, and the other adds to it.
+        int? other = null;
+        bool added = await db.TryInsertAsync(
+            order,
+            async () => (other = await FindBuyerDraftAsync(locationId, buyer.ContactId, cancellationToken)) is not null,
+            cancellationToken);
+        return added ? new DraftOrderResult(DraftOrderStatus.Done, order.Id) : await AddToAsync(other!.Value);
+
+        Task<DraftOrderResult> AddToAsync(int orderId) =>
+            ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, AddMissingAsync, cancellationToken);
+
+        async Task<DraftOrderStatus> AddMissingAsync(LocationOrder draft)
+        {
+            OrderEntry[] missing = [.. entries.Where(entry => FindLine(draft, entry.ProductId) is null)];
+            if (CountLines(draft) + missing.Length > CallLimits.MaxOrderLines)
+                return DraftOrderStatus.Full;
+            Dictionary<Guid, RepProduct> sold = (await products.ReadAtAsync(
+                    locationId, null, [.. missing.Select(entry => entry.ProductId)], cancellationToken))
+                .ToDictionary(product => product.Id);
+            foreach (OrderEntry entry in missing)
+            {
+                if (sold.GetValueOrDefault(entry.ProductId) is not { IsOrderable: true } product)
+                    return DraftOrderStatus.ProductUnavailable;
+                if (CheckQuantity(entry, product.Measure) is { } refusal)
+                    return refusal;
+                draft.Lines.Add(new LocationOrderLine
+                {
+                    ProductId = entry.ProductId, Quantity = entry.Quantity, Unit = entry.Unit
+                });
+                if (draft.RemovedLines.SingleOrDefault(removed => removed.ProductId == entry.ProductId) is { } earlier)
+                    draft.RemovedLines.Remove(earlier);
+            }
+
+            return DraftOrderStatus.Done;
+        }
+    }
+
     /// <summary>Finds the order that a buyer has not placed yet for a location. There is one at most.</summary>
     public Task<int?> FindBuyerDraftAsync(int locationId, int contactId, CancellationToken cancellationToken = default) =>
         db.LocationOrders
