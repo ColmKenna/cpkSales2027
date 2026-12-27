@@ -448,7 +448,7 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                 Customer = order.Location.Customer.Name,
                 Location = order.Location.Name,
                 Town = order.Location.Town.Name,
-                RepName = order.Rep.Name,
+                RepName = order.Rep != null ? order.Rep.Name : order.CustomerContact!.Name + " (online)",
                 WaitingAt = order.AcceptedAtUtc ?? order.SubmittedAtUtc ?? order.CapturedAtUtc,
                 IsLocationClosed = order.Location.PermanentClosures.Any(c => c.ReopenedAtUtc == null)
             })

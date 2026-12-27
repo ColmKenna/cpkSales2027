@@ -12,6 +12,14 @@ public sealed record BuyerProduct(Guid Id, string Sku, string Name, MeasureDto M
         "TemporarilyUnavailable" => "Temporarily unavailable",
         _ => "Unavailable"
     };
+
+    /// <summary>The quantities that make it cheaper, smallest first. Each has a lower price than the ones before it.</summary>
+    public PriceStepDto[] Breaks { get; init; } = [];
+
+    /// <summary>The product as the pages of reps price it, without anything that customers may not know.</summary>
+    internal RepProductDto Priced => new(Id, Sku, Name, UnitPrice, Measure, Availability) { Breaks = Breaks };
+
+    public bool IsOrderable => Priced.IsOrderable;
 }
 
 public sealed record BuyerMatch(BuyerProduct Product, bool Curated);

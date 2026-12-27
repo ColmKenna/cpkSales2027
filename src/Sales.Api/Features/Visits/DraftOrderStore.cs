@@ -4,6 +4,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.SelfService;
 
 namespace Sales.Api.Features.Visits;
 
@@ -239,7 +240,7 @@ internal readonly record struct DraftOrderResult(DraftOrderStatus Status, int? O
 }
 
 /// <summary>
-///     Builds and submits a rep's orders, and changes or cancels them until they are accepted. Every change is stored
+///     Builds and submits the orders of a rep, or of a buyer who orders online, and changes or cancels them until they are accepted. Every change is stored
 ///     at once. A location that is closed for good takes no new orders, and its drafts can only be deleted until it is
 ///     reopened. A submitted order carries on there. It stays the business of the rep who took it, even when the location is assigned to
 ///     someone else, because nobody else can change it.
@@ -261,17 +262,17 @@ internal sealed class DraftOrderStore(
 
     /// <summary>Reads a rep's draft or pending order, or what a new order starts from when there is no order id.</summary>
     public async Task<(DraftOrderStatus Status, DraftOrder? Order)> ReadAsync(
-        int locationId, string repId, int? orderId, CancellationToken cancellationToken = default)
+        int locationId, OrderTaker taker, int? orderId, CancellationToken cancellationToken = default)
     {
+        string? repId = taker.RepId;
         LocationOrder? order = null;
         if (orderId is not null)
         {
-            order = await db.LocationOrders.AsNoTracking()
+            order = await OrdersOf(taker).AsNoTracking()
                 .Include(o => o.Lines).Include(o => o.RemovedLines).Include(o => o.Replacements)
                 .Include(o => o.Offers).ThenInclude(offer => offer.Matches)
                 .AsSplitQuery()
-                .SingleOrDefaultAsync(
-                    o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
+                .SingleOrDefaultAsync(o => o.Id == orderId && o.LocationId == locationId, cancellationToken);
             if (order is null)
                 return (DraftOrderStatus.NotFound, null);
             if (!IsOpen(order))
@@ -279,18 +280,18 @@ internal sealed class DraftOrderStore(
         }
 
         LocationOrderState state = order?.State ?? LocationOrderState.Draft;
-        bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
+        bool isAssigned = repId is not null && await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
         bool canDraft = order is null
-            ? await CanDraftAsync(locationId, repId, cancellationToken)
-            : await CanChangeDraftAsync(order.Id, repId, cancellationToken);
+            ? await CanDraftAsync(locationId, taker, cancellationToken)
+            : await CanChangeDraftAsync(order.Id, taker, cancellationToken);
         if (order is null && !canDraft)
             return (DraftOrderStatus.Closed, null);
 
         // An order taken without a call carries on from whatever the location's latest call found. A rep who
-        // no longer has the location sees only their own calls there.
+        // no longer has the location sees only their own calls there, and a buyer sees none.
         int? callId = order?.CallId;
         var call = await db.Calls.AsNoTracking()
-            .Where(c => callId != null
+            .Where(c => repId != null && callId != null
                 ? c.Id == callId
                 : c.LocationId == locationId && (isAssigned || c.RepId == repId))
             .OrderByDescending(c => c.CapturedAtUtc)
@@ -354,7 +355,7 @@ internal sealed class DraftOrderStore(
             .SingleOrDefaultAsync(cancellationToken);
         decimal discountPercent = allowances.DiscountPercent;
         decimal freeRemaining =
-            Math.Max(0m, allowances.FreePerMonth - await FreeThisMonth(repId).SumAsync(line => line.Quantity, cancellationToken));
+            repId is null ? 0m : Math.Max(0m, allowances.FreePerMonth - await FreeThisMonth(repId).SumAsync(line => line.Quantity, cancellationToken));
 
         LocationSummary location = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
@@ -364,13 +365,16 @@ internal sealed class DraftOrderStore(
                 new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                 l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)))
             .SingleAsync(cancellationToken);
-        IQueryable<Location> assigned = coverage.AssignedTo(repId);
-        OrderingMaster? orderedBy = order?.OrderedById is { } masterId
-            ? await db.Locations.AsNoTracking()
+        OrderingMaster? orderedBy = null;
+        if (repId is not null && order?.OrderedById is { } masterId)
+        {
+            IQueryable<Location> assigned = coverage.AssignedTo(repId);
+            orderedBy = await db.Locations.AsNoTracking()
                 .Where(l => l.Id == masterId)
                 .Select(l => new OrderingMaster(l.Id, l.Name, l.Town.Name, assigned.Any(own => own.Id == l.Id)))
-                .SingleAsync(cancellationToken)
-            : null;
+                .SingleAsync(cancellationToken);
+        }
+
         return (DraftOrderStatus.Done, new DraftOrder(
             order?.Id,
             state,
@@ -400,7 +404,7 @@ internal sealed class DraftOrderStore(
                             .ThenBy(low => low.Product.Sku, StringComparer.Ordinal)
                     ]),
             BusinessCalendar.ToLocal(cutOff.NextAfter(order?.SubmittedAtUtc ?? timeProvider.GetUtcNow())),
-            await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
+            repId is null ? [] : await products.ReadSpecialistBrandsAsync(repId, locationId, cancellationToken))
         {
             IsProspect = await db.Locations.AnyAsync(l => l.Id == locationId && l.Customer.IsProspect, cancellationToken),
             IsFlagged = order?.IsFlagged ?? false,
@@ -472,7 +476,7 @@ internal sealed class DraftOrderStore(
     /// <param name="replaces">The product that the rep orders this one instead of, if any.</param>
     public async Task<DraftOrderResult> StartAsync(
         int locationId,
-        string repId,
+        OrderTaker taker,
         Guid submissionId,
         OrderEntry line,
         Guid? replaces = null,
@@ -480,28 +484,29 @@ internal sealed class DraftOrderStore(
     {
         if (await FindStartedAsync() is { } started)
             return await SetLineAsync(
-                locationId, repId, started, line, replaces: replaces, cancellationToken: cancellationToken);
-        if (!await CanDraftAsync(locationId, repId, cancellationToken))
+                locationId, taker, started, line, replaces: replaces, cancellationToken: cancellationToken);
+        if (!await CanDraftAsync(locationId, taker, cancellationToken))
             return new DraftOrderResult(DraftOrderStatus.Closed);
-        RepProduct? product = await FindVisibleAsync(locationId, repId, line.ProductId, cancellationToken);
+        RepProduct? product = await FindVisibleAsync(locationId, taker.RepId, line.ProductId, cancellationToken);
         if (product is not { IsOrderable: true })
             return new DraftOrderResult(DraftOrderStatus.ProductUnavailable);
         if (CheckQuantity(line, product.Measure) is { } refusal)
             return new DraftOrderResult(refusal);
 
-        // The location is assigned to the rep, so they are saved already, because the assignment refers to them.
+        // The location is assigned to a rep, so they are saved already, because the assignment refers to them.
         var order = new LocationOrder
         {
             LocationId = locationId,
-            RepId = repId,
+            RepId = taker.RepId,
+            CustomerContactId = taker.Buyer?.ContactId,
             State = LocationOrderState.Draft,
             CapturedAtUtc = timeProvider.GetUtcNow(),
-            SubmissionId = submissionId,
+            SubmissionId = taker.Buyer is null ? submissionId : null,
             Lines =
             [
                 new LocationOrderLine { ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit }
             ],
-            Replacements = await FindReplacedAsync(repId, line.ProductId, replaces, cancellationToken) is { } replaced
+            Replacements = await FindReplacedAsync(taker.RepId, line.ProductId, replaces, cancellationToken) is { } replaced
                 ? [replaced]
                 : []
         };
@@ -513,10 +518,20 @@ internal sealed class DraftOrderStore(
         return added
             ? new DraftOrderResult(DraftOrderStatus.Done, order.Id)
             : await SetLineAsync(
-                locationId, repId, other!.Value, line, replaces: replaces, cancellationToken: cancellationToken);
+                locationId, taker, other!.Value, line, replaces: replaces, cancellationToken: cancellationToken);
 
-        Task<int?> FindStartedAsync() => FindStartedOrderAsync(repId, submissionId, cancellationToken);
+        // A buyer has one order in progress for each location, whichever page or device they continue it on.
+        Task<int?> FindStartedAsync() => taker.Buyer is { } buyer
+            ? FindBuyerDraftAsync(locationId, buyer.ContactId, cancellationToken)
+            : FindStartedOrderAsync(taker.RepId!, submissionId, cancellationToken);
     }
+
+    /// <summary>Finds the order that a buyer has not placed yet for a location. There is one at most.</summary>
+    public Task<int?> FindBuyerDraftAsync(int locationId, int contactId, CancellationToken cancellationToken = default) =>
+        db.LocationOrders
+            .Where(o => o.CustomerContactId == contactId && o.LocationId == locationId && o.State == LocationOrderState.Draft)
+            .Select(o => (int?)o.Id)
+            .SingleOrDefaultAsync(cancellationToken);
 
     /// <summary>
     ///     Starts an order without a call, with a product that the rep gives free of charge. Starting it again with the
@@ -622,16 +637,16 @@ internal sealed class DraftOrderStore(
     /// </param>
     public Task<DraftOrderResult> SetLineAsync(
         int locationId,
-        string repId,
+        OrderTaker taker,
         int orderId,
         OrderEntry entry,
         LocationOrderState state = LocationOrderState.Draft,
         decimal? seenPrice = null,
         Guid? replaces = null,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, async order =>
+        ChangeAsync(locationId, taker, orderId, state, async order =>
         {
-            RepProduct? product = await FindVisibleAsync(locationId, repId, entry.ProductId, cancellationToken);
+            RepProduct? product = await FindVisibleAsync(locationId, taker.RepId, entry.ProductId, cancellationToken);
             if (product is null)
                 return DraftOrderStatus.ProductUnavailable;
 
@@ -669,7 +684,7 @@ internal sealed class DraftOrderStore(
             if (order.RemovedLines.SingleOrDefault(removed => removed.ProductId == entry.ProductId) is { } earlier)
                 order.RemovedLines.Remove(earlier);
             if (order.Replacements.All(r => (r.ProductId, r.ReplacementId) != (replaces, entry.ProductId)) &&
-                await FindReplacedAsync(repId, entry.ProductId, replaces, cancellationToken) is { } replaced)
+                await FindReplacedAsync(taker.RepId, entry.ProductId, replaces, cancellationToken) is { } replaced)
                 order.Replacements.Add(replaced);
             return DraftOrderStatus.Done;
         }, cancellationToken, changedProductId: entry.ProductId);
@@ -681,12 +696,12 @@ internal sealed class DraftOrderStore(
     /// <param name="state">The state that the rep saw the order in, draft or pending.</param>
     public Task<DraftOrderResult> RemoveLineAsync(
         int locationId,
-        string repId,
+        OrderTaker taker,
         int orderId,
         Guid productId,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, order =>
+        ChangeAsync(locationId, taker, orderId, state, order =>
         {
             if (FindLine(order, productId) is { } line)
             {
@@ -765,24 +780,28 @@ internal sealed class DraftOrderStore(
 
     /// <summary>
     ///     Submits a draft and fixes its prices, units and offers, provided that it still is what the rep reviewed. A product
-    ///     that has become unavailable since it was added goes through, because it was on sale then. Submitting the
-    ///     same order again succeeds without changing it.
+    ///     that has become unavailable since a rep added it goes through, because it was on sale then. A buyer must take it
+    ///     off first. Submitting the same order again succeeds without changing it.
     /// </summary>
     /// <param name="reviewed">The lines, without the free rewards of offers.</param>
     /// <param name="reviewedOffers">The offers that applied, or null when there were none.</param>
     public Task<DraftOrderResult> SubmitAsync(
         int locationId,
-        string repId,
+        OrderTaker taker,
         int orderId,
         IReadOnlyCollection<ReviewedLine> reviewed,
         IReadOnlyCollection<ReviewedOffer>? reviewedOffers = null,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, LocationOrderState.Draft, async order =>
+        ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, async order =>
         {
             Guid[] productIds = [.. order.Lines.Select(line => line.ProductId).Distinct()];
-            Dictionary<Guid, RepProduct> sold = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
+            Dictionary<Guid, RepProduct> sold = (await products.ReadAtAsync(locationId, taker.RepId, productIds, cancellationToken))
                 .ToDictionary(product => product.Id);
             if (sold.Count != productIds.Length)
+                return DraftOrderStatus.ProductUnavailable;
+
+            // A buyer has agreed nothing with a rep yet, so there is no reason to let them buy what is off sale.
+            if (taker.Buyer is not null && sold.Values.Any(product => !product.IsOrderable))
                 return DraftOrderStatus.ProductUnavailable;
             if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
                 return DraftOrderStatus.Changed;
@@ -798,7 +817,7 @@ internal sealed class DraftOrderStore(
             foreach (LocationOrderLine line in order.Lines.Where(line => IsPaid(line) && inOffer.Contains(line.ProductId)))
                 ClearOverride(line);
 
-            decimal discountPercent = await ReadDiscountPercentAsync(repId, cancellationToken);
+            decimal discountPercent = await ReadDiscountPercentAsync(taker.RepId, cancellationToken);
             if (order.Lines.Any(line =>
                     line.OverridePrice < DiscountAllowance.FloorFor(Resolve(line), discountPercent)))
                 return DraftOrderStatus.Changed;
@@ -821,6 +840,10 @@ internal sealed class DraftOrderStore(
             FixOffers(order, offers);
             order.State = LocationOrderState.Pending;
             order.SubmittedAtUtc = timeProvider.GetUtcNow();
+
+            // A buyer can leave products in an order for weeks, and buys them only by placing it.
+            if (taker.Buyer is not null)
+                order.CapturedAtUtc = order.SubmittedAtUtc.Value;
             return DraftOrderStatus.Done;
 
             decimal Resolve(LocationOrderLine line) =>
@@ -879,14 +902,26 @@ internal sealed class DraftOrderStore(
         await coverage.IsAssignedAsync(locationId, repId, cancellationToken) ||
         await db.LocationOrders.AnyAsync(o => o.LocationId == locationId && o.RepId == repId, cancellationToken);
 
-    /// <summary>Whether a rep can change and submit a draft of theirs.</summary>
-    private Task<bool> CanChangeDraftAsync(int orderId, string repId, CancellationToken cancellationToken) =>
-        db.LocationOrders.DraftableAt(coverage.AssignedTo(repId)).AnyAsync(o => o.Id == orderId, cancellationToken);
+    /// <summary>Whether somebody can change and submit a draft of theirs.</summary>
+    private Task<bool> CanChangeDraftAsync(int orderId, OrderTaker taker, CancellationToken cancellationToken) =>
+        taker.Buyer is { } buyer
+            ? db.LocationOrders.AnyAsync(
+                o => o.Id == orderId && BuyerLocations.Scope(db, buyer).Any(l => l.Id == o.LocationId), cancellationToken)
+            : db.LocationOrders.DraftableAt(coverage.AssignedTo(taker.RepId!)).AnyAsync(o => o.Id == orderId, cancellationToken);
 
-    /// <summary>Whether a rep can start a draft at a location: it is theirs now, and open.</summary>
-    private async Task<bool> CanDraftAsync(int locationId, string repId, CancellationToken cancellationToken) =>
-        await coverage.IsAssignedAsync(locationId, repId, cancellationToken) &&
-        !await db.IsClosedForGoodAsync(locationId, cancellationToken);
+    /// <summary>Whether somebody can start a draft at a location: it is open, and the rep's now or one that the buyer orders for.</summary>
+    private async Task<bool> CanDraftAsync(int locationId, OrderTaker taker, CancellationToken cancellationToken) =>
+        taker.Buyer is { } buyer
+            ? await BuyerLocations.Scope(db, buyer).AnyAsync(l => l.Id == locationId, cancellationToken)
+            : await coverage.IsAssignedAsync(locationId, taker.RepId!, cancellationToken) &&
+              !await db.IsClosedForGoodAsync(locationId, cancellationToken);
+
+    private IQueryable<LocationOrder> OrdersOf(OrderTaker taker)
+    {
+        if (taker.Buyer is not { ContactId: var contactId })
+            return db.LocationOrders.Where(o => o.RepId == taker.RepId);
+        return db.LocationOrders.Where(o => o.CustomerContactId == contactId);
+    }
 
     // An order stops being open at its cut-off, even if it takes a moment longer to be marked as accepted.
     private bool IsOpen(LocationOrder order) =>
@@ -904,7 +939,7 @@ internal sealed class DraftOrderStore(
     /// </param>
     private async Task<DraftOrderResult> ChangeAsync(
         int locationId,
-        string repId,
+        OrderTaker taker,
         int orderId,
         LocationOrderState state,
         Func<LocationOrder, Task<DraftOrderStatus>> changeAsync,
@@ -917,12 +952,11 @@ internal sealed class DraftOrderStore(
         for (int attempt = 1; ; attempt++)
         {
             db.ChangeTracker.Clear();
-            LocationOrder? order = await db.LocationOrders
+            LocationOrder? order = await OrdersOf(taker)
                 .Include(o => o.Lines).Include(o => o.RemovedLines).Include(o => o.Replacements)
                 .Include(o => o.Offers).ThenInclude(offer => offer.Matches)
                 .AsSplitQuery()
-                .SingleOrDefaultAsync(
-                    o => o.Id == orderId && o.LocationId == locationId && o.RepId == repId, cancellationToken);
+                .SingleOrDefaultAsync(o => o.Id == orderId && o.LocationId == locationId, cancellationToken);
             if (order is null)
                 return new DraftOrderResult(DraftOrderStatus.NotFound);
             if (order.State != state || !IsOpen(order))
@@ -930,7 +964,7 @@ internal sealed class DraftOrderStore(
                     ? new DraftOrderResult(DraftOrderStatus.Done, orderId)
                     : new DraftOrderResult(DraftOrderStatus.Closed);
             if (needsLocation && state == LocationOrderState.Draft &&
-                !await CanChangeDraftAsync(orderId, repId, cancellationToken))
+                !await CanChangeDraftAsync(orderId, taker, cancellationToken))
                 return new DraftOrderResult(DraftOrderStatus.Closed);
 
             Dictionary<Guid, RepProduct> sold = [];
@@ -938,7 +972,7 @@ internal sealed class DraftOrderStore(
             if (changedProductId is { } changed && order.Lines.Any(IsPaid))
             {
                 sold = (await products.ReadAtAsync(
-                        locationId, repId, [.. order.Lines.Select(line => line.ProductId).Append(changed).Distinct()], cancellationToken))
+                        locationId, taker.RepId, [.. order.Lines.Select(line => line.ProductId).Append(changed).Distinct()], cancellationToken))
                     .ToDictionary(product => product.Id);
                 before = [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)];
             }
@@ -974,7 +1008,7 @@ internal sealed class DraftOrderStore(
                 {
                     LostOffers = lost.Length == 0
                         ? null
-                        : await DescribeOffersAsync(lost, repId, cancellationToken)
+                        : await DescribeOffersAsync(lost, taker.RepId, cancellationToken)
                 };
             }
             catch (DbUpdateException) when (attempt < MaxAttempts)
@@ -1030,7 +1064,7 @@ internal sealed class DraftOrderStore(
         {
             // Loading the rep before adding up makes saving fail when another order takes from the allowance meanwhile.
             Rep rep = await db.Reps.SingleAsync(r => r.Id == order.RepId, cancellationToken);
-            decimal onOthers = await FreeThisMonth(order.RepId)
+            decimal onOthers = await FreeThisMonth(order.RepId!)
                 .Where(l => l.OrderId != order.Id || l.ProductId != entry.ProductId)
                 .SumAsync(l => l.Quantity, cancellationToken);
             if (entry.Quantity > rep.FreePerMonth - onOthers)
@@ -1427,7 +1461,7 @@ internal sealed class DraftOrderStore(
     ///     order can have one that they may not.
     /// </summary>
     private async Task<IReadOnlyList<DraftOrderOffer>> DescribeOffersAsync(
-        IReadOnlyList<OrderOffer> earned, string repId, CancellationToken cancellationToken)
+        IReadOnlyList<OrderOffer> earned, string? repId, CancellationToken cancellationToken)
     {
         HashSet<Guid> visible = await ReadVisibleAsync(
             repId, earned.SelectMany(offer => offer.Promotion.NamedProductIds.Concat(offer.ProductIds)), cancellationToken);
@@ -1451,7 +1485,7 @@ internal sealed class DraftOrderStore(
 
     /// <summary>Finds the products that the rep may see, among those given.</summary>
     private async Task<HashSet<Guid>> ReadVisibleAsync(
-        string repId, IEnumerable<Guid> productIds, CancellationToken cancellationToken)
+        string? repId, IEnumerable<Guid> productIds, CancellationToken cancellationToken)
     {
         Guid[] ids = [.. productIds.Distinct()];
         return ids.Length == 0
@@ -1464,7 +1498,7 @@ internal sealed class DraftOrderStore(
     /// <param name="sold">The products on the order that the rep may see.</param>
     private async Task<IReadOnlyList<DraftOrderOffer>> DescribeOffersAsync(
         LocationOrder order,
-        string repId,
+        string? repId,
         IReadOnlyDictionary<Guid, RepProduct> sold,
         CancellationToken cancellationToken)
     {
@@ -1524,10 +1558,10 @@ internal sealed class DraftOrderStore(
             .SingleOrDefaultAsync(cancellationToken);
 
     private async Task<RepProduct?> FindVisibleAsync(
-        int locationId, string repId, Guid productId, CancellationToken cancellationToken) =>
+        int locationId, string? repId, Guid productId, CancellationToken cancellationToken) =>
         (await products.ReadAtAsync(locationId, repId, [productId], cancellationToken)).SingleOrDefault();
 
-    private Task<decimal> ReadDiscountPercentAsync(string repId, CancellationToken cancellationToken) =>
+    private Task<decimal> ReadDiscountPercentAsync(string? repId, CancellationToken cancellationToken) =>
         db.Reps.Where(rep => rep.Id == repId).Select(rep => rep.DiscountPercent).SingleOrDefaultAsync(cancellationToken);
 
     private static decimal? LowerOf(decimal? overridePrice, decimal? resolved) =>
@@ -1541,7 +1575,7 @@ internal sealed class DraftOrderStore(
     ///     may no longer see. That is no reason to refuse the order, because it no longer shows that product.
     /// </summary>
     private async Task<OrderReplacement?> FindReplacedAsync(
-        string repId, Guid productId, Guid? replaces, CancellationToken cancellationToken) =>
+        string? repId, Guid productId, Guid? replaces, CancellationToken cancellationToken) =>
         replaces is { } originalId && originalId != productId &&
         await products.VisibleTo(repId).AnyAsync(item => item.Id == originalId, cancellationToken)
             ? new OrderReplacement { ProductId = originalId, ReplacementId = productId }

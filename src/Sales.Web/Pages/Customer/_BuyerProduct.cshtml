@@ -1,15 +1,32 @@
-@model BuyerProduct
+@model (IndexModel List, BuyerProduct Product)
+@{
+    (IndexModel list, BuyerProduct product) = Model;
+    BuyerOrderLine? line = list.Order!.Find(product.Id);
+}
 <div>
-    <strong>@Model.Name</strong> · @Model.Sku
-    <p>@Units.RateText(Model.UnitPrice, Model.Measure.Unit) · @Model.Status</p>
-    @if (Model.Replacements.Length > 0)
+    <strong>@product.Name</strong> · @product.Sku
+    <p>@Units.RateText(product.UnitPrice, product.Measure.Unit)@(product.Breaks.Length > 0 ? $" · {product.Priced.BreaksText}" : null) · @product.Status</p>
+    @if (line is not null)
+    {
+        <p>On your order</p>
+        <partial name="_LineDetails" model="(list.Order, line)" />
+    }
+    @if (product.Replacements.Length > 0)
     {
         <p>Replacements</p>
         <ul>
-            @foreach (var replacement in Model.Replacements)
+            @foreach (var replacement in product.Replacements)
             {
-                <li><partial name="_BuyerProduct" model="replacement" /></li>
+                <li><partial name="_BuyerProduct" model="(list, replacement)" /></li>
             }
         </ul>
     }
 </div>
+@if (product.IsOrderable)
+{
+    <form method="post" class="actions buy" asp-page="./Index" asp-page-handler="Set" asp-route-locationId="@list.Selected!.Id"
+          asp-route-search="@list.Search" asp-route-categoryId="@list.CategoryId" asp-route-all="@list.All"
+          asp-route-browse="@list.Browse" asp-route-number="@list.Number">
+        <partial name="_Quantity" model="(product, line)" />
+    </form>
+}

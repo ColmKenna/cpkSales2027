@@ -1,0 +1,20 @@
+@model (BuyerOrder Order, BuyerOrderLine Line)
+@{
+    BuyerOrderLine line = Model.Line;
+}
+@if (line.Total is { } total)
+{
+    <div class="source">@line.QuantityText at @Units.RateText(line.UnitPrice!.Value, line.Unit): <strong>@total.ToString("C")</strong></div>
+    @foreach (string offer in Model.Order.DescribeOffers(line))
+    {
+        <div class="source">@offer</div>
+    }
+    @if (line.Prompt is { } prompt)
+    {
+        <div class="break-prompt">Add @prompt.MoreText(line.Quantity) @prompt.OfferText(line.Offers.Length > 0)</div>
+    }
+}
+else
+{
+    <div class="source">Quantity: @line.QuantityText</div>
+}

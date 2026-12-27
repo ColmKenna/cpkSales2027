@@ -23,15 +23,21 @@ internal enum LocationOrderState
 }
 
 /// <summary>
-///     An order that a rep takes for a location, during a <see cref="Call" /> or without one. The public
+///     An order that a rep takes for a location, during a <see cref="Call" /> or without one, or that the customer's own
+///     buyer places online. The public
 ///     catalogue's <see cref="Orders.Order" /> is something else: a signed-in customer places it for themselves.
 /// </summary>
 internal sealed class LocationOrder
 {
     public int Id { get; init; }
-    /// <summary>The buyer who placed a self-service order. Staff orders have no buyer account.</summary>
+
+    /// <summary>
+    ///     The customer's buyer who builds or placed the order online. Null for an order that a rep took. Every order has
+    ///     either this or a <see cref="RepId" />.
+    /// </summary>
     public int? CustomerContactId { get; init; }
 
+    public Contact? CustomerContact { get; init; }
     public required int LocationId { get; init; }
     public Location Location { get; init; } = null!;
 
@@ -49,10 +55,10 @@ internal sealed class LocationOrder
     /// </summary>
     public int? SplitFromId { get; init; }
 
-    /// <summary>The rep who took the order, whoever owns the location now.</summary>
-    public required string RepId { get; init; }
+    /// <summary>The rep who took the order, whoever owns the location now. Null when a buyer orders online.</summary>
+    public required string? RepId { get; init; }
 
-    public Rep Rep { get; init; } = null!;
+    public Rep? Rep { get; init; }
 
     /// <summary>
     ///     Primary Rep of the order's <see cref="LocationId" /> at the exact moment of Acceptance. Stamped once on
@@ -68,8 +74,11 @@ internal sealed class LocationOrder
     public Call? Call { get; init; }
     public required LocationOrderState State { get; set; }
 
-    /// <summary>When the rep started the order. It is dated by this, even when they submit it on a later day.</summary>
-    public required DateTimeOffset CapturedAtUtc { get; init; }
+    /// <summary>
+    ///     When the rep started the order. It is dated by this, even when they submit it on a later day. A buyer's order is
+    ///     dated by when they place it.
+    /// </summary>
+    public required DateTimeOffset CapturedAtUtc { get; set; }
 
     /// <summary>
     ///     Chosen by whoever starts an order without a call, and unique for the rep, so that starting it again
