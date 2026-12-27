@@ -51,6 +51,14 @@ internal sealed class LocationOrder
 
     public Rep Rep { get; init; } = null!;
 
+    /// <summary>
+    ///     Primary Rep of the order's <see cref="LocationId" /> at the exact moment of Acceptance. Stamped once on
+    ///     acceptance so performance attribution never moves retrospectively when territories change later.
+    /// </summary>
+    public string? AttributedRepId { get; set; }
+
+    public Rep? AttributedRep { get; init; }
+
     /// <summary>The call at the same location that the order was taken on, or null when there was none.</summary>
     public int? CallId { get; init; }
 

@@ -147,11 +147,34 @@ internal sealed class CoverageStore(
             !current.Any(a => a.RegionId == l.Town.County.RegionId));
     }
 
+    /// <summary>Tells whether a rep owns a location now.</summary>
+    public async Task<bool> OwnsAsync(int locationId, string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<TerritoryAssignment> current = Current;
+        string? owner = await (
+            from l in db.Locations.AsNoTracking()
+            where l.Id == locationId
+            join loc in current on (int?)l.Id equals loc.LocationId into locGroup
+            from loc in locGroup.DefaultIfEmpty()
+            join town in current on (int?)l.TownId equals town.TownId into townGroup
+            from town in townGroup.DefaultIfEmpty()
+            join county in current on (int?)l.Town.CountyId equals county.CountyId into countyGroup
+            from county in countyGroup.DefaultIfEmpty()
+            join region in current on (int?)l.Town.County.RegionId equals region.RegionId into regionGroup
+            from region in regionGroup.DefaultIfEmpty()
+            select loc.RepId ?? town.RepId ?? county.RepId ?? region.RepId)
+            .SingleOrDefaultAsync(cancellationToken);
+        return owner == repId;
+    }
+
     /// <summary>Works out from the assignment history whether a rep owns a location or has ever owned it.</summary>
     public async Task<RepOwnership> ReadOwnershipAsync(
         int locationId, string repId, CancellationToken cancellationToken = default)
     {
-        if (await ReadHistoryAsync(locationId, cancellationToken) is not { } history)
+        if (await OwnsAsync(locationId, repId, cancellationToken))
+            return RepOwnership.Current;
+
+        if (await ReadHistoryAsync(locationId, cancellationToken, requireRepId: repId) is not { } history)
             return RepOwnership.Never;
 
         List<AssignmentEffect> effects =
@@ -172,7 +195,8 @@ internal sealed class CoverageStore(
             ? new LocationCoverage(path, history)
             : null;
 
-    private async Task<LocationHistory?> ReadHistoryAsync(int locationId, CancellationToken cancellationToken)
+    private async Task<LocationHistory?> ReadHistoryAsync(
+        int locationId, CancellationToken cancellationToken, string? requireRepId = null)
     {
         var location = await db.Locations.AsNoTracking()
             .Where(l => l.Id == locationId)
@@ -198,6 +222,16 @@ internal sealed class CoverageStore(
             .ToListAsync(cancellationToken);
         int?[] counties = [location.Area.CountyId, .. moves.Select(m => m.From.CountyId)];
         int?[] regions = [location.Area.RegionId, .. moves.Select(m => m.From.RegionId)];
+
+        if (requireRepId is not null &&
+            !await db.TerritoryAssignments.AsNoTracking()
+                .AnyAsync(a => a.RepId == requireRepId &&
+                    (a.LocationId == locationId || a.TownId == location.TownId ||
+                     counties.Contains(a.CountyId) || regions.Contains(a.RegionId)),
+                    cancellationToken))
+        {
+            return null;
+        }
 
         List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
             .Where(a => a.LocationId == locationId || a.TownId == location.TownId ||

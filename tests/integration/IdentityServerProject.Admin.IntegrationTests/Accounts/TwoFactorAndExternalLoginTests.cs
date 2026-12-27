@@ -76,6 +76,38 @@ public sealed class TwoFactorAndExternalLoginTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_LockTheAccount_When_WrongRecoveryCodesAreRepeatedAtSignIn()
+    {
+        using Browser browser = _site.OpenBrowser();
+        (string key, string[] recoveryCodes) = await TurnOnTwoFactorAsync(browser);
+
+        using Browser other = _site.OpenBrowser();
+        await other.SignInAsync(Email);
+        Assert.StartsWith("/Account/TwoFactor", other.Location);
+
+        for (int i = 0; i < 4; i++)
+        {
+            await other.PressAsync("Sign in", ("Code", "WRONG-CODE"));
+            AssertCodeError("That code did not work", other);
+        }
+
+        await other.PressAsync("Sign in", ("Code", "WRONG-CODE"));
+        Assert.Contains("Too many attempts", other.Text);
+
+        await other.PressAsync("Sign in", ("Code", recoveryCodes[0]));
+        Assert.Contains("Too many attempts", other.Text);
+        Assert.StartsWith("/Account/TwoFactor", other.Location);
+
+        await other.PressAsync("Sign in", ("Code", Totp.CodeFor(key)));
+        Assert.Contains("Too many attempts", other.Text);
+        Assert.StartsWith("/Account/TwoFactor", other.Location);
+
+        int recoveryCodesLeft = await _site.WithUsersAsync(async users =>
+            await users.CountRecoveryCodesAsync((await users.FindByEmailAsync(Email))!));
+        Assert.Equal(10, recoveryCodesLeft);
+    }
+
+    [Fact]
     public async Task Should_NeedACode_When_TurningTwoFactorOffOrReplacingRecoveryCodes()
     {
         using Browser browser = _site.OpenBrowser();

@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261226234205_CoverRepOwnedLocations")]
-partial class _20261226234205_CoverRepOwnedLocations
+[Migration("20261226232521_AddOrderAttribution")]
+partial class _20261226232521_AddOrderAttribution
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -761,10 +761,7 @@ partial class _20261226234205_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -949,16 +946,14 @@ partial class _20261226234205_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -2539,6 +2534,11 @@ partial class _20261226234205_CoverRepOwnedLocations
                 b.Property<DateTime?>("AcceptedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<string>("AttributedRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<int?>("CallId")
                     .HasColumnType("int");
 
@@ -2609,6 +2609,8 @@ partial class _20261226234205_CoverRepOwnedLocations
 
                 b.HasKey("Id");
 
+                b.HasIndex("AttributedRepId");
+
                 b.HasIndex("CallId");
 
                 b.HasIndex("HeldAtUtc")
@@ -2626,6 +2628,8 @@ partial class _20261226234205_CoverRepOwnedLocations
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
+
+                b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
                 b.ToTable("LocationOrders");
             });
@@ -4449,6 +4453,11 @@ partial class _20261226234205_CoverRepOwnedLocations
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "AttributedRep")
+                    .WithMany()
+                    .HasForeignKey("AttributedRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
                     .WithMany("Orders")
                     .HasForeignKey("CallId")
@@ -4470,6 +4479,8 @@ partial class _20261226234205_CoverRepOwnedLocations
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
 

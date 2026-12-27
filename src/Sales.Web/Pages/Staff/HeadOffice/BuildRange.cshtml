@@ -5,6 +5,7 @@
     bool isNew = Model.RangeId is null;
     string title = isNew ? "Create a Range" : $"Add products to {Model.RangeName}";
     bool hasNameError = ViewData.ModelState["Name"]?.Errors.Count > 0;
+    bool hasFilterError = ViewData.ModelState["Search"]?.Errors.Count > 0;
     bool noneTicked = ViewData.ModelState["ProductIds"]?.Errors.Count > 0;
     ViewData["Title"] = title;
 }
@@ -35,11 +36,11 @@
                 </div>
             </div>
         }
-        <partial name="_ProductFilterFields" model="new ProductFilterFields(Model.Search, Model.BrandId, Model.SupplierId, Model.CategoryId, Model.Choices)" />
+        <partial name="_ProductFilterFields" model='new ProductFilterFields(Model.Search, Model.BrandId, Model.SupplierId, Model.CategoryId, Model.Choices, SearchErrorId: "filter-error", HasSearchError: hasFilterError)' />
         <div class="actions">
             <button class="btn btn-secondary" type="submit" asp-page-handler="Filter">Filter products</button>
         </div>
-        <span asp-validation-for="Search"></span>
+        <span id="filter-error" asp-validation-for="Search" role="@(hasFilterError ? "alert" : null)"></span>
     </section>
     @if (Model.Found is { } found)
     {
