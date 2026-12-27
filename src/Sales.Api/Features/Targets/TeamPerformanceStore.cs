@@ -23,10 +23,10 @@ internal sealed class TeamPerformanceStore(OrderingDbContext db, BusinessCalenda
             .Where(o => o.State == LocationOrderState.Accepted && !o.Location.Customer.IsProspect &&
                 o.CapturedAtUtc >= start && o.CapturedAtUtc < end &&
                 o.AttributedRepId != null && ids.Contains(o.AttributedRepId))
-            .SelectMany(o => o.Lines.Select(l => new
+            .SelectMany(o => o.Lines, (o, l) => new
             {
                 RepId = o.AttributedRepId!, l.Quantity, l.UnitPrice, l.IsFree, l.IsReward
-            }))
+            })
             .ToListAsync(cancellationToken);
 
         TeamActual[] actuals = [.. lines.GroupBy(l => l.RepId).Select(group => new TeamActual(
