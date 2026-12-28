@@ -1,0 +1,337 @@
+@* The products that a rep enters, with what they cost and which offers they earn. Used for a quote and for an Order. *@
+@inherits DayView
+
+@{
+    PricedOrder order = Quote.Order;
+}
+<OfferSummary Order="order" Lost="Quote.Lost" Add="AddMissingAsync" />
+@if (Quote.Lines.Count > 0)
+{
+    <section class="card" id="quote">
+        <h2>@(Order is null ? "What it would cost" : "On this Order")</h2>
+        <ul class="products" role="list">
+            @foreach (QuotedLine line in Quote.Lines)
+            {
+                RepProductDto? product = Prices.Find(line.ProductId);
+                string? problem = Quote.Problems.GetValueOrDefault(line);
+                DraftOrderLineDto? priced = problem is null ? order.FindLine(line.ProductId, line.IsFree) : null;
+                string id = $"{(line.IsFree ? "free" : "quantity")}-{line.ProductId}";
+                <li id="@($"line-{id}")" @key="line">
+                    <div>
+                        <strong>@line.Name</strong> @line.Sku
+                        @if (line.IsFree)
+                        {
+                            <div class="source">Free of charge@(priced is null ? null : $": {0m:C}")</div>
+                        }
+                        else if (product is not null && priced?.Total is { } total)
+                        {
+                            PriceOverrideDto? lower = priced.ActiveOverride;
+                            RepProductDto offered = lower is null ? product : product.WithOverride(lower.Price);
+                            <PriceDetails Product="product" Quantity="priced.Quantity" Total="total" Override="lower?.Price" Offers="LineOfferNote.ListFor(priced, order.Offers)" />
+                            @if (BreakPrompt.Find(offered, priced.Quantity) is { } prompt)
+                            {
+                                <div class="break-prompt">@prompt.MoreText(priced.Quantity) @prompt.OfferText(priced.IsInOffer)</div>
+                            }
+                            @if (priced.IsInOffer && Prices.DiscountPercent > 0m)
+                            {
+                                <div class="source">@DraftOrderLineDto.InOfferText@(line.LowerPrice is null ? null : " The price that you gave isn't used meanwhile.")</div>
+                            }
+                            else if (priced.NeedsNewPrice)
+                            {
+                                <div class="field-validation-error">Your discount allowance goes down to @Units.RateText(priced.FloorPrice!.Value, line.Unit) on this now. Choose Price Override to change or remove your price.</div>
+                            }
+                        }
+                        @if (DescribeReason(line, priced) is { } reason)
+                        {
+                            <div class="source override-reason">@reason</div>
+                        }
+                        @if (product is { IsOrderable: true, Notice: { } notice })
+                        {
+                            <div class="notice">@notice</div>
+                        }
+                        else if (product is { IsOrderable: false } && line.Kept is not null)
+                        {
+                            <div class="notice"><span><strong>@product.UnavailableNotice.</strong> It stays on the Order, but you can only lower its quantity or remove it. If it is Unavailable at the order cut-off, it comes off then.</span></div>
+                        }
+                        @if (Order is not null && priced is { IsFree: false } && Location?.FindExceeded(line.ProductId, line.Unit, priced.Quantity) is { } usual)
+                        {
+                            <div class="notice">Usually about @Units.Describe(usual, line.Unit) here</div>
+                        }
+                    </div>
+                    <div class="buy">
+                        <label for="@id">@(line.IsFree ? "Free quantity" : "Quantity")@Units.LabelSuffix(line.Unit)
+                            <input id="@id" type="text" inputmode="@Units.InputMode(line.Unit)" autocomplete="off"
+                                   aria-label="@($"{(line.IsFree ? "Free quantity" : "Quantity")}{Units.LabelSuffix(line.Unit)}: {line.Name}")"
+                                   aria-describedby="@($"{id}-error")" aria-invalid="@(problem is null ? null : "true")"
+                                   @bind:event="oninput" @bind:get="line.Quantity" @bind:set="value => ChangeAsync(() => line.Quantity = value)" />
+                        </label>
+                        @if (priced is { IsFree: false } && (priced.CanOverride || line.LowerPrice is not null))
+                        {
+                            <button type="button" class="btn btn-secondary" aria-expanded="@(_lowering == line ? "true" : "false")" aria-label="Price Override: @line.Name" @onclick="() => OpenOverride(line)">Price Override</button>
+                        }
+                        @if (!line.IsFree && product is not null)
+                        {
+                            @GiveFree(product)
+                        }
+                        @if (Order is not null && !line.IsFree && product is not null)
+                        {
+                            @Replace(product)
+                        }
+                        <button type="button" class="btn btn-secondary" aria-label="@($"Remove {(line.IsFree ? "free of charge: " : null)}{line.Name}")" @onclick="() => ChangeAsync(() => Quote.Remove(line))">Remove</button>
+                    </div>
+                    <FieldProblem Id="@($"{id}-error")" Text="@problem" />
+                    @if (_lowering == line && priced is not null)
+                    {
+                        <div class="override">
+                            @if (priced.CanLowerPrice)
+                            {
+                                <p id="override-floor">The price without it is @Units.RateText(priced.ResolvedPrice!.Value, line.Unit). You can go down to <strong>@Units.RateText(priced.FloorPrice!.Value, line.Unit)</strong>. Your discount allowance is @Units.Format(Prices.DiscountPercent)%.</p>
+                                <div class="field">
+                                    <label for="override-price">Your price@(Units.Per(line.Unit))</label>
+                                    <input id="override-price" type="text" inputmode="decimal" autocomplete="off" aria-describedby="override-floor override-price-error"
+                                           aria-invalid="@(_priceProblem is null ? null : "true")" @bind:event="oninput" @bind="_price" />
+                                    <FieldProblem Id="override-price-error" Text="@_priceProblem" />
+                                </div>
+                                @if (Order is not null)
+                                {
+                                    <div class="field">
+                                        <label for="override-reason">Reason</label>
+                                        <input id="override-reason" type="text" autocomplete="off" maxlength="@CallLimits.MaxOverrideReasonLength" aria-describedby="override-reason-error"
+                                               aria-invalid="@(_reasonProblem is null ? null : "true")" @bind:event="oninput" @bind="_reason" />
+                                        <FieldProblem Id="override-reason-error" Text="@_reasonProblem" />
+                                    </div>
+                                }
+                            }
+                            else
+                            {
+                                <p>@(priced.IsInOffer ? DraftOrderLineDto.InOfferText : "Your discount allowance leaves no room for a lower price now.")</p>
+                            }
+                            <div class="actions">
+                                @if (priced.CanLowerPrice)
+                                {
+                                    <button type="button" class="btn btn-primary" @onclick="() => ApplyOverrideAsync(line, priced)">Apply</button>
+                                }
+                                @if (line.LowerPrice is not null)
+                                {
+                                    <button type="button" class="btn btn-secondary" @onclick="() => SetPriceAsync(line, null, null)">Remove Price Override</button>
+                                }
+                                <button type="button" class="btn btn-secondary" @onclick="() => _lowering = null">Cancel</button>
+                            </div>
+                        </div>
+                    }
+                </li>
+            }
+            @foreach (DraftOrderLineDto reward in order.Lines.Where(line => line.IsReward))
+            {
+                <li @key="reward.ProductId">
+                    <div>
+                        <strong>@reward.Product!.Name</strong> @reward.Product.Sku
+                        <div class="source">@reward.QuantityText free with an offer: <strong>@(0m.ToString("C"))</strong></div>
+                    </div>
+                </li>
+            }
+        </ul>
+        <p class="order-total" role="status">Total without tax: <strong>@order.Total.ToString("C")</strong>@(Quote.Problems.Count == 0 ? null : Quote.Problems.Count == 1 ? ", without 1 line that has a problem" : $", without {Quote.Problems.Count} lines that have a problem")</p>
+        @if (Quote.Lines.Any(line => line.IsFree))
+        {
+            <p>You have @Units.Format(Math.Max(0m, order.FreeRemaining)) of your @Units.Format(Day.Snapshot!.Pricing.FreePerMonth) free of charge left this month after this.</p>
+        }
+    </section>
+}
+@if (Order is not null)
+{
+    <section class="card" id="low">
+        <h2>Low</h2>
+        @if (Low is null)
+        {
+            <p>This tablet knows of no Call here yet, so nothing is marked Low.</p>
+        }
+        else
+        {
+            string calledAt = WorkText.Format(Low.CalledAt) + (Low.HasFollowUps ? " or its follow-ups" : null);
+            var items = Low.Items.Select(item => (Stock: item, Product: Prices.Find(item.ProductId))).Where(item => item.Product is not null).OrderBy(item => item.Product!.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            <p>@(items.Length == 0
+                    ? $"Nothing was marked Low on the Call on {calledAt}."
+                    : $"What was marked Low on the Call on {calledAt}. Nothing is added until you choose it.")</p>
+            <ul class="products" role="list">
+                @foreach ((StockEntryDto stock, RepProductDto? found) in items)
+                {
+                    RepProductDto product = found!;
+                    QuotedLine? line = Quote.Find(product.Id);
+                    bool isReplaced = line is null && Order.IsReplaced(product.Id);
+                    <li id="@($"low-{product.Id}")" @key="product.Id">
+                        <div>
+                            <strong>@product.Name</strong> @product.Sku
+                            <div class="source">Stock: @SuggestedProductDto.DescribeStock(stock.Count, stock.Unit, stock.IsLow)</div>
+                            @if (line is null && !isReplaced && !product.IsOrderable)
+                            {
+                                <div class="notice">Can't add: @product.UnavailableExplanation</div>
+                            }
+                            else
+                            {
+                                @if (product.Notice is { } notice)
+                                {
+                                    <div class="notice">@notice</div>
+                                }
+                                <div>@(line is not null ? $"Added ({Units.Describe(line.Amount ?? 0m, line.Unit)})" : isReplaced ? "Replaced" : "Not added")</div>
+                            }
+                        </div>
+                        <div class="actions">
+                            @if (line is null && product.IsOrderable)
+                            {
+                                <button type="button" class="btn btn-secondary" aria-label="@($"Add what is Low: {product.Name}")" @onclick="() => AddAsync(product)">Add</button>
+                            }
+                            @if (line is null)
+                            {
+                                @Replace(product)
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+<section class="card" id="products">
+    <h2>Products</h2>
+    @if (_isFull)
+    {
+        <p class="field-validation-error" role="alert">@(Order is null ? "You can try out" : "An Order can have") up to @CallLimits.MaxOrderLines products@(Order is null ? " at once" : null).</p>
+    }
+    <ProductFinder Id="product">
+        <Details Context="found">
+            @if (Prices.Find(found.Id) is { } product)
+            {
+                <PriceDetails Product="product" />
+                @if (product.Breaks.Length > 0)
+                {
+                    <div class="source">Quantity breaks: @product.BreaksText</div>
+                }
+                @if ((product.IsOrderable ? product.Notice : product.UnavailableNotice) is { } notice)
+                {
+                    <div class="notice">@notice</div>
+                }
+            }
+        </Details>
+        <ChildContent Context="found">
+            @if (Prices.Find(found.Id) is { } product)
+            {
+                <div class="actions">
+                    @if (Quote.Find(product.Id) is { } line)
+                    {
+                        <span>Added@(Quote.Problems.ContainsKey(line) ? null : $" ({Units.Describe(line.Amount ?? 0m, line.Unit)})")</span>
+                    }
+                    else if (product.IsOrderable)
+                    {
+                        <button type="button" class="btn btn-secondary" aria-label="@($"Add: {product.Name}")" @onclick="() => AddAsync(product)">Add</button>
+                    }
+                    @GiveFree(product)
+                    @if (Order is not null)
+                    {
+                        @Replace(product)
+                    }
+                </div>
+            }
+        </ChildContent>
+    </ProductFinder>
+</section>
+
+@code {
+    private QuotedLine? _lowering;
+    private string? _price;
+    private string? _priceProblem;
+    private string? _reason;
+    private string? _reasonProblem;
+    private bool _isFull;
+
+    [Parameter, EditorRequired] public LocationPrices Prices { get; set; } = null!;
+    [Parameter, EditorRequired] public Quote Quote { get; set; } = null!;
+
+    /// <summary>The Order that the lines are of, or null for a quote.</summary>
+    [Parameter] public CapturedOrder? Order { get; set; }
+
+    /// <summary>What was marked Low at the Location, for an Order.</summary>
+    [Parameter] public LowStock? Low { get; set; }
+
+    /// <summary>Raised when the lines have changed and need new prices.</summary>
+    [Parameter, EditorRequired] public EventCallback Changed { get; set; }
+
+    private SnapshotLocation? Location => Order is null ? null : Day.Snapshot!.FindLocation(Order.LocationId);
+
+    protected override void OnParametersSet()
+    {
+        if (_lowering is not null && !Quote.Lines.Contains(_lowering))
+            _lowering = null;
+    }
+
+    private Task ChangeAsync(Action change)
+    {
+        change();
+        if (_lowering is not null && !Quote.Lines.Contains(_lowering))
+            _lowering = null;
+        return Changed.InvokeAsync();
+    }
+
+    private Task AddAsync(RepProductDto product, decimal? quantity = null, bool isFree = false) =>
+        ChangeAsync(() => _isFull = Quote.Add(product, quantity, isFree) is null);
+
+    private Task AddMissingAsync(MissingProductDto missing) => Prices.Find(missing.Product!.Id) is { } product
+        ? AddAsync(product, missing.Quantity)
+        : Task.CompletedTask;
+
+    private Task AddInsteadAsync(RepProductDto product, RepProductDto replacement) => ChangeAsync(() =>
+    {
+        _isFull = Quote.Add(replacement) is null;
+        if (!_isFull)
+            Order!.Replace(product.Id, replacement.Id);
+    });
+
+    private RenderFragment? GiveFree(RepProductDto product) =>
+        !product.IsDiscontinuing || Quote.Find(product.Id, isFree: true) is not null ||
+        Quote.Order.FreeRemaining < product.Measure.Minimum
+            ? null
+            : @<button type="button" class="btn btn-secondary" aria-label="Give free: @product.Name" @onclick="() => AddAsync(product, isFree: true)">Give free</button>;
+
+    /// <summary>Offers what replaces a product, or what replaces that when it can't be ordered either.</summary>
+    private RenderFragment Replace(RepProductDto product) =>
+        @<text>@foreach (RepProductDto replacement in ListOrderable(product).DistinctBy(found => found.Id).Where(found => Quote.Find(found.Id) is null))
+        {
+            <button type="button" class="btn btn-secondary" aria-label="@($"Order {replacement.Name} instead of {product.Name}")" @onclick="() => AddInsteadAsync(product, replacement)">Order @replacement.Name instead (@Units.PriceText(replacement.UnitPrice, replacement.Measure.Unit))</button>
+        }</text>;
+
+    private static IEnumerable<RepProductDto> ListOrderable(RepProductDto product) =>
+        product.Replacements.SelectMany(found => found.IsOrderable ? [found] : ListOrderable(found));
+
+    private static string? DescribeReason(QuotedLine line, DraftOrderLineDto? priced) =>
+        line is not { LowerPrice: { } lower, Reason: { Length: > 0 } reason } ? null
+            : $"Reason for {lower:C}: {reason}" + (priced switch
+            {
+                { IsInOffer: true } => ". Not used while the product is part of an offer.",
+                { ResolvedPrice: { } price } when lower >= price =>
+                    ". Not used, because the price is no higher without it.",
+                _ => null
+            });
+
+    private void OpenOverride(QuotedLine line) => (_lowering, _price, _priceProblem, _reason, _reasonProblem) = (
+        _lowering == line ? null : line,
+        line.LowerPrice?.ToString("0.00", CultureInfo.InvariantCulture),
+        null,
+        line.Reason,
+        null);
+
+    private Task ApplyOverrideAsync(QuotedLine line, DraftOrderLineDto priced)
+    {
+        decimal? price = Units.Read(_price);
+        _priceProblem = priced.FindPriceProblem(price);
+        _reasonProblem = Order is not null && string.IsNullOrWhiteSpace(_reason) ? "Enter why you give a lower price." : null;
+        return _priceProblem is null && _reasonProblem is null
+            ? SetPriceAsync(line, price, _reason?.Trim())
+            : Task.CompletedTask;
+    }
+
+    private Task SetPriceAsync(QuotedLine line, decimal? price, string? reason)
+    {
+        _lowering = null;
+        return ChangeAsync(() => (line.LowerPrice, line.Reason) = (price, reason));
+    }
+}

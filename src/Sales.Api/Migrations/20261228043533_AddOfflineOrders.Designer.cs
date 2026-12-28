@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228034529_CoverRepProductSearch")]
-partial class _20261228034529_CoverRepProductSearch
+[Migration("20261228043533_AddOfflineOrders")]
+partial class _20261228043533_AddOfflineOrders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261228034529_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2112,6 +2108,9 @@ partial class _20261228034529_CoverRepProductSearch
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<byte[]>("Prices")
+                    .HasColumnType("varbinary(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2725,6 +2724,9 @@ partial class _20261228034529_CoverRepProductSearch
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
 
@@ -2747,6 +2749,8 @@ partial class _20261228034529_CoverRepProductSearch
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
@@ -4690,6 +4694,11 @@ partial class _20261228034529_CoverRepProductSearch
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");

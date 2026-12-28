@@ -180,6 +180,9 @@ internal sealed record OrderingMaster(int Id, string Name, string Town, bool Can
 /// <summary>A line as the rep reviewed it, already checked by <see cref="DraftOrderEndpoints" />.</summary>
 internal sealed record ReviewedLine(Guid ProductId, decimal Quantity, decimal UnitPrice);
 
+/// <summary>How much of a product a location usually orders in a unit.</summary>
+internal sealed record UsualQuantity(Guid ProductId, UnitOfMeasure Unit, decimal Quantity);
+
 /// <summary>An offer that applied to the order when the rep reviewed it.</summary>
 internal sealed record ReviewedOffer(int PromotionId, decimal Quantity, decimal Discount);
 
@@ -926,18 +929,42 @@ internal sealed class DraftOrderStore(
         // A buyer has agreed nothing with a rep yet, so there is no reason to let them buy what is off sale.
         if (taker.Buyer is not null && sold.Values.Any(product => !product.IsOrderable))
             return DraftOrderStatus.ProductUnavailable;
+
+        DraftOrderStatus status = Fix(
+            order,
+            sold,
+            await FindOffersAsync(order, sold, cancellationToken),
+            await ReadDiscountPercentAsync(taker.RepId, cancellationToken),
+            isReviewed,
+            timeProvider.GetUtcNow());
+
+        // A buyer can leave products in an order for weeks, and buys them only by placing it.
+        if (status == DraftOrderStatus.Done && taker.Buyer is not null)
+            order.CapturedAtUtc = order.SubmittedAtUtc!.Value;
+        return status;
+    }
+
+    /// <summary>Does what <see cref="FixAsync" /> says with what the order's prices depend on, which is read already.</summary>
+    /// <param name="sold">Every product on the order, at the customer's prices.</param>
+    /// <param name="found">The offers that the order earns, also those that wait for their reward.</param>
+    internal static DraftOrderStatus Fix(
+        LocationOrder order,
+        IReadOnlyDictionary<Guid, RepProduct> sold,
+        IReadOnlyList<OrderOffer> found,
+        decimal discountPercent,
+        Func<IReadOnlyList<ReviewedLine>, IReadOnlyList<ReviewedOffer>, bool> isReviewed,
+        DateTimeOffset now)
+    {
         if (order.Lines.Any(line => !IsSoldLike(line, sold[line.ProductId])))
             return DraftOrderStatus.Changed;
 
-        IReadOnlyList<OrderOffer> offers =
-            [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)];
+        IReadOnlyList<OrderOffer> offers = [.. found.Where(offer => offer.Applies)];
 
         // An offer takes no other discount, so a lower price from the rep ends here.
         HashSet<Guid> inOffer = [.. offers.SelectMany(offer => offer.ProductIds)];
         foreach (LocationOrderLine line in order.Lines.Where(line => IsPaid(line) && inOffer.Contains(line.ProductId)))
             ClearOverride(line);
 
-        decimal discountPercent = await ReadDiscountPercentAsync(taker.RepId, cancellationToken);
         if (order.Lines.Any(line => line.OverridePrice < DiscountAllowance.FloorFor(Resolve(line), discountPercent)))
             return DraftOrderStatus.Changed;
         if (!isReviewed(
@@ -962,11 +989,7 @@ internal sealed class DraftOrderStore(
 
         FixOffers(order, offers);
         order.State = LocationOrderState.Pending;
-        order.SubmittedAtUtc = timeProvider.GetUtcNow();
-
-        // A buyer can leave products in an order for weeks, and buys them only by placing it.
-        if (taker.Buyer is not null)
-            order.CapturedAtUtc = order.SubmittedAtUtc.Value;
+        order.SubmittedAtUtc = now;
         return DraftOrderStatus.Done;
 
         decimal Resolve(LocationOrderLine line) => line.IsFree ? 0m : sold[line.ProductId].PriceAt(line.Quantity);
@@ -1601,6 +1624,11 @@ internal sealed class DraftOrderStore(
         return (allowances, Math.Max(0m, allowances.FreePerMonth - given));
     }
 
+    /// <summary>Whether a rep gave more this month than they may. Only an order from a tablet can cause that.</summary>
+    public async Task<bool> IsOverFreeAllowanceAsync(string repId, CancellationToken cancellationToken = default) =>
+        await FreeThisMonth(repId).SumAsync(line => line.Quantity, cancellationToken) >
+        await db.Reps.Where(rep => rep.Id == repId).Select(rep => rep.FreePerMonth).SingleAsync(cancellationToken);
+
     /// <summary>
     ///     What a rep gave free of charge this month, on drafts too. It is worked out each time, so whatever leaves an
     ///     order, or is on one that is cancelled, can be given again at once.
@@ -1701,13 +1729,40 @@ internal sealed class DraftOrderStore(
             .ToListAsync(cancellationToken);
         return ordered.GroupBy(line => (line.ProductId, line.Unit), line => line.Quantity)
             .Where(quantities => quantities.Count() > 1)
-            .ToDictionary(quantities => quantities.Key, quantities =>
-            {
-                decimal[] sorted = [.. quantities.Order()];
-                return decimal.Round(
-                    (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2m,
-                    quantities.Key.Unit == UnitOfMeasure.Each ? 0 : Quantities.MaxDecimals,
-                    MidpointRounding.AwayFromZero);
-            });
+            .ToDictionary(quantities => quantities.Key, quantities => FindMiddle(quantities, quantities.Key.Unit));
+    }
+
+    /// <summary>Lists what each of many locations usually orders of every product, as the overload for one order does.</summary>
+    public async Task<ILookup<int, UsualQuantity>> ReadUsualQuantitiesAsync(
+        int[] locationIds, CancellationToken cancellationToken = default)
+    {
+        IQueryable<int> latest = db.Locations.Where(l => locationIds.Contains(l.Id))
+            .SelectMany(l => db.LocationOrders
+                .Where(order => order.LocationId == l.Id &&
+                    order.State != LocationOrderState.Draft &&
+                    order.State != LocationOrderState.Cancelled &&
+                    order.State != LocationOrderState.Rejected)
+                .OrderByDescending(order => order.CapturedAtUtc)
+                .ThenByDescending(order => order.Id)
+                .Take(UsualOrders)
+                .Select(order => order.Id));
+        var ordered = await db.LocationOrders.Where(order => latest.Contains(order.Id))
+            .SelectMany(
+                order => order.Lines.Where(line => !line.IsFree && !line.IsReward),
+                (order, line) => new { order.LocationId, line.ProductId, line.Unit, line.Quantity })
+            .ToListAsync(cancellationToken);
+        return ordered.GroupBy(line => (line.LocationId, line.ProductId, line.Unit), line => line.Quantity)
+            .Where(quantities => quantities.Count() > 1)
+            .ToLookup(quantities => quantities.Key.LocationId, quantities => new UsualQuantity(
+                quantities.Key.ProductId, quantities.Key.Unit, FindMiddle(quantities, quantities.Key.Unit)));
+    }
+
+    private static decimal FindMiddle(IEnumerable<decimal> quantities, UnitOfMeasure unit)
+    {
+        decimal[] sorted = [.. quantities.Order()];
+        return decimal.Round(
+            (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2m,
+            unit == UnitOfMeasure.Each ? 0 : Quantities.MaxDecimals,
+            MidpointRounding.AwayFromZero);
     }
 }

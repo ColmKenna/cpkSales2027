@@ -10,13 +10,6 @@ namespace Sales.Api.Features.Pricing;
 /// </summary>
 internal abstract partial class Promotion
 {
-    public required string Name { get; init; }
-
-    /// <summary>Unique among promotions that have not ended, so that a name can be used again.</summary>
-    public required string NormalizedName { get; init; }
-
-    public required DateTimeOffset CreatedAtUtc { get; init; }
-
     /// <summary>
     ///     When Head Office ended it, which can be before it started. Null does not mean that it runs, because
     ///     <see cref="EndsOn" /> can have passed. See <see cref="PromotionQueries.LiveFor" />.

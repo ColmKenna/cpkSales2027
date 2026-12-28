@@ -6,13 +6,15 @@
 {
     <h1 tabindex="-1">Location not on this tablet</h1>
     <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
-    <CallList Title="Your Calls here" Calls="[.. Day.Calls.All.Where(call => call.LocationId == Id)]" />
+    <WorkList Title="Your work here" Items="[.. Day.Work.Where(item => item.LocationId == Id)]" />
 }
 else
 {
     RepLocationMatchDto match = location.Match;
     CapturedCall[] recorded = [.. Day.Calls.All.Where(call => call.LocationId == Id)];
-    CapturedCall? unfinished = Array.Find(recorded, call => call.State == CallState.InProgress);
+    CapturedOrder[] taken = [.. Day.Orders.All.Where(order => order.LocationId == Id)];
+    CapturedOrder? draft = Array.Find(taken, order => order.State == WorkState.InProgress);
+    CapturedCall? unfinished = Array.Find(recorded, call => call.State == WorkState.InProgress);
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
         <a href="locations">Find a Location</a>
@@ -68,10 +70,15 @@ else
                 <a class="btn btn-primary" href="@($"calls/{unfinished.Id}")">Continue Call</a>
             }
             <button type="button" class="btn @(unfinished is null ? "btn-primary" : "btn-secondary")" @onclick="() => Record(location)">Record @(unfinished is null ? "a" : "another") Call</button>
+            @if (draft is not null)
+            {
+                <a class="btn btn-primary" href="@draft.Page">Continue Order</a>
+            }
+            <button type="button" class="btn btn-secondary" @onclick="() => TakeOrder(location)">Take @(draft is null ? "an" : "another") Order</button>
             <a class="btn btn-secondary" href="@($"locations/{Id}/prices")">Prices and offers</a>
         </p>
     }
-    <CallList Title="On this tablet" Calls="recorded" />
+    <WorkList Title="On this tablet" Items="[.. Day.Work.Where(item => item.LocationId == Id)]" />
     <section class="card" id="recent-calls">
         <h2>Recent Calls</h2>
         @{
@@ -84,7 +91,7 @@ else
         @foreach (SnapshotCall call in recent)
         {
             <details>
-                <summary>@RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @CallBook.Format(call.At) by @(call.RepName ?? "you")</summary>
+                <summary>@RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At) by @(call.RepName ?? "you")</summary>
                 @if (call.PitchNotes is not null)
                 {
                     <p class="typed">@call.PitchNotes</p>
@@ -105,12 +112,41 @@ else
             </details>
         }
     </section>
-    <p>Taking Orders on the tablet is still to come. Use the website for those. Prices and offers shows what an Order would cost.</p>
+    <section class="card" id="recent-orders">
+        <h2>Recent Orders</h2>
+        @{
+            SnapshotOrder[] orders = [.. location.RecentOrders.Where(order => !Array.Exists(taken, own => own.ServerId == order.Id))];
+        }
+        @if (orders.Length == 0)
+        {
+            <p>There were no @(location.RecentOrders.Length == 0 ? null : "other ")Orders here at your last Sync.</p>
+        }
+        @foreach (SnapshotOrder order in orders)
+        {
+            SnapshotOrderLine[] shown = [.. order.Lines.Where(line => Day.Snapshot!.FindProduct(line.ProductId) is not null)];
+            <details>
+                <summary>@order.State Order for @order.Total.ToString("C") on @WorkText.Format(order.At) by @(order.TakenBy ?? "you")</summary>
+                <ul class="counts">
+                    @foreach (SnapshotOrderLine line in shown)
+                    {
+                        <li>@Day.Snapshot!.FindProduct(line.ProductId)!.Name: <strong>@Units.Describe(line.Quantity, line.Unit)</strong>@(line.IsFree ? " free" : $" at {Units.RateText(line.UnitPrice, line.Unit)}")</li>
+                    }
+                    @if (shown.Length < order.Lines.Length)
+                    {
+                        <li>It also has products that are not available to you.</li>
+                    }
+                </ul>
+            </details>
+        }
+    </section>
 }
 
 @code {
     [Parameter] public int Id { get; set; }
 
     private void Record(SnapshotLocation location) =>
-        Navigation.NavigateTo($"calls/{Day.Calls.Start(Day.Snapshot!, location).Id}");
+        Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location).Page);
+
+    private void TakeOrder(SnapshotLocation location) =>
+        Navigation.NavigateTo(Day.Orders.Start(Day.Snapshot!, location).Page);
 }
