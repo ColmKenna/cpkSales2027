@@ -2,22 +2,6 @@ using System.Globalization;
 
 namespace Sales.Web.Services;
 
-/// <summary>A branch that is not closed for good.</summary>
-/// <param name="Closure">Its temporary closure that has not ended, which can be still to come.</param>
-/// <param name="RepName">Who owns it, or null when nobody does.</param>
-/// <param name="IsReaders">Whether the signed-in rep owns it.</param>
-/// <param name="CanOpen">Whether the signed-in rep may work there, and not only see it listed.</param>
-public sealed record ChainBranchDto(
-    int Id, string Name, string Town, ClosedDaysDto? Closure, string? RepName, bool IsReaders, bool CanOpen)
-{
-    public string RepText => IsReaders ? "Your Location" : RepName is null ? "No rep yet" : $"Rep: {RepName}";
-
-    /// <summary>Such as "Temporarily closed until 14 Oct 2026", or null when no closure is recorded.</summary>
-    public string? DescribeClosure(DateOnly today) => Closure is null ? null
-        : Closure.StartsOn <= today ? $"Temporarily closed until {ChainDto.Format(Closure.EndsOn)}"
-        : Closure.Describe(today);
-}
-
 /// <param name="IsArchived">Whether the Range was archived since it was agreed.</param>
 /// <param name="ProductCount">How many of its products the signed-in rep may see.</param>
 public sealed record ChainRangeDto(int Id, string Name, bool IsArchived, int ProductCount, DateTimeOffset AgreedAt)
@@ -58,14 +42,7 @@ public sealed record ChainDto(
     public string OrderAction => IsOrderStarted ? "Continue multi-branch order" : "Start multi-branch order";
 
     /// <summary>Such as "2 branches that are closed for good are not listed.", or null when there are none.</summary>
-    public string? ClosedText => DescribeClosed(ClosedBranches);
-
-    internal static string? DescribeClosed(int count) => count switch
-    {
-        0 => null,
-        1 => "1 branch that is closed for good is not listed.",
-        _ => $"{count} branches that are closed for good are not listed."
-    };
+    public string? ClosedText => ChainBranchDto.DescribeClosed(ClosedBranches);
 
     internal static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 

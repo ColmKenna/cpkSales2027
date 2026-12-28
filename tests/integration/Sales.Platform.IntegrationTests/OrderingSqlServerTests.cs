@@ -4113,6 +4113,63 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }
     }
 
+    [Fact]
+    public async Task Should_StartOneOrder_When_ATabletHandsItsMultiBranchOrderOverSeveralTimesAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
+        int arklow = (await customers.AddLocationAsync(customer, "Arklow", town)).Location!.Id;
+        int bray = (await customers.AddLocationAsync(customer, "Bray", town)).Location!.Id;
+        await db.Locations.Where(l => l.Id == arklow || l.Id == bray)
+            .ExecuteUpdateAsync(l => l.SetProperty(x => x.MasterLocationId, master));
+        var rep = new StaffMember("rep-a", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(
+            db, geography, new RepStore(db), TimeProvider.System).AssignAsync(
+            new PlaceKey(CoverageLevel.Location, master), rep, "manager", [new ExpectedMove(null, 1)]));
+        Guid balm = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("BALM-1", "Balm", 2m)).Item!.Id;
+        RepSnapshot snapshot = new()
+        {
+            Id = Guid.NewGuid(), RepId = rep.Id, TakenAtUtc = DateTimeOffset.UtcNow, LocationIds = [master]
+        };
+        db.Add(snapshot);
+        await db.SaveChangesAsync();
+        // Two orders for a branch each, and each of them arrives three times.
+        CapturedBranchOrder[] orders =
+        [
+            .. new[] { arklow, bray }.Select(branch => new CapturedBranchOrder(
+                Guid.NewGuid(), new OfflineCapture(snapshot.Id, DateTimeOffset.UtcNow), [branch],
+                [new CapturedBranchLine(balm, branch == bray ? 12m : 24m, UnitOfMeasure.Each, [])]))
+        ];
+
+        HandoverResult[] results = await Task.WhenAll(
+            Enumerable.Repeat(orders, 3).SelectMany(same => same).Select(SendAsync));
+
+        Assert.All(results, result => Assert.Equal(HandoverStatus.Saved, result.Status));
+        Assert.Equal(2, results.Select(result => result.Saved!.Id).Distinct().Count());
+        await using OrderingDbContext after = CreateContext();
+        Assert.Equal(2, await after.BranchOrderHandovers.CountAsync());
+        MultiBranchOrder order = await after.MultiBranchOrders.Include(o => o.Branches)
+            .Include(o => o.Lines).ThenInclude(line => line.Adjustments).SingleAsync();
+        Assert.Equal(2, order.Branches.Count);
+        MultiBranchOrderLine line = Assert.Single(order.Lines);
+        Assert.Equal((24m, 12m),
+            (MultiBranchOrderStore.QuantityFor(line, arklow), MultiBranchOrderStore.QuantityFor(line, bray)));
+
+        async Task<HandoverResult> SendAsync(CapturedBranchOrder order)
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
+            return await new BranchOrderHandoverStore(own, coverage, TimeProvider.System).SaveAsync(master, rep.Id, order);
+        }
+    }
+
     private OrderingDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<OrderingDbContext>().UseSqlServer(_connectionString).Options);
 

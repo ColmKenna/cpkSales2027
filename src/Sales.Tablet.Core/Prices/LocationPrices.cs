@@ -24,8 +24,15 @@ public sealed class LocationPrices
 
     /// <param name="day">The day that the Order is taken on, which decides the promotions.</param>
     /// <param name="givenSince">What the rep gave free in that month that the snapshot doesn't count.</param>
-    public LocationPrices(RepSnapshot snapshot, SnapshotLocation location, DateOnly day, decimal givenSince = 0m)
+    /// <param name="takenSince">What the rep's own Orders took of products in run-out that the snapshot doesn't count.</param>
+    public LocationPrices(
+        RepSnapshot snapshot,
+        SnapshotLocation location,
+        DateOnly day,
+        decimal givenSince = 0m,
+        (Guid ProductId, decimal Quantity)[]? takenSince = null)
     {
+        Dictionary<Guid, decimal> taken = (takenSince ?? []).ToDictionary(own => own.ProductId, own => own.Quantity);
         _snapshot = snapshot;
         SnapshotPricing pricing = snapshot.Pricing;
         var promotions = pricing.Promotions
@@ -34,7 +41,9 @@ public sealed class LocationPrices
             .ToArray();
         _terms = promotions.ToDictionary(promotion => promotion.Facts.Id, promotion => promotion.Terms);
         _prices = new SnapshotPrices(
-            id => snapshot.FindProduct(id) is { } product ? ToFacts(product) : null,
+            id => snapshot.FindProduct(id) is { } product
+                ? ToFacts(product, taken.GetValueOrDefault(id))
+                : null,
             [.. pricing.PriceTiers.Where(tier => location.PriceTierIds.Contains(tier.Id)).Select(ToFacts)],
             [.. promotions.Select(promotion => promotion.Facts)]);
         FreeRemaining = Math.Max(0m, SnapshotPrices.FreeOn(
@@ -209,14 +218,14 @@ public sealed class LocationPrices
 
     private RepProduct? Read(Guid productId) => _prices.Find(productId);
 
-    private static ProductFacts ToFacts(SnapshotProduct product) => new(
+    private static ProductFacts ToFacts(SnapshotProduct product, decimal taken) => new(
         product.Id,
         product.BasePrice,
         ReadUnit(product.Unit),
         product.Minimum,
         product.Step,
         Enum.Parse<ProductAvailability>(product.Availability),
-        product.RunOutRemaining,
+        product.RunOutRemaining is { } left ? Math.Max(0m, left - taken) : null,
         [.. product.Breaks.Select(step => new PriceStep(step.FromQuantity, step.Price))]);
 
     private static TierFacts ToFacts(SnapshotPriceTier tier) => new(tier.Id, tier.Name, tier.PercentOff,

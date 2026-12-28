@@ -1,0 +1,57 @@
+@* The customers' requests for online ordering, as the website's Home has them. It shows nothing when there are none. *@
+@inherits DayView
+
+@{
+    CustomerRequest[] requests = [.. (Day.Requests?.Requests ?? []).OrderBy(request => request.IsAwaiting)];
+    CapturedInvitation[] sent =
+    [
+        .. Day.Invitations.All.Where(invitation => invitation.State == WorkState.Sent &&
+            DateOnly.FromDateTime(invitation.SavedAt!.Value.DateTime) == Day.Today &&
+            requests.All(request => request.ContactId != invitation.ContactId))
+    ];
+}
+@if (requests.Length + sent.Length > 0)
+{
+    <section class="card" id="customer-requests">
+        <h2>Customer requests</h2>
+        <details class="requests" open="@(requests.Any(request => request is { RenewalRequested: true, CanInvite: true }) || sent.Length > 0)">
+            <summary>@(requests.Length > 0 ? CustomerRequest.Count(requests) : "All answered")</summary>
+            <ul class="visits" role="list">
+                @foreach (CustomerRequest request in requests)
+                {
+                    <li @key="request.ContactId">
+                        <div id="request-@request.ContactId-name">@request.Name · @request.Location</div>
+                        @if (Day.Invitations.FindUnsent(request.ContactId) is { } approved)
+                        {
+                            <p role="status">You approved a new invitation. <a href="@approved.Page">@(approved.State == WorkState.Refused ? "It needs attention" : "It goes as soon as there is a connection")</a></p>
+                        }
+                        else if (request is { RenewalRequested: true, CanInvite: false })
+                        {
+                            <p>The invitation expired and can't be sent again: @request.Name is no longer a contact at @request.Location, or it has closed.</p>
+                        }
+                        else if (request.RenewalRequested)
+                        {
+                            <p>The invitation expired, and the customer asked for a new one.</p>
+                            <button type="button" class="btn btn-primary" aria-describedby="request-@request.ContactId-name" @onclick="() => Day.Invitations.ApproveAsync(Day.Snapshot!, request)">Send new invitation</button>
+                        }
+                        else
+                        {
+                            <p>@(request.DecisionReason is null ? "Awaiting approval" : $"Declined — {request.DecisionReason}")@(request.CanRequestAgain ? ". You can request the account again on the website." : null)</p>
+                        }
+                    </li>
+                }
+                @foreach (CapturedInvitation invitation in sent)
+                {
+                    <li @key="invitation.Id">
+                        <div>@invitation.Name · @invitation.Location</div>
+                        <p role="status">@(invitation.Changes.Length == 0 ? "New invitation sent." : string.Join(" ", invitation.Changes.Select(change => SentWork.Describe(change, invitation.Kind))))</p>
+                    </li>
+                }
+            </ul>
+        </details>
+        @if (Day.Requests is { } list)
+        {
+            <p class="source">As of @WorkText.Format(list.ReadAt). With a connection, this stays up to date by itself.</p>
+        }
+    </section>
+}

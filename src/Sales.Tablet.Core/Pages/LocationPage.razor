@@ -76,6 +76,17 @@ else
                 <a class="btn btn-primary" href="@draft.Page">Continue Order</a>
             }
             <button type="button" class="btn btn-secondary" @onclick="() => TakeOrder(location)">Take @(draft is null ? "an" : "another") Order</button>
+            @if (location.Chain is { Branches.Length: > 0 })
+            {
+                if (Day.BranchOrders.All.FirstOrDefault(order => order.LocationId == Id && order.State == WorkState.InProgress) is { } started)
+                {
+                    <a class="btn btn-secondary" href="@started.Page">Continue multi-branch order</a>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-secondary" @onclick="() => OrderForBranches(location)">Start multi-branch order</button>
+                }
+            }
             <a class="btn btn-secondary" href="@($"locations/{Id}/prices")">Prices and offers</a>
         </p>
     }
@@ -176,6 +187,9 @@ else
 
     private void Record(SnapshotLocation location) =>
         Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location).Page);
+
+    private void OrderForBranches(SnapshotLocation location) =>
+        Navigation.NavigateTo(Day.BranchOrders.Start(Day.Snapshot!, location).Page);
 
     private void TakeOrder(SnapshotLocation location) =>
         Navigation.NavigateTo(Day.Orders.Start(Day.Snapshot!, location).Page);

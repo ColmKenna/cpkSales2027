@@ -36,6 +36,22 @@ public sealed class OrderBook(WorkFiles<CapturedOrder> files, TimeProvider timeP
              (order.PricedAt?.Year, order.PricedAt?.Month) == (day.Year, day.Month)))
         .Sum(order => order.Free);
 
+    /// <summary>
+    ///     Adds up what the rep's saved Orders take of products in run-out that a snapshot does not know about, by product.
+    /// </summary>
+    /// <param name="besides">An Order that does not count, or null.</param>
+    internal (Guid ProductId, decimal Quantity)[] TakenSince(RepSnapshot snapshot, CapturedOrder? besides) =>
+    [
+        .. All.Where(order => order != besides && order.State != WorkState.InProgress &&
+                (order.IsUnsent || order.SentDuring == snapshot.Id))
+            .SelectMany(order => order.Agreed?.Lines ?? [])
+            .Where(line => snapshot.FindProduct(line.ProductId) is { RunOutRemaining: not null } product &&
+                product.Unit == line.Unit)
+            .GroupBy(line => line.ProductId, line => line.Quantity)
+            .Select(taken => (taken.Key, taken.Sum()))
+            .OrderBy(taken => taken.Key)
+    ];
+
     /// <summary>An Order that is changed is agreed anew.</summary>
     protected override DateTimeOffset SavedAtOf(CapturedOrder item, DateTimeOffset now) => now;
 }

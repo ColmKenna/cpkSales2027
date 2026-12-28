@@ -27,6 +27,7 @@
 <main id="main-content" class="container main-content" tabindex="-1">
     <DayStatus />
     <SyncReminder />
+    <BackgroundExchange />
     @if (_isSigningOut)
     {
         <SignOutQuestion SignOut="LeaveAsync" Stay="() => _isSigningOut = false" />
