@@ -417,10 +417,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         CoverageStore store = scope.ServiceProvider.GetRequiredService<CoverageStore>();
-        AssignmentImpact impact = (await store.PreviewAsync(place, rep.Subject))!;
-        Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(
-            place, new StaffMember(rep.Subject, rep.Name!, rep.Email), "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
     private Task<Area> AddAreaAsync(int inRathdrum, int inArklow) => WithDbAsync(async db =>

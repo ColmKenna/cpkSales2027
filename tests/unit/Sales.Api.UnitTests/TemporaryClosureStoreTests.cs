@@ -182,11 +182,6 @@ public sealed class TemporaryClosureStoreTests : IAsyncLifetime
     private async Task AssignAsync(string repId)
     {
         var place = new PlaceKey(CoverageLevel.Location, _shop);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place,
-            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null));
     }
 }

@@ -229,8 +229,6 @@ public sealed class BranchOrderHandoverTests : IAsyncLifetime
     private async Task AssignAsync(StaffMember rep)
     {
         var place = new PlaceKey(CoverageLevel.Location, _master);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, rep.Id))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place, rep, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, rep);
     }
 }
