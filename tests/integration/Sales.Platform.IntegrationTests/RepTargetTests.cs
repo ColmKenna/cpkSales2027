@@ -152,8 +152,6 @@ public sealed class RepTargetTests(StaffSite site) : IClassFixture<StaffSite>
         }
     }
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private static Task<List<string>> ReadRepIdsOrderAsync(string html)
     {
         List<string> ids =

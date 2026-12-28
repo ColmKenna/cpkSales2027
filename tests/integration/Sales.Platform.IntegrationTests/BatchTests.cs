@@ -29,9 +29,6 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
     [GeneratedRegex(@"name=""Keys"" value=""([\d-]+)""( checked=""checked"")?")]
     private static partial Regex KeyBox();
 
-    [GeneratedRegex(@"<[^>]+>")]
-    private static partial Regex Tags();
-
     [Fact]
     public async Task Should_ReassignFilteredLocationsAsANamedBatch_When_Confirmed()
     {
@@ -360,8 +357,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
 
     private static string Address(StaffSite.Account from) => $"{Page}?fromRepId={from.Subject}";
 
-    private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(Tags().Replace(html, " ")), @"\s+", " ");
+    private static string Text(string html) => VisibleText(html, decode: true);
 
     private static async Task<string> ReadTextAsync(HttpResponseMessage response) =>
         Text(await response.Content.ReadAsStringAsync());

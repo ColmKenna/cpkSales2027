@@ -145,8 +145,6 @@ public sealed class RepRangeTargetTests(StaffSite site) : IClassFixture<StaffSit
         }
     }
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private static List<string> ReadRepIdsOrder(string html) =>
     [
         .. Regex.Matches(html, @"name=""Rows\[\d+\]\.RepId"" value=""([^""]+)""")

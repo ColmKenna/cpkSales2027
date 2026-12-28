@@ -239,7 +239,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
     }
 
     private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(TagsAndSpace().Replace(html, " ")), @"\s+", " ");
+        Flat(WebUtility.HtmlDecode(TagsAndSpace().Replace(html, " ")));
 
     private static async Task AssignAsync(HttpClient browser, string page, StaffSite.Account rep)
     {

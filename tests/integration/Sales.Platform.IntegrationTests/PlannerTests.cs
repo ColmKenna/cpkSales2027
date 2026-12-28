@@ -291,8 +291,6 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static string Name(DateOnly day) => day.ToString("dddd d MMMM", CultureInfo.InvariantCulture);
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private async Task<DateOnly?> ScheduledOnAsync(int shop)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

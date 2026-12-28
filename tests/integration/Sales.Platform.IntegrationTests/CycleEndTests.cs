@@ -117,8 +117,6 @@ public sealed class CycleEndTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     /// <param name="daysBefore">How long before the digest its last day was.</param>
     private async Task<int> AddVisitAsync(int shop, int daysBefore)
     {

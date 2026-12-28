@@ -134,13 +134,6 @@ public sealed class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
         return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
-
     private async Task AddAcceptedOrderAsync(
         StaffSite.Account rep,
         int location,

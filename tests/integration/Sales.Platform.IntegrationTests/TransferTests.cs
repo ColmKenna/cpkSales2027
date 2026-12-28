@@ -21,9 +21,6 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     [GeneratedRegex(@"<input type=""hidden"" name=""(\w+)"" value=""([^""]*)""")]
     private static partial Regex HiddenField();
 
-    [GeneratedRegex(@"<[^>]+>")]
-    private static partial Regex Tags();
-
     [Fact]
     public async Task Should_ExpandCountiesAndMoveTheRegionWithTheLast_When_TransferringAreas()
     {
@@ -188,8 +185,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     private static string Address(StaffSite.Account from, StaffSite.Account to) =>
         $"{Page}?fromRepId={from.Subject}&toRepId={to.Subject}";
 
-    private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(Tags().Replace(html, " ")), @"\s+", " ");
+    private static string Text(string html) => VisibleText(html, decode: true);
 
     /// <summary>The hidden fields of the form that confirms the transfer, which comes last.</summary>
     private static (string, string)[] Hidden(string html) =>

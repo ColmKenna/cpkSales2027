@@ -146,13 +146,6 @@ public sealed class ProspectOrderTests(StaffSite site) : IClassFixture<StaffSite
 
     private sealed record Opened(int LocationId);
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
-
     /// <summary>Saves a prospect in the town of a location, through the API as the rep's own page does.</summary>
     private async Task<int> SaveAsync(StaffSite.Account rep, int location, string name)
     {

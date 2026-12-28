@@ -51,7 +51,7 @@ public sealed class RestrictionGroupTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = HeadOffice();
 
         string question = await browser.GetStringAsync($"{Page}?confirmId={group.Id}");
-        string text = Regex.Replace(WebUtility.HtmlDecode(question), @"\s+", " ");
+        string text = Flat(WebUtility.HtmlDecode(question));
         Assert.Contains($"Archive {group.Name}?", text);
         Assert.Contains("Used by 1 product.", text);
         Assert.Contains("Reps' permissions for this group are kept but become inactive, so its products are hidden from every rep.", text);

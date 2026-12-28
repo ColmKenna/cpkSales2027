@@ -124,8 +124,6 @@ public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSit
         }
     }
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private static List<int> ReadLocationIdsOrder(string html) =>
     [
         .. Regex.Matches(html, @"name=""Rows\[\d+\]\.LocationId"" value=""(\d+)""")

@@ -19,9 +19,6 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
     [GeneratedRegex(@"<input type=""hidden"" name=""([\w\[\].]+)"" value=""([^""]*)""")]
     private static partial Regex HiddenField();
 
-    [GeneratedRegex(@"<[^>]+>")]
-    private static partial Regex Tags();
-
     [Fact]
     public async Task Should_AddTheBrandToTheSpecialistsOrderPad_When_Attached()
     {
@@ -222,8 +219,7 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         return rep;
     }
 
-    private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(Tags().Replace(html, " ")), @"\s+", " ");
+    private static string Text(string html) => VisibleText(html, decode: true);
 
     private static async Task<string> PreviewAsync(HttpClient manager, params (string, string)[] fields) =>
         await PostPageAsync(manager, $"{Page}?handler=Preview", await manager.GetStringAsync(Page), fields);

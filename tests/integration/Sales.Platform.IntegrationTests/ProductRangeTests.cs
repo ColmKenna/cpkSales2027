@@ -609,13 +609,6 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         return (await response.Content.ReadFromJsonAsync<RangeSummary>())!.Id;
     }
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
-
     /// <summary>Four products with the brand in the category, and another in the category without a brand.</summary>
     private async Task<(int Category, int Brand, Guid[] Products)> SetUpAsync(string key)
     {

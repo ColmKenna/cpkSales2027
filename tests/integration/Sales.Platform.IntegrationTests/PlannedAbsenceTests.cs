@@ -328,8 +328,6 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
 
     private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private async Task<int> ReadCountyAsync(int shop)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

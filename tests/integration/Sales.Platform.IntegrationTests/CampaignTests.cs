@@ -27,9 +27,6 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
     [GeneratedRegex(@"<input type=""hidden"" name=""([^""]+)"" value=""([^""]*)""")]
     private static partial Regex HiddenField();
 
-    [GeneratedRegex(@"<[^>]+>")]
-    private static partial Regex Tags();
-
     [Fact]
     public async Task Should_GiveTheRepsTheirVisitsAtOnce_When_TheManagerConfirms()
     {
@@ -436,7 +433,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
 
     private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static string Text(string html) => Regex.Replace(Tags().Replace(html, " "), @"\s+", " ");
+    private static string Text(string html) => VisibleText(html);
 
     private static (string Name, string Value)[] Fields(Area area) =>
     [
