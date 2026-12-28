@@ -158,6 +158,7 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
         Assert.Contains("Choose a primary brand before adding an alternative brand.", blocked);
         Assert.DoesNotContain(">Enter a base price.", blocked);
         Assert.Contains("autofocus", blocked);
+        Assert.Matches($@"<input [^>]*name=""{Alternatives}""[^>]*value=""{oldCo.Id}""[^>]*aria-invalid=""true""", blocked);
         AssertChosen(blocked, oldCo, supplier); // What was entered stays, to be corrected.
         Assert.Null((await FindAsync(product)).SupplierId);
         Assert.Contains("The primary brand can't also be an alternative brand.", await PostPageAsync(
@@ -264,7 +265,7 @@ public sealed class ProductClassificationTests(StaffSite site) : IClassFixture<S
     private static void AssertChosen(string html, params ProductListSummary[] entries) => Assert.All(entries, entry =>
         Assert.Matches(
             $@"<option (value=""{entry.Id}"" selected=""selected""|selected=""selected"" value=""{entry.Id}"")>{entry.Name}<" +
-            $@"|value=""{entry.Id}"" checked=""checked"" /> {entry.Name}<",
+            $@"|value=""{entry.Id}"" checked=""checked""[^>]* /> {entry.Name}<",
             html));
 
     private static Task<HttpResponseMessage> SaveAsync(HttpClient api, Guid product, object classification) =>
