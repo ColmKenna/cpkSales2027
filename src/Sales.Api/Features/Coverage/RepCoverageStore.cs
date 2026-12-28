@@ -225,6 +225,9 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
                 a.AssignedAtUtc
             })
             .ToListAsync(cancellationToken);
+        var byRegion = owned.ToLookup(part => part.RegionId);
+        var byCounty = owned.ToLookup(part => part.CountyId);
+        var byTown = owned.ToLookup(part => part.TownId);
         return
         [
             .. areas
@@ -233,12 +236,12 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
                 .ThenBy(area => area.Id)
                 .Select(area =>
                 {
-                    List<OwnedInTown> inside = owned.FindAll(part => area.Id == area.Level switch
+                    var inside = area.Level switch
                     {
-                        CoverageLevel.Region => part.RegionId,
-                        CoverageLevel.County => part.CountyId,
-                        _ => part.TownId
-                    });
+                        CoverageLevel.Region => byRegion[area.Id],
+                        CoverageLevel.County => byCounty[area.Id],
+                        _ => byTown[area.Id]
+                    };
                     return new HeldTerritory(
                         new PlaceKey(area.Level, area.Id),
                         area.ParentId,
@@ -246,15 +249,8 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
                         area.Within,
                         area.AssignedAtUtc,
                         inside.Sum(part => part.Count),
-                        [
-                            .. inside
-                                .Where(part => part.RepId != repId)
-                                .GroupBy(part => part.RepId)
-                                .Select(parts => new OwnedLocations(
-                                    parts.Key, parts.First().RepName, parts.Sum(part => part.Count)))
-                                .OrderByDescending(part => part.Count)
-                                .ThenBy(part => part.RepName, StringComparer.CurrentCultureIgnoreCase)
-                        ]);
+                        OwnedLocations.Combine(inside.Where(part => part.RepId != repId)
+                            .Select(part => (part.RepId, part.RepName, part.Count))));
                 })
         ];
     }

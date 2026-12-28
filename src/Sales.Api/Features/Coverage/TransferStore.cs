@@ -163,18 +163,10 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
                 .Where(a => a.EndedAtUtc == null && a.RepId == fromRepId)
                 .ToListAsync(cancellation);
             DateTimeOffset now = timeProvider.GetUtcNow();
-            foreach (TerritoryAssignment assignment in held.Where(a => changes.Contains(PlaceOf(a))))
+            foreach (TerritoryAssignment assignment in held.Where(a => changes.Contains(a.Place())))
                 assignment.EndedAtUtc = now;
-            db.TerritoryAssignments.AddRange(changes.Select(place => new TerritoryAssignment
-            {
-                RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
-                CountyId = place.Level == CoverageLevel.County ? place.Id : null,
-                TownId = place.Level == CoverageLevel.Town ? place.Id : null,
-                LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
-                RepId = to.Id,
-                AssignedById = assignedById,
-                AssignedAtUtc = now
-            }));
+            db.TerritoryAssignments.AddRange(changes.Select(place =>
+                TerritoryAssignment.Start(place, to.Id, assignedById, now)));
             await db.SaveNewOwnersAsync(
                 coverage.OwnedBy(fromRepId), new BusinessCalendar(timeProvider).Today, leaveAt: null, cancellation);
             return TransferStatus.Transferred;
@@ -339,10 +331,4 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
             .Select(town => new PlaceKey(CoverageLevel.Town, town.Id)),
         .. locations.Select(location => new PlaceKey(CoverageLevel.Location, location.Id))
     ];
-
-    private static PlaceKey PlaceOf(TerritoryAssignment assignment) =>
-        assignment.RegionId is { } region ? new PlaceKey(CoverageLevel.Region, region)
-        : assignment.CountyId is { } county ? new PlaceKey(CoverageLevel.County, county)
-        : assignment.TownId is { } town ? new PlaceKey(CoverageLevel.Town, town)
-        : new PlaceKey(CoverageLevel.Location, assignment.LocationId!.Value);
 }
