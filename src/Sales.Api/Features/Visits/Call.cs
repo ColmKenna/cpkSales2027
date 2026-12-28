@@ -29,7 +29,12 @@ internal sealed class Call
     public required string RepId { get; init; }
     public Rep Rep { get; init; } = null!;
     public required CallChannel Channel { get; set; }
+
+    /// <summary>When the rep recorded it, which for a call from a tablet can be long before it was sent.</summary>
     public required DateTimeOffset CapturedAtUtc { get; init; }
+
+    /// <summary>The snapshot that the rep's tablet had when they recorded it there, or null for a call on the website.</summary>
+    public Guid? SnapshotId { get; init; }
 
     /// <summary>
     ///     The call that this one adds to, or null when it stands alone. It is never a follow-up itself: following

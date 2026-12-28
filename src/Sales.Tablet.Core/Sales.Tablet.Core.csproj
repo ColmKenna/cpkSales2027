@@ -13,9 +13,15 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="..\Shared\AvailabilityNames.cs" Link="Shared\AvailabilityNames.cs" />
+        <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
+        <Compile Include="..\Shared\CallModels.cs" Link="Shared\CallModels.cs" />
+        <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
         <Compile Include="..\Shared\SearchWords.cs" Link="Shared\SearchWords.cs" />
+        <Compile Include="..\Shared\Units.cs" Link="Shared\Units.cs" />
         <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
         <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Sales.Tablet.Core.Day;
@@ -11,7 +9,7 @@ namespace Sales.Tablet.Core.Day;
 public sealed class SnapshotFiles(TabletSettings settings)
 {
     // Goes up when the app can't read what an earlier version saved. The rep then downloads their day again.
-    private const int Format = 1;
+    private const int Format = 2;
 
     private string Folder => Path.Combine(settings.Folder, "snapshots");
 
@@ -45,17 +43,11 @@ public sealed class SnapshotFiles(TabletSettings settings)
     /// <summary>Replaces the rep's snapshot. If the tablet stops halfway, the earlier one is still there.</summary>
     public async Task SaveAsync(string repId, byte[] content, CancellationToken cancellationToken = default)
     {
-        Directory.CreateDirectory(Folder);
-        string path = PathOf(repId), unfinished = path + ".new";
-        await using (var file = new FileStream(unfinished, FileMode.Create, FileAccess.Write))
-        {
-            await file.WriteAsync(content, cancellationToken);
-            file.Flush(flushToDisk: true);
-        }
-
-        File.Move(unfinished, path, overwrite: true);
+        await DeviceFile.WriteAsync(PathOf(repId), content, cancellationToken);
+        for (int earlier = 1; earlier < Format; earlier++)
+            File.Delete(PathOf(repId, earlier));
     }
 
-    private string PathOf(string repId) =>
-        Path.Combine(Folder, $"{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(repId)))}.{Format}.json");
+    private string PathOf(string repId, int format = Format) =>
+        Path.Combine(Folder, $"{DeviceFile.NameFor(repId)}.{format}.json");
 }

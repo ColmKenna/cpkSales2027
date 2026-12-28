@@ -1,0 +1,91 @@
+@* Everything that a Call says. *@
+@{
+    CountedProduct[] stock = [.. Call.Recorded.OrderBy(line => line.IsBlank)];
+    int notChecked = stock.Count(line => line.IsBlank);
+}
+<dl class="summary">
+    @if (Call.SavedAt is { } savedAt)
+    {
+        <dt>Recorded</dt>
+        <dd>@CallBook.Format(savedAt)</dd>
+    }
+    <dt>Channel</dt>
+    <dd>@(Call.IsVisit ? "In person" : "Phone")</dd>
+    @if (Call.FollowUpText is { } original)
+    {
+        <dt>Follow-up to</dt>
+        <dd>@original</dd>
+    }
+    @if (Call.IsVisit && Call.OneOffs.Length > 0)
+    {
+        <dt>What this visit was for</dt>
+        <dd>
+            @if (Call.OneOff is { } visited)
+            {
+                <VisitReason OneOff="visited.OneOff" />
+                <p class="source">Completes the one-off visit. The usual visit stays due.</p>
+            }
+            else
+            {
+                @:The usual visit
+                <p class="source">@(Call.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</p>
+            }
+        </dd>
+    }
+    <dt>Pitch notes</dt>
+    <dd class="typed">@(string.IsNullOrWhiteSpace(Call.PitchNotes) ? "None" : Call.PitchNotes.Trim())</dd>
+    @if (Call.Campaigns.Length > 0)
+    {
+        <dt>Campaign outcomes</dt>
+        <dd>
+            <ul class="counts">
+                @foreach (CallCampaignDto campaign in Call.Campaigns)
+                {
+                    CampaignOutcomeDto? outcome = Call.FindOutcome(campaign);
+                    <li>
+                        @campaign.Campaign.Name: <strong>@(outcome?.Name ?? "No outcome")</strong>
+                        <p class="source">@(Call.IsVisit && outcome is not null ? outcome.EffectText : "The visit stays due")</p>
+                    </li>
+                }
+            </ul>
+        </dd>
+    }
+    @if (stock.Length > 0)
+    {
+        <dt>@(Call.IsVisit ? "Stock Check" : "Stock mentioned")</dt>
+        <dd>
+            @if (Call.IsVisit)
+            {
+                @:@(stock.Length - notChecked) checked, @notChecked not checked
+            }
+            <ul class="counts">
+                @foreach (CountedProduct line in stock)
+                {
+                    <li>@line.Name: <strong>@line.StockText</strong></li>
+                }
+            </ul>
+        </dd>
+    }
+    @if (Call.CompetitorNotes.Count > 0)
+    {
+        <dt>Competitor Notes</dt>
+        <dd>
+            <ul class="counts">
+                @foreach (CapturedNote note in Call.CompetitorNotes)
+                {
+                    <li>
+                        <div class="typed">@note.Text?.Trim()</div>
+                        @if (note.LinkText is { } link)
+                        {
+                            <p class="source">@link</p>
+                        }
+                    </li>
+                }
+            </ul>
+        </dd>
+    }
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public CapturedCall Call { get; set; } = null!;
+}

@@ -19,14 +19,16 @@
         <AndroidPackageFormat>apk</AndroidPackageFormat>
         <!-- A Debug app works by itself too, so that it can be installed from a file. -->
         <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
-        <!-- The servers that the app talks to. Give others with -p:IdentityServerAddress=… -p:SalesApiAddress=… -->
+        <!-- The servers that the app talks to. Give others with -p:IdentityServerAddress=… -p:SalesApiAddress=… -p:WebsiteAddress=… -->
         <IdentityServerAddress Condition="'$(IdentityServerAddress)' == ''">https://localhost:7201/</IdentityServerAddress>
         <SalesApiAddress Condition="'$(SalesApiAddress)' == ''">https://localhost:7202/</SalesApiAddress>
+        <WebsiteAddress Condition="'$(WebsiteAddress)' == ''">https://localhost:7203/</WebsiteAddress>
     </PropertyGroup>
 
     <ItemGroup>
         <AssemblyMetadata Include="IdentityServerAddress" Value="$(IdentityServerAddress)" />
         <AssemblyMetadata Include="SalesApiAddress" Value="$(SalesApiAddress)" />
+        <AssemblyMetadata Include="WebsiteAddress" Value="$(WebsiteAddress)" />
         <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#006755" />
         <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#006755" BaseSize="128,128" />
     </ItemGroup>

@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228020755_CoverLocationHistoryQueries")]
-partial class _20261228020755_CoverLocationHistoryQueries
+[Migration("20261228034518_CoverLocationHistoryQueries")]
+partial class _20261228034518_CoverLocationHistoryQueries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2104,6 +2104,10 @@ partial class _20261228020755_CoverLocationHistoryQueries
                 b.Property<Guid>("Id")
                     .HasColumnType("uniqueidentifier");
 
+                b.PrimitiveCollection<string>("LocationIds")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2373,6 +2377,9 @@ partial class _20261228020755_CoverLocationHistoryQueries
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<Guid>("SubmissionId")
                     .HasColumnType("uniqueidentifier");
 
@@ -2381,6 +2388,8 @@ partial class _20261228020755_CoverLocationHistoryQueries
                 b.HasIndex("FollowUpOfId");
 
                 b.HasIndex("OneOffVisitId");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
@@ -4529,6 +4538,11 @@ partial class _20261228020755_CoverLocationHistoryQueries
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("FollowUpOf");
 

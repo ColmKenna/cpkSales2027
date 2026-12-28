@@ -116,7 +116,8 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
     private async Task<SnapshotDownload> RequestAsync(StaffSite.Account account)
     {
         using HttpClient http = site.Api();
-        var settings = new TabletSettings(new Uri("https://identity.test/"), new Uri("https://localhost/"), string.Empty);
+        var settings = new TabletSettings(
+            new Uri("https://identity.test/"), new Uri("https://localhost/"), new Uri("https://website.test/"), string.Empty);
         return await new SnapshotClient(http, settings).DownloadAsync(account.Token);
     }
 

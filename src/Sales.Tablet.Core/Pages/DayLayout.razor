@@ -1,5 +1,10 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject TabletDay Day
+
+@{
+    int unsent = Day.Calls.Unsent.Count();
+}
 
 <a class="skip-link" href="@SkipLink">Skip to main content</a>
 <header class="site-header">
@@ -8,6 +13,7 @@
         <nav class="nav-links" aria-label="Primary">
             <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
             <NavLink href="locations">Find a Location</NavLink>
+            <NavLink href="sync">Unsent work@(unsent == 0 ? null : $" ({unsent})")</NavLink>
         </nav>
         <div class="auth-controls">
             <span class="user-badge">@Day.Session?.RepName</span>
@@ -17,6 +23,10 @@
 </header>
 <main id="main-content" class="container main-content" tabindex="-1">
     <DayStatus />
+    @if (Day.Calls.Problem is { } problem)
+    {
+        <div class="alert alert-error" role="alert">@problem</div>
+    }
     @if (Day.AsOfText is { } asOf)
     {
         <p><strong>@asOf.</strong> Sync to see what has changed since.</p>
@@ -26,6 +36,12 @@
 
 @code {
     [Inject] private NavigationManager Navigation { get; set; } = null!;
+
+    protected override void OnInitialized() => Day.Calls.Changed += Refresh;
+
+    public void Dispose() => Day.Calls.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
 
     // The page has a base address, so a link to a part of it needs the whole path.
     private string SkipLink => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#main-content";
