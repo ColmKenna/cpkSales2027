@@ -68,7 +68,7 @@ jobs:
       - name: Use it
         timeout-minutes: 8
         run: |
-          mkdir -p /tmp/pw && npm --prefix /tmp/pw i playwright-core > /dev/null
+          mkdir -p /tmp/pw && npm --prefix /tmp/pw i playwright-core > /dev/null && (cd /tmp/pw && npx playwright-core install android)
           adb logcat -c
           NODE_PATH=/tmp/pw/node_modules set -o pipefail; node .github/tablet-trial.js 2>&1 | tee shots/out.txt
       - if: always()
@@ -79,9 +79,10 @@ jobs:
         with: { name: shots, path: shots }
       - if: always()
         run: |
+          tr '\n' '|' < shots/out.txt | tail -c 3500 | sed 's/^/::notice::out /'; echo
           mkdir -p .github/trial
           cp shots/out.txt .github/trial/ || true; tail -c 60000 shots/logcat.txt > .github/trial/logcat.txt || true
           tail -c 3000 shots/emulator.log > .github/trial/emulator.txt || true; tail -c 6000 apphost.log > .github/trial/apphost.txt || true
-          for f in shots/*.png; do convert "$f" -resize 1280x -quality 80 ".github/trial/$(basename "$f" .png).jpg" || cp "$f" .github/trial/; done
+          for f in shots/*.png; do convert "$f" -resize 1280x -quality 80 ".github/trial/$(basename "$f" .png).jpg" || cp "$f" .github/trial/ || true; done
           git config user.name trial; git config user.email trial@example.com
-          git add -f .github/trial; git commit -qm "Trial result (temporary)"; git stash -q || true; git pull -q --rebase; git push 2>&1 | tail -3 | tr '\n' '|' | sed 's/^/::notice::push /'; tr '\n' '|' < .github/trial/out.txt | head -c 3500 | sed 's/^/::notice::out /'
+          git add -f .github/trial; git commit -qm "Trial result (temporary)"; git stash -q || true; git pull -q --rebase; git push 2>&1 | tail -3 | tr '\n' '|' | sed 's/^/::notice::push /'; tr '\n' '|' < shots/out.txt | tail -c 3500 | sed 's/^/::notice::out /'
