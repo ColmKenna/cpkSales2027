@@ -19,6 +19,13 @@ public sealed class InvalidFieldTagHelper : TagHelper
     public override void Process(TagHelperContext context, TagHelperOutput output)
     {
         if (ViewContext.ModelState[ErrorKey]?.Errors.Count > 0)
-            output.Attributes.SetAttribute("aria-invalid", "true");
+        {
+            output.Attributes.RemoveAll("aria-invalid");
+            int describedByIndex = output.Attributes.IndexOfName("aria-describedby");
+            if (describedByIndex >= 0)
+                output.Attributes.Insert(describedByIndex, new TagHelperAttribute("aria-invalid", "true"));
+            else
+                output.Attributes.SetAttribute("aria-invalid", "true");
+        }
     }
 }
