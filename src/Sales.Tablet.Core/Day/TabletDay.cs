@@ -72,6 +72,21 @@ public sealed class TabletDay(
         }
     }
 
+    /// <summary>The rep saved something for the first time.</summary>
+    internal event Action<CapturedWork>? Captured
+    {
+        add
+        {
+            foreach (WorkBook book in _books)
+                book.Captured += value;
+        }
+        remove
+        {
+            foreach (WorkBook book in _books)
+                book.Captured -= value;
+        }
+    }
+
     /// <summary>The Calls that the rep recorded here. It is empty while the day is closed.</summary>
     public CallBook Calls => calls;
 
@@ -134,6 +149,13 @@ public sealed class TabletDay(
     public string? AsOfText => IsEarlierDay
         ? $"As of {Snapshot!.TakenAt.ToString("d MMMM", CultureInfo.InvariantCulture)} sync"
         : null;
+
+    /// <summary>
+    ///     Whether it is late enough in the day to point out what was not sent, which Head Office decides. It never is
+    ///     before the first Sync of the day.
+    /// </summary>
+    public bool IsLate => Snapshot is { } snapshot && !IsEarlierDay &&
+        TimeOnly.FromDateTime(timeProvider.GetLocalNow().DateTime) >= snapshot.LateFrom;
 
     /// <summary>When the rep has to sign in again to go on, if that is today. Null when it is later.</summary>
     public DateTimeOffset? ClosesTodayAt =>

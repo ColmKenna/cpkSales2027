@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -26,6 +27,7 @@ internal sealed class SnapshotStore(
     GeographyStore geography,
     PlannerStore planner,
     ScheduleConflictStore conflicts,
+    IOptions<SyncReminderOptions> reminders,
     BusinessCalendar calendar)
 {
     /// <summary>How many calls there are of each location.</summary>
@@ -66,7 +68,8 @@ internal sealed class SnapshotStore(
             await planner.ReadAsync(rep.Id, null, PlannerWeeks, cancellationToken) with
             {
                 Conflicts = await conflicts.ListOpenAsync(rep.Id, cancellationToken)
-            });
+            },
+            reminders.Value.LateFrom);
 
         db.RepSnapshots.Add(new RepSnapshot
         {

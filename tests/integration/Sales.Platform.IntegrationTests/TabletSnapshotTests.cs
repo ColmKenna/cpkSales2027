@@ -42,6 +42,7 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
         Assert.True(Assert.Single(first.Locations[0].VisitsDue).IsOverdue);
         Assert.Equal("Mary Walsh", first.Locations[0].MainContact!.Name);
         Assert.Null(first.Locations[1].MainContact);
+        Assert.Equal(new TimeOnly(15, 30), first.LateFrom);
 
         // What the rep records offline later names the one that they had.
         RepSnapshot second = await site.DownloadAsync(rep);
