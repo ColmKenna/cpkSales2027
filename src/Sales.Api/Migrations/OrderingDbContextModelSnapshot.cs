@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228020905_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261228034855_CoverRepOwnedLocations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2111,6 +2111,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .HasColumnType("uniqueidentifier");
 
+                b.PrimitiveCollection<string>("LocationIds")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2380,6 +2384,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<Guid>("SubmissionId")
                     .HasColumnType("uniqueidentifier");
 
@@ -2390,6 +2397,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LocationId");
 
                 b.HasIndex("OneOffVisitId");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
@@ -4532,6 +4541,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("FollowUpOf");
 

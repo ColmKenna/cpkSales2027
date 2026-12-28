@@ -1,0 +1,7 @@
+@* It is always there, so that the field that it describes can name it. *@
+<span id="@Id" class="field-validation-error">@Text</span>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string? Text { get; set; }
+}
