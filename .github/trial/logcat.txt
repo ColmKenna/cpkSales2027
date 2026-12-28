@@ -1,0 +1,471 @@
+b9 com.android.providers.partnerbookmarks/10114} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{54f7fe com.android.wallpaper.livepicker/10097} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{4312b5f com.android.providers.telephony.auto_generated_rro_product__/10033} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{ea099ac com.android.phone.auto_generated_rro_vendor__/10090} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{3c0675 com.android.imsserviceentitlement/10138} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{704960a com.android.internal.emulation.pixel_9_pro_xl/10025} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{8671e7b com.google.android.healthconnect.controller/10190} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{d53a498 com.android.internal.emulation.pixel_2_xl/10000} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{e5394f1 com.android.internal.emulation.pixel_3_xl/10082} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{45e08d6 com.android.internal.emulation.pixel_4_xl/10040} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{e3f2757 com.android.internal.emulation.pixel_fold/10013} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{32a7244 com.android.bookmarkprovider/10112} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{c7b8f2d com.google.android.overlay.pixelconfigcommon/10003} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{9dc62 com.android.systemui.accessibility.accessibilitymenu.auto_generated_rro_product__/10041} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{b24e1f3 com.android.systemui.emulation.pixel_3a/10077} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{7e6eb0 com.android.systemui.emulation.pixel_4a/10042} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{7aef129 com.android.systemui.emulation.pixel_6a/10081} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{1ad5cae com.android.systemui.emulation.pixel_7a/10084} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{5a1aa4f com.android.systemui.emulation.pixel_8a/10073} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{fd3c5dc com.google.android.settings.intelligence/10140} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{e61ffb3 com.google.android.projection.gearhead/10135} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{79c76e5 com.google.android.uwb.resources/10203} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{3149970 com.android.cts.ctsshim/10197} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{3f695ba com.google.android.wifi.resources/10205} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{9789c6b com.google.android.wifi.dialog/10207} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{dc563c8 com.android.wallpaper/10177} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{b55662a com.android.microdroid.empty_payload/10202} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{6229c61 com.google.android.apps.wallpaper/10176} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{c685386 com.google.android.odad/10133} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{1829447 com.android.settings.auto_generated_rro_product__/10062} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{3b0f474 com.android.systemui.emulation.pixel_9_pro_xl/10027} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{28b9d9d com.android.companiondevicemanager.auto_generated_characteristics_rro/10054} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{3e62212 com.android.internal.systemui.navbar.gestural/10012} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{34a2de3 com.google.android.apps.youtube.music/10153} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{122e3e0 com.android.bluetoothmidiservice/10115} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{c897699 com.android.storagemanager.auto_generated_rro_product__/10018} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{c004d5e com.google.android.cellbroadcastreceiver/10194} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{867c53f com.android.phone.auto_generated_rro_product__/10009} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{25e0c com.android.systemui.emulation.pixel_9_pro_fold/10028} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{2f1e355 android.auto_generated_rro_product__/10002} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{cffe16a com.google.android.inputmethod.latin/10156} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{19d765b android.auto_generated_rro_vendor__/10087} BLOCKED
+12-28 01:41:22.648   558  1590 I AppsFilter: interaction: PackageSetting{2c1c8e0 com.cpk.tablet/10209} -> PackageSetting{f7d4ef8 com.google.android.apps.restore/10139} BLOCKED
+12-28 01:41:22.661  5394  5394 I cr_WVCFactoryProvider: Loaded version=124.0.6367.219 minSdkVersion=29 isBundle=false multiprocess=true packageId=2
+12-28 01:41:22.673  5394  5394 D nativeloader: Load /data/app/~~h3uBOUY6r6_-KoSCtowAuQ==/com.google.android.trichromelibrary_636771938-3NacIfvSEJGDn7Eo_hG4Gw==/TrichromeLibrary.apk!/lib/x86_64/libmonochrome_64.so using ns clns-9 from class loader (caller=/data/app/~~VUN4X05zN9rd9yfpV_3HzA==/com.google.android.webview-7jo9UjAqH4U_M2e50jqpRA==/WebViewGoogle.apk): ok
+12-28 01:41:22.674  5394  5394 D nativeloader: Load /system/lib64/libwebviewchromium_plat_support.so using ns clns-9 from class loader (caller=/data/app/~~VUN4X05zN9rd9yfpV_3HzA==/com.google.android.webview-7jo9UjAqH4U_M2e50jqpRA==/WebViewGoogle.apk): ok
+12-28 01:41:22.680  5394  5394 I cr_LibraryLoader: Successfully loaded native library
+12-28 01:41:22.681  5394  5394 I cr_CachingUmaRecorder: Flushed 6 samples from 6 histograms, 0 samples were dropped.
+12-28 01:41:22.681  5394  5394 I cr_VariationsUtils: Loaded seed with age 316s
+12-28 01:41:22.682  5394  5394 I cr_CombinedPProvider: #registerProvider() provider:WV.V7@3c0a14d isPolicyCacheEnabled:false policyProvidersSize:0
+12-28 01:41:22.683  5394  5394 I cr_PolicyProvider: #setManagerAndSource() 0
+12-28 01:41:22.685   558  1586 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 99002, packageName = null, attributionTag = null, token = android.os.Binder@6b0d2df, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-28 01:41:22.691  5394  5394 I cr_CombinedPProvider: #linkNativeInternal() 1
+12-28 01:41:22.692   964   964 D Zygote  : Forked child process 5427
+12-28 01:41:22.692  5394  5394 I cr_AppResProvider: #getApplicationRestrictionsFromUserManager() Bundle[EMPTY_PARCEL]
+12-28 01:41:22.693  5394  5394 I cr_PolicyProvider: #notifySettingsAvailable() 0
+12-28 01:41:22.693  5394  5394 I cr_CombinedPProvider: #onSettingsAvailable() 0
+12-28 01:41:22.693  5394  5394 I cr_CombinedPProvider: #flushPolicies()
+12-28 01:41:22.694  5427  5427 I ocessService0:0: Using CollectorTypeCMC GC.
+12-28 01:41:22.695  5427  5427 W ocessService0:0: Unexpected CPU variant for x86: x86_64.
+12-28 01:41:22.695  5427  5427 W ocessService0:0: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, default
+12-28 01:41:22.695  5427  5427 E ocessService0:0: Not starting debugger since process cannot load the jdwp agent.
+12-28 01:41:22.696  5427  5427 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-28 01:41:22.698   558  1664 I ActivityManager: Start proc 5427:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0i2 for  {com.cpk.tablet/org.chromium.content.app.SandboxedProcessService0:0}
+12-28 01:41:22.702  5427  5427 D CompatChangeReporter: Compat change id reported: 242716250; UID 99002; state: ENABLED
+12-28 01:41:22.707  5427  5427 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-28 01:41:22.862     0     0 W servicemanager: Isolated app with UID 99002 requested 'network_management', but the service is not allowed for isolated apps.
+12-28 01:41:22.868     0     0 W servicemanager: Isolated app with UID 99002 requested 'connectivity', but the service is not allowed for isolated apps.
+12-28 01:41:22.712   359   405 I netd    : tetherGetStats() -> {[]} <0.22ms>
+12-28 01:41:22.713  5427  5427 I LoadedApk: No resource references to update in package com.google.android.trichromelibrary
+12-28 01:41:22.713  5427  5427 I cr_WebViewApkApp: Launched version=124.0.6367.219 minSdkVersion=29 isBundle=false processName=com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+12-28 01:41:22.717  5427  5427 I cr_ChildProcessService: Creating new ChildProcessService pid=5427
+12-28 01:41:22.873     0     0 W servicemanager: Isolated app with UID 99002 requested 'content_capture', but the service is not allowed for isolated apps.
+12-28 01:41:22.721  5394  5440 W chromium: [WARNING:dns_config_service_android.cc(81)] Failed to read DnsConfig.
+12-28 01:41:22.725   558  1664 D ActivityManager: sync unfroze 3077 com.google.android.webview:webview_service for 6
+12-28 01:41:22.725   558  1664 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:41:22.743   558  1586 D ConnectivityService: requestNetwork for uid/pid:10209/5394 activeRequest: null callbackRequest: 165 [NetworkRequest [ REQUEST id=166, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10209 RequestorUid: 10209 RequestorPkg: com.cpk.tablet UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false
+12-28 01:41:22.743   558   825 D OemPaidWifiNetworkFactory: got request NetworkRequest [ REQUEST id=166, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10209 RequestorUid: 10209 RequestorPkg: com.cpk.tablet UnderlyingNetworks: Null] ]
+12-28 01:41:22.743   558   825 D MultiInternetWifiNetworkFactory: got request NetworkRequest [ REQUEST id=166, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10209 RequestorUid: 10209 RequestorPkg: com.cpk.tablet UnderlyingNetworks: Null] ]
+12-28 01:41:22.743   558   825 D WifiNetworkFactory: got request NetworkRequest [ REQUEST id=166, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10209 RequestorUid: 10209 RequestorPkg: com.cpk.tablet UnderlyingNetworks: Null] ]
+12-28 01:41:22.743   558   825 D UntrustedWifiNetworkFactory: got request NetworkRequest [ REQUEST id=166, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10209 RequestorUid: 10209 RequestorPkg: com.cpk.tablet UnderlyingNetworks: Null] ]
+12-28 01:41:22.743   558   832 D ConnectivityService: NetReassign [no changes] [c 0] [a 0] [i 1]
+12-28 01:41:22.744   558   832 D ConnectivityService: NetReassign [no changes] [c 0] [a 0] [i 0]
+12-28 01:41:22.819   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:22.820   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:22.822   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10111} in 4ms
+12-28 01:41:22.822   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:22.822   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:22.822   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={20111} in 0ms
+12-28 01:41:22.843  5394  5444 W cr_media: BLUETOOTH_CONNECT permission is missing.
+12-28 01:41:22.845  5394  5459 I EGL_emulation: Opening libGLESv1_CM_emulation.so
+12-28 01:41:22.846  5394  5459 I EGL_emulation: Opening libGLESv2_emulation.so
+12-28 01:41:22.848  5394  5444 W cr_media: registerBluetoothIntentsIfNeeded: Requires BLUETOOTH permission
+12-28 01:41:22.851  5427  5448 I cr_LibraryLoader: Successfully loaded native library
+12-28 01:41:22.851  5427  5448 I cr_CachingUmaRecorder: Flushed 2 samples from 2 histograms, 0 samples were dropped.
+12-28 01:41:22.856  5427  5448 W SystemServiceRegistry: No service published for: uimode
+12-28 01:41:23.012     0     0 W servicemanager: Isolated app with UID 99002 requested 'uimode', but the service is not allowed for isolated apps.
+12-28 01:41:22.863  5427  5448 W chromium: [WARNING:runtime_features.cc(694)] SharedStorage for M118+ cannot be enabled in this configuration. Use --enable-features=SharedStorageAPI,SharedStorageAPIM118 in addition.
+12-28 01:41:22.890  1182  2522 I FontLog : Received query name=Google Sans&weight=700&besteffort=false, URI content://com.google.android.gms.fonts [CONTEXT service_id=132 ]
+12-28 01:41:22.893  1182  2522 I FontLog : Query [name=Google Sans&weight=700&besteffort=false] resolved to {Google Sans, wdth 100.0, wght 700, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.893  1182  2522 I FontLog : Font PFD returned from cache for {Google Sans, wdth 100.0, wght 700, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.896  1182  2522 I FontLog : Fetch {Google Sans, wdth 100.0, wght 700, ital 0.0, bestEffort false} end status Status{statusCode=SUCCESS, resolution=null} [CONTEXT service_id=132 ]
+12-28 01:41:22.899  1182  2522 I FontLog : Pulling font file for id = 25, cache size = 16 [CONTEXT service_id=132 ]
+12-28 01:41:22.900  5394  5394 W HWUI    : Unknown dataspace 0
+12-28 01:41:22.902  1182  2522 I FontLog : Received query name=Noto Color Emoji Compat&weight=400&besteffort=false, URI content://com.google.android.gms.fonts [CONTEXT service_id=132 ]
+12-28 01:41:22.903  1182  2522 I FontLog : Query [name=Noto Color Emoji Compat&weight=400&besteffort=false] resolved to {Noto Color Emoji Compat, wdth 100.0, wght 400, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.903  1182  2522 I FontLog : Fetch {Noto Color Emoji Compat, wdth 100.0, wght 400, ital 0.0, bestEffort false} end status Status{statusCode=SUCCESS, resolution=null} [CONTEXT service_id=132 ]
+12-28 01:41:22.905  1182  2522 I FontLog : Pulling font file for id = 26, cache size = 17 [CONTEXT service_id=132 ]
+12-28 01:41:22.906  1182  2522 I FontLog : Received query name=Google Sans&weight=400&besteffort=false, URI content://com.google.android.gms.fonts [CONTEXT service_id=132 ]
+12-28 01:41:22.906  1182  2522 I FontLog : Query [name=Google Sans&weight=400&besteffort=false] resolved to {Google Sans, wdth 100.0, wght 400, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.908  1182  2522 I FontLog : Font PFD returned from cache for {Google Sans, wdth 100.0, wght 400, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.909  1182  2522 I FontLog : Fetch {Google Sans, wdth 100.0, wght 400, ital 0.0, bestEffort false} end status Status{statusCode=SUCCESS, resolution=null} [CONTEXT service_id=132 ]
+12-28 01:41:22.920  1182  2522 I FontLog : Pulling font file for id = 27, cache size = 18 [CONTEXT service_id=132 ]
+12-28 01:41:22.947  1182  2522 I FontLog : Received query name=Google Sans&weight=500&besteffort=false, URI content://com.google.android.gms.fonts [CONTEXT service_id=132 ]
+12-28 01:41:22.947  1182  2522 I FontLog : Query [name=Google Sans&weight=500&besteffort=false] resolved to {Google Sans, wdth 100.0, wght 500, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.948  1182  2522 I FontLog : Font PFD returned from cache for {Google Sans, wdth 100.0, wght 500, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:22.952  1182  2522 I FontLog : Fetch {Google Sans, wdth 100.0, wght 500, ital 0.0, bestEffort false} end status Status{statusCode=SUCCESS, resolution=null} [CONTEXT service_id=132 ]
+12-28 01:41:22.980  1182  2522 I FontLog : Pulling font file for id = 28, cache size = 19 [CONTEXT service_id=132 ]
+12-28 01:41:22.985   558   988 D CoreBackPreview: Window{dbd363b u0 com.cpk.tablet/crc643cb9fc4233240e00.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@74548a5, mPriority=0, mIsAnimationCallback=false}
+12-28 01:41:23.009  5394  5418 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-28 01:41:23.067   148   148 I hwservicemanager: getTransport: Cannot find entry android.hardware.graphics.mapper@4.0::IMapper/default in either framework or device VINTF manifest.
+12-28 01:41:23.221     0     0 I servicemanager: Caller(pid=5394,uid=10209,sid=u:r:untrusted_app:s0:c209,c256,c512,c768) Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest. No alternative instances declared in VINTF.
+12-28 01:41:23.071  5394  5418 I Gralloc4: mapper 4.x is not supported
+12-28 01:41:23.187  5394  5398 I com.cpk.tablet: Compiler allocated 5174KB to compile void android.view.ViewRootImpl.performTraversals()
+12-28 01:41:23.261   558   579 W ziparchive: Unable to open '/data/app/~~N8RU5vJVU8lxWAGUhAGBOA==/com.cpk.tablet-Xewc6ChdGzOr14lF5Fg1Dw==/base.dm': No such file or directory
+12-28 01:41:23.280   558   579 I ActivityTaskManager: Displayed com.cpk.tablet/crc643cb9fc4233240e00.MainActivity for user 0: +3s74ms
+12-28 01:41:23.387   558   684 I ImeTracker: com.cpk.tablet:7586b9b5: onRequestHide at ORIGIN_SERVER reason HIDE_UNSPECIFIED_WINDOW fromUser false
+12-28 01:41:23.387   558   684 I ImeTracker: com.cpk.tablet:7586b9b5: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-28 01:41:23.393  1406  1406 I GoogleInputMethodService: GoogleInputMethodService.onFinishInput():3157 
+12-28 01:41:23.422  1406  1406 I GoogleInputMethodService: GoogleInputMethodService.updateDeviceLockedStatus():2248 repeatCheckTimes = 0, locked = false
+12-28 01:41:23.422  1406  1406 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1986 onStartInput(EditorInfo{EditorInfo{packageName=com.cpk.tablet, inputType=0, inputTypeString=NULL, enableLearning=false, autoCorrection=false, autoComplete=false, imeOptions=0, privateImeOptions=null, actionName=UNSPECIFIED, actionLabel=null, initialSelStart=-1, initialSelEnd=-1, initialCapsMode=0, label=null, fieldId=0, fieldName=null, extras=null, hintText=null, hintLocales=[]}}, false)
+12-28 01:41:23.576   558  2754 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-28 01:41:23.584  1406  1406 I GoogleInputMethodService: GoogleInputMethodService.updateDeviceLockedStatus():2248 repeatCheckTimes = 1, locked = false
+12-28 01:41:23.584  1406  1406 I AndroidIME: InputBundleManager.loadActiveInputBundleId():450 loadActiveInputBundleId: und-Latn-x-password, password
+12-28 01:41:23.585   558   575 W PackageConfigPersister: App-specific configuration not found for packageName: com.cpk.tablet and userId: 0
+12-28 01:41:23.802  1182  2522 I FontLog : Received query Noto Color Emoji Compat, URI content://com.google.android.gms.fonts [CONTEXT service_id=132 ]
+12-28 01:41:23.803  1182  2522 I FontLog : Query [emojicompat-emoji-font] resolved to {Noto Color Emoji Compat, wdth 100.0, wght 400, ital 0.0, bestEffort false} [CONTEXT service_id=132 ]
+12-28 01:41:23.803  1182  2522 I FontLog : Fetch {Noto Color Emoji Compat, wdth 100.0, wght 400, ital 0.0, bestEffort false} end status Status{statusCode=SUCCESS, resolution=null} [CONTEXT service_id=132 ]
+12-28 01:41:23.906   911  1025 W WindowOnBackDispatcher: sendCancelIfRunning: isInProgress=false callback=android.view.ViewRootImpl$$ExternalSyntheticLambda11@9e11c5
+12-28 01:41:23.906   558   988 D CoreBackPreview: Window{3ab2637 u0 Splash Screen com.cpk.tablet EXITING}: Setting back callback null
+12-28 01:41:23.907   558   988 W InputManager-JNI: Input channel object '3ab2637 Splash Screen com.cpk.tablet (client)' was disposed without first being removed with the input manager!
+12-28 01:41:23.908  1240  1240 D BaseDepthController: setSurface:
+12-28 01:41:23.908  1240  1240 D BaseDepthController: 	mWaitingOnSurfaceValidity: false
+12-28 01:41:23.908  1240  1240 D BaseDepthController: 	mSurface: null
+12-28 01:41:23.908  1240  1240 D BaseDepthController: mSurface is null and mCurrentBlur is: 0
+12-28 01:41:23.912  1240  1240 D StateManager: goToState - fromState: Normal, toState: Normal, partial trace:
+12-28 01:41:23.912  1240  1240 D StateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme 31f9979659277bb965985aff1272c33e3c3c9e755b77166d20a2465454178f2c:4)
+12-28 01:41:23.912  1240  1240 D StateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme 31f9979659277bb965985aff1272c33e3c3c9e755b77166d20a2465454178f2c:1)
+12-28 01:41:23.912  1240  1240 D StateManager: 	at com.android.launcher3.statemanager.StatefulActivity.onStop(go/retraceme 31f9979659277bb965985aff1272c33e3c3c9e755b77166d20a2465454178f2c:34)
+12-28 01:41:23.913  1240  1240 D StatsLog: LAUNCHER_ONSTOP
+12-28 01:41:23.914   558   988 I AppWidgetServiceImpl: setAppWidgetHidden() 0
+12-28 01:41:23.914  1240  1979 D OneSearchSuggestProvider: Shut down the binder channel
+12-28 01:41:23.917  1240  1240 D StatsLog: LAUNCHER_GOOGLE_SEARCH_RESTORE_LIST_SIZE_AFTER_ACTIVITY_RESTART
+12-28 01:41:23.918  1240  2669 I IPCThreadState: oneway function results for code 2 on binder at 0x7758567a3480 will be dropped but finished with status UNKNOWN_TRANSACTION
+12-28 01:41:23.936   359   405 I netd    : tetherGetStats() -> {[]} <0.30ms>
+12-28 01:41:24.025  1182  1194 I FontLog : Pulling font file for id = 29, cache size = 20 [CONTEXT service_id=132 ]
+12-28 01:41:24.034  1182  1194 I FontLog : Pulling font file for id = 29, cache size = 20 [CONTEXT service_id=132 ]
+12-28 01:41:24.282  1240  1711 D EGL_emulation: app_time_stats: avg=813.57ms min=76.41ms max=2642.57ms count=4
+12-28 01:41:24.415   359  5495 I resolv  : GetAddrInfoHandler::run: {0 786432 0 983040 10143 0}
+12-28 01:41:24.417  1315  4375 W gclk    : [{0}] Failed to resolve name. status={1}
+12-28 01:41:24.433  1182  3480 V NativeCrypto: SSL shutdown failed: ssl=0x775796755e98: I/O error during system call, Software caused connection abort
+12-28 01:41:24.460  3881  3881 W rules.WifiRx: FenceState currentState is not true
+12-28 01:41:24.475   911  1043 D EGL_emulation: app_time_stats: avg=2736.85ms min=135.16ms max=5338.54ms count=2
+12-28 01:41:24.542  5394  5418 D EGL_emulation: app_time_stats: avg=439.44ms min=99.50ms max=740.94ms count=3
+12-28 01:41:25.863  5394  5418 D EGL_emulation: app_time_stats: avg=137.31ms min=9.89ms max=404.55ms count=9
+12-28 01:41:27.825   558   662 D ActivityManager: freezing 2412 com.android.carrierdefaultapp
+12-28 01:41:27.825   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:27.825   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:27.825   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10111} in 1ms
+12-28 01:41:27.847   558   575 D OomAdjuster: Not killing cached processes
+12-28 01:41:27.967   558   662 D ActivityManager: freezing 1886 com.google.android.partnersetup
+12-28 01:41:27.967   558   662 D ActivityManager: freezing 4832 com.android.providers.partnerbookmarks
+12-28 01:41:27.967   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:27.968   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:27.968   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10131} in 0ms
+12-28 01:41:27.970   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:27.970   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:27.970   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10114} in 0ms
+12-28 01:41:28.155  5394  5529 D ProfileInstaller: Installing profile for com.cpk.tablet
+12-28 01:41:28.318   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:28.318   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:28.318   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10151} in 0ms
+12-28 01:41:28.318   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:28.318   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:28.318   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={20151} in 1ms
+12-28 01:41:28.548   359  5534 I resolv  : GetAddrInfoHandler::run: {0 786432 0 983040 10143 0}
+12-28 01:41:28.548  1315  4375 W gclk    : [{0}] Failed to resolve name. status={1}
+12-28 01:41:29.718   558   662 D ActivityManager: freezing 1336 com.google.android.cellbroadcastreceiver
+12-28 01:41:29.719   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:29.719   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:29.719   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10194} in 1ms
+12-28 01:41:31.879   359   405 I netd    : tetherGetStats() -> {[]} <0.31ms>
+12-28 01:41:33.294   558   662 D ActivityManager: freezing 3077 com.google.android.webview:webview_service
+12-28 01:41:33.294   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:33.295   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:33.295   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10151} in 0ms
+12-28 01:41:33.587  1315  3237 V NativeCrypto: SSL shutdown failed: ssl=0x775796753e58: I/O error during system call, Software caused connection abort
+12-28 01:41:34.111   558  1586 D OomAdjuster: Not killing cached processes
+12-28 01:41:35.301   172  5503 I keystore2: system/security/keystore2/watchdog/src/lib.rs:319 - Watchdog thread idle -> terminating. Have a great day.
+12-28 01:41:35.534   359  5588 I resolv  : GetAddrInfoHandler::run: {0 786432 0 983040 10143 0}
+12-28 01:41:35.534  1315  4375 W gclk    : [{0}] Failed to resolve name. status={1}
+12-28 01:41:36.129   558   825 D WifiConfigStore: Writing to stores completed in 4 ms.
+12-28 01:41:36.135  1182  5370 I NetworkScheduler.Stats: Task com.google.android.gms/com.google.android.gms.tapandpay.gcmtask.TapAndPayGcmTaskService started execution. cause:4 exec_start_elapsed_seconds: 392 [CONTEXT service_id=218 ]
+12-28 01:41:36.135  1182  1342 W TapAndPay: NfcAdapter is null while obtaining CardEmulation instance. [CONTEXT service_id=79 ]
+12-28 01:41:36.135  1182  1342 W TapAndPay: java.lang.NullPointerException: NfcAdapter is null
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at android.nfc.cardemulation.CardEmulation.getInstance(CardEmulation.java:170)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at dhwn.<init>(:com.google.android.gms@242335041@24.23.35 (190800-646585959):15)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at com.google.android.gms.tapandpay.hce.task.TapAndPayAidRegistrationTaskOperation.a(:com.google.android.gms@242335041@24.23.35 (190800-646585959):50)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at com.google.android.gms.tapandpay.gcmtask.TapAndPayGcmTaskChimeraService.a(:com.google.android.gms@242335041@24.23.35 (190800-646585959):32)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at bpjj.call(:com.google.android.gms@242335041@24.23.35 (190800-646585959):32)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at java.util.concurrent.FutureTask.run(FutureTask.java:264)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at angs.c(:com.google.android.gms@242335041@24.23.35 (190800-646585959):50)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at angs.run(:com.google.android.gms@242335041@24.23.35 (190800-646585959):76)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1145)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:644)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at anmg.run(:com.google.android.gms@242335041@24.23.35 (190800-646585959):8)
+12-28 01:41:36.135  1182  1342 W TapAndPay: 	at java.lang.Thread.run(Thread.java:1012)
+12-28 01:41:36.138  1182  5370 I NetworkScheduler.Stats: Task com.google.android.gms/com.google.android.gms.tapandpay.gcmtask.TapAndPayGcmTaskService finished executing. cause:4 result: 3 elapsed_millis: 7 uptime_millis: 7 exec_start_elapsed_seconds: 392 [CONTEXT service_id=218 ]
+12-28 01:41:38.107   359   405 I netd    : tetherGetStats() -> {[]} <0.43ms>
+12-28 01:41:38.909  1518  1937 I BistoHotwordHelper: (REDACTED) getHotwordActive::active query: %s, watch: %s, devices connected: %s
+12-28 01:41:39.075  5394  5401 W com.cpk.tablet: ApkAssets: Deleting an ApkAssets object '<empty> and /data/app/~~VUN4X05zN9rd9yfpV_3HzA==/com.google.android.webview-7jo9UjAqH4U_M2e50jqpRA==/WebViewGoogle.apk' with 2 weak references
+12-28 01:41:40.244  1315  3237 V NativeCrypto: SSL shutdown failed: ssl=0x775796755d18: I/O error during system call, Software caused connection abort
+12-28 01:41:40.811   558   662 D ActivityManager: freezing 1610 com.google.android.googlequicksearchbox:search
+12-28 01:41:40.812   558   662 D ActivityManager: freezing 3104 com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+12-28 01:41:40.854   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:40.854   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:40.854   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={99000} in 0ms
+12-28 01:41:40.992   558   662 D ActivityManager: freezing 1039 com.android.settings
+12-28 01:41:40.993   558   662 D ActivityManager: freezing 2975 com.android.dynsystem:dynsystem
+12-28 01:41:40.993   558   662 D ActivityManager: freezing 2928 com.android.dynsystem
+12-28 01:41:40.993   558   662 D ActivityManager: freezing 1785 com.android.keychain
+12-28 01:41:40.994   558   662 D ActivityManager: freezing 1943 com.android.localtransport
+12-28 01:41:41.484   558   662 D ActivityManager: freezing 2199 com.google.android.gms.unstable
+12-28 01:41:41.484   558   662 D ActivityManager: freezing 3423 com.google.android.gms.ui
+12-28 01:41:41.860   558   662 D ActivityManager: freezing 912 com.google.android.permissioncontroller
+12-28 01:41:41.861   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:41.862   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:41.862   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10189} in 2ms
+12-28 01:41:44.467   558   655 D OomAdjuster: Not killing cached processes
+12-28 01:41:44.468   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:44.468   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:44.468   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10140} in 0ms
+12-28 01:41:44.468   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:44.468   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:44.468   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={20140} in 1ms
+12-28 01:41:48.001   359  5691 I resolv  : GetAddrInfoHandler::run: {0 786432 0 983040 10143 0}
+12-28 01:41:48.001  1315  4375 W gclk    : [{0}] Failed to resolve name. status={1}
+12-28 01:41:49.328  1315  1315 I NearbySharing: SharingTileService destroyed [CONTEXT service_id=194 ]
+12-28 01:41:54.494   558   662 D ActivityManager: freezing 3881 com.google.android.settings.intelligence
+12-28 01:41:54.495   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 01:41:54.495   558   832 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 01:41:54.495   558   832 D InetDiagMessage: Destroyed live tcp sockets for uids={10140} in 1ms
+12-28 01:41:59.348   558   662 D ActivityManager: freezing 1315 com.google.android.gms
+12-28 01:42:00.014  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:00.014  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:00.014  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:00.014  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:00.014  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:00.014  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:00.014  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:00.014  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:00.014  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:00.014  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:00.014  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:00.014  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:00.014  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface lockscreen with targets# 0 (types=[])
+12-28 01:42:00.015  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface home with targets# 0 (types=[])
+12-28 01:42:00.018  1240  1240 D SsBaseTemplateCard: No text view can be set up
+12-28 01:42:00.018  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:00.019  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:00.019  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:00.019  1240  1240 I SsBaseTemplateCard: Secondary card pane is null
+12-28 01:42:00.019   911  1043 D EGL_emulation: app_time_stats: avg=8882.93ms min=27.24ms max=35316.32ms count=4
+12-28 01:42:00.028   911   911 W PageIndicator: Total number of pages invalid: 0. Assuming 1 page.
+12-28 01:42:13.379     0     0 W healthd : battery l=100 v=5000 t=25.0 h=2 st=2 c=900000 fc=3000000 cc=10 chg=a
+12-28 01:42:20.869   558  1586 D OomAdjuster: Not killing cached processes
+12-28 01:42:24.760  5980  5980 W BpBinder: Linking to death on android.gui.ISurfaceComposer but there are no threads (yet?) listening to incoming transactions. See ProcessState::startThreadPool and ProcessState::setThreadPoolMaxThreadCount. Generally you should setup the binder threadpool before other initialization steps.
+12-28 01:42:24.760  5980  5980 W ProcessState: Extra binder thread started, but 0 threads requested. Do not use *startThreadPool when zero threads are requested.
+12-28 01:42:24.777   148   148 I hwservicemanager: getTransport: Cannot find entry android.hardware.graphics.mapper@4.0::IMapper/default in either framework or device VINTF manifest.
+12-28 01:42:24.929     0     0 I servicemanager: Caller(pid=5980,uid=0,sid=u:r:su:s0) Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest. No alternative instances declared in VINTF.
+12-28 01:42:24.778  5980  5981 I Gralloc4: mapper 4.x is not supported
+12-28 01:42:25.037  5984  5984 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-28 01:42:25.040  5984  5984 I AndroidRuntime: Using default boot image
+12-28 01:42:25.040  5984  5984 I AndroidRuntime: Leaving lock profiling enabled
+12-28 01:42:25.043  5984  5984 I app_process: Core platform API reporting enabled, enforcing=false
+12-28 01:42:25.044  5984  5984 I app_process: Using CollectorTypeCMC GC.
+12-28 01:42:25.140  5984  5984 D nativeloader: InitDefaultPublicLibraries for_preload=1: libandroid.so:libaaudio.so:libamidi.so:libbinder_ndk.so:libc.so:libcamera2ndk.so:libdl.so:libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libicu.so:libicui18n.so:libicuuc.so:libjnigraphics.so:liblog.so:libmediandk.so:libm.so:libnativehelper.so:libnativewindow.so:libOpenMAXAL.so:libOpenSLES.so:libRS.so:libstdc++.so:libsync.so:libvulkan.so:libwebviewchromium_plat_support.so:libz.so
+12-28 01:42:25.163  5984  5984 D nativeloader: Load libicu_jni.so using APEX ns com_android_art for caller /apex/com.android.art/javalib/core-oj.jar: ok
+12-28 01:42:25.164  5984  5984 D app_process: u_setTimeZoneFilesDirectory("/apex/com.android.tzdata/etc/tz/versioned/8/icu") succeeded. 
+12-28 01:42:25.164  5984  5984 D app_process: I18n APEX ICU file found: /apex/com.android.i18n/etc/icu/icudt75l.dat
+12-28 01:42:25.166  5984  5984 D nativeloader: Load libjavacore.so using APEX ns com_android_art for caller /apex/com.android.art/javalib/core-oj.jar: ok
+12-28 01:42:25.169  5984  5984 D nativeloader: Load libopenjdk.so using APEX ns com_android_art for caller /apex/com.android.art/javalib/core-oj.jar: ok
+12-28 01:42:25.170  5984  5984 W app_process: Unexpected CPU variant for x86: x86_64.
+12-28 01:42:25.170  5984  5984 W app_process: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, default
+12-28 01:42:25.174  5984  5984 W app_process: ClassLoaderContext shared library size mismatch. Expected=2, found=0 (PCL[]{PCL[/system/framework/android.test.base.jar*724373495]#PCL[/system/framework/android.test.mock.jar*1452759902]} | PCL[])
+12-28 01:42:25.178  5984  5984 W app_process: ClassLoaderContext classpath size mismatch. expected=0, found=1 (PCL[]{PCL[/system/framework/android.test.runner.jar*2496447986]#PCL[/system/framework/android.test.base.jar*724373495]} | PCL[/system/framework/android.test.runner.jar*2496447986])
+12-28 01:42:25.192  5984  5984 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-28 01:42:25.192  5984  5984 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-28 01:42:25.194  5984  5984 D UiAutomationConnection: Created on user UserHandle{0}
+12-28 01:42:25.194  5984  5984 I UiAutomation: Initialized for user 0 on display 0
+12-28 01:42:25.194  5984  5984 W UiAutomation: Created with deprecatead constructor, assumes DEFAULT_DISPLAY
+12-28 01:42:25.195   558  1586 D AccessibilityManagerService: changeCurrentUserForTestAutomationIfNeededLocked(0): ignoring because device doesn't support visible background users
+12-28 01:42:25.195   558  1586 I UiAutomationManager: Registering UiTestAutomationService (id=com.android.server.accessibility/UiAutomation, flags=0x0) when called by user 0
+12-28 01:42:25.196   558  1586 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.197  1491  2734 I AiAiEcho: Settings changed for uri: content://settings/secure/accessibility_enabled
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.197   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.198  5984  5995 V UiAutomation: Init UiAutomation@5c3b778[id=1, displayId=0, flags=0]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:25.198  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:25.198  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:25.198  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:25.198  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:25.198  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.198  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:25.198  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface lockscreen with targets# 0 (types=[])
+12-28 01:42:25.198   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.198   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.198  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface home with targets# 0 (types=[])
+12-28 01:42:25.198   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.199   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.199  1240  1240 D SsBaseTemplateCard: No text view can be set up
+12-28 01:42:25.199   558  1586 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-28 01:42:25.199  1491  2734 I AiAiEcho: Settings changed for uri: content://settings/secure/accessibility_enabled
+12-28 01:42:25.199   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.199   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:25.200   558   558 D BatterySaverPolicy: accessibility changed to true, updating policy.
+12-28 01:42:25.201  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:25.202   911   911 W PageIndicator: Total number of pages invalid: 0. Assuming 1 page.
+12-28 01:42:25.202  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:25.203  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:25.203  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:25.203  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.206  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:25.206  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:25.206  1240  1240 I SsBaseTemplateCard: Secondary card pane is null
+12-28 01:42:25.206  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.206  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:25.206  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:25.206  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:25.206  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:25.206  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.206  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:25.207  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:25.207  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface lockscreen with targets# 0 (types=[])
+12-28 01:42:25.207  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface home with targets# 0 (types=[])
+12-28 01:42:25.207  1240  1240 D SsBaseTemplateCard: No text view can be set up
+12-28 01:42:25.207  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:25.207  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:25.207  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:25.207  1240  1240 I SsBaseTemplateCard: Secondary card pane is null
+12-28 01:42:25.207   911   911 W PageIndicator: Total number of pages invalid: 0. Assuming 1 page.
+12-28 01:42:26.217  5984  5984 I AccessibilityNodeInfoDumper: Skipping invisible child: android.view.accessibility.AccessibilityNodeInfo@8ac8; boundsInParent: Rect(0, 0 - 2560, 0); boundsInScreen: Rect(0, 0 - 2560, 0); boundsInWindow: Rect(0, 0 - 2560, 0); packageName: com.cpk.tablet; className: android.widget.LinearLayout; text: null; error: null; maxTextLength: -1; stateDescription: null; contentDescription: null; tooltipText: null; containerTitle: null; viewIdResName: com.cpk.tablet:id/navigationlayout_appbar; uniqueId: null; checkable: false; checked: false; focusable: false; focused: false; selected: false; clickable: false; longClickable: false; contextClickable: false; enabled: true; password: false; scrollable: false; granularScrollingSupported: false; importantForAccessibility: false; visible: false; actions: [AccessibilityAction: ACTION_SELECT - null, AccessibilityAction: ACTION_CLEAR_SELECTION - null, AccessibilityAction: ACTION_ACCESSIBILITY_FOCUS - null, AccessibilityAction: ACTION_SHOW_ON_SCREEN - null]; isTextSelectable: false
+12-28 01:42:26.228  5394  5394 I cr_A11yState: Enabled accessibility services list updated.
+12-28 01:42:26.228  5394  5394 D AutofillManager: Fill dialog is enabled:false, hints=[password, passwordAuto, creditCardNumber, creditCardSecurityCode, creditCardExpirationDate]
+12-28 01:42:26.229  5394  5394 I cr_A11yState: Informing listeners of changes.
+12-28 01:42:26.229  5394  5394 I cr_A11yState: New AccessibilityState: State{isScreenReaderEnabled=false, isTouchExplorationEnabled=false, isPerformGesturesEnabled=false, isAnyAccessibilityServiceEnabled=false, isAccessibilityToolPresent=false, isSpokenFeedbackServicePresent=false, isTextShowPasswordEnabled=true, isOnlyPasswordManagersEnabled=false}
+12-28 01:42:26.231  5984  5984 I AccessibilityNodeInfoDumper: Skipping invisible child: android.view.accessibility.AccessibilityNodeInfo@9d8d; boundsInParent: Rect(0, 0 - 2560, 0); boundsInScreen: Rect(0, 1600 - 2560, 1600); boundsInWindow: Rect(0, 1600 - 2560, 1600); packageName: com.cpk.tablet; className: android.widget.FrameLayout; text: null; error: null; maxTextLength: -1; stateDescription: null; contentDescription: null; tooltipText: null; containerTitle: null; viewIdResName: com.cpk.tablet:id/navigationlayout_bottomtabs; uniqueId: null; checkable: false; checked: false; focusable: false; focused: false; selected: false; clickable: false; longClickable: false; contextClickable: false; enabled: true; password: false; scrollable: false; granularScrollingSupported: false; importantForAccessibility: false; visible: false; actions: [AccessibilityAction: ACTION_SELECT - null, AccessibilityAction: ACTION_CLEAR_SELECTION - null, AccessibilityAction: ACTION_ACCESSIBILITY_FOCUS - null, AccessibilityAction: ACTION_SHOW_ON_SCREEN - null]; isTextSelectable: false
+12-28 01:42:26.235  5984  5984 W AccessibilityNodeInfoDumper: Fetch time: 25ms
+12-28 01:42:26.236   558   575 W MagnificationConnectionManager: requestConnection duplicated request: connect=false, mConnectionState=DISCONNECTED
+12-28 01:42:26.236   558   575 D AccessibilityManagerService: restoreCurrentUserForTestAutomationIfNeededLocked(): ignoring because device doesn't support visible background users
+12-28 01:42:26.236  1491  2734 I AiAiEcho: Settings changed for uri: content://settings/secure/accessibility_enabled
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.236   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.237   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:26.238  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:26.238  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:26.238  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:26.238  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:26.238  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:26.238  1491  1674 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 01:42:26.238  1491  1674 I AiAiEcho: EchoTargets: 
+12-28 01:42:26.238  1491  1674 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 01:42:26.238  1491  1674 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:26.238  1491  1674 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 01:42:26.238  1491  1674 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.238   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.239  5984  5984 D AndroidRuntime: Shutting down VM
+12-28 01:42:26.239   558   558 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 01:42:26.239   558   558 D BatterySaverPolicy: accessibility changed to false, updating policy.
+12-28 01:42:26.241  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface lockscreen with targets# 0 (types=[])
+12-28 01:42:26.242  1491  1674 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface home with targets# 0 (types=[])
+12-28 01:42:26.242  1240  1240 D SsBaseTemplateCard: No text view can be set up
+12-28 01:42:26.242  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:26.242  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:26.242  1240  1240 D SsBaseTemplateCard: Passed-in item info is null
+12-28 01:42:26.242  1240  1240 I SsBaseTemplateCard: Secondary card pane is null
+12-28 01:42:26.243   911   911 W PageIndicator: Total number of pages invalid: 0. Assuming 1 page.
+12-28 01:42:27.278     0     0 I logd    : logdr: UID=0 GID=0 PID=5999 n tail=0 logMask=99 pid=0 start=0ns deadline=0ns
+12-28 01:42:27.170  5394  5418 D EGL_emulation: app_time_stats: avg=61306.30ms min=61306.30ms max=61306.30ms count=1
