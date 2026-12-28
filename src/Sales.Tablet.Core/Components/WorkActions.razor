@@ -1,7 +1,8 @@
-@* What became of a finished Call or Order, and what the rep can still do with it. *@
+@* What became of something that the rep finished, and what the rep can still do with it. *@
 @inherits DayView
 @inject ITabletDevice Device
 @inject TabletSettings Settings
+@inject NavigationManager Navigation
 
 @if (Work.State == WorkState.Sent)
 {
@@ -14,7 +15,7 @@
     <div class="actions">
         <button type="button" class="btn btn-secondary" disabled="@(!Device.HasConnection)"
                 aria-describedby="@(Device.HasConnection ? null : "needs-connection")" @onclick="OpenAsync">Open on website</button>
-        @if (Day.Snapshot!.FindLocation(Work.LocationId) is { Match.IsClosed: false } location)
+        @if (Work is LocationWork { LocationId: var locationId } && Day.Snapshot!.FindLocation(locationId) is { Match.IsClosed: false } location)
         {
             @Next?.Invoke(location)
         }
@@ -28,15 +29,32 @@ else
 {
     @if (Work.State == WorkState.Refused)
     {
-        <div class="alert alert-error"><strong>Needs attention.</strong> The server did not accept this @Work.Kind. It is still saved on this tablet. Check it, then save it to send it again.</div>
+        <div class="alert alert-error"><strong>Needs attention.</strong> The server did not accept this @Work.Kind. It is still saved on this tablet. <RefusalReason Work="Work" /></div>
     }
     else
     {
-        <div class="notice"><span><strong>Ready to send.</strong> It is saved on this tablet, and goes at your next Sync.</span></div>
+        <div class="notice"><span><strong>Ready to send.</strong> It is saved on this tablet, and goes at your next Sync@(Day.WaitsForLead(Work) ? ", after the Lead that it comes from" : null).</span></div>
     }
-    @if (Work.CanEdit)
+    @if (_isDeleting && Work.CanDelete)
     {
-        <p class="actions"><button type="button" class="btn btn-secondary" @onclick="() => Day.EditAsync(Work)">Edit @Work.Kind</button></p>
+        <DeleteQuestion Work="Work" Deleted="@(() => Navigation.NavigateTo("sync", replace: true))" Keep="() => _isDeleting = false" />
+    }
+    else if (Work.CanEdit || Work.CanDelete)
+    {
+        <p class="actions">
+            @if (Work.CanEdit)
+            {
+                <button type="button" class="btn btn-secondary" @onclick="() => Day.EditAsync(Work)">Edit @Work.Kind</button>
+            }
+            @if (Work.State == WorkState.Refused)
+            {
+                <button type="button" class="btn btn-secondary" @onclick="() => Day.RequeueAsync(Work)">Mark ready to send</button>
+            }
+            @if (Work.CanDelete)
+            {
+                <button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = true">Delete</button>
+            }
+        </p>
     }
     else
     {
@@ -45,6 +63,8 @@ else
 }
 
 @code {
+    private bool _isDeleting;
+
     [Parameter, EditorRequired] public CapturedWork Work { get; set; } = null!;
 
     /// <summary>What else to say about one that was sent.</summary>

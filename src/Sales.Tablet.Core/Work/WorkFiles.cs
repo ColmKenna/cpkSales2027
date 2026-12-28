@@ -5,7 +5,7 @@ using Sales.Tablet.Core.Day;
 namespace Sales.Tablet.Core.Work;
 
 /// <summary>
-///     Keeps each Call or Order that a rep records here in a file of its own, apart from the snapshots and from other
+///     Keeps each Call, or anything else that a rep records here, in a file of its own, apart from the snapshots and from other
 ///     reps' work. Nothing but the rep, or the server having it for a week, ever deletes one.
 /// </summary>
 /// <param name="name">The folder that they are in.</param>
@@ -34,6 +34,29 @@ public sealed class WorkFiles<T>(TabletSettings settings, string name, JsonTypeI
         }
 
         return (items, unreadable);
+    }
+
+    /// <summary>Counts what every rep who used the tablet did not send. Damaged files don't count.</summary>
+    public async Task<int> CountUnsentAsync()
+    {
+        int unsent = 0;
+        string root = Path.Combine(settings.Folder, name);
+        foreach (string path in Directory.Exists(root)
+                     ? Directory.GetFiles(root, "*.json", SearchOption.AllDirectories)
+                     : [])
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path), json)?.IsUnsent == true)
+                    unsent++;
+            }
+            catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+            {
+                // Its own rep is told about it.
+            }
+        }
+
+        return unsent;
     }
 
     public Task WriteAsync(T item, byte[] content) => DeviceFile.WriteAsync(PathOf(item), content);

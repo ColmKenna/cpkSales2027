@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Prospecting;
@@ -30,6 +31,30 @@ internal sealed record LeadSummary(
     DateOnly? ConvertedOn,
     ProspectSummary? Prospect);
 
+/// <summary>A lead that a rep can still work, as their tablet shows it.</summary>
+/// <param name="SubmissionId">See <see cref="Lead.SubmissionId" />. The tablet that captured it knows it by this.</param>
+internal sealed record OpenLead(
+    Guid SubmissionId,
+    string Description,
+    string Source,
+    DateOnly? ActionableFrom,
+    DateOnly CapturedOn,
+    DateOnly? FollowedUpOn,
+    int? WeeksQuiet);
+
+internal enum CaptureLeadStatus
+{
+    Saved,
+
+    /// <summary>The snapshot that the lead names is not the rep's.</summary>
+    NotInSnapshot,
+
+    /// <summary>The submission id belongs to a lead of theirs that says something else.</summary>
+    SavedDifferently
+}
+
+internal readonly record struct CaptureLeadResult(CaptureLeadStatus Status, int? LeadId = null);
+
 /// <param name="Lead">The lead as it is now, or null when the rep has no such lead.</param>
 /// <param name="IsSaved">False when the lead's state doesn't allow the change.</param>
 internal sealed record LeadChange(LeadSummary? Lead, bool IsSaved);
@@ -53,12 +78,43 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
         return new RepLeads(today, [.. leads.Select(lead => Summarize(lead, today))]);
     }
 
+    /// <summary>Lists the rep's active, stale and scheduled leads, newest first.</summary>
+    public async Task<IReadOnlyList<OpenLead>> ReadOpenAsync(string repId, CancellationToken cancellationToken = default)
+    {
+        DateOnly today = _calendar.Today;
+        List<Lead> leads = await db.Leads.AsNoTracking()
+            .Where(lead => lead.RepId == repId && lead.ClosedAtUtc == null && lead.ConvertedAtUtc == null)
+            .OrderByDescending(lead => lead.CapturedAtUtc)
+            .ThenByDescending(lead => lead.Id)
+            .ToListAsync(cancellationToken);
+        return leads.ConvertAll(lead =>
+        {
+            LeadSummary summary = Summarize(lead, today);
+            return new OpenLead(
+                lead.SubmissionId, lead.Description, lead.Source, lead.ActionableFrom, summary.CapturedOn,
+                summary.FollowedUpOn, summary.WeeksQuiet);
+        });
+    }
+
     /// <summary>
     ///     Saves a lead for the rep. Sending the same one again returns the first. Returns null when the submission id
     ///     belongs to a lead of theirs that says something else.
     /// </summary>
-    public async Task<LeadSummary?> CaptureAsync(
-        string repId, LeadEntry entry, CancellationToken cancellationToken = default)
+    public Task<LeadSummary?> CaptureAsync(
+        string repId, LeadEntry entry, CancellationToken cancellationToken = default) =>
+        SaveAsync(repId, entry, timeProvider.GetUtcNow(), cancellationToken);
+
+    /// <summary>Saves a lead that the rep captured on a tablet, as <see cref="CaptureAsync" /> does, for the moment when they did.</summary>
+    public async Task<CaptureLeadResult> CaptureOfflineAsync(
+        string repId, LeadEntry entry, OfflineCapture captured, CancellationToken cancellationToken = default) =>
+        await db.FindCapturedAtAsync(repId, captured, locationId: null, timeProvider.GetUtcNow(), cancellationToken)
+            is not { } capturedAt ? new CaptureLeadResult(CaptureLeadStatus.NotInSnapshot)
+        : await SaveAsync(repId, entry, capturedAt, cancellationToken) is { } saved
+            ? new CaptureLeadResult(CaptureLeadStatus.Saved, saved.Id)
+            : new CaptureLeadResult(CaptureLeadStatus.SavedDifferently);
+
+    private async Task<LeadSummary?> SaveAsync(
+        string repId, LeadEntry entry, DateTimeOffset capturedAt, CancellationToken cancellationToken)
     {
         Lead? lead = await FindAsync();
         if (lead is null)
@@ -70,7 +126,7 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
                 Description = entry.Description,
                 Source = entry.Source,
                 ActionableFrom = entry.ActionableFrom,
-                CapturedAtUtc = timeProvider.GetUtcNow()
+                CapturedAtUtc = capturedAt
             };
             bool isNew = await db.TryInsertAsync(
                 captured, async () => (lead = await FindAsync()) is not null, cancellationToken);
@@ -119,6 +175,15 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
         string repId, int id, DateTimeOffset now, CancellationToken cancellationToken = default) =>
         await Actionable(repId, id, BusinessCalendar.DayOf(now))
             .ExecuteUpdateAsync(lead => lead.SetProperty(l => l.ConvertedAtUtc, now), cancellationToken) > 0;
+
+    /// <summary>
+    ///     Converts a lead as <see cref="ConvertAsync" /> does, for a rep who visited it before the server heard of that. It
+    ///     may be scheduled.
+    /// </summary>
+    public async Task<bool> ConvertVisitedAsync(
+        string repId, int id, DateTimeOffset visitedAt, CancellationToken cancellationToken = default) =>
+        await Open(repId, id)
+            .ExecuteUpdateAsync(lead => lead.SetProperty(l => l.ConvertedAtUtc, visitedAt), cancellationToken) > 0;
 
     /// <summary>Returns null when the rep has no such lead.</summary>
     public async Task<LeadSummary?> FindAsync(string repId, int id, CancellationToken cancellationToken = default) =>

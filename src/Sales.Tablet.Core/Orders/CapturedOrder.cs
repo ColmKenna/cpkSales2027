@@ -10,7 +10,7 @@ namespace Sales.Tablet.Core.Orders;
 ///     An Order that a rep takes on this tablet. While it is in progress it costs what the latest snapshot says. Once the
 ///     rep has saved it, its prices and offers are agreed with the customer, and no Sync changes them.
 /// </summary>
-public sealed class CapturedOrder : CapturedWork
+public sealed class CapturedOrder : LocationWork
 {
     /// <summary>The Call on this tablet that it was taken on, or null.</summary>
     public Guid? CallId { get; init; }
@@ -32,12 +32,6 @@ public sealed class CapturedOrder : CapturedWork
     /// <summary>What it came to then. Null while something on it has to change first.</summary>
     public AgreedOrder? Agreed { get; set; }
 
-    /// <summary>
-    ///     The snapshot that the tablet had when it sent this. That one does not know yet what the Order gives free of
-    ///     charge.
-    /// </summary>
-    public Guid? SentDuring { get; set; }
-
     /// <summary>When the server accepts it, or null until it was sent.</summary>
     public DateTimeOffset? CutOffAt { get; set; }
 
@@ -53,7 +47,7 @@ public sealed class CapturedOrder : CapturedWork
     [JsonIgnore] internal decimal Free => Lines.Where(line => line.IsFree).Sum(line => line.Amount ?? 0m);
 
     internal override (string Path, JsonContent Content) ToRequest() =>
-        ("captured-orders", JsonContent.Create(OrderUpload.Of(this), TabletJson.Default.OrderUpload));
+        ($"locations/{LocationId}/captured-orders", JsonContent.Create(OrderUpload.Of(this), TabletJson.Default.OrderUpload));
 
     internal override void Accept(SentWork sent)
     {

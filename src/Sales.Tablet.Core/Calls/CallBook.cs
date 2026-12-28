@@ -5,7 +5,7 @@ namespace Sales.Tablet.Core.Calls;
 
 /// <summary>The Calls that the signed-in rep recorded on this tablet.</summary>
 public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timeProvider)
-    : WorkBook<CapturedCall>(files, timeProvider)
+    : WorkBook<CapturedCall>("Call", files, timeProvider)
 {
     /// <summary>Begins a Call at a Location of the snapshot.</summary>
     public CapturedCall Start(RepSnapshot snapshot, SnapshotLocation location) => Begin(new CapturedCall
@@ -15,7 +15,7 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
         SnapshotId = snapshot.Id,
         LocationId = location.Match.Id,
         Location = location.Match.Name,
-        Place = CapturedWork.PlaceOf(location),
+        Place = LocationWork.PlaceOf(location),
         StartedAt = Now,
         LastCheckedAt = location.LastCheckedAt,
         Campaigns = location.Campaigns,
@@ -47,7 +47,7 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
             SnapshotId = snapshot.Id,
             LocationId = location.Match.Id,
             Location = location.Match.Name,
-            Place = CapturedWork.PlaceOf(location),
+            Place = LocationWork.PlaceOf(location),
             StartedAt = Now,
             FollowUpOf = original,
             FollowUpText = sent.FollowUpText ?? $"{sent.Title} on {WorkText.Format(sent.SavedAt!.Value)}",

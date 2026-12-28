@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 
 namespace Sales.Api.Features.Visits;
 
@@ -7,8 +8,11 @@ namespace Sales.Api.Features.Visits;
 internal static class RepLocationEndpoints
 {
     /// <param name="IsConfirmed">Whether the rep has seen that the reading is far from where the location should be.</param>
+    /// <param name="SubmissionId">New for each reading that a tablet sends. Null on the website.</param>
+    /// <param name="Captured">Set when the rep took it with a tablet and sends it now.</param>
     private sealed record CapturePosition(
-        double? Latitude, double? Longitude, double? AccuracyMetres, bool IsConfirmed);
+        double? Latitude, double? Longitude, double? AccuracyMetres, bool IsConfirmed, Guid? SubmissionId,
+        OfflineCapture? Captured);
 
     private sealed record RevertedPosition(int Id);
 
@@ -49,12 +53,25 @@ internal static class RepLocationEndpoints
             !PositionRules.IsPosition(latitude, longitude) || !PositionRules.IsAccurate(accuracy))
             return Results.BadRequest();
 
+        string repId = user.FindFirstValue("sub")!;
+        var reading = new PositionReading(new GeoPosition(latitude, longitude), accuracy);
+        if (request.Captured is { } captured)
+        {
+            if (request.SubmissionId is not { } submissionId || submissionId == Guid.Empty)
+                return ValidationProblems.SingleField(nameof(request.SubmissionId), "Give a submission id.");
+
+            return await store.CaptureOfflineAsync(
+                locationId, repId, submissionId, reading, captured, cancellationToken) switch
+            {
+                { Saved: { } saved } => Results.Ok(saved),
+                { Status: CaptureOfflineStatus.NotInSnapshot } => ValidationProblems.SingleField(
+                    nameof(request.Captured), "Name a snapshot of yours that has the location."),
+                _ => Results.Conflict()
+            };
+        }
+
         CapturePositionResult? result = await store.CaptureAsync(
-            locationId,
-            user.FindFirstValue("sub")!,
-            new PositionReading(new GeoPosition(latitude, longitude), accuracy),
-            request.IsConfirmed,
-            cancellationToken);
+            locationId, repId, reading, request.IsConfirmed, cancellationToken);
         return result switch
         {
             null => Results.NotFound(),

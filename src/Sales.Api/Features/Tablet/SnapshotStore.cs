@@ -4,6 +4,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
@@ -20,6 +21,9 @@ internal sealed class SnapshotStore(
     LocationSetupStore setups,
     SnapshotPricingStore pricing,
     DraftOrderStore orders,
+    LocationPositionStore positions,
+    LeadStore leads,
+    GeographyStore geography,
     BusinessCalendar calendar)
 {
     /// <summary>How many calls there are of each location.</summary>
@@ -51,7 +55,9 @@ internal sealed class SnapshotStore(
             await products.ReadCategoriesAsync(rep.Id, cancellationToken),
             levels,
             await pricing.ReadAsync(rep.Id, customerIds, tiersOf, countable, cancellationToken),
-            await ReadReplacementsAsync(countable, cancellationToken));
+            await ReadReplacementsAsync(countable, cancellationToken),
+            await leads.ReadOpenAsync(rep.Id, cancellationToken),
+            await geography.ReadTownsAsync(cancellationToken));
 
         db.RepSnapshots.Add(new RepSnapshot
         {
@@ -78,6 +84,8 @@ internal sealed class SnapshotStore(
                 l.Id,
                 l.CustomerId,
                 Town = new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                l.Town.Latitude,
+                l.Town.Longitude,
                 MainContact = l.MainContact == null
                     ? null
                     : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive)
@@ -118,6 +126,7 @@ internal sealed class SnapshotStore(
         ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
         ILookup<int, SnapshotOrder> recentOrders = await ReadRecentOrdersAsync(ids, repId, cancellationToken);
         ILookup<int, UsualQuantity> usual = await orders.ReadUsualQuantitiesAsync(ids, cancellationToken);
+        IReadOnlyDictionary<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
             await ReadLowStockLevelsAsync(ids, [.. countable.Select(product => product.Id)], cancellationToken);
         ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
@@ -138,7 +147,11 @@ internal sealed class SnapshotStore(
                 details[match.Id].CustomerId,
                 [.. tiersOf[details[match.Id].CustomerId]],
                 [.. recentOrders[match.Id]],
-                [.. usual[match.Id]]))
+                [.. usual[match.Id]],
+                taken.GetValueOrDefault(match.Id),
+                details[match.Id] is { Latitude: { } latitude, Longitude: { } longitude }
+                    ? new GeoPosition(latitude, longitude)
+                    : null))
         ], levels, tiersOf);
     }
 

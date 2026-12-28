@@ -9,7 +9,7 @@ namespace Sales.Tablet.Core.Day;
 public sealed class SnapshotFiles(TabletSettings settings)
 {
     // Goes up when the app can't read what an earlier version saved. The rep then downloads their day again.
-    private const int Format = 4;
+    private const int Format = 5;
 
     private string Folder => Path.Combine(settings.Folder, "snapshots");
 
@@ -46,6 +46,20 @@ public sealed class SnapshotFiles(TabletSettings settings)
         await DeviceFile.WriteAsync(PathOf(repId), content, cancellationToken);
         for (int earlier = 1; earlier < Format; earlier++)
             File.Delete(PathOf(repId, earlier));
+    }
+
+    /// <summary>Deletes what the rep downloaded, which has nothing that they recorded.</summary>
+    public void Delete(string repId)
+    {
+        try
+        {
+            for (int format = 1; format <= Format; format++)
+                File.Delete(PathOf(repId, format));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The rep never downloaded any, or it stays out of reach until they sign in again.
+        }
     }
 
     private string PathOf(string repId, int format = Format) =>

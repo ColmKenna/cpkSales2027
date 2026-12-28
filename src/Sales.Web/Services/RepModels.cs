@@ -57,53 +57,10 @@ public sealed record LocationActivityDto(
         RangeReview is null ? null : $"Range Review: {RangeProposalStatuses.Describe(RangeReview)}";
 }
 
-/// <summary>A position that a rep took with their device at a location, or that Head Office entered from a map.</summary>
-/// <param name="AccuracyMetres">How far out the device said that it could be. Null when Head Office entered it.</param>
-/// <param name="RepName">Who took it, or null when the signed-in rep or Head Office did.</param>
-public sealed record RepPositionDto(
-    int Id, double Latitude, double Longitude, double? AccuracyMetres, string? RepName, DateTimeOffset CapturedAt)
-{
-    public string PrecisionText => AccuracyMetres is null ? "Entered from a map" : "Confirmed on site";
-
-    /// <summary>Such as "3 Dec 2026, 09:15 by you".</summary>
-    public string TakenText =>
-        $"{CapturedAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)} by {RepName ?? (AccuracyMetres is null ? "Head Office" : "you")}";
-
-    /// <summary>Such as "52.93290, -6.22440, to within about 12 m".</summary>
-    public string PlaceText
-    {
-        get
-        {
-            var position = new PositionDto(Latitude, Longitude);
-            return AccuracyMetres is { } metres
-                ? string.Create(
-                    CultureInfo.InvariantCulture, $"{position}, to within about {Math.Max(1, Math.Ceiling(metres)):0} m")
-                : position.ToString();
-        }
-    }
-}
-
 /// <summary>What a rep's device read, for a location of theirs.</summary>
 /// <param name="IsConfirmed">Whether the rep has seen that it is far from where the location should be.</param>
 public sealed record PositionReadingDto(
     double Latitude, double Longitude, double AccuracyMetres, bool IsConfirmed);
-
-/// <param name="Town">The town that it was measured from, or null for the position that the location has now.</param>
-public sealed record FarReadingDto(double DistanceKm, string? Town)
-{
-    /// <summary>Such as "about 3.4 km from Rathdrum".</summary>
-    public string DistanceText
-    {
-        get
-        {
-            // Rounded up, because what is just over the limit must not read as being on it.
-            string distance = DistanceKm < 10
-                ? (Math.Ceiling(DistanceKm * 10) / 10).ToString("0.#", CultureInfo.InvariantCulture)
-                : DistanceKm.ToString("N0", CultureInfo.InvariantCulture);
-            return $"about {distance} km from {Town ?? "the position saved for this Location"}";
-        }
-    }
-}
 
 /// <param name="Far">Why the rep must confirm the reading before it is saved, or null when it was saved.</param>
 public sealed record CapturedPositionDto(FarReadingDto? Far);

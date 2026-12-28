@@ -108,10 +108,10 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Unavailable now: Hand Cream", Text("main"));
         Assert.Contains("Order cut-off: 28 Dec 2026, 17:00", Text("main"));
         Assert.Empty(_screen.FindAll("main input"));
-        _tablet.IsOnline = false;
+        await _screen.InvokeAsync(() => _tablet.IsOnline = false);
         Assert.True(Button("Open on website").HasAttribute("disabled"));
         Assert.Contains("Needs a connection", Text("main"));
-        _tablet.IsOnline = true;
+        await _screen.InvokeAsync(() => _tablet.IsOnline = true);
         await ClickAsync("Open on website");
         Assert.Equal("https://website.test/rep/locations/1/orders/900/details", Assert.Single(_tablet.Opened));
     }
@@ -231,6 +231,51 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         await SyncAsync();
         Assert.Equal(5m, _tablet.OrdersSent[^1].Order.GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal());
         Assert.Equal((WorkState.Sent, WorkState.InProgress), (ready.State, open.State));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheAgreedPrices_When_TheRepMarksARefusedOrderReadyToSend()
+    {
+        await SignInAsync(day => day);
+        await RecordCallAsync();
+        await ClickAsync("Take an Order");
+        await AddAsync(Days.Plasters);
+        await FinishAsync();
+        CapturedOrder order = Assert.Single(Orders.Unsent);
+        _tablet.OrderStatus = _ => HttpStatusCode.PreconditionFailed;
+        _tablet.CallStatus = _ => HttpStatusCode.BadRequest;
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(Days.Plasters, product => product with { BasePrice = 5m });
+        await SyncAsync();
+        await GoAsync("sync");
+        Assert.Contains("works out other prices or offers", Text("#attention"));
+
+        // Its Call can go without it.
+        await ClickAsync("Delete", "Delete: Phone Call, Murphy's Pharmacy");
+        Assert.Contains("Orders that you took on this Call stay.", Text("#attention"));
+        await ClickAsync("Delete the Call");
+
+        await GoAsync(order.Page);
+        await ClickAsync("Mark ready to send");
+        Assert.Contains("Ready to send.", Text("main"));
+        _tablet.OrderStatus = _ => null;
+        await SyncAsync();
+
+        Assert.Equal(_tablet.OrdersSent[0].Order.GetRawText(), _tablet.OrdersSent[1].Order.GetRawText());
+        Assert.Equal((WorkState.Sent, 4m, null), (order.State, order.Agreed!.Total, order.Refusal));
+    }
+
+    [Fact]
+    public async Task Should_NotPromiseNewPrices_When_ARefusedOrdersLocationIsGone()
+    {
+        await SignInAsync(day => day);
+        await TakeOrderAsync(Days.Plasters);
+        _tablet.OrderStatus = _ => HttpStatusCode.PreconditionFailed;
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with { Locations = [] };
+        await SyncAsync();
+        await GoAsync("sync");
+
+        Assert.Contains("Mark it ready to send to try again", Text("#attention"));
+        Assert.Contains("the server answered 412", Text("#attention"));
     }
 
     [Fact]

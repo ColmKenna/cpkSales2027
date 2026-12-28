@@ -1,8 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sales.Api.Features.Directory;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Orders;
+using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Day;
@@ -18,6 +21,8 @@ namespace Sales.Tablet.Core.Day;
 /// <param name="LowStockLevels">The low-stock levels that locations have. See <see cref="SnapshotLocation.LowStock" />.</param>
 /// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
 /// <param name="Replacements">The products that replace those that are not Active.</param>
+/// <param name="Leads">The rep's Active, Stale and Scheduled Leads, newest first.</param>
+/// <param name="Towns">Every active town, by name.</param>
 public sealed record RepSnapshot(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -32,7 +37,9 @@ public sealed record RepSnapshot(
     RepCategoryDto[] Categories,
     LowStockLevelDto[][] LowStockLevels,
     SnapshotPricing Pricing,
-    SnapshotReplacement[] Replacements)
+    SnapshotReplacement[] Replacements,
+    OpenLead[] Leads,
+    TownDto[] Towns)
 {
     private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
 
@@ -79,6 +86,24 @@ public sealed record RepSnapshot(
         return found.Where(product => product.CategoryId is { } id && beneath.Contains(id));
     }
 
+    /// <summary>Finds the towns whose name starts with what the rep typed, as the website does.</summary>
+    public IEnumerable<TownDto> FindTowns(string startsWith)
+    {
+        string prefix = startsWith.Trim().ToUpperInvariant();
+        return prefix.Length == 0
+            ? []
+            : Towns.Where(town => town.Name.ToUpperInvariant().StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Finds the towns, in any county, that a text ends with the name of, such as "New chemist, Main Street Arklow".
+    /// </summary>
+    public IEnumerable<TownDto> FindTownsEnding(string text)
+    {
+        string end = text.ToUpperInvariant().TrimEnd('.', ' ');
+        return Towns.Where(town => end.EndsWith(" " + town.Name.ToUpperInvariant(), StringComparison.Ordinal));
+    }
+
     /// <summary>The count at or below which a location is low on a product, or null when it has none in that unit.</summary>
     public LowStockLevelDto? FindLowStockLevel(int locationId, Guid productId, string unit) =>
         FindLocation(locationId)?.LowStock is { } index
@@ -97,6 +122,8 @@ public sealed record RepSnapshot(
 /// <param name="PriceTierIds">The Price Tiers of that customer.</param>
 /// <param name="RecentOrders">The latest submitted Orders for it, whoever took them, latest first.</param>
 /// <param name="Usual">What it usually orders of products that it ordered more than once.</param>
+/// <param name="Position">Where it is, or null when nobody has said.</param>
+/// <param name="TownPosition">Where a device should be when it is in the town, or null while Head Office has not said.</param>
 public sealed record SnapshotLocation(
     RepLocationMatchDto Match,
     TownDto Town,
@@ -111,8 +138,27 @@ public sealed record SnapshotLocation(
     int CustomerId,
     int[] PriceTierIds,
     SnapshotOrder[] RecentOrders,
-    UsualQuantity[] Usual)
+    UsualQuantity[] Usual,
+    RepPositionDto? Position,
+    PositionDto? TownPosition)
 {
+    /// <summary>
+    ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
+    ///     knows where that is. The rule is the website's.
+    /// </summary>
+    public FarReadingDto? FindFar(ReadPositionDto reading)
+    {
+        if ((TownPosition ?? (Position is { } saved ? new PositionDto(saved.Latitude, saved.Longitude) : null))
+            is not { } expected)
+            return null;
+
+        double distance = new GeoPosition(reading.Latitude, reading.Longitude)
+            .DistanceKmTo(new GeoPosition(expected.Latitude, expected.Longitude));
+        return distance > PositionRules.MaxExpectedKm
+            ? new FarReadingDto(distance, TownPosition is null ? null : Town.Name)
+            : null;
+    }
+
     /// <summary>What it usually orders of a product, or null when this is not a lot more. The rule is the website's.</summary>
     public decimal? FindExceeded(Guid productId, string unit, decimal quantity) =>
         Array.Find(Usual, usual => usual.ProductId == productId && usual.Unit == unit)?.Quantity is { } usual &&
@@ -195,5 +241,11 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(CallUpload))]
 [JsonSerializable(typeof(CapturedOrder))]
 [JsonSerializable(typeof(OrderUpload))]
+[JsonSerializable(typeof(CapturedLead))]
+[JsonSerializable(typeof(LeadUpload))]
+[JsonSerializable(typeof(CapturedProspect))]
+[JsonSerializable(typeof(ProspectUpload))]
+[JsonSerializable(typeof(CapturedPosition))]
+[JsonSerializable(typeof(PositionUpload))]
 [JsonSerializable(typeof(SentWork))]
 internal sealed partial class TabletJson : JsonSerializerContext;

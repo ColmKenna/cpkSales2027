@@ -116,13 +116,7 @@ else
         }
         @if (_isDeleting)
         {
-            <div class="alert alert-warning" role="alert">
-                This deletes the Order from this tablet. It was not sent, so nobody else has it.
-                <div class="actions">
-                    <button type="button" class="btn btn-primary" @onclick="() => DeleteAsync(order)">Delete the Order</button>
-                    <button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = false">Keep it</button>
-                </div>
-            </div>
+            <DeleteQuestion Work="order" Deleted="@(() => Navigation.NavigateTo($"locations/{order.LocationId}", replace: true))" Keep="() => _isDeleting = false" />
         }
         <div class="actions">
             @if (prices is not null && !_isChecking)
@@ -224,12 +218,6 @@ else
             return;
         Reset();
         await ShowAsync(false);
-    }
-
-    private async Task DeleteAsync(CapturedOrder order)
-    {
-        await Day.Orders.DiscardAsync(order);
-        Navigation.NavigateTo($"locations/{order.LocationId}", replace: true);
     }
 
     private async Task ShowAsync(bool isChecking)

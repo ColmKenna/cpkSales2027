@@ -1,0 +1,70 @@
+@* Where a Location is, and a way to save where the tablet is as that, as on the website. *@
+@inherits DayView
+
+@{
+    // The rep's own one counts before the snapshot's, until a snapshot can have it.
+    CapturedPosition? taken = Day.Positions.All.FirstOrDefault(item =>
+        item.LocationId == Location.Match.Id && (item.IsUnsent || item.SentDuring == Day.Snapshot!.Id));
+}
+<section class="card" id="position">
+    <h2>Position</h2>
+    @if (_problem is not null)
+    {
+        <div class="alert alert-error" role="alert">@_problem</div>
+    }
+    @if (_toConfirm is { } far && !Location.Match.IsClosed)
+    {
+        <div class="alert alert-warning" role="alert">
+            <strong>Are you at @Location.Match.Name now?</strong><br />
+            Your tablet says that you are @far.Far.DistanceText. Nothing is saved yet.
+            <div class="actions">
+                <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(far.Reading)">Yes, save this position</button>
+                <button type="button" class="btn btn-secondary" @onclick="() => _toConfirm = null">Don't save</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        @if (taken is not null)
+        {
+            <p><strong>Confirmed on site</strong>, @WorkText.Format(taken.SavedAt!.Value) by you<br />@taken.Reading.Text<br /><a href="@taken.Page">@taken.StateText</a></p>
+        }
+        else if (Location.Position is { } position)
+        {
+            <p><strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText</p>
+        }
+        else
+        {
+            <p>Not confirmed on site yet.</p>
+        }
+        @if (!Location.Match.IsClosed)
+        {
+            <PositionReader Text="Set location from GPS" Hint="Tap this while you are at the Location." Read="TakeAsync" />
+        }
+    }
+</section>
+
+@code {
+    /// <summary>What the tablet read far from where the Location should be, while the rep has not said that they are there.</summary>
+    private (ReadPositionDto Reading, FarReadingDto Far)? _toConfirm;
+
+    private string? _problem;
+
+    [Parameter, EditorRequired] public SnapshotLocation Location { get; set; } = null!;
+
+    private Task TakeAsync(ReadPositionDto reading)
+    {
+        if (Location.FindFar(reading) is not { } far)
+            return SaveAsync(reading);
+
+        _toConfirm = (reading, far);
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveAsync(ReadPositionDto reading)
+    {
+        (_toConfirm, _problem) = (null, null);
+        if (!await Day.Positions.TakeAsync(Day.Snapshot!, Location, reading))
+            _problem = "The position is not saved. The tablet may be full. Free some space and take it again.";
+    }
+}

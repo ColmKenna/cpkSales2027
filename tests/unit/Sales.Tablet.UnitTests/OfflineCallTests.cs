@@ -303,6 +303,83 @@ public sealed class OfflineCallTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SendTheSameCallAgain_When_TheRepMarksItReadyToSend()
+    {
+        await SavePhoneCallsAsync(1);
+        _tablet.CallStatus = _ => HttpStatusCode.BadRequest;
+        await SyncAsync();
+        CapturedCall call = Assert.Single(Calls.Unsent);
+        DateTimeOffset? savedAt = call.SavedAt;
+
+        // A Sync by itself does not try it again.
+        await SyncAsync();
+        Assert.Single(_tablet.CallsSent);
+        await GoAsync("");
+        Assert.Contains("1 Call is not sent yet, 1 of them needs attention", _screen.Find("#unsent").TextContent);
+
+        await RestartAsync();
+        await GoAsync("sync");
+        Assert.Contains("the server answered 400", _screen.Find("#attention").TextContent);
+        await ClickAsync("Mark ready to send", "Mark ready to send: Phone Call, Murphy's Pharmacy");
+        Assert.Empty(_screen.FindAll("#attention"));
+
+        _tablet.IsOnline = false;
+        await SyncAsync();
+        await RestartAsync();
+        call = Assert.Single(Calls.Unsent);
+        Assert.Equal((WorkState.Ready, savedAt, null), (call.State, call.SavedAt, call.Refusal));
+        _tablet.IsOnline = true;
+        _tablet.CallStatus = _ => null;
+        await SyncAsync();
+
+        Assert.Equal(_tablet.CallsSent[0].Call.GetRawText(), _tablet.CallsSent[1].Call.GetRawText());
+        Assert.Empty(Calls.Unsent);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_DeleteARefusedCallOnlyWhenConfirmed_When_TheRepGivesUpOnIt(bool isOpen)
+    {
+        await SavePhoneCallsAsync(2);
+        _tablet.CallStatus = sent => sent == 1 ? HttpStatusCode.Conflict : HttpStatusCode.ServiceUnavailable;
+        await SyncAsync();
+        await GoAsync("sync");
+        Assert.Contains("Look at the Location on the website", _screen.Find("#attention").TextContent);
+        if (isOpen)
+            await GoAsync(_screen.Find("#attention a").GetAttribute("href")!);
+
+        await ClickAsync("Delete");
+        Assert.Contains("The server did not accept it", _screen.Find("[role=alert]").TextContent);
+        await ClickAsync("Keep it");
+        Assert.Equal(2, Calls.Unsent.Count());
+        await ClickAsync("Delete");
+        await ClickAsync("Delete the Call");
+
+        Assert.Equal("Unsent work", _screen.Find("h1").TextContent);
+        Assert.Empty(_screen.FindAll("#attention"));
+        await RestartAsync();
+        Assert.Equal("Call 2", Assert.Single(Calls.All).PitchNotes);
+    }
+
+    [Fact]
+    public async Task Should_NotDeleteACall_When_TheServerMayHaveIt()
+    {
+        await SavePhoneCallsAsync(1);
+        _tablet.CallStatus = _ => HttpStatusCode.InternalServerError;
+        await SyncAsync();
+        CapturedCall call = Assert.Single(Calls.Unsent);
+
+        await Calls.DiscardAsync(call);
+        await Calls.RequeueAsync(call);
+
+        Assert.True(call.MayHaveArrived);
+        Assert.Same(call, Assert.Single(Calls.Unsent));
+        await GoAsync(call.Page);
+        Assert.DoesNotContain(_screen.FindAll("main button"), button => button.TextContent is "Delete" or "Mark ready to send");
+    }
+
+    [Fact]
     public async Task Should_OfferTheWebsiteAndAFollowUp_When_TheCallWasSent()
     {
         await RecordAsync(1);
