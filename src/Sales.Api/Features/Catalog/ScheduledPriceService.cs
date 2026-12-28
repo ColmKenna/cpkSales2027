@@ -9,7 +9,7 @@ namespace Sales.Api.Features.Catalog;
 internal sealed class ScheduledPriceService(
     IServiceScopeFactory scopeFactory,
     TimeProvider timeProvider,
-    ILogger<ScheduledPriceService> logger) : PollingService(scopeFactory, timeProvider, logger)
+    ILogger<ScheduledPriceService> logger) : PollingService(scopeFactory, timeProvider)
 {
     protected override DateTimeOffset NextRun(DateTimeOffset started, DateTimeOffset finished) =>
         BusinessCalendar.StartOf(BusinessCalendar.DayOf(started).AddDays(1));

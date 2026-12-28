@@ -1,7 +1,7 @@
 namespace Sales.Api.Features;
 
 /// <summary>Each attempt gets a fresh scope. An unavailable database must not stop the host.</summary>
-internal abstract class PollingService(IServiceScopeFactory scopeFactory, TimeProvider clock, ILogger logger)
+internal abstract class PollingService(IServiceScopeFactory scopeFactory, TimeProvider clock)
     : BackgroundService
 {
     private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);

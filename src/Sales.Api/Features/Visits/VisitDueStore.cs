@@ -220,7 +220,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
 internal sealed class VisitDueService(
     IServiceScopeFactory scopeFactory,
     TimeProvider timeProvider,
-    ILogger<VisitDueService> logger) : PollingService(scopeFactory, timeProvider, logger)
+    ILogger<VisitDueService> logger) : PollingService(scopeFactory, timeProvider)
 {
     protected override async Task<int> PollAsync(IServiceProvider services, CancellationToken token)
     {

@@ -254,7 +254,7 @@ internal sealed class OrderAcceptanceService(
     IServiceScopeFactory scopeFactory,
     OrderCutOff cutOff,
     TimeProvider timeProvider,
-    ILogger<OrderAcceptanceService> logger) : PollingService(scopeFactory, timeProvider, logger)
+    ILogger<OrderAcceptanceService> logger) : PollingService(scopeFactory, timeProvider)
 {
     protected override DateTimeOffset NextRun(DateTimeOffset started, DateTimeOffset finished) =>
         cutOff.NextAfter(finished);
