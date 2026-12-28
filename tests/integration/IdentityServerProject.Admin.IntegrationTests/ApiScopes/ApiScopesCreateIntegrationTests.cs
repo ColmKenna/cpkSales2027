@@ -62,13 +62,13 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
     {
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", "test.new.scope"),
             new KeyValuePair<string, string>("Input.DisplayName", "Test New Scope"),
             new KeyValuePair<string, string>("Input.Description", "A test scope for verification"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/ApiScopes/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);
@@ -104,12 +104,12 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
 
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", "existing.scope"),
             new KeyValuePair<string, string>("Input.DisplayName", "Conflicting Scope"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/ApiScopes/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);
@@ -135,12 +135,12 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
 
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", "openid"),
             new KeyValuePair<string, string>("Input.DisplayName", "OpenID Connect"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/ApiScopes/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);
@@ -157,11 +157,11 @@ public class ApiScopesCreateIntegrationTests : IClassFixture<AdminWebFactory>, I
     {
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/ApiScopes/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", ""),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/ApiScopes/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);

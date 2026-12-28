@@ -72,7 +72,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
         IDocument document = await GetDocumentAsync(response);
 
         var headers = document.QuerySelectorAll("ck-responsive-col-head").Select(h => h.TextContent.Trim()).ToList();
-        Assert.Equal(new[] { "Name", "Display Name", "Referenced By", "Status", "Actions" }, headers);
+        Assert.Equal(["Name", "Display Name", "Referenced By", "Status", "Actions"], headers);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     {
         var result = new ListResult<ApiScopeListItem>
         {
-            Items = new[] { MakeItem("alpha", referenceCount: 3), MakeItem("beta") },
+            Items = [MakeItem("alpha", referenceCount: 3), MakeItem("beta")],
             TotalCount = 2,
             PageNumber = 1,
             PageSize = 10
@@ -104,7 +104,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     {
         var result = new ListResult<ApiScopeListItem>
         {
-            Items = new[] { MakeItem("on") },
+            Items = [MakeItem("on")],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -125,7 +125,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     {
         var result = new ListResult<ApiScopeListItem>
         {
-            Items = new[] { MakeItem("off", false) },
+            Items = [MakeItem("off", false)],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
@@ -174,7 +174,7 @@ public class ApiScopesIndexIntegrationTests(AdminPageFactory<IApiScopeListServic
     {
         var result = new ListResult<ApiScopeListItem>
         {
-            Items = new[] { MakeItem("referenced", referenceCount: 4) },
+            Items = [MakeItem("referenced", referenceCount: 4)],
             TotalCount = 1,
             PageNumber = 1,
             PageSize = 10
