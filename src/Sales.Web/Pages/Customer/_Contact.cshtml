@@ -1,0 +1,20 @@
+@model CompanyContact
+@if (Model.Phone is null && Model.Email is null)
+{
+    return;
+}
+<p>
+    Questions about your order?
+    @if (Model.Phone is { } phone)
+    {
+        @:Call <a href="@Model.PhoneLink">@phone</a>
+    }
+    @if (Model is { Phone: not null, Email: not null })
+    {
+        @:or
+    }
+    @if (Model.Email is { } email)
+    {
+        @(Model.Phone is null ? "Email" : "email")<text> <a href="mailto:@email">@email</a></text>
+    }
+</p>

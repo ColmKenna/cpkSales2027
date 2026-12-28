@@ -19,7 +19,14 @@ internal sealed record BuyerOrderLine(
     decimal? UnitPrice,
     bool NeedsNewQuantity,
     bool IsReward,
-    IReadOnlyList<LineOffer> Offers);
+    IReadOnlyList<LineOffer> Offers)
+{
+    /// <summary>Whether a rep gave it free of charge.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>What was sent of it, earliest first, with one entry for each day.</summary>
+    public IReadOnlyList<LineDespatch> Sent { get; init; } = [];
+}
 
 /// <summary>
 ///     The order that a buyer is building for a location. Id is null until it has been started. CutOffAt is when it is
@@ -32,23 +39,38 @@ internal sealed record BuyerOrder(
     IReadOnlyList<DraftOrderOffer> Offers,
     IReadOnlyList<DraftOfferWithinReach> WithinReach)
 {
-    // Only what a customer may know. A rep's page also has tiers, stock, allowances and what is usual at the location.
-    internal static BuyerOrder From(DraftOrder order) => new(
-        order.Id,
-        order.CutOffAt,
-        [
-            .. order.Lines.Select(line => new BuyerOrderLine(
-                line.ProductId,
-                line.Product is { } product ? BuyerProduct.From(product) : null,
-                line.Quantity,
-                line.Unit,
-                line.UnitPrice,
-                line.NeedsNewQuantity,
-                line.IsReward,
-                line.Offers))
-        ],
-        order.Offers,
-        order.WithinReach);
+    /// <summary>
+    ///     Takes only what a customer may know. A rep's page also has tiers, stock, allowances and what is usual at the
+    ///     location, and says when the rep lowered a price and why.
+    /// </summary>
+    /// <param name="despatches">From <see cref="DespatchStore.ReadAsync" />, or null when nothing was sent.</param>
+    internal static BuyerOrder From(DraftOrder order, ILookup<Guid, LineDespatch>? despatches = null)
+    {
+        OrderedLine[] ordered = [.. order.Lines.Select(Ordered)];
+        return new BuyerOrder(
+            order.Id,
+            order.CutOffAt,
+            [
+                .. order.Lines.Select(line => new BuyerOrderLine(
+                    line.ProductId,
+                    line.Product is { } product ? BuyerProduct.From(product) : null,
+                    line.Quantity,
+                    line.Unit,
+                    line.UnitPrice,
+                    line.NeedsNewQuantity,
+                    line.IsReward,
+                    line.Offers)
+                {
+                    IsFree = line.IsFree,
+                    Sent = despatches is null ? [] : DespatchStore.ShareOf(Ordered(line), ordered, despatches)
+                })
+            ],
+            order.Offers,
+            order.WithinReach);
+
+        static OrderedLine Ordered(DraftOrderLine line) =>
+            new(line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice, null, null) { IsReward = line.IsReward };
+    }
 }
 
 /// <summary>
@@ -59,6 +81,10 @@ internal static class BuyerOrders
 {
     // Unit is the one that the buyer saw, so that a quantity never ends up in another unit than they meant.
     private sealed record SetQuantity(decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+
+    private sealed record AddedLine(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+
+    private sealed record AddLines(AddedLine[]? Lines);
 
     // What the buyer saw. Lines leaves out the free rewards of offers, which Offers says.
     private sealed record PlaceOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
@@ -71,6 +97,7 @@ internal static class BuyerOrders
     {
         RouteGroupBuilder order = customer.MapGroup("/locations/{locationId:int}/order");
         order.MapGet("/", ReadAsync);
+        order.MapPost("/lines", AddLinesAsync);
         order.MapPost("/lines/{productId:guid}", SetLineAsync);
         order.MapPost("/lines/{productId:guid}/removal", RemoveLineAsync);
         order.MapPost("/{orderId:int}/placement", PlaceAsync);
@@ -106,6 +133,24 @@ internal static class BuyerOrders
             Guid.Empty,
             new OrderEntry(productId, request.Quantity, request.Unit),
             cancellationToken: token));
+    }
+
+    private static async Task<IResult> AddLinesAsync(HttpContext http, int locationId, AddLines request,
+        OrderingDbContext db, DraftOrderStore store, TimeProvider clock, CancellationToken token)
+    {
+        if (await CustomerAuthentication.CurrentAsync(http, db, clock, token) is not { } account)
+            return Results.Unauthorized();
+        if (!await IsInScopeAsync(db, account, locationId, token))
+            return Results.NotFound();
+        if (request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines || lines.Any(line => line is null) ||
+            lines.DistinctBy(line => line.ProductId).Count() != lines.Length)
+            return ValidationProblems.SingleField(
+                nameof(AddLines.Lines), $"Send 1 to {CallLimits.MaxOrderLines} different products.");
+        return Describe(await store.AddLinesAsync(
+            locationId,
+            account,
+            [.. lines.Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))],
+            token));
     }
 
     private static async Task<IResult> RemoveLineAsync(HttpContext http, int locationId, Guid productId,

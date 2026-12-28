@@ -15,7 +15,7 @@
 }
 @foreach (var contact in Model.Contacts)
 {
-    <section class="card">
+    <section class="card" id="contact-@contact.Id">
         <h2>@contact.Name</h2>
         @if (contact.Unavailable)
         {

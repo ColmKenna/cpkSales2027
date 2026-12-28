@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -24,7 +25,8 @@ internal sealed record SplitReview(
 internal sealed record PlacedBranchOrder(int Id, string Branch, string Town);
 
 /// <param name="Id">The id that the order for several branches had.</param>
-internal sealed record PlacedSplit(int Id, DateTimeOffset CutOffAt, IReadOnlyList<PlacedBranchOrder> Orders);
+internal sealed record PlacedSplit(
+    int Id, DateTimeOffset CutOffAt, IReadOnlyList<PlacedBranchOrder> Orders, CompanyContact Contact);
 
 /// <summary>
 ///     Prices and places the order that a buyer built for several branches, which <see cref="MultiBranchOrderStore" />
@@ -32,7 +34,12 @@ internal sealed record PlacedSplit(int Id, DateTimeOffset CutOffAt, IReadOnlyLis
 ///     progress for one of the branches by itself stays as it is.
 /// </summary>
 internal sealed class BuyerBranchOrderStore(
-    OrderingDbContext db, MultiBranchOrderStore orders, DraftOrderStore drafts, OrderCutOff cutOff, TimeProvider clock)
+    OrderingDbContext db,
+    MultiBranchOrderStore orders,
+    DraftOrderStore drafts,
+    OrderCutOff cutOff,
+    IOptions<OnlineOrderOptions> options,
+    TimeProvider clock)
 {
     /// <summary>Review is null unless Status is Done.</summary>
     public async Task<(MultiBranchStatus Status, SplitReview? Review)> ReviewAsync(
@@ -114,7 +121,8 @@ internal sealed class BuyerBranchOrderStore(
             BusinessCalendar.ToLocal(cutOff.NextAfter(at)),
             await placed.OrderBy(order => order.Location.NormalizedName).ThenBy(order => order.Id)
                 .Select(order => new PlacedBranchOrder(order.Id, order.Location.Name, order.Location.Town.Name))
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken),
+            options.Value.Contact);
     }
 
     private IQueryable<LocationOrder> Placed(int masterLocationId, CustomerAccess buyer, int orderId) =>

@@ -1,0 +1,168 @@
+@page "/customer/orders/{orderId:int}"
+@using System.Globalization
+@model PlacedOrderModel
+@{
+    BuyerPlacedOrder placed = Model.Placed;
+    BuyerOrder order = placed.Order;
+    bool isConfirming = Model.Confirm && placed.CanCancel;
+    ViewData["Title"] = $"Order number {placed.Id}";
+}
+<p><a asp-page="./Index" asp-route-locationId="@placed.LocationId">Usual products</a> · <a asp-page="./Order" asp-route-locationId="@placed.LocationId">Start another order</a> · <a asp-page="./History">Order history</a></p>
+<p><strong>@placed.Location</strong> · @placed.Town</p>
+<partial name="_Messages" model="Model" />
+@if (isConfirming)
+{
+    <section class="card" aria-labelledby="confirm-heading">
+        <h2 id="confirm-heading">Cancel this order?</h2>
+        <p>Nothing on order number @placed.Id will be sent. You can't undo this.</p>
+        <form method="post" class="actions" asp-page="./PlacedOrder" asp-page-handler="Cancel" asp-route-orderId="@placed.Id">
+            <button class="btn btn-primary" type="submit">Cancel order</button>
+            <a class="btn btn-secondary" asp-page="./PlacedOrder" asp-route-orderId="@placed.Id">Keep it</a>
+        </form>
+    </section>
+}
+<section class="card" role="@(Model.IsNew ? "status" : null)">
+    <h2>@(Model.IsNew && placed.IsWaiting ? "Thank you, your order is placed" : placed.StateName)</h2>
+    <p>Order number <strong>@placed.Id</strong>, placed on @placed.PlacedAt.ToString("d MMM yyyy 'at' HH:mm", CultureInfo.InvariantCulture) @placed.PlacerText.</p>
+    <p>@placed.StateText</p>
+    @if (placed.RejectionReason is { } reason)
+    {
+        <p><strong>Reason:</strong> @reason</p>
+    }
+    <partial name="_Contact" model="placed.Contact" />
+    @if (!isConfirming && (order.OwnLines.Length > 0 || placed.NotSupplied.Length > 0))
+    {
+        <p><a class="btn btn-secondary" asp-page="./Repeat" asp-route-orderId="@placed.Id">Repeat this order</a></p>
+    }
+    @if (placed.CanCancel && !isConfirming)
+    {
+        <p><a class="btn btn-secondary" asp-page="./PlacedOrder" asp-route-orderId="@placed.Id" asp-route-confirm="true">Cancel order</a></p>
+    }
+</section>
+@if (order.Lines.Length > 0)
+{
+    <section class="card">
+        <h2>@order.CountText</h2>
+        <ul class="products" role="list">
+            @foreach (BuyerOrderLine line in order.Lines)
+            {
+                string name = line.Product?.Name ?? "Product not offered online";
+                bool canChange = placed.CanChange && !line.IsReward;
+                <li>
+                    <div>
+                        <strong>@name</strong> @line.Product?.Sku
+                        @if (line.IsReward)
+                        {
+                            <div class="source">@line.QuantityText free with an offer: <strong>@(0m.ToString("C"))</strong></div>
+                        }
+                        else if (line.IsFree)
+                        {
+                            <div class="source">@line.QuantityText free of charge: <strong>@(0m.ToString("C"))</strong></div>
+                        }
+                        else
+                        {
+                            <div class="source">@line.QuantityText at @Units.RateText(line.UnitPrice!.Value, line.Unit): <strong>@(line.Total?.ToString("C"))</strong></div>
+                            @foreach (string offer in order.DescribeOffers(line))
+                            {
+                                <div class="source">@offer</div>
+                            }
+                        }
+                        @if (placed.State == "Accepted")
+                        {
+                            <div class="source">
+                                @foreach (LineDespatchDto day in line.Sent)
+                                {
+                                    <text>@Units.Describe(day.Quantity, line.Unit) sent <time datetime="@day.On.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@day.On.ToString("d MMM", CultureInfo.InvariantCulture)</time>@(day != line.Sent[^1] || line.Outstanding > 0m ? " · " : null)</text>
+                                }
+                                @if (line.Outstanding > 0m)
+                                {
+                                    @:@Units.Describe(line.Outstanding, line.Unit) outstanding
+                                }
+                            </div>
+                        }
+                        @if (canChange && line.Product is { Availability: not "Active" } limited)
+                        {
+                            <div class="source">@limited.Status</div>
+                        }
+                    </div>
+                    @if (canChange && (line.Product is { IsOrderable: true } || order.OwnLines.Length > 1))
+                    {
+                        <div class="actions buy">
+                            @if (line.Product is { IsOrderable: true } product)
+                            {
+                                <form method="post" asp-page="./PlacedOrder" asp-page-handler="Set" asp-route-orderId="@placed.Id">
+                                    <partial name="_Quantity" model="(product, line)" />
+                                </form>
+                            }
+                            @if (order.OwnLines.Length > 1)
+                            {
+                                <form method="post" asp-page="./PlacedOrder" asp-page-handler="Remove" asp-route-orderId="@placed.Id">
+                                    <input type="hidden" name="productId" value="@line.ProductId" />
+                                    <button class="btn btn-secondary" type="submit" aria-label="Remove @name">Remove</button>
+                                </form>
+                            }
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+        <partial name="_OrderOffers" model="order.AppliedOffers" />
+        <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+        @if (placed.CanChange)
+        {
+            <p>Each product keeps the price that you ordered it at, also when you change its quantity.</p>
+        }
+    </section>
+}
+@if (placed.NotSupplied.Length > 0)
+{
+    <section class="card">
+        <h2>Not supplied</h2>
+        <p>These were not available when we processed your order, so they are not on it any more.</p>
+        <ul class="products" role="list">
+            @foreach (BuyerNotSupplied line in placed.NotSupplied)
+            {
+                <li><strong>@(line.Product ?? "Product not offered online")</strong> <span>@Units.Describe(line.Quantity, line.Unit)</span></li>
+            }
+        </ul>
+    </section>
+}
+@if (placed.CanChange)
+{
+    <section class="card" id="add">
+        <h2>Add a product</h2>
+        <form method="get" role="search" class="form-row" asp-page="./PlacedOrder" asp-route-orderId="@placed.Id" asp-fragment="add">
+            <div class="field">
+                <label for="search">Product name or code</label>
+                <input id="search" name="search" value="@Model.Search" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+            </div>
+            <button class="btn btn-secondary" type="submit">Search</button>
+        </form>
+        @if (Model.Found is { } found)
+        {
+            @if (found.Length == 0)
+            {
+                <p>No other products match that you can order now.</p>
+            }
+            <ul class="products" role="list">
+                @foreach (BuyerProduct product in found)
+                {
+                    <li>
+                        <div>
+                            <strong>@product.Name</strong> @product.Sku
+                            <div class="source">@Units.RateText(product.UnitPrice, product.Measure.Unit)@(product.Breaks.Length > 0 ? $" · {product.Priced.BreaksText}" : null) · @product.Status</div>
+                        </div>
+                        <form method="post" class="actions buy" asp-page="./PlacedOrder" asp-page-handler="Set" asp-route-orderId="@placed.Id">
+                            <input type="hidden" name="seen" value="@SeenPrices.Write(product)" />
+                            <partial name="_Quantity" model="(product, (BuyerOrderLine?)null)" />
+                        </form>
+                    </li>
+                }
+            </ul>
+            @if (Model.HasMore)
+            {
+                <p>There are more matches. Search for more of the name to find them.</p>
+            }
+        }
+    </section>
+}

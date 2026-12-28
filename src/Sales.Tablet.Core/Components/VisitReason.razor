@@ -1,0 +1,30 @@
+@* What a manager asked for a visit for: a campaign, a single one-off, or nothing. *@
+@if (Campaign is not null)
+{
+    <div class="campaign">
+        <ReasonIcon Type="Campaign.ReasonType" />
+        <span>Campaign: <strong>@Campaign.Name</strong>@if (Campaign.ReasonText is { } reason)
+        {
+            <br />@reason
+        }</span>
+    </div>
+}
+@if (OneOff is not null)
+{
+    <div class="campaign">
+        <ReasonIcon Type="OneOff.ReasonType" />
+        <span><strong>One-off visit</strong>@if (OneOff.ReasonText is { } reason)
+        {
+            <br />@reason
+        }
+        @if (OneOff.SuggestedText is { } suggested)
+        {
+            <br />@suggested
+        }</span>
+    </div>
+}
+
+@code {
+    [Parameter] public CampaignDto? Campaign { get; set; }
+    [Parameter] public OneOffDto? OneOff { get; set; }
+}

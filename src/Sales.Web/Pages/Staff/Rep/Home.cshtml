@@ -22,11 +22,23 @@
 {
     <section class="card">
         <h2>Customer requests</h2>
-        @foreach (var row in Model.Requests)
-        {
-            <p>@row.Name · @row.Location</p>
-            <partial name="_RequestStatus" model="row" />
-        }
+        <details class="requests" open="@(Model.RenewalMessage != null)">
+            <summary>@Model.RequestsText</summary>
+            <ul class="visits" role="list">
+                @foreach (CustomerRequest row in Model.Requests)
+                {
+                    <li>
+                        <div id="request-@row.ContactId-name">@row.Name · @row.Location</div>
+                        <partial name="_RequestStatus" model="row" />
+                        @if (row.CanRequestAgain)
+                        {
+                            <a asp-page="./OnlineOrdering" asp-route-locationId="@row.LocationId" asp-fragment="contact-@row.ContactId"
+                               aria-describedby="request-@row.ContactId-name">Request again</a>
+                        }
+                    </li>
+                }
+            </ul>
+        </details>
     </section>
 }
 @if (Model.Home.NotSupplied.Length > 0)

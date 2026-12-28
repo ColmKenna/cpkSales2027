@@ -1,0 +1,64 @@
+@page "/locations/{Id:int}"
+@inherits DayView
+
+@if (Day.Snapshot!.Locations.FirstOrDefault(row => row.Match.Id == Id) is not { } location)
+{
+    <h1 tabindex="-1">Location not on this tablet</h1>
+    <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
+}
+else
+{
+    RepLocationMatchDto match = location.Match;
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="locations">Find a Location</a>
+        <span aria-current="page">@match.Name</span>
+    </nav>
+    <h1 tabindex="-1">@match.Name</h1>
+    <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
+    @if (match.IsClosed)
+    {
+        <div class="alert alert-warning"><strong>Closed for good</strong></div>
+    }
+    @if (match.IsSpecialist)
+    {
+        <p><strong>You are a Specialist here.</strong></p>
+    }
+    @if (match.CoveringFor is { } owner)
+    {
+        <div class="notice"><strong>@RepCoverDto.Describe(owner).</strong></div>
+    }
+    @if (match.IsFinishing)
+    {
+        <div class="notice"><strong>@RepHandoverDto.FinishVisit.</strong></div>
+    }
+    <section class="card">
+        <h2>Details</h2>
+        @if (match.IsProspect)
+        {
+            <p><strong>Prospect.</strong> It becomes a customer when its first Order is accepted.</p>
+        }
+        else
+        {
+            <p>Customer: <strong>@match.Customer</strong></p>
+        }
+        @if (location.MainContact is { } contact)
+        {
+            <p>Main contact: <strong>@(contact.IsActive ? contact.Name : RepMainContactDto.DescribeReplacementNeeded(contact.Name))</strong></p>
+        }
+        else if (!match.IsProspect)
+        {
+            <p>Main contact: <strong>None yet</strong></p>
+        }
+        @foreach (VisitDueDto due in location.VisitsDue)
+        {
+            <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
+            <VisitReason Campaign="due.Campaign" OneOff="due.OneOff" />
+        }
+    </section>
+    <p>Recording Calls and taking Orders on the tablet is still to come. Use the website for those.</p>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+}

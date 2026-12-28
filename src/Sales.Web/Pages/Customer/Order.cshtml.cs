@@ -17,9 +17,6 @@ public sealed class OrderModel(BuyerClient api) : BuyerPageModel(api)
     public BuyerLocation Location { get; private set; } = null!;
     public BuyerOrder Order { get; private set; } = null!;
 
-    /// <summary>What was just placed, such as "41". The page then confirms it.</summary>
-    [TempData] public string? PlacedText { get; set; }
-
     public async Task<IActionResult> OnGetAsync()
     {
         if (await Api.SendAsync<BuyerAccount>(HttpContext, "account") is not { } account)
@@ -58,8 +55,7 @@ public sealed class OrderModel(BuyerClient api) : BuyerPageModel(api)
             HttpContext, $"locations/{LocationId}/order/{orderId}/placement", new { lines = reviewed, offers = reviewedOffers });
         if (reply.Value is not { } placed)
             return Refuse(reply.Status, "Your order was not placed.") ?? Again();
-        PlacedText = $"Your order number is {placed.Id}. We process it on {BuyerOrder.DescribeCutOff(placed.CutOffAt)}.";
-        return Again();
+        return RedirectToPage("./PlacedOrder", new { orderId = placed.Id, isNew = true });
     }
 
     private RedirectToPageResult Again() => RedirectToPage(new { LocationId });

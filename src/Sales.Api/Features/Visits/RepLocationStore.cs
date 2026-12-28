@@ -79,6 +79,9 @@ internal sealed record RepLocation(
 
     /// <summary>The prospect that the reader saved and that this is the location of, or null. It stays after it became a customer.</summary>
     public int? ProspectId { get; init; }
+
+    /// <summary>Its contacts and how far each is with ordering online. Empty for a former owner and for a prospect.</summary>
+    public IReadOnlyList<ContactAccount> Contacts { get; init; } = [];
 }
 
 /// <summary>Finds and opens locations for the reps that they are assigned to.</summary>
@@ -102,15 +105,9 @@ internal sealed class RepLocationStore(
     public async Task<RepLocationMatches?> SearchAsync(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
-        IQueryable<Location> owned = coverage.OwnedBy(repId);
-        // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
-        IQueryable<Location> assigned = coverage.AssignedTo(repId)
-            .Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
-        IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
-        IQueryable<VisitCover> covers = db.CoversNow(calendar.Today).Where(cover => cover.RepId == repId);
-        IQueryable<VisitDue> left = db.LeftVisits(repId, calendar.Today);
+        IQueryable<Location> assigned = SearchableBy(repId);
         IQueryable<Location> locations = assigned;
-        foreach (string word in NameRules.SplitWords(search))
+        foreach (string word in SearchWords.Split(search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||
@@ -119,22 +116,35 @@ internal sealed class RepLocationStore(
         if (await locations.AfterAsync(assigned, afterLocationId, cancellationToken) is not { } following)
             return null;
 
-        List<RepLocationMatch> rows = await following
-            .InListOrder()
-            .Take(PageLimit + 1)
-            .Select(l => new RepLocationMatch(
-                l.Id,
-                l.Name,
-                l.Customer.Name,
-                l.Town.Name,
-                l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
-                !owned.Any(own => own.Id == l.Id) && matches.Any(match => match.LocationId == l.Id),
-                covers.Where(cover => cover.LocationId == l.Id).Select(cover => cover.AbsentRepName).FirstOrDefault(),
-                left.Any(due => due.LocationId == l.Id)) { IsProspect = l.Customer.IsProspect })
-            .ToListAsync(cancellationToken);
+        List<RepLocationMatch> rows =
+            await Describe(following.InListOrder().Take(PageLimit + 1), repId).ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
         return new RepLocationMatches(rows, next);
+    }
+
+    /// <summary>The locations that a rep can find by searching.</summary>
+    public IQueryable<Location> SearchableBy(string repId) =>
+        // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
+        coverage.AssignedTo(repId)
+            .Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
+
+    /// <param name="locations">Some of those in <see cref="SearchableBy" />.</param>
+    public IQueryable<RepLocationMatch> Describe(IQueryable<Location> locations, string repId)
+    {
+        IQueryable<Location> owned = coverage.OwnedBy(repId);
+        IQueryable<SpecialistMatch> matches = db.SpecialistMatchesNow().Where(match => match.RepId == repId);
+        IQueryable<VisitCover> covers = db.CoversNow(calendar.Today).Where(cover => cover.RepId == repId);
+        IQueryable<VisitDue> left = db.LeftVisits(repId, calendar.Today);
+        return locations.Select(l => new RepLocationMatch(
+            l.Id,
+            l.Name,
+            l.Customer.Name,
+            l.Town.Name,
+            l.PermanentClosures.Any(c => c.ReopenedAtUtc == null),
+            !owned.Any(own => own.Id == l.Id) && matches.Any(match => match.LocationId == l.Id),
+            covers.Where(cover => cover.LocationId == l.Id).Select(cover => cover.AbsentRepName).FirstOrDefault(),
+            left.Any(due => due.LocationId == l.Id)) { IsProspect = l.Customer.IsProspect });
     }
 
     /// <summary>
@@ -187,6 +197,9 @@ internal sealed class RepLocationStore(
                 .Summarize(db, closure.Today, repId)
                 .ToListAsync(cancellationToken);
         Chain? chain = isAssigned ? await chains.ReadAsync(locationId, repId, cancellationToken) : null;
+        IReadOnlyList<ContactAccount> contacts = isAssigned
+            ? await db.ReadContactAccountsAsync(locationId, repId, calendar.Now, cancellationToken)
+            : [];
         DateTimeOffset? closedAt = await db.PermanentClosures.AsNoTracking()
             .Where(c => c.LocationId == locationId && c.ReopenedAtUtc == null)
             .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
@@ -216,7 +229,8 @@ internal sealed class RepLocationStore(
                 IsProspect = l.Customer.IsProspect,
                 ProspectId = db.Prospects.Where(p => p.LocationId == l.Id && p.RepId == repId)
                     .Select(p => (int?)p.Id)
-                    .FirstOrDefault()
+                    .FirstOrDefault(),
+                Contacts = contacts
             })
             .SingleOrDefaultAsync(cancellationToken);
     }

@@ -35,7 +35,7 @@
                 PlannedLocationDto[] movable = [.. stops.Where(stop => stop.CanSchedule)];
                 PlannedLocationDto? dragged = movable.Length == 1 ? movable[0] : null;
                 DateOnly[] days = [.. stops.SelectMany(stop => stop.Days).Distinct().Order()];
-                string when = days.Length == 0 ? "no day yet" : string.Join(" and ", days.Select(PlannerDto.Name));
+                string when = days.Length == 0 ? "no day yet" : string.Join(" and ", days.Select(VisitDueDto.Name));
                 <a class="day-mark pin @(days.Length == 0 ? "day-none" : PlannerDto.Style(days[0]))"
                    style="@map.Place(location.Position!)" href="@Model.Link(selected: location.Location.Id)"
                    data-location="@location.Location.Id" aria-current="@Model.Current(location)"

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227130926_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261228020755_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2099,6 +2099,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
                     });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime>("TakenAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId");
+
+                b.ToTable("RepSnapshots");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
@@ -4390,6 +4411,17 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>

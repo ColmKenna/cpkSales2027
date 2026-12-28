@@ -27,11 +27,11 @@
 }
 @if (location.MissedDay is { } missed)
 {
-    <div>Not visited on @PlannerDto.Name(missed)</div>
+    <div>Not visited on @VisitDueDto.Name(missed)</div>
 }
 @foreach (DateOnly day in location.Days)
 {
-    <div>Scheduled for @PlannerDto.Name(day)</div>
+    <div>Scheduled for @VisitDueDto.Name(day)</div>
 }
 @if (location.Closure is { } closure)
 {
