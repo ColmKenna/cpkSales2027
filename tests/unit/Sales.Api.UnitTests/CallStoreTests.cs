@@ -4,6 +4,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
@@ -333,6 +334,119 @@ public sealed class CallStoreTests : IAsyncLifetime
 
         await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
         Assert.Equal(4, (await products.ReadCategoryPathsAsync(Colm, [health, controlled, empty, old])).Count);
+    }
+
+    [Fact]
+    public async Task Should_SaveACallFromATablet_When_EverythingChangedSinceTheRepRecordedIt()
+    {
+        DateTimeOffset at = DateTimeOffset.UtcNow.AddDays(-2);
+        CallSubmission call = await CapturedAsync(at, [_codeine]) with
+        {
+            CompetitorNotes = [new CompetitorNoteEntry("Cheaper", CompetitorNoteLink.Products, [_plasters], null)]
+        };
+        await AssignAsync(_shop, Aoife);
+        _db.PermanentClosures.Add(new PermanentClosure
+        {
+            LocationId = _shop.Id, ClosedById = "head-office", ClosedAtUtc = DateTimeOffset.UtcNow
+        });
+        await _db.SaveChangesAsync();
+        Assert.Equal(SaveCallStatus.NotAssigned, (await SaveAsync(call with { Captured = null })).Status);
+
+        SaveCallResult result = await SaveAsync(call);
+
+        Assert.Equal(SaveCallStatus.Saved, result.Status);
+        Assert.Equal(result, await SaveAsync(call));
+        Call saved = await _db.Calls.AsNoTracking().SingleAsync();
+        Assert.Equal((Colm, at, call.Captured!.SnapshotId), (saved.RepId, saved.CapturedAtUtc, saved.SnapshotId));
+        Assert.Equal(
+            [CaptureChange.LocationReassigned, CaptureChange.LocationClosed],
+            await _store.ReadChangesAsync(result.CallId!.Value, Colm));
+    }
+
+    [Theory]
+    [InlineData(-10, -3)] // Before the snapshot.
+    [InlineData(5, 0)]
+    public async Task Should_KeepTheTimePossible_When_TheTabletsClockIsWrong(int saidDays, int expectedDays)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        CallSubmission call = await CapturedAsync(now.AddDays(saidDays), [_plasters], now.AddDays(-3));
+
+        await SaveAsync(call);
+
+        DateTimeOffset at = (await _db.Calls.AsNoTracking().SingleAsync()).CapturedAtUtc;
+        Assert.InRange(at, now.AddDays(expectedDays).AddSeconds(-1), now.AddDays(expectedDays).AddMinutes(1));
+    }
+
+    [Fact]
+    public async Task Should_RefuseACallFromATablet_When_ItsSnapshotDoesNotAllowIt()
+    {
+        CallSubmission call = await CapturedAsync(DateTimeOffset.UtcNow, [_plasters]);
+        await AssignAsync(_shop, Aoife);
+
+        CallSubmission unknown = call with { Captured = new OfflineCapture(Guid.NewGuid(), DateTimeOffset.UtcNow) };
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await SaveAsync(unknown)).Status);
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await _store.SaveAsync(_shop.Id, Aoife, call)).Status);
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await _store.SaveAsync(_otherShop.Id, Colm, call)).Status);
+        CallSubmission noProduct = call with { Stock = [new StockEntry(Guid.NewGuid(), 0, true)] };
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(noProduct)).Status);
+        Assert.Equal(0, await _db.Calls.CountAsync());
+    }
+
+    [Fact]
+    public async Task Should_KeepBothCorrectionAndCall_When_ATabletSendsItAgainAfterTheWebsiteChangedIt()
+    {
+        CallSubmission call = await CapturedAsync(DateTimeOffset.UtcNow, [_plasters]);
+        SaveCallResult first = await SaveAsync(call);
+        await _db.Calls.ExecuteUpdateAsync(set => set
+            .SetProperty(c => c.PitchNotes, "Corrected").SetProperty(c => c.Revision, 1));
+        _db.ChangeTracker.Clear();
+
+        Assert.Equal(first, await SaveAsync(call));
+        Assert.Equal("Corrected", (await _db.Calls.AsNoTracking().SingleAsync()).PitchNotes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_CompleteTheOneOffOnlyWhileItWaits_When_ACallComesFromATablet(bool isWaiting)
+    {
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        var visit = new VisitDue
+        {
+            LocationId = _shop.Id, IsOneOff = true, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(5),
+            State = isWaiting ? VisitDueState.Open : VisitDueState.Cancelled
+        };
+        _db.VisitDues.Add(visit);
+        await _db.SaveChangesAsync();
+        CallSubmission call = await CapturedAsync(DateTimeOffset.UtcNow.AddDays(-1), [_plasters]) with
+        {
+            Channel = CallChannel.InPerson, OneOffVisitId = visit.Id
+        };
+
+        SaveCallResult result = await SaveAsync(call);
+
+        Assert.Equal(SaveCallStatus.Saved, result.Status);
+        VisitDue after = await _db.VisitDues.AsNoTracking().SingleAsync();
+        Assert.Equal(isWaiting ? VisitDueState.Done : VisitDueState.Cancelled, after.State);
+        Assert.Equal(isWaiting ? result.CallId : null, after.CallId);
+        CaptureChange[] changes = isWaiting ? [] : [CaptureChange.VisitSettled];
+        Assert.Equal(changes, await _store.ReadChangesAsync(result.CallId!.Value, Colm));
+    }
+
+    /// <summary>A phone Call that Colm recorded on a tablet, whose snapshot has only his shop.</summary>
+    private async Task<CallSubmission> CapturedAsync(DateTimeOffset at, Guid[] stock, DateTimeOffset? takenAt = null)
+    {
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = takenAt ?? DateTimeOffset.UtcNow.AddDays(-3),
+            LocationIds = [_shop.Id]
+        };
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        return PhoneCall() with
+        {
+            Stock = [.. stock.Select(id => new StockEntry(id, 0, true))], Captured = new OfflineCapture(snapshot.Id, at)
+        };
     }
 
     private CallSubmission PhoneCall(Guid? product = null) =>

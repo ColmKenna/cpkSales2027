@@ -62,11 +62,13 @@
                 else
                 {
                     <div class="field">
-                        @foreach (CountedProduct line in Call.Stock.Where(line => !line.IsBlank && note.Products.All(product => product.Id != line.ProductId)))
-                        {
-                            <button type="button" class="btn btn-secondary" @key="line.ProductId"
-                                    @onclick="() => AddAsync(note, line.ProductId, line.Name)">Add @line.Name</button>
-                        }
+                        <div class="actions">
+                            @foreach (CountedProduct line in Call.Stock.Where(line => !line.IsBlank && note.Products.All(product => product.Id != line.ProductId)))
+                            {
+                                <button type="button" class="btn btn-secondary" @key="line.ProductId"
+                                        @onclick="() => AddAsync(note, line.ProductId, line.Name)">Add @line.Name</button>
+                            }
+                        </div>
                         <ProductFinder Id="@($"note-{i}")" Context="product">
                             @if (note.Products.Exists(linked => linked.Id == product.Id))
                             {
@@ -78,7 +80,9 @@
                                         @onclick="() => AddAsync(note, product.Id, product.Name)">Add</button>
                             }
                         </ProductFinder>
-                        <button type="button" class="btn btn-secondary" @onclick="() => _picking = null">Done</button>
+                        <div class="actions">
+                            <button type="button" class="btn btn-secondary" @onclick="() => _picking = null">Done</button>
+                        </div>
                     </div>
                 }
             }

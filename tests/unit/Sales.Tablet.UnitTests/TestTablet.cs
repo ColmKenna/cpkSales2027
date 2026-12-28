@@ -125,7 +125,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (!IsOnline)
-            throw new HttpRequestException("No connection.");
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection.");
 
         switch (request.RequestUri!.AbsoluteUri)
         {

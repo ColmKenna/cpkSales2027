@@ -80,7 +80,8 @@ internal sealed record CallUpload(
 }
 
 /// <summary>Sends Calls to the same address as the website does.</summary>
-public sealed class CallUploads(HttpClient http, TabletSettings settings, ILogger<CallUploads> logger)
+public sealed class CallUploads(
+    HttpClient http, TabletSettings settings, ITabletDevice device, ILogger<CallUploads> logger)
 {
     public async Task<UploadResult> SendAsync(
         CapturedCall call, string accessToken, CancellationToken cancellationToken = default)
@@ -89,6 +90,7 @@ public sealed class CallUploads(HttpClient http, TabletSettings settings, ILogge
             HttpMethod.Post, new Uri(settings.SalesApi, $"api/v1/staff/rep/locations/{call.LocationId}/calls"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Content = JsonContent.Create(CallUpload.Of(call), TabletJson.Default.CallUpload);
+        bool hadConnection = device.HasConnection;
         try
         {
             using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
@@ -115,7 +117,8 @@ public sealed class CallUploads(HttpClient http, TabletSettings settings, ILogge
         }
         catch (Exception exception) when (NoConnection.Is(exception, cancellationToken))
         {
-            bool neverLeft = exception is HttpRequestException
+            // Android's own errors don't always say that there was no connection, so what the device knew counts too.
+            bool neverLeft = !hadConnection || exception is HttpRequestException
             {
                 HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError
                     or HttpRequestError.SecureConnectionError
