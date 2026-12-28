@@ -1,0 +1,257 @@
+@page "/orders/{Id:guid}"
+@inherits DayView
+@inject NavigationManager Navigation
+
+@if (Day.Orders.Find(Id) is not { } order)
+{
+    <h1 tabindex="-1">Order not on this tablet</h1>
+    <p>An Order stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
+}
+else
+{
+    LocationPrices? prices = order.State == WorkState.InProgress ? Day.PricesAt(order.LocationId, order) : null;
+    Follow(order, prices);
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="locations">Find a Location</a>
+        <a href="@($"locations/{order.LocationId}")">@order.Location</a>
+        <span aria-current="page">@(order.State == WorkState.InProgress ? "Take an Order" : order.Title)</span>
+    </nav>
+    <h1 tabindex="-1" @ref="_heading">@(order.State != WorkState.InProgress ? order.Title : _isChecking ? "Check your Order" : "Take an Order")</h1>
+    <p>@order.Location, @order.Place</p>
+    @if (order.CallId is { } callId && Day.Calls.Find(callId) is { } call)
+    {
+        <p>Taken on your <a href="@call.Page">@call.Title@(call.SavedAt is { } calledAt ? $" on {WorkText.Format(calledAt)}" : null)</a></p>
+    }
+    @if (order.IsUnsent)
+    {
+        @if (Day.Snapshot!.FindLocation(order.LocationId) is not { } location)
+        {
+            <div class="notice"><span><strong>No longer assigned to you.</strong> @(order.State == WorkState.InProgress && order.Agreed is null
+                ? "The prices here are gone, so this Order can't be finished."
+                : "You can still finish this Order and send it, at the prices that it has.")</span></div>
+        }
+        else if (location.Match.IsClosed)
+        {
+            <div class="notice"><span><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this Order and send it.</span></div>
+        }
+    }
+    @if (order.State != WorkState.InProgress)
+    {
+        <WorkActions Work="order">
+            <Outcome>
+                @if (order.OffSaleIds.Length > 0)
+                {
+                    <div class="notice"><span>Unavailable now: <strong>@string.Join(", ", order.Agreed!.Lines.Where(line => order.OffSaleIds.Contains(line.ProductId)).Select(line => line.Name).Distinct())</strong>. It comes off the Order at the order cut-off, unless it is back on sale by then.</span></div>
+                }
+                @if (order.OversoldIds.Length > 0)
+                {
+                    <div class="notice"><span>More ordered than there is left: <strong>@string.Join(", ", order.Agreed!.Lines.Where(line => order.OversoldIds.Contains(line.ProductId)).Select(line => line.Name).Distinct())</strong>. It stays on the Order. Head Office decides who gets less, so tell the customer that it isn't certain.</span></div>
+                }
+                @if (order.CutOffAt is { } cutOffAt)
+                {
+                    <p>Order cut-off: <strong>@WorkText.Format(cutOffAt)</strong>. Until then you can change or cancel the Order on the website.</p>
+                }
+            </Outcome>
+        </WorkActions>
+        @if (order.State != WorkState.Sent)
+        {
+            @foreach (AgreedLine line in order.Agreed!.Lines.DistinctBy(line => line.ProductId))
+            {
+                if (DescribeChange(line) is { } change)
+                {
+                    <div class="notice"><span><strong>@line.Name:</strong> @change</span></div>
+                }
+            }
+        }
+        <section class="card" id="agreed">
+            <h2>Products</h2>
+            @if (order.SavedAt is { } savedAt)
+            {
+                <p>Saved @WorkText.Format(savedAt), at the prices and offers of then.</p>
+            }
+            <OrderSummary Order="order" />
+        </section>
+    }
+    else
+    {
+        @if (_hasChanged)
+        {
+            <div class="alert alert-warning" role="alert"><strong>Prices or offers have changed since you @(_isReopened ? "saved" : "checked") this Order.</strong> Go through it with the customer again before you save it.</div>
+        }
+        @if (prices is not null && !_isChecking)
+        {
+            @if (_problems.Length > 0)
+            {
+                <div class="alert alert-error" role="alert">
+                    <strong>The Order is not finished yet.</strong>
+                    <ul>
+                        @foreach (string problem in _problems)
+                        {
+                            <li>@problem</li>
+                        }
+                    </ul>
+                </div>
+            }
+            <QuoteForm Prices="prices" Quote="_quote" Order="order" Changed="() => PriceAsync(order)"
+                       Low="LowStock.Find(Day.Snapshot!.FindLocation(order.LocationId)!, Day.Calls.All, order.CallId)" />
+            <section class="card" id="flag">
+                <h2>Head Office</h2>
+                <div class="choices">
+                    <label><input id="is-flagged" type="checkbox" @bind:get="order.IsFlagged" @bind:set="value => FlagAsync(order, value, order.FlagNote)" /> Flag this Order for Head Office</label>
+                </div>
+                @if (order.IsFlagged)
+                {
+                    <div class="field">
+                        <label for="flag-note">Note for Head Office (optional)</label>
+                        <input id="flag-note" type="text" autocomplete="off" maxlength="@CallLimits.MaxOrderFlagNoteLength" aria-describedby="flag-note-hint"
+                               @bind:event="oninput" @bind:get="order.FlagNote" @bind:set="value => FlagAsync(order, true, value)" />
+                        <small id="flag-note-hint">Such as "Customer asked for early delivery".</small>
+                    </div>
+                }
+            </section>
+        }
+        else if (order.Agreed is not null)
+        {
+            <section class="card" id="agreed">
+                <p>The Order is not finished yet. Saving it fixes these prices and offers for the customer.</p>
+                <OrderSummary Order="order" />
+            </section>
+        }
+        @if (_isDeleting)
+        {
+            <DeleteQuestion Work="order" Deleted="@(() => Navigation.NavigateTo($"locations/{order.LocationId}", replace: true))" Keep="() => _isDeleting = false" />
+        }
+        <div class="actions">
+            @if (prices is not null && !_isChecking)
+            {
+                <button type="button" class="btn btn-primary" @onclick="() => CheckAsync(order)">Check Order</button>
+            }
+            else if (order.Agreed is not null)
+            {
+                <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(order)">Save Order</button>
+                @if (prices is not null)
+                {
+                    <button type="button" class="btn btn-secondary" @onclick="() => ShowAsync(false)">Change</button>
+                }
+            }
+            <button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = true">Delete</button>
+        </div>
+    }
+}
+
+@code {
+    private ElementReference _heading;
+    private Quote _quote = new();
+    private LocationPrices? _prices;
+    private Guid _shown;
+    private string[] _problems = [];
+    private bool _isChecking;
+    private bool _hasChanged;
+    private bool _isReopened;
+    private bool _isDeleting;
+
+    [Parameter] public Guid Id { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_shown == Id)
+            return;
+
+        _shown = Id;
+        Reset();
+    }
+
+    private void Reset() => (_quote, _prices, _problems, _isChecking, _hasChanged, _isDeleting) =
+        (new Quote(Day.Orders.Find(Id)?.Lines ?? []), null, [], false, false, false);
+
+    /// <summary>Works the Order out again when a Sync or a new day has changed the prices.</summary>
+    private void Follow(CapturedOrder order, LocationPrices? prices)
+    {
+        if (prices is null || _prices == prices)
+            return;
+
+        AgreedOrder? before = order.Agreed;
+        bool isReopened = _prices is null && order.SavedAt is not null;
+        _prices = prices;
+        Day.Price(order, _quote, isSame: true);
+        if (!(_isChecking || isReopened) || before is null || before.IsSameAs(order.Agreed))
+            return;
+
+        // What the rep went through with the customer is not true any more.
+        (_hasChanged, _isReopened, _isChecking) = (true, isReopened, _isChecking && order.Agreed is not null);
+    }
+
+    private Task PriceAsync(CapturedOrder order)
+    {
+        Day.Price(order, _quote);
+        _hasChanged = false;
+
+        // Once the rep tried to finish the Order, a problem goes as soon as they solve it.
+        if (_problems.Length > 0)
+            _problems = FindProblems(order);
+        return Day.Orders.KeepAsync(order);
+    }
+
+    private Task FlagAsync(CapturedOrder order, bool isFlagged, string? note)
+    {
+        (order.IsFlagged, order.FlagNote) = (isFlagged, note);
+        return Day.Orders.KeepAsync(order);
+    }
+
+    private async Task CheckAsync(CapturedOrder order)
+    {
+        Day.Price(order, _quote, isSame: true);
+        _problems = FindProblems(order);
+        if (_problems.Length == 0)
+            await ShowAsync(true);
+    }
+
+    private async Task SaveAsync(CapturedOrder order)
+    {
+        // Midnight can end an offer while the rep checks the Order.
+        AgreedOrder? seen = order.Agreed;
+        Day.Price(order, _quote, isSame: true);
+        if (order.Agreed?.IsSameAs(seen) != true)
+        {
+            (_hasChanged, _isReopened, _isChecking) = (true, false, order.Agreed is not null);
+            return;
+        }
+
+        if (!await Day.Orders.FinishAsync(order))
+            return;
+        Reset();
+        await ShowAsync(false);
+    }
+
+    private async Task ShowAsync(bool isChecking)
+    {
+        (_isChecking, _hasChanged) = (isChecking, false);
+        StateHasChanged();
+        await _heading.FocusAsync();
+    }
+
+    private string[] FindProblems(CapturedOrder order) =>
+    [
+        .. new[]
+        {
+            _quote.Lines.Count == 0 ? "Add at least one product." : null,
+            _quote.Problems.Count > 0 ? "Correct or remove the lines that have a problem." : null,
+            _quote.Order.Lines.Any(line => line.NeedsNewPrice)
+                ? "Change or remove the prices that your discount allowance doesn't cover."
+                : null,
+            order.FindNoteProblem()
+        }.OfType<string>()
+    ];
+
+    /// <summary>Says what a Sync changed about a product on an Order that waits to be sent, or returns null.</summary>
+    private string? DescribeChange(AgreedLine line) => Day.Snapshot!.FindProduct(line.ProductId) switch
+    {
+        null => "No longer available to you. The Order can still be sent.",
+        { Availability: AvailabilityNames.Unavailable } =>
+            "Unavailable now. If it still is at the order cut-off, it comes off the Order then.",
+        { Availability: AvailabilityNames.TemporarilyUnavailable, ExpectedBack: var back } =>
+            $"{AvailabilityNames.BackInStock(back)}. The Order can still be sent.",
+        _ => null
+    };
+}

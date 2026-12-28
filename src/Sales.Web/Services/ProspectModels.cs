@@ -81,7 +81,7 @@ internal static class ProspectOrders
 public sealed record ProspectPositionDto(PositionDto Position, double AccuracyMetres)
 {
     /// <summary>Such as "52.79410, -6.16490, to within about 12 m".</summary>
-    public string Text => $"{Position}, to within about {Math.Ceiling(AccuracyMetres)} m";
+    public string Text => new ReadPositionDto(Position.Latitude, Position.Longitude, AccuracyMetres).Text;
 }
 
 /// <param name="Towns">The towns that the lead's text ends with.</param>
@@ -96,6 +96,3 @@ public sealed record ProspectStartDto(LeadDto Lead, TownMatchesDto Towns);
 public sealed record CreateProspectDto(
     Guid SubmissionId, int? LeadId, string Name, int TownId, string Susceptibility, string? SusceptibilityNotes,
     CompetitorNoteEntryDto[] Sells, string? Notes, ReadPositionDto? Position);
-
-/// <summary>What the rep's device read.</summary>
-public sealed record ReadPositionDto(double Latitude, double Longitude, double AccuracyMetres);

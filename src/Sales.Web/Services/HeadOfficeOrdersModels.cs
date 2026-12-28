@@ -6,6 +6,7 @@ public sealed record HeadOfficeOrderDto(
 {
     /// <summary>Whether the Location is a prospect's, which accepting the Order makes a customer's.</summary>
     public bool IsProspect { get; init; }
+    public string? LargeAnnotation { get; init; }
 
     public int Revision { get; init; }
     public DateTimeOffset? HeldAt { get; init; }
@@ -129,6 +130,7 @@ public sealed record HeadOfficeOrderDetailsDto(
 
     /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
     public bool IsFlagged { get; init; }
+    public string? LargeAnnotation { get; init; }
 
     /// <summary>Optional note written by the rep when flagging this order for Head Office.</summary>
     public string? FlagNote { get; init; }
@@ -166,6 +168,9 @@ public sealed record HeadOfficeOrderDetailsDto(
                 notes.Add(ProspectOrders.Annotation);
             else if (Prospect is { IsFirstOrder: true })
                 notes.Add("First Order: accepting it made this Prospect a customer.");
+
+            if (LargeAnnotation is not null)
+                notes.Add(LargeAnnotation);
 
             if (IsFlagged)
                 notes.Add(FlagNote is null

@@ -77,8 +77,9 @@ internal sealed class VisitDue
     public DateOnly? ScheduledOn { get; set; }
 
     /// <summary>
-    ///     When the visit last got a day. Those in the same town are made in this order unless the rep chose another, so a
-    ///     visit that moves joins the end. Null when it never had one, or got it before this was kept.
+    ///     When the rep last chose a day for the visit, or took it off one. Those in the same town are made in this order
+    ///     unless the rep chose another, so a visit that moves joins the end. Null when they never did, or did before this
+    ///     was kept.
     /// </summary>
     public DateTimeOffset? ScheduledAtUtc { get; set; }
 
@@ -208,11 +209,19 @@ internal static class VisitDueQueries
     ///     to the location completes those that get an outcome which does that.
     /// </summary>
     public static IQueryable<VisitDue> CampaignVisitsOn(this OrderingDbContext db, int locationId, DateOnly day) =>
-        db.VisitDues.Where(due => due.LocationId == locationId && due.CampaignId != null).WaitingOn(day);
+        db.CampaignVisitsOn(day).Where(due => due.LocationId == locationId);
+
+    /// <summary>The same at every location.</summary>
+    public static IQueryable<VisitDue> CampaignVisitsOn(this OrderingDbContext db, DateOnly day) =>
+        db.VisitDues.Where(due => due.CampaignId != null).WaitingOn(day);
 
     /// <summary>The single one-offs that a call to a location on a day can be for, whoever makes them.</summary>
     public static IQueryable<VisitDue> OneOffVisitsOn(this OrderingDbContext db, int locationId, DateOnly day) =>
-        db.VisitDues.Where(due => due.LocationId == locationId).WhereSingleOneOff().WaitingOn(day);
+        db.OneOffVisitsOn(day).Where(due => due.LocationId == locationId);
+
+    /// <summary>The same at every location.</summary>
+    public static IQueryable<VisitDue> OneOffVisitsOn(this OrderingDbContext db, DateOnly day) =>
+        db.VisitDues.WhereSingleOneOff().WaitingOn(day);
 
     /// <summary>
     ///     What a visit to a location on a day completes by itself: the single one-off that it was for, or else the

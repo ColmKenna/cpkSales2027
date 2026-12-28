@@ -47,7 +47,7 @@ internal static class MultiBranchOrderEndpoints
         MultiBranchOrderStore store,
         CancellationToken cancellationToken) =>
         request.BranchIds is not { Length: > 0 } branchIds
-            ? Problem(nameof(SetBranches.BranchIds), "Choose at least one branch.")
+            ? ValidationProblems.SingleField(nameof(SetBranches.BranchIds), "Choose at least one branch.")
             : Describe(locationId, await store.SetBranchesAsync(
                 locationId, user.FindFirstValue("sub")!, branchIds, cancellationToken));
 
@@ -62,7 +62,7 @@ internal static class MultiBranchOrderEndpoints
         BranchQuantity[] adjustments = request.Adjustments ?? [];
         if (adjustments.Any(adjustment => adjustment is null) ||
             adjustments.DistinctBy(adjustment => adjustment.BranchId).Count() != adjustments.Length)
-            return Problem(nameof(SetQuantities.Adjustments), "Adjust each branch once.");
+            return ValidationProblems.SingleField(nameof(SetQuantities.Adjustments), "Adjust each branch once.");
         return Describe(locationId, await store.SetLineAsync(
             locationId,
             user.FindFirstValue("sub")!,
@@ -104,8 +104,6 @@ internal static class MultiBranchOrderEndpoints
         return Describe(locationId, MultiBranchStatus.Done);
     }
 
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
     private static IResult Describe(int locationId, MultiBranchStatus status) => status switch
     {
@@ -113,10 +111,11 @@ internal static class MultiBranchOrderEndpoints
         MultiBranchStatus.NotFound => Results.NotFound(),
         MultiBranchStatus.Closed => Results.Conflict(),
         MultiBranchStatus.BranchesChanged or MultiBranchStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-        MultiBranchStatus.QuantityNotAllowed => Problem(
+        MultiBranchStatus.QuantityNotAllowed => ValidationProblems.SingleField(
             nameof(SetQuantities.Quantity),
             $"Enter quantities up to {CallLimits.MaxOrderQuantity} that fit the product's minimum and step, for at least one branch."),
-        MultiBranchStatus.Full => Problem("Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
+        MultiBranchStatus.Full => ValidationProblems.SingleField(
+            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
         _ => Results.UnprocessableEntity()
     };
 }

@@ -99,7 +99,7 @@ public sealed class RoleMembersTests
     {
         await using (AsyncServiceScope scope = site.Services.CreateAsyncScope())
             await SeedData.SeedClientsAndResourcesAsync(
-                scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(), [], TokenLifetimes.Default);
+                scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(), []);
         await site.AddClientAsync(new Client
         {
             ClientId = "staff",

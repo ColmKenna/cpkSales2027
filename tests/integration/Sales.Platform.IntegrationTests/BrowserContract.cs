@@ -7,8 +7,11 @@ namespace Sales.Platform.IntegrationTests;
 ///     Compares a real reply with the TypeScript interface that the browser app reads it as. The browser
 ///     app's own tests use made-up replies, so they cannot notice when the two drift apart.
 /// </summary>
-internal static class BrowserContract
+internal static partial class BrowserContract
 {
+    [GeneratedRegex(@"(?<name>\w+): (?<type>[^;]+);")]
+    private static partial Regex InterfaceFieldPattern();
+
     private static readonly string Source =
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "BrowserContract", "bffClient.ts"));
 
@@ -28,7 +31,7 @@ internal static class BrowserContract
         Match body = Regex.Match(Source, $@"export interface {name} \{{(?<fields>[^}}]*)\}}");
         Assert.True(body.Success, $"bffClient.ts has no interface {name}.");
 
-        MatchCollection fields = Regex.Matches(body.Groups["fields"].Value, @"(?<name>\w+): (?<type>[^;]+);");
+        MatchCollection fields = InterfaceFieldPattern().Matches(body.Groups["fields"].Value);
         Assert.NotEmpty(fields);
         return fields.ToDictionary(field => field.Groups["name"].Value, field => field.Groups["type"].Value);
     }

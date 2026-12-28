@@ -18,13 +18,6 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     public const string ProductsStep = "products";
     public const string ReviewStep = "review";
 
-    /// <summary>What the rep typed for one branch. Empty is what every branch gets.</summary>
-    public sealed class BranchEntry
-    {
-        public int BranchId { get; set; }
-        public string? Quantity { get; set; }
-    }
-
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
     [BindProperty(SupportsGet = true)] public string? Step { get; set; }
     [BindProperty(SupportsGet = true)] public string? Search { get; set; }
@@ -79,11 +72,60 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     /// <summary>The product whose quantities are open, or null when none is.</summary>
     public RepProductDto? Product { get; private set; }
 
+    /// <summary>What the rep typed for the open product.</summary>
+    private BranchQuantityForm Typed => new(AllQuantity, Entries);
+
+    /// <summary>The open product with what the rep typed, or with what is on the order.</summary>
+    internal BranchQuantityView QuantityView => new(
+        Order,
+        Product!,
+        HttpMethods.IsPost(Request.Method) ? Typed : BranchQuantityForm.Of(FindLine(Product!.Id), Product),
+        Url.Page(null, "Set", Here(Product!.Id))!,
+        $"{Url.Page(null, Here())}#product-{Product.Id}");
+
     internal bool IsNarrowed => !string.IsNullOrWhiteSpace(Search) || CategoryId is not null || RangeId is not null;
 
     /// <summary>The Agreed Ranges to list above the other products, without those that a search leaves empty.</summary>
     internal AgreedProductsDto[] AgreedSections =>
         [.. (Found?.Agreed ?? []).Where(range => !IsNarrowed || range.Items.Length > 0)];
+
+    /// <summary>The same products as the list, for wide screens. Null when the list is not shown.</summary>
+    internal BranchGridView? Grid
+    {
+        get
+        {
+            if (Found is null)
+                return null;
+            string? moreUrl = Pages < CallLimits.MaxProductPages ? Url.Page(null, Here(pages: Pages + 1)) : null;
+            RepProductDto[] others = NotOnOrder(Found.Items);
+            return new BranchGridView(
+                Order,
+                [
+                    .. AgreedSections.Select(range => new BranchGridSection(
+                        range.Name,
+                        NotOnOrder(range.Items).Length == 0
+                            ? "Agreed Range. Its products are listed above or can't be ordered now."
+                            : "Agreed Range",
+                        range.Items,
+                        $"grid-agreed-{range.RangeId}",
+                        range.HasMore ? moreUrl : null)),
+                    new BranchGridSection(
+                        AgreedSections.Length > 0 || Order.Lines.Length > 0 ? "Other products" : "Products",
+                        others.Length > 0 ? null
+                            : Found.Items.Length > 0 ? "All listed above"
+                            : IsNarrowed ? "None match" : "None",
+                        Found.Items,
+                        "grid-found",
+                        Found.HasMore ? moreUrl : null)
+                ],
+                Url.Page(null, "Row", new { LocationId })!,
+                productId => Url.Page(null, Here(productId))!,
+                string.IsNullOrWhiteSpace(Search) ? "There are no products here" : $"No products match '{Search}'");
+
+            RepProductDto[] NotOnOrder(RepProductDto[] products) =>
+                [.. products.Where(product => FindLine(product.Id) is null)];
+        }
+    }
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => ShowAsync(cancellationToken);
 
@@ -111,7 +153,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             return BadRequest();
 
         Step = ProductsStep;
-        if (ReadEntries() is not var (forAll, adjustments))
+        if (Typed.Read() is not var (forAll, adjustments))
             return await ShowQuantityProblemsAsync(cancellationToken) ?? Page();
 
         ApiCallResult<ChangedMultiBranchOrderDto> result =
@@ -143,7 +185,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             return BadRequest();
 
         Step = ProductsStep;
-        if (ReadEntries() is not var (forAll, adjustments))
+        if (Typed.Read() is not var (forAll, adjustments))
             return await RefuseRowAsync(cancellationToken);
 
         bool isOnOrder = forAll > 0m || adjustments.Exists(adjustment => adjustment.Quantity > 0m);
@@ -219,8 +261,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>The line of a product, or null when it is not on the order.</summary>
-    internal MultiBranchLineDto? FindLine(Guid productId) =>
-        Array.Find(Order.Lines, line => line.ProductId == productId);
+    internal MultiBranchLineDto? FindLine(Guid productId) => Order.Find(productId);
 
     /// <summary>The route values that keep the rep where they are, with a product open or closed.</summary>
     internal Dictionary<string, string> Here(Guid? productId = null, int? pages = null)
@@ -244,30 +285,6 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         ["locationId"] = LocationId.ToString(CultureInfo.InvariantCulture), ["step"] = step
     };
 
-    /// <summary>What a branch's box shows: what the rep typed, or its own quantity when it has one that still fits.</summary>
-    internal string? EntryFor(int branchId)
-    {
-        if (HttpMethods.IsPost(Request.Method))
-            return Entries.Find(entry => entry.BranchId == branchId)?.Quantity;
-        return FindLine(Product!.Id) is { } line && line.Unit == Product.Measure.Unit &&
-            Array.Find(line.Adjustments, adjustment => adjustment.BranchId == branchId) is { } own
-                ? Units.Format(own.Quantity)
-                : null;
-    }
-
-    /// <summary>What <see cref="QuantitySummary.Describe" /> says about the boxes, or null while one doesn't fit.</summary>
-    internal string? SummarizeEntries()
-    {
-        MeasureDto measure = Product!.Measure;
-        if (ReadQuantity(AllQuantity, 0m) is not { } forAll || FindProblem(measure, forAll) is not null)
-            return null;
-        decimal?[] each = [.. Order.ChosenIds.Select(id => ReadQuantity(EntryFor(id), forAll))];
-        return each.Any(quantity => quantity is null || FindProblem(measure, quantity) is not null) ||
-            each.All(quantity => quantity == 0m)
-            ? null
-            : QuantitySummary.Describe(forAll, measure.Unit, [.. each.Select(quantity => quantity!.Value)]);
-    }
-
     private const string NotOrderable = "Nothing was saved, because this product can't be ordered any more.";
 
     private const string OrderIsGone =
@@ -275,20 +292,6 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
 
     private const string BranchesChanged =
         "One of the branches was closed for good, left the chain or was taken off after this page opened.";
-
-    /// <summary>What the rep typed, without the branches that get the same as the others. Null when it has no number.</summary>
-    private (decimal ForAll, List<BranchQuantityDto> Adjustments)? ReadEntries()
-    {
-        List<BranchQuantityDto> adjustments = [];
-        foreach (BranchEntry entry in Entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Quantity)))
-        {
-            if (Units.Read(entry.Quantity) is not { } quantity)
-                return null;
-            adjustments.Add(new BranchQuantityDto(entry.BranchId, quantity));
-        }
-
-        return ReadQuantity(AllQuantity, 0m) is { } forAll ? (forAll, adjustments) : null;
-    }
 
     private Task<ApiCallResult<ChangedMultiBranchOrderDto>> SetLineAsync(
         Guid productId, decimal forAll, List<BranchQuantityDto> adjustments, CancellationToken cancellationToken) =>
@@ -313,19 +316,8 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         if (page is null)
             return RowProblem(HttpStatusCode.BadRequest, Product is null ? NotOrderable : DescribeRefusedLine());
 
-        IEnumerable<string> problems = Order.ChosenBranches.Select(branch => (Key: EntryName(branch.Id), branch.Name))
-            .Prepend((Key: nameof(AllQuantity), Name: "All"))
-            .Where(column => ModelState[column.Key] is { Errors.Count: > 0 })
-            .Select(column => $"{column.Name}: {ModelState[column.Key]!.Errors[0].ErrorMessage}.");
-        return RowProblem(HttpStatusCode.BadRequest, $"Not saved. {string.Join(" ", problems)}");
+        return RowProblem(HttpStatusCode.BadRequest, BranchQuantityProblems.DescribeProblems(ModelState, Order.ChosenBranches));
     }
-
-    private static decimal? ReadQuantity(string? text, decimal whenEmpty) =>
-        string.IsNullOrWhiteSpace(text) ? whenEmpty : Units.Read(text);
-
-    // Zero gives a branch none, which any product allows.
-    private static string? FindProblem(MeasureDto measure, decimal? quantity) =>
-        quantity == 0m ? null : measure.FindProblem(quantity);
 
     /// <summary>
     ///     Shows the open product again with what is wrong with its quantities. Returns null when nothing is, or when it is
@@ -336,26 +328,8 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         IActionResult page = await ShowAsync(cancellationToken);
         if (page is not PageResult)
             return page;
-        if (Product is not { Measure: var measure })
-            return null;
-
-        if (FindProblem(measure, ReadQuantity(AllQuantity, 0m)) is { } problem)
-            ModelState.AddModelError(nameof(AllQuantity), problem);
-        foreach (BranchEntry entry in Entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Quantity)))
-        {
-            if (FindProblem(measure, Units.Read(entry.Quantity)) is { } wrong)
-                ModelState.AddModelError(EntryName(entry.BranchId), wrong);
-        }
-
-        decimal? forAll = ReadQuantity(AllQuantity, 0m);
-        if (ModelState.IsValid && Order.ChosenIds.All(id => ReadQuantity(EntryFor(id), forAll!.Value) == 0m))
-            ModelState.AddModelError(nameof(AllQuantity), "Enter a quantity here, or for at least one branch");
-        return ModelState.IsValid ? null : page;
+        return Product is { Measure: var measure } && Typed.AddProblems(ModelState, measure, Order.ChosenIds) ? page : null;
     }
-
-    /// <summary>What the message about a branch's quantity is stored under.</summary>
-    internal static string EntryName(int branchId) =>
-        string.Create(CultureInfo.InvariantCulture, $"branch-{branchId}");
 
     private async Task<IActionResult> ShowFailureAsync(
         HttpStatusCode? status, string whatFailed, CancellationToken cancellationToken)
@@ -420,12 +394,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         }
 
         if (Product is not null)
-        {
-            if (HttpMethods.IsGet(Request.Method) && FindLine(Product.Id) is { } line &&
-                line.Unit == Product.Measure.Unit)
-                AllQuantity = Units.Format(line.Quantity);
             return Page();
-        }
 
         ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
         ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);

@@ -62,10 +62,11 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             $"{WorkingDaysPath}/{Uri.EscapeDataString(repId)}", new { minutes, travelMinutes }, cancellationToken);
 
     internal Task<ApiCallResult<TeamPerformanceDto>> GetTeamPerformanceAsync(
-        string? period, bool everywhere, CancellationToken cancellationToken) =>
+        string? period, bool everywhere, bool captured, CancellationToken cancellationToken) =>
         _sender.GetAsync<TeamPerformanceDto>(
             QueryHelpers.AddQueryString("/api/v1/staff/manager/performance", new Dictionary<string, string?>
             {
+                ["captured"] = captured ? "true" : null,
                 ["period"] = string.IsNullOrWhiteSpace(period) ? null : period,
                 ["everywhere"] = everywhere ? "true" : null
             }),
@@ -175,6 +176,17 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             QueryHelpers.AddQueryString(TeamVisitsPath, new Dictionary<string, string?>
             {
                 ["byRegion"] = byRegion ? "true" : null, ["everywhere"] = everywhere ? "true" : null
+            }),
+            cancellationToken);
+
+    /// <summary>Reads which moves that reps made on their tablets were overtaken by a change at the office.</summary>
+    /// <param name="page">Which page of those that are settled, from 1.</param>
+    internal Task<ApiCallResult<ScheduleConflictListDto>> GetScheduleConflictsAsync(
+        bool everywhere, int page, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ScheduleConflictListDto>(
+            QueryHelpers.AddQueryString($"{TeamVisitsPath}/conflicts", new Dictionary<string, string?>
+            {
+                ["everywhere"] = everywhere ? "true" : null, ["page"] = page.ToString(CultureInfo.InvariantCulture)
             }),
             cancellationToken);
 

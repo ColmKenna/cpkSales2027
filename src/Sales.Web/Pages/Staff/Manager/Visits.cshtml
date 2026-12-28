@@ -26,8 +26,13 @@
 
 <p class="eyebrow">Sales manager</p>
 <h1>Visit planning overview</h1>
+<p><a asp-page="./CustomerRequests">Customer requests</a></p>
 <p>
     <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere"><strong>@TransferAreasModel.CountLocations(team.Unassigned) unassigned</strong></a>
+    @(hasArea && !Model.Everywhere ? "in your area" : "everywhere")
+</p>
+<p>
+    <a asp-page="./ScheduleConflicts" asp-route-everywhere="@everywhere"><strong>@ScheduleConflictsModel.Count(Model.OpenConflicts)</strong></a>
     @(hasArea && !Model.Everywhere ? "in your area" : "everywhere")
 </p>
 @if (Model.Covers.NeedsArea)
@@ -85,7 +90,7 @@
     else
     {
         <div class="table-scroll" role="region" aria-labelledby="team-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="team-heading">
                 <thead>
                     <tr>
                         <th scope="col">@(Model.IsByRegion ? "Region" : "Rep")</th>

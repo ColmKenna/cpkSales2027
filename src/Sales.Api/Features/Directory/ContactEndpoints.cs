@@ -114,8 +114,8 @@ internal static class ContactEndpoints
             AddContactStatus.Added => Results.Created((string?)null, result.Contact),
             AddContactStatus.LocationNotFound => Results.NotFound(),
             AddContactStatus.DuplicateName => Results.Conflict(),
-            AddContactStatus.TypeNotAvailable => Results.ValidationProblem(
-                new Dictionary<string, string[]> { [nameof(CreateContact.TypeId)] = ["Choose another Contact Type."] }),
+            AddContactStatus.TypeNotAvailable => ValidationProblems.SingleField(
+                nameof(CreateContact.TypeId), "Choose another Contact Type."),
             _ => throw new UnreachableException($"Unexpected {nameof(AddContactStatus)}: {result.Status}.")
         };
 

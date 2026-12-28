@@ -17,11 +17,10 @@ public static class SeedData
 {
     public static async Task SeedClientsAndResourcesAsync(
         ConfigurationDbContext configDb,
-        IReadOnlyList<SeedClientSpec> clients,
-        TokenLifetimes tokenLifetimes,
+        IReadOnlyList<Client> clients,
         CancellationToken cancellationToken = default)
     {
-        await SeedClientsAsync(configDb, clients, tokenLifetimes, cancellationToken);
+        await SeedClientsAsync(configDb, clients, cancellationToken);
         await SeedResourcesAsync(configDb, cancellationToken);
     }
 
@@ -79,13 +78,12 @@ public static class SeedData
 
     private static async Task SeedClientsAsync(
         ConfigurationDbContext configDb,
-        IReadOnlyList<SeedClientSpec> clients,
-        TokenLifetimes tokenLifetimes,
+        IReadOnlyList<Client> clients,
         CancellationToken cancellationToken)
     {
         List<string> existingClientIds = await configDb.Clients.Select(c => c.ClientId).ToListAsync(cancellationToken);
 
-        foreach (Client client in Config.Clients(clients, tokenLifetimes))
+        foreach (Client client in clients)
             if (!existingClientIds.Contains(client.ClientId))
                 configDb.Clients.Add(client.ToEntity());
 

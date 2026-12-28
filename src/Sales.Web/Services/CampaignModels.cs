@@ -2,22 +2,6 @@ using System.Globalization;
 
 namespace Sales.Web.Services;
 
-/// <summary>A kind of reason for asking for a visit.</summary>
-/// <param name="Icon">One of <see cref="Icons" />.</param>
-/// <param name="Colour">One of <see cref="Colours" />.</param>
-public sealed record DueReasonTypeDto(int Id, string Name, string Icon, string Colour)
-{
-    /// <summary>What a manager can choose from. <c>_ReasonIcon</c> draws each icon, and staff.css has the colours.</summary>
-    internal static readonly string[] Icons = ["Clock", "Star", "Tag", "Warning", "Calendar", "Box", "Speech", "Flag"];
-
-    internal static readonly string[] Colours = ["Red", "Amber", "Green", "Blue", "Purple", "Grey"];
-
-    /// <summary>Puts a type and a reason together. Either can be null.</summary>
-    internal static string? Describe(DueReasonTypeDto? type, string? reason) => type is null ? reason
-        : reason is null ? type.Name
-        : $"{type.Name}: {reason}";
-}
-
 /// <summary>A Due Reason Type in the list that managers maintain.</summary>
 /// <param name="Campaigns">How many campaigns have it, whatever became of their visits.</param>
 /// <param name="OneOffs">How many single one-off visits have it, whatever became of them.</param>
@@ -37,14 +21,6 @@ public sealed record MaintainedReasonTypeDto(DueReasonTypeDto Type, bool IsArchi
             return uses.Length == 0 ? "Not used" : $"Used by {string.Join(" and ", uses)}";
         }
     }
-}
-
-/// <summary>What everybody who sees one of a Visit Campaign's visits reads about it.</summary>
-/// <param name="Reason">Why the due date matters, or null.</param>
-public sealed record CampaignDto(int Id, string Name, string? Reason, DueReasonTypeDto? ReasonType)
-{
-    /// <summary>Such as "Order deadline: Autumn range order deadline". Null when the manager gave no reason.</summary>
-    public string? ReasonText => DueReasonTypeDto.Describe(ReasonType, Reason);
 }
 
 /// <summary>Somebody who can make a campaign's visit at a location.</summary>
@@ -94,32 +70,6 @@ public sealed record CampaignFormDto(RepDto[] Reps, ScopeChoicesDto Scope, Campa
 
 public sealed record CampaignFilterDto(
     string? Search, bool MyArea, int? RegionId, int? CountyId, int? ProfileId, int? TypeId, int? BrandId);
-
-/// <param name="Id">Null for one that is not saved yet.</param>
-public sealed record CampaignOutcomeDto(string Name, bool CompletesVisit, int? Id = null)
-{
-    public string EffectText => CompletesVisit ? "Completes the visit" : "The visit stays due";
-}
-
-/// <summary>A campaign that a call to a location can have an outcome for.</summary>
-/// <param name="EndsOn">When its visit there is due.</param>
-/// <param name="RoutedTo">Who makes the visit instead of the location's rep. Null when that is the location's rep or the reader.</param>
-/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't have an outcome for it any more.</param>
-public sealed record CallCampaignDto(
-    CampaignDto Campaign,
-    DateOnly EndsOn,
-    bool IsOverdue,
-    string? RoutedTo,
-    bool IsWaiting,
-    CampaignOutcomeDto[] Outcomes)
-{
-    /// <summary>Such as "Due by Fri 16 Oct 2026. Aoife makes this visit."</summary>
-    public string DueText => DescribeDue(EndsOn, IsOverdue, RoutedTo);
-
-    internal static string DescribeDue(DateOnly endsOn, bool isOverdue, string? routedTo) =>
-        $"{(isOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(endsOn)}." +
-        (routedTo is null ? null : $" {routedTo} makes this visit.");
-}
 
 /// <summary>The outcomes of one campaign to choose from on a call.</summary>
 /// <param name="Note">What to know about the campaign's visit.</param>

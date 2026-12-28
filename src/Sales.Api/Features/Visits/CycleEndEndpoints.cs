@@ -46,5 +46,5 @@ internal static class CycleEndEndpoints
     }
 
     private static IResult Refuse(string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(SettleVisits.Visits)] = [problem] });
+        ValidationProblems.SingleField(nameof(SettleVisits.Visits), problem);
 }

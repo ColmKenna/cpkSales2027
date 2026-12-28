@@ -29,9 +29,6 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
     [GeneratedRegex(@"name=""Keys"" value=""([\d-]+)""( checked=""checked"")?")]
     private static partial Regex KeyBox();
 
-    [GeneratedRegex(@"<[^>]+>")]
-    private static partial Regex Tags();
-
     [Fact]
     public async Task Should_ReassignFilteredLocationsAsANamedBatch_When_Confirmed()
     {
@@ -360,8 +357,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
 
     private static string Address(StaffSite.Account from) => $"{Page}?fromRepId={from.Subject}";
 
-    private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(Tags().Replace(html, " ")), @"\s+", " ");
+    private static string Text(string html) => VisibleText(html, decode: true);
 
     private static async Task<string> ReadTextAsync(HttpResponseMessage response) =>
         Text(await response.Content.ReadAsStringAsync());
@@ -417,10 +413,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         CoverageStore store = scope.ServiceProvider.GetRequiredService<CoverageStore>();
-        AssignmentImpact impact = (await store.PreviewAsync(place, rep.Subject))!;
-        Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(
-            place, new StaffMember(rep.Subject, rep.Name!, rep.Email), "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
     private Task<Area> AddAreaAsync(int inRathdrum, int inArklow) => WithDbAsync(async db =>

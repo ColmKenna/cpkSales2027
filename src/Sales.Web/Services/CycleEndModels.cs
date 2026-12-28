@@ -26,7 +26,7 @@ public sealed record EndedVisitDto(
     /// <summary>Such as "Due by Sun 20 Dec 2026 · Scheduled for Tuesday 29 December", or "Due today".</summary>
     public string Describe(DateOnly today) =>
         (EndsOn == today ? "Due today" : $"Due by {VisitDueDto.Format(EndsOn)}") +
-        (ScheduledOn is { } day ? $" · Scheduled for {PlannerDto.Name(day)}" : "");
+        (ScheduledOn is { } day ? $" · Scheduled for {VisitDueDto.Name(day)}" : "");
 }
 
 /// <param name="Today">The day in Ireland that this was read on.</param>

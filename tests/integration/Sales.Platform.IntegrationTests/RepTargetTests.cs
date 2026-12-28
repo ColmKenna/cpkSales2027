@@ -8,8 +8,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class RepTargetTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class RepTargetTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"name=""Rows\[\d+\]\.RepId"" value=""([^""]+)""")]
+    private static partial Regex RepTargetFieldPattern();
+
     private const string Page = "/manager/targets";
     private const string Endpoint = "/api/v1/staff/manager/targets/reps";
 
@@ -152,13 +155,11 @@ public sealed class RepTargetTests(StaffSite site) : IClassFixture<StaffSite>
         }
     }
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private static Task<List<string>> ReadRepIdsOrderAsync(string html)
     {
         List<string> ids =
         [
-            .. Regex.Matches(html, @"name=""Rows\[\d+\]\.RepId"" value=""([^""]+)""")
+            .. RepTargetFieldPattern().Matches(html)
                 .Select(m => m.Groups[1].Value)
         ];
         return Task.FromResult(ids);

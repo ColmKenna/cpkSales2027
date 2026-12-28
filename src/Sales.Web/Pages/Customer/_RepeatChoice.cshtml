@@ -1,0 +1,33 @@
+@model (RepeatModel List, BuyerProduct Product)
+@{
+    (RepeatModel list, BuyerProduct product) = Model;
+}
+@if (product.IsOrderable)
+{
+    <form method="post" class="actions buy" asp-page="./Repeat" asp-page-handler="Set" asp-route-orderId="@list.OrderId">
+        <input type="hidden" name="locationId" value="@list.Earlier.LocationId" />
+        <partial name="_Quantity" model="(product, list.Order.Find(product.Id))" />
+    </form>
+}
+@if (product.Replacements.Length > 0)
+{
+    <div class="replacements">
+        <p>@(product.IsOrderable ? "You can also order" : "Order this instead")</p>
+        <ul class="products" role="list">
+            @foreach (BuyerProduct replacement in product.Replacements)
+            {
+                <li>
+                    <div>
+                        <strong>@replacement.Name</strong> @replacement.Sku
+                        <div class="source">@Units.RateText(replacement.UnitPrice, replacement.Measure.Unit)@(replacement.Breaks.Length > 0 ? $" · {replacement.Priced.BreaksText}" : null) · @replacement.Status</div>
+                        @if (list.Order.Find(replacement.Id) is { } line)
+                        {
+                            <div class="source">On your order: @line.QuantityText</div>
+                        }
+                    </div>
+                    <partial name="_RepeatChoice" model="(list, replacement)" />
+                </li>
+            }
+        </ul>
+    </div>
+}

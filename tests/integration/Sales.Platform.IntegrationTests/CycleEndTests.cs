@@ -9,8 +9,14 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class CycleEndTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class CycleEndTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex("Keep overdue instead")]
+    private static partial Regex KeepOverduePattern();
+
+    [GeneratedRegex(@"name=""(Choices\[\d+\]\.VisitId)"" value=""(\d+)""")]
+    private static partial Regex VisitChoicePattern();
+
     private const string Page = "/rep/cycle-end";
     private const string Endpoint = "/api/v1/staff/rep/cycle-end";
 
@@ -54,7 +60,7 @@ public sealed class CycleEndTests(StaffSite site) : IClassFixture<StaffSite>
         string all = Flat(await ReadAsync(browser, Page));
         Assert.Contains("Saved for 2 visits. 2 visits left unchanged", all);
         Assert.Contains("Nothing to decide", all);
-        Assert.Equal(3, Regex.Count(all, "Keep overdue instead"));
+        Assert.Equal(3, KeepOverduePattern().Count(all));
         Assert.DoesNotContain("Cycle End Digest", await ReadAsync(browser, "/rep/home"));
 
         // A mistake can be put right.
@@ -87,7 +93,7 @@ public sealed class CycleEndTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Mark all 100 as missed", page);
         (string, string)[] ids =
         [
-            ("all", "Missed"), .. Regex.Matches(page, @"name=""(Choices\[\d+\]\.VisitId)"" value=""(\d+)""")
+            ("all", "Missed"), .. VisitChoicePattern().Matches(page)
                 .Select(match => (match.Groups[1].Value, match.Groups[2].Value))
         ];
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{Page}?handler=All", page, ids));
@@ -116,8 +122,6 @@ public sealed class CycleEndTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
-
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
 
     /// <param name="daysBefore">How long before the digest its last day was.</param>
     private async Task<int> AddVisitAsync(int shop, int daysBefore)

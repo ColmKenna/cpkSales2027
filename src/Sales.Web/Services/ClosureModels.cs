@@ -2,18 +2,6 @@ using System.Globalization;
 
 namespace Sales.Web.Services;
 
-/// <summary>The first and the last day on which a location is closed.</summary>
-public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn)
-{
-    /// <summary>Such as "Closed until 14 Oct 2026", or "Will be closed on 14 Oct 2026" before it begins.</summary>
-    public string Describe(DateOnly today) =>
-        StartsOn <= today ? $"Closed until {Format(EndsOn)}"
-        : StartsOn == EndsOn ? $"Will be closed on {Format(StartsOn)}"
-        : $"Will be closed from {Format(StartsOn)} until {Format(EndsOn)}";
-
-    private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
-}
-
 /// <param name="IsByRep">Whether a rep recorded or last changed it, and not Head Office.</param>
 /// <param name="RepName">
 ///     That rep's name, on the page of the location's rep. Null when it was the reader, and always for Head Office.

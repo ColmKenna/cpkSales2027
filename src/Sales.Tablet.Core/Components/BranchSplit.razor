@@ -1,0 +1,42 @@
+@* What each branch gets of a multi-branch order. *@
+<p>@_split.TotalText for @QuantitySummary.Branches(_split.ChosenIds.Length). Open a branch to see what it gets.</p>
+@foreach (ChainBranchDto branch in _split.ChosenBranches)
+{
+    (MultiBranchLineDto Line, decimal Quantity)[] parts = _split.SplitFor(branch.Id);
+    <details class="agreed-products" id="split-@branch.Id" @key="branch.Id">
+        <summary>
+            <h3>@branch.Name, @branch.Town</h3>
+            <span>@_split.DescribeSplit(branch.Id)</span>
+        </summary>
+        @if (branch.DescribeClosure(Today) is { } closed)
+        {
+            <p class="notice">@closed</p>
+        }
+        @if (parts.Length == 0)
+        {
+            <p>This branch gets nothing.</p>
+        }
+        else
+        {
+            <ul class="products" role="list">
+                @foreach ((MultiBranchLineDto line, decimal quantity) in parts)
+                {
+                    <li><span>@Order.Find(line.ProductId)!.Name</span> <strong>@Units.Describe(quantity, line.Unit)</strong></li>
+                }
+            </ul>
+        }
+    </details>
+}
+
+@code {
+    private BranchOrder _split = null!;
+
+    [Parameter, EditorRequired] public CapturedBranchOrder Order { get; set; } = null!;
+
+    /// <summary>The chain as the tablet has it now, or null when it has it no more.</summary>
+    [Parameter, EditorRequired] public SnapshotChain? Chain { get; set; }
+
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+
+    protected override void OnParametersSet() => _split = Order.Split(Today, Chain?.Branches);
+}

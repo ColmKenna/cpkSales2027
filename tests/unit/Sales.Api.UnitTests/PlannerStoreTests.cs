@@ -57,13 +57,14 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         RepPlanner planner = await _store.ReadAsync(Colm, null);
         Assert.Equal((Oct(14), Oct(12)), (planner.Today, planner.WeekStartsOn));
         PlannedLocation location = Assert.Single(planner.Locations);
+        int[] ids = [.. _db.VisitDues.OrderBy(due => due.StartsOn).Select(due => due.Id)];
         Assert.Equal(("Murphy's", "Rathdrum", "Murphy Group"),
             (location.Location.Name, location.Location.Town.Name, location.Customer));
         Assert.Equal(
             [
-                new PlannedVisit(Oct(1), Oct(7), VisitDueState.Open, true, null, true, null, null, null, false, null, null),
-                new PlannedVisit(Oct(8), Oct(14), VisitDueState.Open, false, Oct(13), true, null, null, 25, false, null, null),
-                new PlannedVisit(Oct(15), Oct(18), VisitDueState.Done, false, Oct(18), false, null, null, null, false, null, null)
+                new PlannedVisit(ids[0], Oct(1), Oct(7), VisitDueState.Open, true, null, true, null, null, null, false, null, null),
+                new PlannedVisit(ids[1], Oct(8), Oct(14), VisitDueState.Open, false, Oct(13), true, null, null, 25, false, null, null),
+                new PlannedVisit(ids[2], Oct(15), Oct(18), VisitDueState.Done, false, Oct(18), false, null, null, null, false, null, null)
             ],
             location.Visits);
 
@@ -71,6 +72,10 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         RepPlanner next = await _store.ReadAsync(Colm, Oct(25));
         Assert.Equal(Oct(19), next.WeekStartsOn);
         Assert.Equal([Oct(1), Oct(8), Oct(19), Oct(26)], Assert.Single(next.Locations).Visits.Select(visit => visit.StartsOn));
+
+        // A tablet gets both at once.
+        RepPlanner both = await _store.ReadAsync(Colm, null, 2);
+        Assert.Equal((Oct(12), 5), (both.WeekStartsOn, Assert.Single(both.Locations).Visits.Count));
     }
 
     [Fact]

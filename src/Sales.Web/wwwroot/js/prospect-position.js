@@ -9,13 +9,15 @@
 
     function show(message) {
         progress.textContent = message;
-        read.disabled = false;
+        read.ariaDisabled = "false";
         read.textContent = latitude.value ? "Read my position again" : "Use my position";
         remove.hidden = !latitude.value;
     }
 
     read.addEventListener("click", () => {
-        read.disabled = true;
+        if (read.ariaDisabled === "true")
+            return;
+        read.ariaDisabled = "true";
         progress.textContent = "Finding your position…";
         readPosition(
             coords => {

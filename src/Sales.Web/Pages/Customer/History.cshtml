@@ -1,0 +1,92 @@
+@page "/customer/orders"
+@using System.Globalization
+@model HistoryModel
+@{
+    ViewData["Title"] = "Order history";
+}
+
+@functions {
+    private static string Day(DateTimeOffset at) => at.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+
+    private async Task WriteOrderAsync(HistoryOrder order)
+    {
+        <li>
+            <div>
+                <a asp-page="./PlacedOrder" asp-route-orderId="@order.Id">Order number @order.Id</a>
+                @if (Model.Locations.Length > 1)
+                {
+                    <div>@order.Location, @order.Town</div>
+                }
+                <div class="source">Placed on @Day(order.PlacedAt) @order.PlacerText</div>
+            </div>
+            <div>
+                <strong>@order.StateName</strong>
+                @if (order.MoreText is { } more)
+                {
+                    <div class="source">@more</div>
+                }
+            </div>
+        </li>
+    }
+}
+
+<p><a asp-page="./Index" asp-route-locationId="@Model.LocationId">@(Model.Locations.Length > 1 && Model.LocationId is null ? "My locations" : "Usual products")</a></p>
+<section class="card">
+    @if (Model.Locations.Length > 1)
+    {
+        <form method="get" class="form-row" asp-page="./History">
+            <div class="field">
+                <label for="location">Location</label>
+                <select id="location" name="locationId">
+                    <option value="">All my locations</option>
+                    @foreach (BuyerLocation location in Model.Locations)
+                    {
+                        <option value="@location.Id" selected="@(location.Id == Model.LocationId)">@location.Name, @location.Town</option>
+                    }
+                </select>
+            </div>
+            <button class="btn btn-secondary" type="submit">Show orders</button>
+        </form>
+    }
+    @if (Model.History.Entries.Length == 0)
+    {
+        <p>@(Model.After is null ? "There are no orders yet." : "There are no more orders.")</p>
+    }
+    <ul class="products" role="list">
+        @foreach (HistoryEntry entry in Model.History.Entries)
+        {
+            if (entry.TogetherId is not { } together)
+            {
+                await WriteOrderAsync(entry.Orders[0]);
+                continue;
+            }
+            <li class="together">
+                <details id="together-@together">
+                    <summary>
+                        <strong>Order for @entry.Orders.Length branches</strong>
+                        <span class="source">Placed on @Day(entry.PlacedAt) @entry.Orders[0].PlacerText · @entry.StatesText</span>
+                    </summary>
+                    <ul class="products" role="list">
+                        @foreach (HistoryOrder order in entry.Orders)
+                        {
+                            await WriteOrderAsync(order);
+                        }
+                    </ul>
+                </details>
+            </li>
+        }
+    </ul>
+    @if (Model.After is not null || Model.History.Next is not null)
+    {
+        <nav class="pagination" aria-label="Order pages">
+            @if (Model.After is not null)
+            {
+                <a asp-page="./History" asp-route-locationId="@Model.LocationId">Newest orders</a>
+            }
+            @if (Model.History.Next is { } next)
+            {
+                <a asp-page="./History" asp-route-locationId="@Model.LocationId" asp-route-after="@next">Older orders</a>
+            }
+        </nav>
+    }
+</section>

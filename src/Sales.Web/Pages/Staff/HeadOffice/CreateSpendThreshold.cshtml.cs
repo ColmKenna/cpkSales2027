@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
@@ -36,16 +35,7 @@ public sealed class CreateSpendThresholdModel(HeadOfficePromotionClient api) : P
         var threshold = new NewSpendThresholdDto(Name!, spend!.Value, discount!.Value, Reach.ToDto(), AcceptedOverlaps);
         ApiCallResult<AddedPromotionDto> result = await ReadAccessAsync(
             Api.AddSpendThresholdAsync(threshold, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            AddDuplicateNameError();
-            return page;
-        }
-
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        return ShowResult(result.Value);
+        return await FinishSaveAsync(result, page, cancellationToken);
     }
 
     private protected override Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken) =>

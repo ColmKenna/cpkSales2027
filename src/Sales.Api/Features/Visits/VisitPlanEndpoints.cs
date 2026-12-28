@@ -31,7 +31,7 @@ internal static class VisitPlanEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Replaces is null)
-            return Refuse(nameof(request.Replaces), "Send the plan that this one replaces.");
+            return ValidationProblems.SingleField(nameof(request.Replaces), "Send the plan that this one replaces.");
         if (LocationProfileEndpoints.CheckVisits(request.EveryWeeks, request.Minutes) is { } problem)
             return problem;
 
@@ -42,11 +42,9 @@ internal static class VisitPlanEndpoints
         {
             SetVisitPlanStatus.Saved => Results.Ok(plan),
             SetVisitPlanStatus.LocationNotFound => Results.NotFound(),
-            SetVisitPlanStatus.CycleStartNotAllowed => Refuse(nameof(request.CycleStart), result.Problem!),
+            SetVisitPlanStatus.CycleStartNotAllowed => ValidationProblems.SingleField(
+                nameof(request.CycleStart), result.Problem!),
             _ => Results.Conflict()
         };
     }
-
-    private static IResult Refuse(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

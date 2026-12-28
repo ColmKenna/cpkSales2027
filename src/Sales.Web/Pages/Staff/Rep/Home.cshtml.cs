@@ -9,8 +9,11 @@ namespace Sales.Web.Pages.Staff.Rep;
 ///     Where the signed-in rep goes today and what they have recorded, which visits are overdue or due soon, and what was
 ///     not supplied on their orders.
 /// </summary>
-public sealed class HomeModel(RepClient api) : StaffDataPageModel
+public sealed class HomeModel(RepClient api, CustomerAccessClient access) : StaffDataPageModel
 {
+    /// <summary>The customers' online ordering accounts, with those that wait for a manager last.</summary>
+    public CustomerRequest[] Requests { get; private set; } = [];
+
     /// <summary>How many overdue visits, and how many due soon, are in view before the rep asks for the others.</summary>
     public const int FirstVisits = 10;
 
@@ -25,13 +28,30 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
     /// <summary>Why a visit was not moved.</summary>
     [TempData] public string? NotMoved { get; set; }
 
+    [TempData] public string? RenewalMessage { get; set; }
+
+    public async Task<IActionResult> OnPostRenewAsync(int contactId, CancellationToken token)
+    {
+        var result = await ReadAccessAsync(access.RenewAsync(false, contactId, token));
+        RenewalMessage = result.Value != null ? "New invitation sent." : "Unable to send. Check the request and try again.";
+        return RedirectToPage();
+    }
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<RepHomeDto> result = await ReadAccessAsync(api.GetRepHomeAsync(cancellationToken));
+        var home = api.GetRepHomeAsync(cancellationToken);
+        var invitations = access.RequestsAsync(false, cancellationToken);
+        await Task.WhenAll(home, invitations);
+
+        var result = RecordAccess(await home);
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Home = result.Value;
+        var requests = RecordAccess(await invitations);
+        if (requests.Value == null)
+            return StaffAccessFilter.Failure(requests.StatusCode);
+        Requests = [.. requests.Value.OrderBy(request => request.IsAwaiting)];
         return Page();
     }
 
@@ -48,7 +68,7 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
     /// <param name="before">The stop to visit right after this one, or null to visit this one last.</param>
     /// <param name="isUp">Which button the rep used, or null when they dragged the visit.</param>
     public async Task<IActionResult> OnPostSequenceAsync(
-        VisitStop stop, DateOnly? day, VisitStop? before, bool? isUp, CancellationToken cancellationToken)
+        VisitStopDto stop, DateOnly? day, VisitStopDto? before, bool? isUp, CancellationToken cancellationToken)
     {
         if (day is not { } shown || !ModelState.IsValid)
             return BadRequest();
@@ -65,7 +85,7 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Moved = string.Create(
-            CultureInfo.InvariantCulture, $"{PlannedLocationDto.Describe(moved.Location, stop)} is now visit {moved.Number} of {moved.Count}.");
+            CultureInfo.InvariantCulture, $"{stop.Describe(moved.Location)} is now visit {moved.Number} of {moved.Count}.");
 
         // The browser focuses the button, so that the rep can go on. At either end only the other button works.
         return RedirectToPage(null, null, null, isUp is { } up
@@ -74,10 +94,10 @@ public sealed class HomeModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>The id of one of today's visits on the page.</summary>
-    public static string VisitId(VisitStop stop) => $"visit-{stop}";
+    public static string VisitId(VisitStopDto stop) => $"visit-{stop}";
 
     /// <summary>The id of the button that moves one of today's visits up or down.</summary>
-    public static string MoveId(VisitStop stop, bool isUp) => $"{VisitId(stop)}-{(isUp ? "up" : "down")}";
+    public static string MoveId(VisitStopDto stop, bool isUp) => $"{VisitId(stop)}-{(isUp ? "up" : "down")}";
 
     private IActionResult ShowAgain(int orderId, ApiCallResult<ChangedOrderDto> result) =>
         result.Value is null

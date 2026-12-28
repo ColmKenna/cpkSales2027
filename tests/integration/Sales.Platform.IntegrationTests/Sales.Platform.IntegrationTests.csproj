@@ -21,6 +21,7 @@
 
     <ItemGroup>
         <Using Include="Xunit" />
+        <Compile Include="..\..\unit\Sales.Api.UnitTests\AssignmentSetup.cs" Link="Shared\AssignmentSetup.cs" />
         <Compile Include="..\..\unit\Sales.Api.UnitTests\TestCutOff.cs" Link="Shared\TestCutOff.cs" />
         <Compile Include="..\IdentityServerProject.Admin.IntegrationTests\Infrastructure\CompressionTestHelpers.cs" Link="Shared\CompressionTestHelpers.cs" />
         <Compile Include="..\IdentityServerProject.Admin.IntegrationTests\Infrastructure\ListQuerySqlCaptureInterceptor.cs" Link="Shared\ListQuerySqlCaptureInterceptor.cs" />
@@ -35,6 +36,8 @@
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\Sales.Api\Sales.Api.csproj" />
         <ProjectReference Include="..\..\..\src\Sales.Web\Sales.Web.csproj" />
+        <!-- It has the same shared types as Sales.Web, so tests name it with "extern alias". -->
+        <ProjectReference Include="..\..\..\src\Sales.Tablet.Core\Sales.Tablet.Core.csproj" Aliases="Tablet" />
         <ProjectReference Include="..\..\..\src\Sales.Spa.Bff\Sales.Spa.Bff.csproj" />
     </ItemGroup>
 

@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -39,7 +41,7 @@ internal sealed class NotSuppliedStore(
     OrderingDbContext db, RepProductStore products, BusinessCalendar calendar, TimeProvider timeProvider)
 {
     /// <summary>
-    ///     Lists the orders that the rep took and has not told the customer about, latest cut-off first. Those that
+    ///     Lists the orders in <see cref="ToTell" /> that the rep has not told the customer about, latest cut-off first. Those that
     ///     they told the customer about today are there too, so that they can undo it.
     /// </summary>
     public async Task<IReadOnlyList<NotSuppliedOrder>> ReadAsync(
@@ -48,8 +50,8 @@ internal sealed class NotSuppliedStore(
         DateTimeOffset today = BusinessCalendar.StartOf(calendar.Today);
 
         // An order loses all its lines at once, so each of them says the same about the whole order.
-        var orders = await db.LocationOrders.AsNoTracking()
-            .Where(order => order.RepId == repId && order.NotSuppliedLines.Any(line =>
+        var orders = await ToTell(repId).AsNoTracking()
+            .Where(order => order.NotSuppliedLines.Any(line =>
                 (line.ToldAtUtc == null || line.ToldAtUtc >= today) &&
                 !db.Calls.Any(call => call.LocationId == order.LocationId && call.CapturedAtUtc > line.RemovedAtUtc)))
             .Select(order => new
@@ -134,6 +136,17 @@ internal sealed class NotSuppliedStore(
             line => line.SetProperty(l => l.ToldAtUtc, (DateTimeOffset?)null), cancellationToken) > 0;
 
     private IQueryable<NotSuppliedLine> LinesOf(int locationId, string repId, int orderId) =>
-        db.NotSuppliedLines.Where(line => line.OrderId == orderId && db.LocationOrders.Any(order =>
-            order.Id == orderId && order.LocationId == locationId && order.RepId == repId));
+        db.NotSuppliedLines.Where(line => line.OrderId == orderId && ToTell(repId).Any(order =>
+            order.Id == orderId && order.LocationId == locationId));
+
+    /// <summary>
+    ///     The orders whose customer the rep tells what was not supplied: those that they took, and those that customers
+    ///     placed online for a location that is theirs now.
+    /// </summary>
+    private IQueryable<LocationOrder> ToTell(string repId)
+    {
+        IQueryable<Location> owned = db.OwnersNow().Where(owner => owner.RepId == repId).Select(owner => owner.Location);
+        return db.LocationOrders.Where(order => order.RepId == repId ||
+            (order.RepId == null && owned.Any(location => location.Id == order.LocationId)));
+    }
 }

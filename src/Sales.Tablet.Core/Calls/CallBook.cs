@@ -1,0 +1,70 @@
+using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Work;
+
+namespace Sales.Tablet.Core.Calls;
+
+/// <summary>The Calls that the signed-in rep recorded on this tablet.</summary>
+public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timeProvider)
+    : WorkBook<CapturedCall>("Call", files, timeProvider)
+{
+    /// <summary>Begins a Call at a Location of the snapshot.</summary>
+    public CapturedCall Start(RepSnapshot snapshot, SnapshotLocation location) => Begin(new CapturedCall
+    {
+        Id = Guid.NewGuid(),
+        RepId = snapshot.RepId,
+        SnapshotId = snapshot.Id,
+        LocationId = location.Match.Id,
+        Location = location.Match.Name,
+        Place = LocationWork.PlaceOf(location),
+        StartedAt = Now,
+        LastCheckedAt = location.LastCheckedAt,
+        Campaigns = location.Campaigns,
+        OneOffs = location.OneOffs,
+        Stock =
+        [
+            .. location.Suggested.Select(suggested => (Product: snapshot.FindProduct(suggested.Id), suggested.SourceText))
+                .Where(suggested => suggested.Product is not null)
+                .Select(suggested => CountedProduct.Of(suggested.Product!, suggested.SourceText))
+        ]
+    });
+
+    /// <summary>
+    ///     Begins a Call that adds to one that was sent. It starts with what nobody checked on that Call or on what this
+    ///     tablet has added to it.
+    /// </summary>
+    public CapturedCall StartFollowUp(RepSnapshot snapshot, SnapshotLocation location, CapturedCall sent)
+    {
+        // Following up a follow-up adds to the first Call, as on the server.
+        int original = sent.FollowUpOf ?? sent.ServerId!.Value;
+        IEnumerable<IGrouping<Guid, CountedProduct>> products = All
+            .Where(call => call.SavedAt is not null && (call.ServerId == original || call.FollowUpOf == original))
+            .SelectMany(call => call.Recorded)
+            .GroupBy(line => line.ProductId);
+        return Begin(new CapturedCall
+        {
+            Id = Guid.NewGuid(),
+            RepId = snapshot.RepId,
+            SnapshotId = snapshot.Id,
+            LocationId = location.Match.Id,
+            Location = location.Match.Name,
+            Place = LocationWork.PlaceOf(location),
+            StartedAt = Now,
+            FollowUpOf = original,
+            FollowUpText = sent.FollowUpText ?? $"{sent.Title} on {WorkText.Format(sent.SavedAt!.Value)}",
+            LastCheckedAt = location.LastCheckedAt,
+            Campaigns = location.Campaigns,
+            OneOffs = location.OneOffs,
+            Stock =
+            [
+                .. products.Where(lines => lines.All(line => line.IsBlank))
+                    .Select(lines => snapshot.FindProduct(lines.Key))
+                    .OfType<SnapshotProduct>()
+                    .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(product => CountedProduct.Of(product, "Not checked"))
+            ]
+        });
+    }
+
+    /// <summary>A Call was when the rep first saved it. Correcting it doesn't change that.</summary>
+    protected override DateTimeOffset SavedAtOf(CapturedCall item, DateTimeOffset now) => item.SavedAt ?? now;
+}

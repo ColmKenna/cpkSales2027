@@ -41,17 +41,11 @@ internal static class RepWorkingDayEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Minutes is not { } minutes || !WorkingDayRules.IsWorkingDay(minutes))
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(SetWorkingDay.Minutes)] =
-                    [$"Enter 1 to {WorkingDayRules.MaxHours} hours, in quarters of an hour."]
-            });
+            return ValidationProblems.SingleField(
+                nameof(SetWorkingDay.Minutes), $"Enter 1 to {WorkingDayRules.MaxHours} hours, in quarters of an hour.");
         if (request.TravelMinutes is not { } travelMinutes || !WorkingDayRules.IsTravel(travelMinutes))
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(SetWorkingDay.TravelMinutes)] =
-                    [$"Enter a whole number of minutes from 0 to {WorkingDayRules.MaxTravelMinutes}."]
-            });
+            return ValidationProblems.SingleField(
+                nameof(SetWorkingDay.TravelMinutes), $"Enter a whole number of minutes from 0 to {WorkingDayRules.MaxTravelMinutes}.");
         if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (reps.SingleOrDefault(member => string.Equals(member.Id, repId, StringComparison.Ordinal)) is not { } rep)

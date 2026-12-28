@@ -10,8 +10,17 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class ChainTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex("data-column-total=\"\\d+\">([^<]*)<")]
+    private static partial Regex ColumnTotalPattern();
+
+    [GeneratedRegex("<input data-branch=\"\\d+\"(?: class=\"([^\"]*)\")? value=\"([^\"]*)\"")]
+    private static partial Regex BranchCellPattern();
+
+    [GeneratedRegex("name=\"(ReviewedId|ReviewedRevision|BranchIds)\" value=\"(\\d+)\"")]
+    private static partial Regex ReviewInputPattern();
+
     [Fact]
     public async Task Should_ShowBranchesRangesAndProposals_When_ARepOpensTheirMasterLocation()
     {
@@ -300,7 +309,8 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
 
         string empty = await ReadAsync(browser, grid);
         Assert.Matches($"(?s){word} range · Agreed Range.*data-product=\"{balm}\".*Other products.*data-product=\"{oil}\"", empty);
-        Assert.Contains($"aria-label=\"Bray shop, {word} balm\"", empty);
+        Assert.Contains("<table class=\"table\" aria-label=\"Quantities by product and branch\">", empty);
+        Assert.Contains($"aria-label=\"Bray shop, Rathdrum, {word} balm\"", empty);
 
         Assert.Equal((200, "{\"isOnOrder\":true}"), await SaveAsync(balm, "24", (1, "12")));
         Assert.Equal((200, "{\"isOnOrder\":true}"), await SaveAsync(oil, "", (2, "5")));
@@ -315,7 +325,7 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal(["", "", "5"], ReadRow(oil).Select(box => box.Value));
         Assert.Equal(
             ["36 units", "12 units", "41 units"],
-            Regex.Matches(saved, "data-column-total=\"\\d+\">([^<]*)<").Select(match => match.Groups[1].Value));
+            ColumnTotalPattern().Matches(saved).Select(match => match.Groups[1].Value));
         Assert.Contains("id=\"grid-total\">89 units<", saved);
 
         // Nothing is saved when one quantity is wrong, and the answer says which.
@@ -351,7 +361,7 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
             string row = Regex.Match(saved, $"(?s)<tr[^>]*data-product=\"{product}\".*?data-row-total").Value;
             return
             [
-                .. Regex.Matches(row, "<input data-branch=\"\\d+\"(?: class=\"([^\"]*)\")? value=\"([^\"]*)\"")
+                .. BranchCellPattern().Matches(row)
                     .Select(match => (match.Groups[1].Value, match.Groups[2].Value))
             ];
         }
@@ -447,7 +457,7 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
 
         static (string, string)[] ReadSplit(string html) =>
         [
-            .. Regex.Matches(html, "name=\"(ReviewedId|ReviewedRevision|BranchIds)\" value=\"(\\d+)\"")
+            .. ReviewInputPattern().Matches(html)
                 .Select(match => (match.Groups[1].Value, match.Groups[2].Value))
         ];
 

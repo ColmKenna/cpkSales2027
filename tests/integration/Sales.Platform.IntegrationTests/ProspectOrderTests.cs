@@ -10,8 +10,14 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class ProspectOrderTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class ProspectOrderTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"^/rep/locations/\d+")]
+    private static partial Regex RepLocationPathPattern();
+
+    [GeneratedRegex(@"/head-office/customers/\d+/locations/\d+")]
+    private static partial Regex OfficeLocationPathPattern();
+
     private const string Annotation = "Prospect — accepting converts to customer";
 
     [Fact]
@@ -30,7 +36,7 @@ public sealed class ProspectOrderTests(StaffSite site) : IClassFixture<StaffSite
         // Both buttons lead to the one location that the prospect gets.
         string call = await RedirectAsync(PostAsync(browser, page + "?handler=Open", html, ("Next", "call")));
         string order = await RedirectAsync(PostAsync(browser, page + "?handler=Open", html, ("Next", "order")));
-        string hub = Regex.Match(order, @"^/rep/locations/\d+").Value;
+        string hub = RepLocationPathPattern().Match(order).Value;
         Assert.Equal(($"{hub}/calls/new", $"{hub}/orders"), (call, order));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, page + "?handler=Open", html, ("Next", "other")));
         Assert.Contains("Save Call", await ReadAsync(browser, call));
@@ -56,7 +62,7 @@ public sealed class ProspectOrderTests(StaffSite site) : IClassFixture<StaffSite
         string accepted = await ReadAsync(office, $"/head-office/orders/{number}");
         Assert.Contains("First Order: accepting it made this Prospect a customer.", accepted);
         Assert.DoesNotContain(Annotation, accepted);
-        string location = Regex.Match(accepted, @"/head-office/customers/\d+/locations/\d+").Value;
+        string location = OfficeLocationPathPattern().Match(accepted).Value;
         Assert.Contains("Address: 12 Main Street", await ReadAsync(office, location));
         Assert.Contains("Harbour Vet", await ReadAsync(office, "/head-office/customers"));
         Assert.DoesNotContain(Annotation, await ReadAsync(browser, $"{hub}/orders/{number}/details"));
@@ -145,13 +151,6 @@ public sealed class ProspectOrderTests(StaffSite site) : IClassFixture<StaffSite
     }
 
     private sealed record Opened(int LocationId);
-
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
 
     /// <summary>Saves a prospect in the town of a location, through the API as the rep's own page does.</summary>
     private async Task<int> SaveAsync(StaffSite.Account rep, int location, string name)

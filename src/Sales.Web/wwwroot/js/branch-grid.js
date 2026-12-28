@@ -117,6 +117,8 @@
 
     async function saveWaiting() {
         status.textContent = "Saving…";
+        if (document.activeElement === retry)
+            status.focus();
         retry.hidden = true;
         for (const row of waiting) {
             waiting.delete(row);
@@ -247,7 +249,9 @@
         if (step !== 0) {
             const next = editable[editable.indexOf(row) + step];
             target = next && boxes(next)[column];
-        } else if (event.key === "ArrowLeft" && box.selectionStart === 0)
+        } else if (box.selectionStart !== box.selectionEnd)
+            return;
+        else if (event.key === "ArrowLeft" && box.selectionStart === 0)
             target = boxes(row)[column - 1];
         else if (event.key === "ArrowRight" && box.selectionEnd === box.value.length)
             target = boxes(row)[column + 1];

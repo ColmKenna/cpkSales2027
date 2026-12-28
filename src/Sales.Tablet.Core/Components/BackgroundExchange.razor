@@ -1,0 +1,38 @@
+@* Exchanges the customers' requests and the rep's approvals with the server while the app is open and has a connection. It shows nothing. *@
+@implements IDisposable
+@inject TabletDay Day
+@inject ITabletDevice Device
+@inject TimeProvider Clock
+
+@code {
+    /// <summary>How long a customer's request takes to get here at most, while there is a connection.</summary>
+    internal static readonly TimeSpan Every = TimeSpan.FromMinutes(5);
+
+    private ITimer? _timer;
+
+    protected override void OnInitialized()
+    {
+        Device.ConnectionChanged += Exchange;
+        Day.Captured += ExchangeFor;
+        _timer = Clock.CreateTimer(_ => Exchange(), null, TimeSpan.Zero, Every);
+    }
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        Device.ConnectionChanged -= Exchange;
+        Day.Captured -= ExchangeFor;
+    }
+
+    private void ExchangeFor(CapturedWork saved)
+    {
+        if (saved.GoesByItself)
+            Exchange();
+    }
+
+    private void Exchange()
+    {
+        if (Device.HasConnection)
+            _ = InvokeAsync(Day.ExchangeAsync);
+    }
+}

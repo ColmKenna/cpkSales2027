@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Prospecting;
@@ -7,7 +8,9 @@ namespace Sales.Api.Features.Prospecting;
 internal static class LeadEndpoints
 {
     /// <param name="SubmissionId">New for each lead. Sending the same one again saves nothing more.</param>
-    private sealed record CaptureLead(Guid SubmissionId, string? Description, string? Source, DateOnly? ActionableFrom);
+    /// <param name="Captured">Set when the rep captured it on a tablet and sends it now.</param>
+    private sealed record CaptureLead(
+        Guid SubmissionId, string? Description, string? Source, DateOnly? ActionableFrom, OfflineCapture? Captured);
 
     private sealed record CloseLead(string? Reason);
 
@@ -42,19 +45,31 @@ internal static class LeadEndpoints
         CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
-            return Refuse(nameof(request.SubmissionId), "Give a submission id.");
+            return ValidationProblems.SingleField(nameof(request.SubmissionId), "Give a submission id.");
         if (request.Description?.Trim() is not { Length: > 0 and <= LeadRules.MaxTextLength } description)
-            return Refuse(nameof(request.Description), $"Say what and where it is in up to {LeadRules.MaxTextLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Description), $"Say what and where it is in up to {LeadRules.MaxTextLength} characters.");
         if (request.Source?.Trim() is not { Length: > 0 and <= LeadRules.MaxTextLength } source)
-            return Refuse(nameof(request.Source), $"Say where the lead came from in up to {LeadRules.MaxTextLength} characters.");
-        if (request.ActionableFrom is { } day &&
-            LeadRules.FindActionableFromProblem(day, calendar.Today) is { } dayProblem)
-            return Refuse(nameof(request.ActionableFrom), dayProblem);
+            return ValidationProblems.SingleField(
+                nameof(request.Source), $"Say where the lead came from in up to {LeadRules.MaxTextLength} characters.");
 
-        return await store.CaptureAsync(
-            user.FindFirstValue("sub")!,
-            new LeadEntry(request.SubmissionId, description, source, request.ActionableFrom),
-            cancellationToken) is { } saved
+        // On a tablet, the rep chose from the days that its own clock allowed, however long ago that was.
+        DateOnly today = request.Captured is { } capture ? DateOnly.FromDateTime(capture.At.DateTime) : calendar.Today;
+        if (request.ActionableFrom is { } day && LeadRules.FindActionableFromProblem(day, today) is { } dayProblem)
+            return ValidationProblems.SingleField(nameof(request.ActionableFrom), dayProblem);
+
+        string repId = user.FindFirstValue("sub")!;
+        var entry = new LeadEntry(request.SubmissionId, description, source, request.ActionableFrom);
+        if (request.Captured is { } captured)
+            return await store.CaptureOfflineAsync(repId, entry, captured, cancellationToken) switch
+            {
+                { Status: CaptureLeadStatus.NotInSnapshot } =>
+                    ValidationProblems.SingleField(nameof(request.Captured), "Name a snapshot of yours."),
+                { LeadId: { } id } => Results.Ok(new SavedCapture(id, [])),
+                _ => Results.Conflict()
+            };
+
+        return await store.CaptureAsync(repId, entry, cancellationToken) is { } saved
             ? Results.Ok(saved)
             : Results.Conflict();
     }
@@ -69,7 +84,8 @@ internal static class LeadEndpoints
         int id, CloseLead request, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken) =>
         request.Reason?.Trim() is { Length: > 0 and <= LeadRules.MaxTextLength } reason
             ? Describe(await store.CloseAsync(user.FindFirstValue("sub")!, id, reason, cancellationToken))
-            : Refuse(nameof(request.Reason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
+            : ValidationProblems.SingleField(
+                nameof(request.Reason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
 
     private static IResult Describe(LeadChange change) => change switch
     {
@@ -77,7 +93,4 @@ internal static class LeadEndpoints
         { IsSaved: false } => Results.Conflict(),
         _ => Results.Ok(change.Lead)
     };
-
-    private static IResult Refuse(string field, string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });
 }

@@ -1,4 +1,7 @@
 using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
+using Sales.Api.Features.SelfService;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Sales;
@@ -11,6 +14,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.StockAllocation;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 
@@ -20,6 +24,13 @@ builder.AddServiceDefaults();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddProblemDetails();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("customer-login", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+});
 builder.Services.AddOpenApi();
 
 string authority = builder.Configuration["Auth:Authority"] ?? "https://localhost:7201";
@@ -71,6 +82,7 @@ builder.Services.AddPromotionFeature();
 builder.Services.AddGeographyFeature();
 builder.Services.AddCustomerFeature();
 builder.Services.AddContactFeature();
+builder.Services.AddScoped<IOrderingMail, OrderingMail>();
 builder.Services.AddLocationProfileFeature();
 builder.Services.AddDirectoryTypeFeature();
 builder.Services.AddLocationSetupFeature();
@@ -83,6 +95,7 @@ builder.Services.AddVisitsFeature();
 builder.Services.AddProspectingFeature();
 builder.Services.AddStockAllocationFeature();
 builder.Services.AddTargetsFeature();
+builder.Services.AddTabletFeature();
 
 WebApplication app = builder.Build();
 
@@ -91,8 +104,11 @@ app.UseExceptionHandler();
 app.UseDefaultSecurityHeaders(includeFrameOptions: false);
 
 app.UseHttpsRedirection();
+app.UseSnapshotCompression();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapCustomerAuthentication();
 
 if (app.Environment.IsDevelopment())
     app.MapOpenApi().AllowAnonymous();
@@ -162,11 +178,14 @@ manager.MapVisitPlanEndpoints();
 manager.MapPlannedAbsenceEndpoints();
 manager.MapTeamCoverEndpoints();
 manager.MapTeamVisitEndpoints();
+manager.MapScheduleConflictEndpoints();
 manager.MapCampaignEndpoints();
 manager.MapOneOffEndpoints();
 manager.MapDueReasonTypeEndpoints();
 manager.MapAbsenceVisitEndpoints();
 manager.MapTargetEndpoints();
+manager.MapCustomerAccess(manager: true);
+manager.MapCustomerAccessDecisions();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapCycleEndEndpoints();
@@ -179,6 +198,12 @@ rep.MapSavedRecordEndpoints();
 rep.MapLeadEndpoints();
 rep.MapProspectEndpoints();
 rep.MapRepPerformanceEndpoints();
+rep.MapSnapshotEndpoints();
+rep.MapCapturedOrderEndpoints();
+rep.MapCapturedMoveEndpoints();
+rep.MapBranchOrderHandoverEndpoints();
+rep.MapCapturedInvitationEndpoints();
+rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();
 app.MapOrdersEndpoints();

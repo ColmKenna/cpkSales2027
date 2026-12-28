@@ -1,0 +1,177 @@
+@* The notes of a Call that the rep is writing, or about what a Prospect sells, as on the website. *@
+@inject TabletDay Day
+
+<section class="card" id="competitor-notes">
+    <h2>@Wording.Title</h2>
+    <p>@Wording.Hint</p>
+    @foreach ((int i, CapturedNote note) in Notes.Index())
+    {
+        string? textProblem = Problems.GetValueOrDefault(CapturedNote.TextField(i));
+        string? linkProblem = Problems.GetValueOrDefault(CapturedNote.LinkField(i));
+        <div class="note" role="group" aria-label="Note @(i + 1)" @key="note">
+            <div class="field">
+                <label for="note-text-@i">Note @(i + 1)</label>
+                <textarea id="note-text-@i" rows="3" maxlength="@CallLimits.MaxCompetitorNoteLength"
+                          aria-describedby="note-error-@i" aria-invalid="@(textProblem is null ? null : "true")"
+                          @bind:event="oninput" @bind:get="note.Text" @bind:set="value => SetAsync(() => note.Text = value)"></textarea>
+                <FieldProblem Id="@($"note-error-{i}")" Text="@textProblem" />
+            </div>
+            <div class="note-link" role="group" aria-label="Link note @(i + 1) to">
+                <span aria-hidden="true">Link to</span>
+                @foreach (NoteLink link in Enum.GetValues<NoteLink>())
+                {
+                    <button type="button" class="btn btn-secondary" aria-pressed="@(note.Link == link ? "true" : "false")"
+                            @onclick="() => LinkAsync(note, link)">@link</button>
+                }
+            </div>
+            @if (_relinking is { } relinking && relinking.Note == note)
+            {
+                <div class="alert alert-warning" role="alert">
+                    Changing the link to @relinking.Link clears @(note.Link == NoteLink.Category ? "the category" : note.Products.Count == 1 ? "the product" : $"the {note.Products.Count} products") on this note.
+                    <div class="actions">
+                        <button type="button" class="btn btn-primary" @onclick="() => RelinkAsync(note, relinking.Link)">Clear and change to @relinking.Link</button>
+                        <button type="button" class="btn btn-secondary" @onclick="() => _relinking = null">Keep @note.Link</button>
+                    </div>
+                </div>
+            }
+            @if (note.Link == NoteLink.Products)
+            {
+                @if (note.Products.Count > 0)
+                {
+                    <ul class="products" role="list">
+                        @foreach (LinkedProduct product in note.Products.ToArray())
+                        {
+                            <li>
+                                <div><strong>@product.Name</strong></div>
+                                <button type="button" class="btn btn-secondary" aria-label="Remove @product.Name from note @(i + 1)"
+                                        @onclick="() => SetAsync(() => note.Products.Remove(product))">Remove</button>
+                            </li>
+                        }
+                    </ul>
+                }
+                <FieldProblem Id="@($"note-link-error-{i}")" Text="@linkProblem" />
+                @if (note.Products.Count >= CallLimits.MaxCompetitorNoteProducts)
+                {
+                    <p>A note can have up to @CallLimits.MaxCompetitorNoteProducts products.</p>
+                }
+                else if (_picking != note)
+                {
+                    <button type="button" class="btn btn-secondary" aria-label="Add products to note @(i + 1)"
+                            @onclick="() => _picking = note">Add products</button>
+                }
+                else
+                {
+                    <div class="field">
+                        <div class="actions">
+                            @foreach (LinkedProduct likely in Likely.Where(likely => note.Products.All(product => product.Id != likely.Id)))
+                            {
+                                <button type="button" class="btn btn-secondary" @key="likely.Id"
+                                        @onclick="() => AddAsync(note, likely.Id, likely.Name)">Add @likely.Name</button>
+                            }
+                        </div>
+                        <ProductFinder Id="@($"note-{i}")" Context="product">
+                            @if (note.Products.Exists(linked => linked.Id == product.Id))
+                            {
+                                <span>On this note</span>
+                            }
+                            else
+                            {
+                                <button type="button" class="btn btn-secondary" aria-label="Add @product.Name"
+                                        @onclick="() => AddAsync(note, product.Id, product.Name)">Add</button>
+                            }
+                        </ProductFinder>
+                        <div class="actions">
+                            <button type="button" class="btn btn-secondary" @onclick="() => _picking = null">Done</button>
+                        </div>
+                    </div>
+                }
+            }
+            else if (note.Link == NoteLink.Category)
+            {
+                <div class="field">
+                    <label for="note-category-@i">Category</label>
+                    <select id="note-category-@i" aria-describedby="note-link-error-@i" aria-invalid="@(linkProblem is null ? null : "true")"
+                            value="@note.CategoryId" @onchange="change => ChooseAsync(note, change.Value as string)">
+                        <option value="">Choose a category</option>
+                        @if (note.CategoryId is { } chosen && !Array.Exists(Day.Snapshot!.Categories, category => category.Id == chosen))
+                        {
+                            <option value="@chosen">@note.CategoryName</option>
+                        }
+                        @foreach (RepCategoryDto category in Day.Snapshot!.Categories)
+                        {
+                            <option value="@category.Id">@NameOf(category)</option>
+                        }
+                    </select>
+                    <FieldProblem Id="@($"note-link-error-{i}")" Text="@linkProblem" />
+                </div>
+            }
+            <button type="button" class="btn btn-secondary" @onclick="() => SetAsync(() => Notes.Remove(note))">Remove note @(i + 1)</button>
+        </div>
+    }
+    @if (Notes.Count < CallLimits.MaxCompetitorNotes)
+    {
+        <button type="button" class="btn btn-secondary" @onclick="() => SetAsync(() => Notes.Add(new CapturedNote()))">@Wording.Add</button>
+    }
+    else
+    {
+        <p>@Wording.Full</p>
+    }
+</section>
+
+@code {
+    /// <summary>The note whose link the rep is changing, and to what. That clears what it is linked to, so it asks.</summary>
+    private (CapturedNote Note, NoteLink Link)? _relinking;
+
+    /// <summary>The note that the rep is adding products to.</summary>
+    private CapturedNote? _picking;
+
+    [Parameter, EditorRequired] public List<CapturedNote> Notes { get; set; } = null!;
+    [Parameter, EditorRequired] public NoteWording Wording { get; set; } = null!;
+
+    /// <summary>The products to offer before the rep searches.</summary>
+    [Parameter] public IEnumerable<LinkedProduct> Likely { get; set; } = [];
+
+    [Parameter, EditorRequired] public Dictionary<string, string> Problems { get; set; } = null!;
+
+    /// <summary>Raised after each change, to save it.</summary>
+    [Parameter, EditorRequired] public EventCallback Changed { get; set; }
+
+    private Task SetAsync(Action change)
+    {
+        change();
+        return Changed.InvokeAsync();
+    }
+
+    private Task LinkAsync(CapturedNote note, NoteLink link)
+    {
+        _relinking = null;
+        if (note.Link == link)
+            return Task.CompletedTask;
+        if (!note.HasLinked)
+            return RelinkAsync(note, link);
+
+        _relinking = (note, link);
+        return Task.CompletedTask;
+    }
+
+    private Task RelinkAsync(CapturedNote note, NoteLink link)
+    {
+        (_relinking, _picking) = (null, link == NoteLink.Products ? note : null);
+        return SetAsync(() => note.LinkTo(link));
+    }
+
+    private Task AddAsync(CapturedNote note, Guid id, string name) =>
+        SetAsync(() => note.Products.Add(new LinkedProduct(id, name)));
+
+    private Task ChooseAsync(CapturedNote note, string? value)
+    {
+        RepCategoryDto? category = Array.Find(Day.Snapshot!.Categories, category => $"{category.Id}" == value);
+
+        // A category that is no longer in the snapshot can be kept, but not chosen again.
+        return category is null && value == $"{note.CategoryId}"
+            ? Task.CompletedTask
+            : SetAsync(() => (note.CategoryId, note.CategoryName) = (category?.Id, category is null ? null : NameOf(category)));
+    }
+
+    private static string NameOf(RepCategoryDto category) => string.Join(" > ", category.Path);
+}

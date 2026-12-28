@@ -69,7 +69,7 @@ public sealed class TownMoveStoreTests : IAsyncLifetime
         Assert.Equal(23, await _coverage.OwnedBy(Brian.Id).CountAsync());
         Assert.Equal(0, await _coverage.OwnedBy(Colm.Id).CountAsync());
         Assert.Equal(RepOwnership.Current, await _coverage.ReadOwnershipAsync(shops[0].Id, Brian.Id));
-        TownMove kept = await _db.TownMoves.AsNoTracking().SingleAsync();
+        Api.Features.Directory.TownMove kept = await _db.TownMoves.AsNoTracking().SingleAsync();
         Assert.Equal((_wicklow.Id, "office", _clock.GetUtcNow()), (kept.FromCountyId, kept.MovedById, kept.MovedAtUtc));
     }
 
@@ -252,9 +252,7 @@ public sealed class TownMoveStoreTests : IAsyncLifetime
 
     private async Task AssignAsync(PlaceKey place, StaffMember rep)
     {
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, rep.Id))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place, rep, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, rep);
     }
 
     private async Task<MoveTownStatus> MoveAsync(PlaceKey county) =>

@@ -1,9 +1,11 @@
+using IdentityServerProject.Services.Scopes;
+
 namespace IdentityServerProject.Services.ApiScopes;
 
 /// <summary>
 ///     A single row projected for display on the Admin &gt; API Scopes list page.
 /// </summary>
-public sealed class ApiScopeListItem
+public sealed class ApiScopeListItem : IScopedResourceRow
 {
     public required string Name { get; init; }
 

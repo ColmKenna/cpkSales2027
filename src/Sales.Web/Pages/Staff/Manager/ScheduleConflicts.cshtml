@@ -1,0 +1,93 @@
+@page "/manager/visits/conflicts"
+@using System.Globalization
+@model Sales.Web.Pages.Staff.Manager.ScheduleConflictsModel
+@{
+    ViewData["Title"] = "Schedule Conflicts";
+    ScheduleConflictListDto listed = Model.Listed;
+    string? everywhere = Model.Everywhere ? "true" : null;
+    string where = listed.HasArea && !Model.Everywhere ? " in your area" : "";
+}
+@functions {
+    private async Task WriteConflict(ScheduleConflictDto conflict)
+    {
+        <strong>@conflict.Name</strong>
+        <div>@conflict.Town, @conflict.County</div>
+        <partial name="_Campaign" model="conflict.Campaign" />
+        <partial name="_OneOff" model="conflict.OneOff" />
+        <div>@conflict.RepName moved this visit @conflict.MoveText without a connection on <time datetime="@conflict.MovedAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@conflict.MovedAtText</time>.</div>
+        <div><strong>@conflict.ReasonText</strong></div>
+    }
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <span aria-current="page">Schedule Conflicts</span>
+</nav>
+<h1>Schedule Conflicts</h1>
+<p>Reps can move visits on their tablets without a connection. When a visit changed here in the meantime, that change counts, and the rep's move is listed here.</p>
+@if (listed.HasArea)
+{
+    <nav class="tabs" aria-label="Area">
+        <a asp-page="./ScheduleConflicts" asp-route-everywhere="" aria-current="@(Model.Everywhere ? null : "page")">My area</a>
+        <a asp-page="./ScheduleConflicts" asp-route-everywhere="true" aria-current="@(Model.Everywhere ? "page" : null)">Everywhere</a>
+    </nav>
+}
+<section class="card" id="open">
+    <h2>Open (@listed.Open.Length)</h2>
+    @if (listed.Open.Length == 0)
+    {
+        <p>There are no open Schedule Conflicts@(where).</p>
+    }
+    else
+    {
+        <p>There is nothing to press here. A conflict is settled when you or the rep change the visit again.</p>
+        <ul class="visits" role="list">
+            @foreach (ScheduleConflictDto conflict in listed.Open)
+            {
+                <li>
+                    @{ await WriteConflict(conflict); }
+                    @if (conflict.MeanwhileText is { } meanwhile)
+                    {
+                        <div>@meanwhile</div>
+                    }
+                    <a asp-page="./LocationCoverage" asp-route-id="@conflict.LocationId">See who covers it<span class="sr-only">: @conflict.Name</span></a>
+                </li>
+            }
+        </ul>
+    }
+</section>
+<section class="card" id="resolved">
+    <h2>Resolved</h2>
+    @if (listed.Resolved.Length == 0)
+    {
+        <p>@(Model.Older == 1 ? $"No Schedule Conflict{where} has been resolved yet." : "There are no older ones.")</p>
+    }
+    else
+    {
+        <ul class="visits" role="list">
+            @foreach (ScheduleConflictDto conflict in listed.Resolved)
+            {
+                <li>
+                    @{ await WriteConflict(conflict); }
+                    @if (conflict.End is { } end)
+                    {
+                        <div>Resolved on <time datetime="@end.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@end.At.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time>: @end.Text</div>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (Model.Older > 1 || listed.HasMoreResolved)
+    {
+        <nav class="pagination" aria-label="Resolved pages">
+            @if (Model.Older > 1)
+            {
+                <a asp-page="./ScheduleConflicts" asp-route-everywhere="@everywhere" asp-route-older="@(Model.Older - 1)" asp-fragment="resolved">Newer</a>
+            }
+            @if (listed.HasMoreResolved)
+            {
+                <a asp-page="./ScheduleConflicts" asp-route-everywhere="@everywhere" asp-route-older="@(Model.Older + 1)" asp-fragment="resolved">Older</a>
+            }
+        </nav>
+    }
+</section>

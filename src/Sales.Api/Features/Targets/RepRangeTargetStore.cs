@@ -78,10 +78,6 @@ internal sealed class RepRangeTargetStore(
             await repFilter.ReadScopeAsync(managerId, currentReps, everywhere, cancellationToken);
         string[] repIds = [.. reps.Select(rep => rep.Id)];
 
-        if (requestedRangeId is { } checkId &&
-            !await db.ProductRanges.AsNoTracking().AnyAsync(r => r.Id == checkId, cancellationToken))
-            return null;
-
         var rawRanges = await db.ProductRanges.AsNoTracking()
             .Where(r => !r.IsArchived ||
                 r.Id == requestedRangeId ||
@@ -99,15 +95,14 @@ internal sealed class RepRangeTargetStore(
 
         Dictionary<int, int> targetedCounts = repIds.Length == 0 || rawRanges.Count == 0
             ? []
-            : (await db.RepRangeTargets.AsNoTracking()
+            : await db.RepRangeTargets.AsNoTracking()
                 .Where(t => repIds.Contains(t.RepId) &&
                     t.PeriodKind == period.Kind &&
                     t.Year == period.Year &&
                     t.PeriodNumber == period.Number)
-                .Select(t => t.RangeId)
-                .ToListAsync(cancellationToken))
-            .GroupBy(id => id)
-            .ToDictionary(g => g.Key, g => g.Count());
+                .GroupBy(t => t.RangeId)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
 
         List<TargetRangeOption> ranges =
         [
@@ -116,54 +111,25 @@ internal sealed class RepRangeTargetStore(
         ];
 
         TargetRangeOption? selected = requestedRangeId is { } chosenId
-            ? ranges.Single(r => r.Id == chosenId)
+            ? ranges.SingleOrDefault(r => r.Id == chosenId)
             : ranges.FirstOrDefault(r => !r.IsArchived) ?? ranges.FirstOrDefault();
 
+        if (selected is null && requestedRangeId is not null)
+            return null;
         if (selected is null)
         {
             return new RepRangeTargetSheet(
                 TargetPeriodInfo.From(period, today), area, everywhere, ranges, null, [], false, 0, 0);
         }
 
-        Dictionary<string, StoredTarget> currentMap = [];
-        Dictionary<string, StoredTarget> priorMap = [];
-        if (repIds.Length > 0)
-        {
-            var rows = await db.RepRangeTargets.AsNoTracking()
-                .Where(t => t.RangeId == selected.Id &&
-                    repIds.Contains(t.RepId) &&
-                    t.PeriodKind == period.Kind &&
-                    ((t.Year == period.Year && t.PeriodNumber == period.Number) ||
-                     (prior != null && t.Year == prior.Value.Year && t.PeriodNumber == prior.Value.Number)))
-                .Select(t => new { t.RepId, t.Year, t.PeriodNumber, t.ValueTarget, t.UnitsTarget })
-                .ToListAsync(cancellationToken);
-
-            foreach (var row in rows)
-            {
-                var target = new StoredTarget(row.RepId, row.ValueTarget, row.UnitsTarget);
-                if (row.Year == period.Year && row.PeriodNumber == period.Number)
-                    currentMap[row.RepId] = target;
-                else
-                    priorMap[row.RepId] = target;
-            }
-        }
-
-        List<RepTargetRow> targetRows =
-        [
-            .. reps.Select(rep =>
-            {
-                currentMap.TryGetValue(rep.Id, out StoredTarget? current);
-                priorMap.TryGetValue(rep.Id, out StoredTarget? previous);
-                return new RepTargetRow(
-                    rep.Id,
-                    rep.Name,
-                    rep.Email,
-                    current?.ValueTarget,
-                    current?.UnitsTarget,
-                    previous?.ValueTarget,
-                    previous?.UnitsTarget);
-            })
-        ];
+        var targets = db.RepRangeTargets.AsNoTracking()
+            .Where(t => t.RangeId == selected.Id &&
+                repIds.Contains(t.RepId) &&
+                t.PeriodKind == period.Kind &&
+                ((t.Year == period.Year && t.PeriodNumber == period.Number) ||
+                 (prior != null && t.Year == prior.Value.Year && t.PeriodNumber == prior.Value.Number)))
+            .Select(t => new RepPeriodTarget(t.RepId, t.Year, t.PeriodNumber, t.ValueTarget, t.UnitsTarget));
+        RepTargetRows rows = await RepTargetRows.ReadAsync(targets, reps, period, cancellationToken);
 
         return new RepRangeTargetSheet(
             TargetPeriodInfo.From(period, today),
@@ -171,10 +137,10 @@ internal sealed class RepRangeTargetStore(
             everywhere,
             ranges,
             selected,
-            targetRows,
-            !selected.IsArchived && prior is not null && priorMap.Count > 0,
-            priorMap.Count,
-            currentMap.Count);
+            rows.Rows,
+            !selected.IsArchived && rows.PriorCount > 0,
+            rows.PriorCount,
+            rows.CurrentCount);
     }
 
     public async Task<SaveRepRangeResult> SaveAsync(
@@ -219,47 +185,8 @@ internal sealed class RepRangeTargetStore(
                         t.PeriodNumber == period.Number)
                     .ToDictionaryAsync(t => t.RepId, StringComparer.Ordinal, cancellation);
 
-            int savedCount = 0;
-            int clearedCount = 0;
-            foreach (RepTargetEntry entry in entries)
-            {
-                bool isBlank = entry.ValueTarget is null && entry.UnitsTarget is null;
-                if (isBlank)
-                {
-                    if (existing.TryGetValue(entry.RepId, out RepRangeTarget? toRemove))
-                    {
-                        db.RepRangeTargets.Remove(toRemove);
-                        clearedCount++;
-                    }
-                    continue;
-                }
-
-                if (existing.TryGetValue(entry.RepId, out RepRangeTarget? current))
-                {
-                    current.ValueTarget = entry.ValueTarget;
-                    current.UnitsTarget = entry.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.RepRangeTargets.Add(new RepRangeTarget
-                    {
-                        RepId = entry.RepId,
-                        RangeId = rangeId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = entry.ValueTarget,
-                        UnitsTarget = entry.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-
-                savedCount++;
-            }
-
+            var changes = entries.Select(entry => (entry.RepId, entry.ValueTarget, entry.UnitsTarget));
+            (int savedCount, int clearedCount) = Apply(existing, changes, period, rangeId, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new SavedRepRangeTargets(range.Id, range.Name, period.Code, savedCount, clearedCount);
         }, cancellationToken);
@@ -326,42 +253,33 @@ internal sealed class RepRangeTargetStore(
                     t.PeriodNumber == period.Number)
                 .ToDictionaryAsync(t => t.RepId, StringComparer.Ordinal, cancellation);
 
-            foreach (StaffMember member in targets)
+            var changes = targetIds.Select(id =>
             {
-                if (!priorMap.TryGetValue(member.Id, out StoredTarget? source))
-                {
-                    if (existing.TryGetValue(member.Id, out RepRangeTarget? toRemove))
-                        db.RepRangeTargets.Remove(toRemove);
-                    continue;
-                }
-
-                if (existing.TryGetValue(member.Id, out RepRangeTarget? current))
-                {
-                    current.ValueTarget = source.ValueTarget;
-                    current.UnitsTarget = source.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.RepRangeTargets.Add(new RepRangeTarget
-                    {
-                        RepId = member.Id,
-                        RangeId = rangeId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = source.ValueTarget,
-                        UnitsTarget = source.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-            }
-
+                StoredTarget? source = priorMap.GetValueOrDefault(id);
+                return (id, source?.ValueTarget, source?.UnitsTarget);
+            });
+            Apply(existing, changes, period, rangeId, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new CarryForwardRangeResult(
                 CarryForwardRangeStatus.Copied, range.Name, prior.Code, prior.Title, priorMap.Count);
         }, cancellationToken);
     }
+
+    private (int Saved, int Cleared) Apply(
+        IReadOnlyDictionary<string, RepRangeTarget> existing,
+        IEnumerable<(string Key, decimal? Value, decimal? Units)> changes,
+        TargetPeriod period,
+        int rangeId,
+        DateTimeOffset now,
+        string managerId) =>
+        TargetWriter.Apply(db.RepRangeTargets, existing, changes, id => new RepRangeTarget
+        {
+            RepId = id,
+            RangeId = rangeId,
+            PeriodKind = period.Kind,
+            Year = period.Year,
+            PeriodNumber = period.Number,
+            UpdatedAtUtc = now,
+            UpdatedById = managerId
+        }, now, managerId);
 }

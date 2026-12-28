@@ -266,7 +266,7 @@ else if (Model.Closure!.Text is { } closed)
     @if (Model.InactiveMain is { } inactiveMain)
     {
         <div class="alert alert-warning">
-            <strong>@ContactDto.DescribeReplacementNeeded(inactiveMain.Name)</strong><br />
+            <strong>@RepMainContactDto.DescribeReplacementNeeded(inactiveMain.Name)</strong><br />
             @(Model.Details.Contacts.Length == 0
                 ? "There are no active contacts here. Add one below, then make them the main contact."
                 : "Make one of the contacts below the main contact.")

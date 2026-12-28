@@ -31,8 +31,7 @@ public class SeededIdentityResourceProtectionTests
 
             await SeedData.SeedClientsAndResourcesAsync(
                 sp.GetRequiredService<ConfigurationDbContext>(),
-                clients,
-                TokenLifetimes.Default);
+                [.. Config.Clients(clients, TokenLifetimes.Default)]);
         });
     }
 

@@ -1,0 +1,225 @@
+@* The website's form for a Call. Every change is saved at once, so nothing is lost when the app closes. *@
+@inherits DayView
+@inject NavigationManager Navigation
+
+<div class="call-form">
+    <ProblemList Kind="Call" Problems="_problems" />
+    <section class="card">
+        <fieldset class="choices" aria-describedby="channel-error">
+            <legend>How did you make contact?</legend>
+            <label><input type="radio" name="Channel" id="channel-in-person" value="InPerson" checked="@Call.IsVisit" @onchange="() => SetAsync(() => Call.Channel = CapturedCall.InPerson)" /> In person</label>
+            <label><input type="radio" name="Channel" id="channel-phone" value="Phone" checked="@(Call.Channel == CapturedCall.Phone)" @onchange="() => SetAsync(() => Call.Channel = CapturedCall.Phone)" /> Phone</label>
+            <FieldProblem Id="channel-error" Text="@Problem(nameof(Call.Channel))" />
+        </fieldset>
+        <div class="field">
+            <label for="pitch-notes">Pitch notes</label>
+            <textarea id="pitch-notes" rows="5" maxlength="@CallLimits.MaxPitchNotesLength" aria-describedby="pitch-error"
+                      aria-invalid="@(Problem(nameof(Call.PitchNotes)) is null ? null : "true")"
+                      @bind:event="oninput" @bind:get="Call.PitchNotes" @bind:set="value => SetAsync(() => Call.PitchNotes = value)"></textarea>
+            <FieldProblem Id="pitch-error" Text="@Problem(nameof(Call.PitchNotes))" />
+        </div>
+    </section>
+    @if (Call.OneOffs.Length > 0)
+    {
+        <section class="card" id="visit-for">
+            <fieldset class="choices outcome-choice" aria-describedby="visit-for-error">
+                <legend>What is this Call for?</legend>
+                <FieldProblem Id="visit-for-error" Text="@Problem(nameof(Call.VisitFor))" />
+                <p class="phone-only">A phone Call is not a visit, so every visit stays due.</p>
+                @foreach (CallOneOffDto item in Call.OneOffs)
+                {
+                    string value = $"{item.OneOff.Id}";
+                    <label>
+                        <input type="radio" name="VisitFor" value="@value" checked="@(Call.VisitFor == value)" @onchange="() => SetAsync(() => Call.VisitFor = value)" />
+                        <span>One-off visit@(item.OneOff.ReasonText is { } why ? $": {why}" : null) <small>@item.DueText<span class="in-person-only"> Only this visit is completed.</span></small></span>
+                    </label>
+                }
+                <label>
+                    <input type="radio" name="VisitFor" value="@CapturedCall.UsualVisit" checked="@(Call.VisitFor == CapturedCall.UsualVisit)" @onchange="() => SetAsync(() => Call.VisitFor = CapturedCall.UsualVisit)" />
+                    <span>The usual visit <small class="in-person-only">@(Call.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</small></span>
+                </label>
+            </fieldset>
+        </section>
+    }
+    @if (Call.Campaigns.Length > 0)
+    {
+        <section class="card" id="campaigns">
+            <h2>@(Call.Campaigns.Length == 1 ? "Campaign" : "Campaigns")</h2>
+            <p class="phone-only">A phone Call is not a visit, so the visit stays due whatever the outcome.</p>
+            @foreach (CallCampaignDto item in Call.Campaigns)
+            {
+                CampaignDto campaign = item.Campaign;
+                CampaignOutcomeDto? chosen = Call.FindOutcome(item);
+                <fieldset class="choices outcome-choice">
+                    <legend>What was the outcome of "@campaign.Name"?</legend>
+                    <div class="about">
+                        <VisitReason Campaign="campaign" />
+                        <p class="source">@item.DueText</p>
+                    </div>
+                    <label><input type="radio" name="outcome-@campaign.Id" value="" checked="@(chosen is null)" @onchange="() => SetAsync(() => Call.Outcomes.Remove(campaign.Id))" /> No outcome</label>
+                    @foreach (CampaignOutcomeDto outcome in item.Outcomes)
+                    {
+                        <label>
+                            <input type="radio" name="outcome-@campaign.Id" value="@outcome.Id" checked="@(outcome == chosen)" @onchange="() => SetAsync(() => Call.Outcomes[campaign.Id] = outcome.Id!.Value)" />
+                            <span>@outcome.Name <small class="in-person-only">@outcome.EffectText</small></span>
+                        </label>
+                    }
+                </fieldset>
+            }
+        </section>
+    }
+    <section class="card stock" id="stock">
+        <h2>@(Call.IsVisit ? "Stock Check" : "Stock mentioned")</h2>
+        @if (Call.IsVisit)
+        {
+            @if (Call.LastCheckedAt is { } checkedAt)
+            {
+                <p>The last Stock Check here was on @checkedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture).</p>
+            }
+            <p>
+                @if (Call.FollowUpOf is not null && Call.Stock.Exists(line => line.IsSuggested))
+                {
+                    @:The products on the list are still Not checked. The ones that you leave empty stay that way.
+                }
+                else if (Call.FollowUpOf is null && Call.Stock.Count > 0)
+                {
+                    @:Leave a count empty to save the product as Not checked. It will be suggested again next time.
+                }
+                else
+                {
+                    @:Search by name or code, or choose a category, to add what you want to count.
+                }
+            </p>
+        }
+        @if (_isFull)
+        {
+            <p class="field-validation-error" role="alert">A Call can have up to @CallLimits.MaxProducts products.</p>
+        }
+        <ProductFinder Id="product" Context="product">
+            @{
+                CountedProduct? onCall = Call.Stock.Find(line => line.ProductId == product.Id);
+            }
+            @if (onCall is not null && (Call.IsVisit || !onCall.IsOnlySuggested))
+            {
+                <span>On this Call</span>
+            }
+            else
+            {
+                <div class="actions">
+                    @if (!Call.IsVisit)
+                    {
+                        <button type="button" class="btn btn-secondary" aria-label="Low: @product.Name" @onclick="() => AddAsync(product, true, null)">Low</button>
+                        <button type="button" class="btn btn-secondary" aria-label="Out: @product.Name" @onclick="@(() => AddAsync(product, true, "0"))">Out</button>
+                    }
+                    <button type="button" class="btn btn-secondary" aria-label="Add count: @product.Name" @onclick="() => AddAsync(product, false, null)">Add count</button>
+                </div>
+            }
+        </ProductFinder>
+        @if (Call.Stock.Count > 0)
+        {
+            <h3 class="@(Call.Stock.All(line => line.IsOnlySuggested) ? "in-person-only" : null)">On this Call</h3>
+            <ul class="products" role="list">
+                @foreach (CountedProduct line in Call.Stock)
+                {
+                    string id = $"count-{line.ProductId}";
+                    string? problem = Problem(CapturedCall.CountField(line));
+                    LowStockLevelDto? low = Day.Snapshot!.FindLowStockLevel(Call.LocationId, line.ProductId, line.Unit);
+                    SnapshotProduct? product = Day.Snapshot.FindProduct(line.ProductId);
+                    <li class="@(line.IsSuggested ? "suggested" : null)" @key="line.ProductId">
+                        <div>
+                            <strong>@line.Name</strong> @line.Sku
+                            @if (line.SourceText is { } source && Call.IsVisit)
+                            {
+                                <div class="source">@source</div>
+                            }
+                            @if (product is null)
+                            {
+                                <div class="source">No longer available to you. What you recorded can still be sent.</div>
+                            }
+                            else if (product.NoticeText is { } notice)
+                            {
+                                <div class="source">@notice</div>
+                            }
+                        </div>
+                        <div class="stock-line">
+                            <label><input type="checkbox" aria-label="Low: @line.Name" @bind:get="line.IsLow" @bind:set="value => SetAsync(() => line.IsLow = value)" /> Low</label>
+                            <div class="field">
+                                <label for="@id">Count@(Units.LabelSuffix(line.Unit))</label>
+                                @* The stylesheet needs the placeholder to tell whether the box is empty. *@
+                                <input id="@id" @ref="_counts[line.ProductId]" type="text" inputmode="@Units.InputMode(line.Unit)" autocomplete="off" placeholder=" "
+                                       aria-label="Count@(Units.LabelSuffix(line.Unit)): @line.Name" aria-describedby="@id-error" aria-invalid="@(problem is null ? null : "true")"
+                                       @bind:event="oninput" @bind:get="line.Count" @bind:set="value => SetAsync(() => line.Count = value)" />
+                            </div>
+                            <button type="button" class="btn btn-secondary" aria-label="Remove @line.Name" @onclick="() => SetAsync(() => Call.Stock.Remove(line))">Remove</button>
+                            <div class="low-hint" role="status">@(low is not null && line.Amount <= low.Level ? low.HintText : null)</div>
+                        </div>
+                        <FieldProblem Id="@($"{id}-error")" Text="@problem" />
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+    <CompetitorNotes Notes="Call.CompetitorNotes" Wording="NoteWording.OnCall" Likely="@(Call.Stock.Where(line => !line.IsBlank).Select(line => new LinkedProduct(line.ProductId, line.Name)))"
+                     Problems="_problems" Changed="KeepAsync" />
+    <p>What you enter is kept on this tablet as you go.@(Call.IsVisit ? " You check a summary before an in-person Call is saved." : null)</p>
+    @if (_isDiscarding)
+    {
+        <DeleteQuestion Work="Call" Deleted="Leave" Keep="() => _isDiscarding = false" />
+    }
+    <div class="actions">
+        <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Call</button>
+        <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
+    </div>
+</div>
+
+@code {
+    private readonly Dictionary<Guid, ElementReference> _counts = [];
+    private Dictionary<string, string> _problems = [];
+    private bool _isFull;
+    private bool _isDiscarding;
+    private Guid? _toFocus;
+
+    [Parameter, EditorRequired] public CapturedCall Call { get; set; } = null!;
+
+    /// <summary>Raised when the rep saves a Call that has no problems.</summary>
+    [Parameter, EditorRequired] public EventCallback<CapturedCall> Finish { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_toFocus is not { } product || !_counts.TryGetValue(product, out ElementReference count))
+            return;
+
+        _toFocus = null;
+        await count.FocusAsync();
+    }
+
+    private string? Problem(string field) => _problems.GetValueOrDefault(field);
+
+    private Task SetAsync(Action change)
+    {
+        change();
+        return KeepAsync();
+    }
+
+    private Task KeepAsync()
+    {
+        _problems = FormProblems.Left(_problems, Call.FindProblems);
+        return Day.Calls.KeepAsync(Call);
+    }
+
+    private Task AddAsync(SnapshotProduct product, bool isLow, string? count)
+    {
+        _isFull = !Call.TryAdd(product, isLow, count);
+        if (!isLow)
+            _toFocus = product.Id;
+        return KeepAsync();
+    }
+
+    private Task FinishAsync()
+    {
+        _problems = Call.FindProblems();
+        return _problems.Count == 0 ? Finish.InvokeAsync(Call) : Task.CompletedTask;
+    }
+
+    private void Leave() => Navigation.NavigateTo($"locations/{Call.LocationId}", replace: true);
+}

@@ -4,6 +4,7 @@ using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
@@ -138,6 +139,57 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_UseTheReadingThatWasTakenLast_When_ATabletSendsAnEarlierOneLater()
+    {
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [_shop]
+        };
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        var captured = new OfflineCapture(snapshot.Id, _clock.GetUtcNow().AddHours(1));
+        _clock.Advance(TimeSpan.FromHours(2));
+        await CaptureAsync(NextDoor);
+        _clock.Advance(TimeSpan.FromHours(1));
+        var submission = Guid.NewGuid();
+
+        CaptureOfflineResult sent = await SendAsync(new PositionReading(Shop, 10));
+
+        Assert.Equal(CaptureOfflineStatus.Saved, sent.Status);
+        Assert.Equal([CaptureChange.PositionReplaced], sent.Saved!.Changes);
+        Assert.Equal(sent.Saved.Id, (await SendAsync(new PositionReading(Shop, 10))).Saved!.Id);
+        Assert.Equal(CaptureOfflineStatus.SavedDifferently, (await SendAsync(new PositionReading(Arklow, 10))).Status);
+        Assert.Equal(
+            [NextDoor, Shop],
+            (await _store.ReadAsync(_shop, Colm)).Select(p => new GeoPosition(p.Latitude, p.Longitude)));
+        Assert.Equal(NextDoor.Latitude, (await _store.ReadLatestAsync([_shop], Colm))[_shop].Latitude);
+
+        Task<CaptureOfflineResult> SendAsync(PositionReading reading) =>
+            _store.CaptureOfflineAsync(_shop, Colm, submission, reading, captured);
+    }
+
+    [Fact]
+    public async Task Should_PreferTheTabletsReading_When_HeadOfficeEnteredAPositionSince()
+    {
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [_shop]
+        };
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        _clock.Advance(TimeSpan.FromHours(1));
+        int customer = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
+        await _store.EnterMissingAsync(customer, _shop, NextDoor, isConfirmed: true, "office");
+
+        CaptureOfflineResult sent = await _store.CaptureOfflineAsync(
+            _shop, Colm, Guid.NewGuid(), new PositionReading(Shop, 10),
+            new OfflineCapture(snapshot.Id, snapshot.TakenAtUtc));
+
+        Assert.Empty(sent.Saved!.Changes);
+        Assert.Equal(Shop.Latitude, (await _store.ReadAsync(_shop, Colm))[0].Latitude);
+    }
+
+    [Fact]
     public async Task Should_KeepThePositionAsItIs_When_TheLocationIsClosedForGood()
     {
         await CaptureAsync(Shop);
@@ -235,11 +287,6 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     private async Task AssignAsync(int location, string repId)
     {
         var place = new PlaceKey(CoverageLevel.Location, location);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place,
-            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null));
     }
 }

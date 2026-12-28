@@ -1,0 +1,141 @@
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.Features.Tablet;
+
+/// <summary>
+///     Says that a rep downloaded their day to a tablet, and when. What they record offline names the snapshot that they
+///     had, so that it can be checked against how things were then. Of the content, only the locations and
+///     what prices follow from are kept.
+/// </summary>
+internal sealed class RepSnapshot
+{
+    public required Guid Id { get; init; }
+    public required string RepId { get; init; }
+    public Rep Rep { get; init; } = null!;
+
+    /// <summary>A moment before anything in it was read, so nothing in it is older.</summary>
+    public required DateTimeOffset TakenAtUtc { get; init; }
+
+    /// <summary>The locations in it: those where the rep could work then.</summary>
+    public required int[] LocationIds { get; init; }
+
+    /// <summary>
+    ///     What its prices follow from, as <see cref="SnapshotFacts.Pack" /> makes it. Null for one that was taken before
+    ///     the tablet could take orders.
+    /// </summary>
+    public byte[]? Prices { get; init; }
+}
+
+/// <summary>What a tablet needs to show a rep's day without a connection.</summary>
+/// <param name="TakenAt">In the reps' local time.</param>
+/// <param name="Upcoming">See <see cref="RepHomeStore.ReadUpcomingAsync" />.</param>
+/// <param name="Locations">Every location where the rep can work, in the order in which they are listed.</param>
+/// <param name="Products">Every product that the rep may see, by name.</param>
+/// <param name="Categories">See <see cref="RepProductStore.ReadCategoriesAsync" />.</param>
+/// <param name="LowStockLevels">The levels of locations with the same profiles, once for all of those.</param>
+/// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
+/// <param name="Replacements">The products that replace those that are not active. The rep may see both.</param>
+/// <param name="Leads">The rep's active, stale and scheduled leads, newest first.</param>
+/// <param name="Towns">Every active town, by name, because a rep can visit a business anywhere.</param>
+/// <param name="Planner">This week and the next.</param>
+/// <param name="LateFrom">See <see cref="SyncReminderOptions.LateFrom" />.</param>
+internal sealed record SnapshotContent(
+    Guid Id,
+    DateTimeOffset TakenAt,
+    string RepId,
+    string RepName,
+    RepDay Today,
+    IReadOnlyList<UpcomingVisit> Upcoming,
+    IReadOnlyList<CoveredVisit> Covering,
+    IReadOnlyList<LeftVisit> Left,
+    IReadOnlyList<SnapshotLocation> Locations,
+    IReadOnlyList<CountableProduct> Products,
+    IReadOnlyList<CategoryMatch> Categories,
+    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
+    SnapshotPricing Pricing,
+    IReadOnlyList<ReplacedProduct> Replacements,
+    IReadOnlyList<OpenLead> Leads,
+    IReadOnlyList<TownSummary> Towns,
+    RepPlanner Planner,
+    TimeOnly LateFrom);
+
+/// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
+/// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>
+/// <param name="OneOffs">See <see cref="CallStore.ReadOneOffsAsync" />.</param>
+/// <param name="LastCheckedAt">See <see cref="SuggestedStock" />.</param>
+/// <param name="Suggested">What a stock check starts from, by product name.</param>
+/// <param name="LowStock">Which of the snapshot's low-stock levels it has, or null for none.</param>
+/// <param name="RecentCalls">The latest calls there, whoever recorded them, latest first.</param>
+/// <param name="CustomerId">Whom it belongs to, which decides its promotions.</param>
+/// <param name="PriceTierIds">The tiers of that customer.</param>
+/// <param name="RecentOrders">The latest submitted orders for it, whoever took them, latest first.</param>
+/// <param name="Usual">See <see cref="DraftOrderStore.ReadUsualQuantitiesAsync" />.</param>
+/// <param name="Position">Where it is, or null when nobody has said.</param>
+/// <param name="TownPosition">Where a device should be when it is in the town, or null while Head Office has not said.</param>
+/// <param name="Chain">What a multi-branch order there needs. Null unless it is a Master Location.</param>
+internal sealed record SnapshotLocation(
+    RepLocationMatch Match,
+    TownSummary Town,
+    RepMainContact? MainContact,
+    IReadOnlyList<VisitDueSummary> VisitsDue,
+    IReadOnlyList<CallCampaign> Campaigns,
+    IReadOnlyList<CallOneOff> OneOffs,
+    DateTimeOffset? LastCheckedAt,
+    IReadOnlyList<SuggestedProduct> Suggested,
+    int? LowStock,
+    IReadOnlyList<SnapshotCall> RecentCalls,
+    int CustomerId,
+    IReadOnlyList<int> PriceTierIds,
+    IReadOnlyList<SnapshotOrder> RecentOrders,
+    IReadOnlyList<UsualQuantity> Usual,
+    RepPosition? Position,
+    GeoPosition? TownPosition,
+    SnapshotChain? Chain);
+
+/// <summary>The branches of a Master Location, and what they agreed to stock.</summary>
+/// <param name="Branches">Those that are not closed for good, in the order in which they are listed.</param>
+/// <param name="ClosedBranches">How many are left out of Branches.</param>
+/// <param name="AgreedRanges">Oldest first, without archived ones.</param>
+/// <param name="IsOrderStarted">Whether the rep has a multi-branch order there on the website.</param>
+internal sealed record SnapshotChain(
+    IReadOnlyList<ChainBranch> Branches,
+    int ClosedBranches,
+    IReadOnlyList<SnapshotRange> AgreedRanges,
+    bool IsOrderStarted);
+
+/// <param name="ProductIds">Its products that are among the snapshot's.</param>
+internal sealed record SnapshotRange(int Id, string Name, IReadOnlyList<Guid> ProductIds);
+
+/// <param name="At">In the reps' local time.</param>
+/// <param name="RepName">Who recorded it, or null when the reader did.</param>
+/// <param name="Stock">A product that the reader may not see is not among the snapshot's.</param>
+/// <param name="CompetitorNotes">Their text.</param>
+internal sealed record SnapshotCall(
+    int Id,
+    CallChannel Channel,
+    DateTimeOffset At,
+    string? RepName,
+    bool IsFollowUp,
+    string? PitchNotes,
+    IReadOnlyList<StockEntry> Stock,
+    IReadOnlyList<string> CompetitorNotes);
+
+/// <param name="At">When it was taken, in the reps' local time.</param>
+/// <param name="TakenBy">Who took it, or null when the reader did.</param>
+/// <param name="Total">Without tax, after its offers.</param>
+internal sealed record SnapshotOrder(
+    int Id,
+    LocationOrderState State,
+    DateTimeOffset At,
+    string? TakenBy,
+    decimal Total,
+    IReadOnlyList<SnapshotOrderLine> Lines);
+
+/// <summary>A product that the reader may not see is not among the snapshot's.</summary>
+/// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
+internal sealed record SnapshotOrderLine(
+    Guid ProductId, decimal Quantity, UnitOfMeasure Unit, decimal UnitPrice, bool IsFree);

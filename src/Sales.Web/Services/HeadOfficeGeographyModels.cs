@@ -4,8 +4,6 @@ namespace Sales.Web.Services;
 public sealed record PlaceDto(int Id, string Name, bool IsArchived);
 public sealed record GeographyDto(PlaceDto? Region, PlaceDto? County, PlaceDto[] Items, string? Next);
 
-public sealed record TownDto(int Id, string Name, string County, string Region);
-
 /// <param name="Position">Null while Head Office has not set it.</param>
 /// <param name="CanDelete">Whether nothing depends on the town, so that it need not be archived instead.</param>
 public sealed record TownDetailsDto(

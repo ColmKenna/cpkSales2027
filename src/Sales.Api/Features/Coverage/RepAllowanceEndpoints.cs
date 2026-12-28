@@ -41,15 +41,11 @@ internal static class RepAllowanceEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Percent is not { } percent || !PriceTierRules.IsPercentOff(percent))
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(SetAllowance.Percent)] = ["Enter a % from 0 and below 100, with at most two decimal places."]
-            });
+            return ValidationProblems.SingleField(
+                nameof(SetAllowance.Percent), "Enter a % from 0 and below 100, with at most two decimal places.");
         if (request.FreePerMonth is not (>= 0 and <= CallLimits.MaxFreePerMonth and var freePerMonth))
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(SetAllowance.FreePerMonth)] = [$"Enter a whole number from 0 to {CallLimits.MaxFreePerMonth}."]
-            });
+            return ValidationProblems.SingleField(
+                nameof(SetAllowance.FreePerMonth), $"Enter a whole number from 0 to {CallLimits.MaxFreePerMonth}.");
         if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (reps.SingleOrDefault(member => string.Equals(member.Id, repId, StringComparison.Ordinal)) is not { } rep)

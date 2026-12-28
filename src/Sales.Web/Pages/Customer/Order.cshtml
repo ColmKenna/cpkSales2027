@@ -1,0 +1,146 @@
+@page "/customer/order"
+@using System.Globalization
+@model OrderModel
+@{
+    ViewData["Title"] = "Your order";
+    BuyerOrder order = Model.Order;
+}
+<p><a asp-page="./Index" asp-route-locationId="@Model.LocationId">Usual products</a> · <a asp-page="./Index" asp-route-locationId="@Model.LocationId" asp-route-browse="true">Browse products</a></p>
+<p><partial name="_Place" model="Model.Location" /></p>
+<partial name="_Messages" model="Model" />
+@if (order.Lines.Length == 0)
+{
+    <section class="card">
+        <h2>Your order is empty</h2>
+        <p>Add products from your usual products or the catalogue. We keep your order here until you place it.</p>
+        <a class="btn btn-primary" asp-page="./Index" asp-route-locationId="@Model.LocationId">Choose products</a>
+    </section>
+    return;
+}
+@if (order.Offers.Length > 0 || order.WithinReach.Length > 0)
+{
+    <section class="card offers" aria-labelledby="offers-heading">
+        <h2 id="offers-heading">Offers</h2>
+        @if (order.Offers.Sum(offer => offer.Saving ?? 0m) is > 0m and var saving)
+        {
+            <p>Offers save you <strong>@saving.ToString("C")</strong> on this order.</p>
+        }
+        <ul class="products" role="list">
+            @foreach (DraftOrderOfferDto offer in order.Offers)
+            {
+                <li>
+                    <div>
+                        <strong>@offer.Name</strong>
+                        <div class="source">@offer.Terms?.Text</div>
+                        @if (offer.MoreText is { } more)
+                        {
+                            <div class="notice">@more</div>
+                        }
+                    </div>
+                    @if (offer.GetsText is { } gets)
+                    {
+                        <span>@gets@(offer.Discount > 0m ? $": {offer.Discount:C} off" : offer.WorthText is { } worth ? $": {worth}" : null)</span>
+                    }
+                </li>
+            }
+        </ul>
+        @if (order.WithinReach.Length > 0)
+        {
+            <h3>Nearly there</h3>
+            <ul class="products" role="list">
+                @foreach (OfferWithinReachDto offer in order.WithinReach)
+                {
+                    <li>
+                        <div>
+                            <strong>@offer.Text</strong>
+                            <div class="source">@offer.Terms.Name: @offer.Terms.Text</div>
+                        </div>
+                        <div class="actions">
+                            @foreach (MissingProductDto missing in offer.Missing.Where(missing => missing is { IsOnOrder: false, Product: not null }))
+                            {
+                                <a class="btn btn-secondary" asp-page="./Index" asp-route-locationId="@Model.LocationId"
+                                   asp-route-search="@missing.Product!.Sku">Find @missing.Product!.Name</a>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+<section class="card">
+    <h2>@order.CountText</h2>
+    <ul class="products" role="list">
+        @foreach (BuyerOrderLine line in order.Lines)
+        {
+            string name = line.Product?.Name ?? "Unavailable product";
+            if (line.IsReward)
+            {
+                <li>
+                    <div>
+                        <strong>@name</strong> @line.Product?.Sku
+                        <div class="source">@line.QuantityText free with an offer: <strong>@(0m.ToString("C"))</strong></div>
+                    </div>
+                </li>
+                continue;
+            }
+            <li id="product-@line.ProductId">
+                <div>
+                    <strong>@name</strong> @line.Product?.Sku
+                    <partial name="_LineDetails" model="(order, line)" />
+                    @if (line.Problem is { } problem)
+                    {
+                        <div class="field-validation-error">@problem</div>
+                    }
+                    else if (line.Product is { Availability: not "Active" } limited)
+                    {
+                        <div class="source">@limited.Status</div>
+                    }
+                </div>
+                <div class="actions buy">
+                    @if (line.Product is { IsOrderable: true } product)
+                    {
+                        <form method="post" asp-page="./Order" asp-page-handler="Set" asp-route-locationId="@Model.LocationId">
+                            <partial name="_Quantity" model="(product, line)" />
+                        </form>
+                    }
+                    <form method="post" asp-page="./Order" asp-page-handler="Remove" asp-route-locationId="@Model.LocationId">
+                        <input type="hidden" name="productId" value="@line.ProductId" />
+                        <button class="btn btn-secondary" type="submit" aria-label="Remove @name">Remove</button>
+                    </form>
+                </div>
+            </li>
+        }
+    </ul>
+    @if (order.CanPlace)
+    {
+        @if (order.Discount > 0m)
+        {
+            <p>Taken off by offers: <strong>@order.Discount.ToString("C")</strong></p>
+        }
+        <p class="order-total">Total without tax: <strong>@order.Total.ToString("C")</strong></p>
+        <p>Orders placed before @order.CutOffText are processed then.</p>
+        <form method="post" asp-page="./Order" asp-page-handler="Place" asp-route-locationId="@Model.LocationId">
+            <input type="hidden" name="orderId" value="@order.Id" />
+            @for (int i = 0; i < order.OwnLines.Length; i++)
+            {
+                BuyerOrderLine line = order.OwnLines[i];
+                <input type="hidden" name="lines[@i].ProductId" value="@line.ProductId" />
+                <input type="hidden" name="lines[@i].Quantity" value="@Units.Format(line.Quantity)" />
+                <input type="hidden" name="lines[@i].UnitPrice" value="@line.UnitPrice!.Value.ToString(CultureInfo.InvariantCulture)" />
+            }
+            @for (int i = 0; i < order.AppliedOffers.Length; i++)
+            {
+                DraftOrderOfferDto offer = order.AppliedOffers[i];
+                <input type="hidden" name="offers[@i].PromotionId" value="@offer.PromotionId" />
+                <input type="hidden" name="offers[@i].Quantity" value="@Units.Format(offer.Quantity)" />
+                <input type="hidden" name="offers[@i].Discount" value="@offer.Discount.ToString(CultureInfo.InvariantCulture)" />
+            }
+            <button class="btn btn-primary" type="submit">Place order</button>
+        </form>
+    }
+    else
+    {
+        <p>Sort out the products marked above to see your total and place your order.</p>
+    }
+</section>

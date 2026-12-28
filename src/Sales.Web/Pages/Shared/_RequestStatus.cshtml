@@ -1,0 +1,16 @@
+@model CustomerRequest
+@if (Model.RenewalRequested && !Model.CanInvite)
+{
+    <p>The invitation expired and can't be sent again: @Model.Name is no longer a contact at @Model.Location, or it has closed.</p>
+}
+else if (Model.RenewalRequested)
+{
+    <form method="post" asp-page-handler="Renew">
+        <input type="hidden" name="contactId" value="@Model.ContactId" />
+        <button class="btn btn-primary" type="submit" aria-describedby="request-@Model.ContactId-name">Send new invitation</button>
+    </form>
+}
+else
+{
+    <p>@(Model.DecisionReason is null ? "Awaiting approval" : $"Declined — {Model.DecisionReason}")</p>
+}

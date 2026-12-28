@@ -9,13 +9,16 @@ internal static class CallEndpoints
     private sealed record SaveCall(
         Guid SubmissionId, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, OrderEntry[]? Order,
         CompetitorNoteRequest[]? CompetitorNotes, int? FollowUpOf, ReplacedProduct[]? Replaced, int[]? OutcomeIds,
-        int? OneOffVisitId, RangeChange[]? RangeChanges);
+        int? OneOffVisitId, RangeChange[]? RangeChanges, OfflineCapture? Captured);
 
     private sealed record CorrectCall(
         int Revision, CallChannel Channel, string? PitchNotes, StockEntry[]? Stock, CompetitorNoteText[]? CompetitorNotes,
         int[]? OutcomeIds, int[]? RangeIds);
 
     private sealed record SavedCall(int Id, CallChannel Channel);
+
+    /// <param name="Changes">What had changed by the time that it was sent. The call was saved all the same.</param>
+    private sealed record SentCall(int Id, CallChannel Channel, IReadOnlyList<CaptureChange> Changes);
 
     public static void MapCallEndpoints(this RouteGroupBuilder rep)
     {
@@ -51,7 +54,8 @@ internal static class CallEndpoints
             Replaced = request.Replaced ?? [],
             OutcomeIds = request.OutcomeIds ?? [],
             OneOffVisitId = request.OneOffVisitId,
-            RangeChanges = request.RangeChanges ?? []
+            RangeChanges = request.RangeChanges ?? [],
+            Captured = request.Captured
         };
         if (FindProblem(submission) is { } problem)
             return ValidationProblems.SingleField(problem.Field, problem.Message);
@@ -68,7 +72,15 @@ internal static class CallEndpoints
             SaveCallStatus.ProductUnavailable => Results.UnprocessableEntity(),
             SaveCallStatus.VisitChanged or SaveCallStatus.RangesChanged =>
                 Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-            _ => Results.Ok(new SavedCall(result.CallId!.Value, submission.Channel))
+            SaveCallStatus.NotInSnapshot => ValidationProblems.SingleField(
+                nameof(SaveCall.Captured), "Name a snapshot of yours that has the location."),
+            _ => Results.Ok(submission.Captured is null
+                ? new SavedCall(result.CallId!.Value, submission.Channel)
+                : new SentCall(
+                    result.CallId!.Value,
+                    submission.Channel,
+                    await store.ReadChangesAsync(
+                        result.CallId.Value, user.FindFirstValue("sub")!, cancellationToken)))
         };
     }
 
@@ -131,6 +143,8 @@ internal static class CallEndpoints
             return (nameof(SaveCall.SubmissionId), "Give the call an id.");
         if (FindProblem(call.Channel, call.PitchNotes, call.Stock) is { } problem)
             return problem;
+        if (call.Captured is not null && (call.Order.Count > 0 || call.RangeChanges.Count > 0))
+            return (nameof(SaveCall.Captured), "Leave the order and range changes out of a call from a tablet.");
         if (call.Order.Any(line => line is null))
             return (nameof(SaveCall.Order), "Leave out empty lines.");
         if (call.Order.DistinctBy(line => line.ProductId).Count() != call.Order.Count)
@@ -273,7 +287,7 @@ internal static class CallEndpoints
             : Results.Ok(await store.SearchAsync(
                 user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, pages ?? 1, excludeUnavailable,
                 await FindPricedLocationAsync(locationId, user, orders, cancellationToken), separateAgreed,
-                cancellationToken));
+                cancellationToken: cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

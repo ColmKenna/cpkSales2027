@@ -1,0 +1,16 @@
+@page "/customer/sign-in"
+@model SignInModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+<form method="post" class="card">
+    @if (Model.Failed)
+    {
+        <p role="alert">Unable to sign in. Check your account number and password or try again later.</p>
+    }
+    <label for="contactId">Account number</label>
+    <input id="contactId" name="contactId" autocomplete="username" inputmode="numeric" required />
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
+    <button class="btn btn-primary" type="submit">Sign in</button>
+</form>

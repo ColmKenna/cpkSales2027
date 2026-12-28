@@ -93,8 +93,10 @@ internal static class OrderOffers
     public static IReadOnlyList<OrderOffer> Find(
         IReadOnlyList<OfferLine> lines, IEnumerable<OfferCandidate> candidates) => Share(lines, candidates).Offers;
 
+    internal sealed record Matches(IReadOnlyList<OrderOffer> Offers, IReadOnlyDictionary<Guid, decimal> Left);
+
     /// <summary>Finds the offers, and how much of each line they leave.</summary>
-    private static (IReadOnlyList<OrderOffer> Offers, Dictionary<Guid, decimal> Left) Share(
+    internal static Matches Share(
         IReadOnlyList<OfferLine> lines, IEnumerable<OfferCandidate> candidates)
     {
         List<OfferCandidate> waiting = [.. candidates.OrderBy(candidate => candidate.Promotion.Age)];
@@ -104,7 +106,7 @@ internal static class OrderOffers
         {
             OrderOffer[] possible = [.. waiting.Select(candidate => WorkOut(candidate, lines, left)).OfType<OrderOffer>()];
             if (possible.Where(offer => offer.Applies).MaxBy(offer => offer.Worth) is not { } best)
-                return ([.. offers, .. possible], left);
+                return new Matches([.. offers, .. possible], left);
 
             offers.Add(best with { Used = Use(best, lines, left) });
             waiting.Remove(best.Candidate);
@@ -123,9 +125,14 @@ internal static class OrderOffers
     public static IReadOnlyList<OfferWithinReach> FindWithinReach(
         IReadOnlyList<OfferLine> lines,
         IReadOnlyList<OfferCandidate> candidates,
-        Func<Guid, decimal, OfferLine?> order)
+        Func<Guid, decimal, OfferLine?> order) =>
+        FindWithinReach(lines, candidates, order, Share(lines, candidates));
+
+    internal static IReadOnlyList<OfferWithinReach> FindWithinReach(
+        IReadOnlyList<OfferLine> lines, IReadOnlyList<OfferCandidate> candidates,
+        Func<Guid, decimal, OfferLine?> order, Matches matches)
     {
-        (IReadOnlyList<OrderOffer> offers, Dictionary<Guid, decimal> left) = Share(lines, candidates);
+        var (offers, left) = matches;
         decimal value = offers.Sum(ValueOf);
         return
         [
@@ -206,7 +213,7 @@ internal static class OrderOffers
     private static IEnumerable<OfferLine[]> WaysToReach(
         OfferCandidate candidate,
         IReadOnlyList<OfferLine> lines,
-        Dictionary<Guid, decimal> left,
+        IReadOnlyDictionary<Guid, decimal> left,
         Func<Guid, decimal, OfferLine?> order)
     {
         switch (candidate)

@@ -8,12 +8,39 @@
 
 <p class="eyebrow">Field salesperson</p>
 <h1>Rep home</h1>
+@if (Model.RenewalMessage != null)
+{
+    <p role="status">@Model.RenewalMessage</p>
+}
 <p class="actions">
     <a class="btn btn-primary" asp-page="./Locations">Find a Location</a>
     <a class="btn btn-secondary" asp-page="./Leads">My Leads</a>
     <a class="btn btn-secondary" asp-page="./Prospects">My Prospects</a>
     <a class="btn btn-secondary" asp-page="./Performance">My Performance</a>
 </p>
+@if (Model.Requests.Length > 0)
+{
+    <section class="card">
+        <h2>Customer requests</h2>
+        <details class="requests" open="@(Model.RenewalMessage != null)">
+            <summary>@CustomerRequest.Count(Model.Requests)</summary>
+            <ul class="visits" role="list">
+                @foreach (CustomerRequest row in Model.Requests)
+                {
+                    <li>
+                        <div id="request-@row.ContactId-name">@row.Name · @row.Location</div>
+                        <partial name="_RequestStatus" model="row" />
+                        @if (row.CanRequestAgain)
+                        {
+                            <a asp-page="./OnlineOrdering" asp-route-locationId="@row.LocationId" asp-fragment="contact-@row.ContactId"
+                               aria-describedby="request-@row.ContactId-name">Request again</a>
+                        }
+                    </li>
+                }
+            </ul>
+        </details>
+    </section>
+}
 @if (Model.Home.NotSupplied.Length > 0)
 {
     <section class="card">
