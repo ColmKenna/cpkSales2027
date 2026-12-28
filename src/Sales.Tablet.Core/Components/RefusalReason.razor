@@ -1,0 +1,23 @@
+@* Why the server did not accept a Call or an Order, and what the rep can do. It is always a fault, as no change at Head Office causes it. *@
+@switch (Work.Refusal?.Status)
+{
+    case 412 when Work is CapturedOrder && Day.Snapshot!.FindLocation(Work.LocationId) is not null:
+        @:The server works out other prices or offers for this Order than the tablet did. Edit the Order and save it, which prices it again.
+        break;
+    case 409:
+        @:The server has something else from this tablet in its place. Look at the Location on the website before you delete this or record it again.
+        break;
+    default:
+        @:Something went wrong in the app or on the server. Mark it ready to send to try again, or edit it first if something on it is wrong.
+        break;
+}
+@if (Work.Refusal is { } refusal)
+{
+    <div class="source">Last tried @WorkText.Format(refusal.At). If it keeps happening, tell Head Office that the server answered @refusal.Status.</div>
+}
+
+@code {
+    [Inject] private TabletDay Day { get; set; } = null!;
+
+    [Parameter, EditorRequired] public CapturedWork Work { get; set; } = null!;
+}

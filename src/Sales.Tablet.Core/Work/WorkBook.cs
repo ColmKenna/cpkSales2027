@@ -99,15 +99,13 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
     }
 
     /// <summary>Saves something finished, so that the next Sync sends it.</summary>
-    public async Task<bool> FinishAsync(T item)
+    public Task<bool> FinishAsync(T item) => MakeReadyAsync(item, SavedAtOf(item, Now));
+
+    /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
+    public async Task RequeueAsync(T item)
     {
-        (WorkState state, DateTimeOffset? savedAt) = (item.State, item.SavedAt);
-        (item.State, item.SavedAt) = (WorkState.Ready, SavedAtOf(item, Now));
-        bool isSaved = await KeepAsync(item);
-        if (!isSaved)
-            (item.State, item.SavedAt) = (state, savedAt);
-        Changed?.Invoke();
-        return isSaved;
+        if (item.State == WorkState.Refused)
+            await MakeReadyAsync(item, item.SavedAt);
     }
 
     /// <summary>Opens something that was not sent for changes. It is not sent until the rep saves it again.</summary>
@@ -121,10 +119,10 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         Changed?.Invoke();
     }
 
-    /// <summary>Deletes something that the rep is still writing.</summary>
+    /// <summary>Deletes something that the rep is still writing, or that the server refused.</summary>
     public async Task DiscardAsync(T item)
     {
-        if (item.State != WorkState.InProgress)
+        if (!item.CanDelete)
             return;
 
         await RemoveAsync(item);
@@ -150,7 +148,7 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         if (result is { Status: UploadStatus.Done, Sent: { } sent })
             item.Accept(sent);
         else if (result.Status == UploadStatus.Refused)
-            item.State = WorkState.Refused;
+            (item.State, item.Refusal) = (WorkState.Refused, new Refusal(Now, result.RefusedWith!.Value));
 
         // If this can't be saved, the next Sync sends it again, and the server finds that it has it.
         await KeepAsync(item);
@@ -164,6 +162,17 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         DateTimeOffset before = Now - KeepSentFor;
         foreach (T item in _items.Where(item => !item.IsUnsent && item.SavedAt < before).ToArray())
             await RemoveAsync(item);
+    }
+
+    private async Task<bool> MakeReadyAsync(T item, DateTimeOffset? savedAt)
+    {
+        var before = (item.State, item.SavedAt, item.Refusal);
+        (item.State, item.SavedAt, item.Refusal) = (WorkState.Ready, savedAt, null);
+        bool isSaved = await KeepAsync(item);
+        if (!isSaved)
+            (item.State, item.SavedAt, item.Refusal) = before;
+        Changed?.Invoke();
+        return isSaved;
     }
 
     private async Task RemoveAsync(T item)

@@ -1,0 +1,49 @@
+@* Calls and Orders that the server did not accept, with what the rep can do about each. It shows nothing when there are none. *@
+@if (Items.Length > 0)
+{
+    <section class="card" id="attention">
+        <h2>Needs attention</h2>
+        <p>The server did not accept these. They are still saved on this tablet, and a Sync leaves them here until you mark them ready to send.</p>
+        <ul class="attention" role="list">
+            @foreach (CapturedWork item in Items)
+            {
+                string name = $"{item.Title}, {item.Location}";
+                <li @key="item.Id">
+                    <strong>@item.Title</strong>
+                    <div>@item.Location · @WorkText.Format(item.SavedAt ?? item.StartedAt)</div>
+                    <div><RefusalReason Work="item" /></div>
+                    @if (_deleting == item.Id)
+                    {
+                        <DeleteQuestion Work="item" Deleted="Settled" Keep="() => _deleting = null" />
+                    }
+                    else
+                    {
+                        <div class="actions">
+                            <a class="btn btn-secondary" href="@item.Page" aria-label="Open: @name">Open</a>
+                            <button type="button" class="btn btn-secondary" aria-label="Mark ready to send: @name" @onclick="() => RequeueAsync(item)">Mark ready to send</button>
+                            <button type="button" class="btn btn-secondary" aria-label="Delete: @name" @onclick="() => _deleting = item.Id">Delete</button>
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private Guid? _deleting;
+
+    [Inject] private TabletDay Day { get; set; } = null!;
+
+    [Parameter, EditorRequired] public CapturedWork[] Items { get; set; } = [];
+
+    /// <summary>Raised when one has left the list, and the button that the rep pressed with it.</summary>
+    [Parameter, EditorRequired] public EventCallback Settled { get; set; }
+
+    private async Task RequeueAsync(CapturedWork item)
+    {
+        await Day.RequeueAsync(item);
+        if (item.State == WorkState.Ready)
+            await Settled.InvokeAsync();
+    }
+}

@@ -8,7 +8,7 @@
     <a href="">Home</a>
     <span aria-current="page">Unsent work</span>
 </nav>
-<h1 tabindex="-1">Unsent work</h1>
+<h1 tabindex="-1" @ref="_heading">Unsent work</h1>
 @if (Day.Calls.Unreadable + Day.Orders.Unreadable > 0)
 {
     <div class="alert alert-error">
@@ -19,7 +19,7 @@
 {
     <p>Everything that you saved has been sent.</p>
 }
-<WorkList Title="Needs attention" Items="[.. work[WorkState.Refused]]" />
+<AttentionList Items="[.. work[WorkState.Refused]]" Settled="() => _heading.FocusAsync().AsTask()" />
 @if (work[WorkState.Ready].Any())
 {
     <WorkList Title="Ready to send" Items="[.. work[WorkState.Ready]]" />
@@ -31,3 +31,7 @@
     <p>What is in progress is not sent. Open it and save it when it is finished.</p>
 }
 <WorkList Title="Sent from this tablet in the last week" Items="[.. work[WorkState.Sent]]" />
+
+@code {
+    private ElementReference _heading;
+}
