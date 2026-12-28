@@ -7,7 +7,7 @@ namespace Sales.Api.Features.Targets;
 ///     Blank means no target is set (no row stored), never zero. Chain Roll-up sums a Master Location's branches
 ///     (never a Customer as a whole).
 /// </summary>
-internal sealed class LocationTarget
+internal sealed class LocationTarget : ITarget
 {
     public required int LocationId { get; init; }
     public Location Location { get; init; } = null!;

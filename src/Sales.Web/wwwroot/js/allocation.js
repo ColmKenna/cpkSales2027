@@ -21,6 +21,7 @@
         el,
         outstanding: thousandths(el.dataset.outstanding),
         input: el.querySelector("[data-allocation-input]"),
+        error: el.querySelector("[data-row-error]"),
         status: el.querySelector("[data-row-status]")
     }));
 
@@ -52,24 +53,29 @@
 
         for (const row of rows) {
             const text = row.input.value.trim();
-            const qty = text === "" ? 0 : (/^\d+(\.\d{1,3})?$/.test(text) ? thousandths(text) : NaN);
-            if (Number.isNaN(qty) || (unit === "Each" && qty % 1000 !== 0)) {
+            const qty = text === "" ? 0 : (/^\+?(?:\d+(?:\.\d{0,3}0*)?|\.\d{1,3}0*)$/.test(text) ? thousandths(text) : NaN);
+            const problem = !Number.isSafeInteger(qty) ? "Enter a valid quantity with up to 3 decimal places."
+                : unit === "Each" && qty % 1000 !== 0 ? "Enter a whole number for a product sold as Each."
+                : qty > row.outstanding ? `Cannot allocate more than ${format(row.outstanding)} outstanding.`
+                : "";
+            if (row.error.textContent !== problem)
+                row.error.textContent = problem;
+            if (problem) {
                 invalid = true;
-                row.status.textContent = "Enter a valid quantity";
+                row.input.setAttribute("aria-invalid", "true");
+                row.status.textContent = "";
                 continue;
             }
 
+            row.input.removeAttribute("aria-invalid");
             allocated += qty;
-            if (qty >= row.outstanding) {
-                complete += 1;
-                row.status.textContent = qty > row.outstanding
-                    ? `Exceeds outstanding (${format(row.outstanding)})`
-                    : "Complete";
-            } else if (qty > 0) {
-                row.status.textContent = `Part (${format(row.outstanding - qty)} still short)`;
-            } else {
-                row.status.textContent = `Short (${format(row.outstanding)} still short)`;
-            }
+            if (qty === row.outstanding)
+                complete++;
+            const status = qty === row.outstanding ? "Complete"
+                : qty > 0 ? `Part (${format(row.outstanding - qty)} still short)`
+                : `Short (${format(row.outstanding)} still short)`;
+            if (row.status.textContent !== status)
+                row.status.textContent = status;
         }
 
         const stillShort = rows.length - complete;
@@ -81,7 +87,10 @@
         if (liveHeader) {
             const label = complete === 1 ? "1 order complete" : `${complete} orders complete`;
             const strong = liveHeader.querySelector("strong") || liveHeader;
-            strong.textContent = `${label}, ${stillShort} still short`;
+            const message = invalid ? "Check the highlighted quantities before releasing orders."
+                : `${label}, ${stillShort} still short`;
+            if (strong.textContent !== message)
+                strong.textContent = message;
         }
         if (overWarning && overAmount) {
             const over = !invalid && allocated > pool;

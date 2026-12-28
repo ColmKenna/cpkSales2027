@@ -78,7 +78,7 @@ else
         <div class="form-row">
             <div class="field">
                 <label for="starts-on">First day of the Due Window</label>
-                <input id="starts-on" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" min="@Iso(details.Today)" aria-describedby="window-error" />
+                <input id="starts-on" name="StartsOn" asp-error-key="EndsOn" type="date" required value="@Iso(Model.StartsOn)" min="@Iso(details.Today)" aria-describedby="window-error" />
             </div>
             <div class="field">
                 <label for="ends-on">Last day, when the visit is due</label>

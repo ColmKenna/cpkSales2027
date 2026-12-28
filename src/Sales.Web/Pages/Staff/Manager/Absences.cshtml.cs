@@ -39,8 +39,6 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
     public async Task<IActionResult> OnPostAsync(
         DateOnly? extendedStart, DateOnly? extendedEnd, int? extendedMinutes, CancellationToken cancellationToken)
     {
-        // The form has one message for everything, so what could not be read counts as missing.
-        ModelState.Clear();
         int? minutes = null;
         if (!string.IsNullOrWhiteSpace(Hours))
             minutes = Units.Read(Hours) is { } hours and > 0m and <= WorkingDayRules.MaxHours &&
@@ -48,9 +46,10 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
                     ? (int)(hours * 60)
                     : 0; // The rules refuse this.
         if (string.IsNullOrEmpty(RepId))
-            return await ExplainAsync(() => "Choose a rep.", cancellationToken);
+            return await ExplainAsync(() => "Choose a rep.", cancellationToken, nameof(RepId));
         if (StartsOn is not { } first || EndsOn is not { } last)
-            return await ExplainAsync(() => "Enter the first and the last day off.", cancellationToken);
+            return await ExplainAsync(() => "Enter the first and the last day off.", cancellationToken,
+                StartsOn is null ? nameof(StartsOn) : null, EndsOn is null ? nameof(EndsOn) : null);
 
         AbsentDaysDto? extended = extendedStart is { } start && extendedEnd is { } end
             ? new AbsentDaysDto(start, end, extendedMinutes)
@@ -58,11 +57,25 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
         ApiCallResult<RecordedAbsenceDto> result = await ReadAccessAsync(
             api.RecordAbsenceAsync(RepId, new AbsentDaysDto(first, last, minutes), extended, cancellationToken));
         if (result.StatusCode == HttpStatusCode.BadRequest)
-            return await ExplainAsync(
-                () => (Data.Reps.FirstOrDefault(rep => rep.Id == RepId) is { } chosen
-                    ? AbsenceRules.FindProblem(first, last, minutes, Data.Today, chosen.WorkingDayMinutes)
-                    : null) ?? "These days could not be saved. Check them and try again.",
-                cancellationToken);
+            return await ExplainAsync(() =>
+            {
+                if (Data.Reps.FirstOrDefault(rep => rep.Id == RepId) is { } chosen)
+                {
+                    var (field, message) = AbsenceRules.Validate(first, last, minutes, Data.Today, chosen.WorkingDayMinutes);
+                    if (message is not null)
+                    {
+                        string key = field switch
+                        {
+                            AbsenceRules.Field.Start => nameof(StartsOn),
+                            AbsenceRules.Field.End => nameof(EndsOn),
+                            _ => nameof(Hours)
+                        };
+                        ModelState.AddModelError(key, message);
+                        return message;
+                    }
+                }
+                return "These days could not be saved. Check them and try again.";
+            }, cancellationToken);
         if (result.Value is not { } answer)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -108,11 +121,16 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
     }
 
     /// <param name="describe">Says what was wrong, once the page is loaded.</param>
-    private async Task<IActionResult> ExplainAsync(Func<string> describe, CancellationToken cancellationToken)
+    private async Task<IActionResult> ExplainAsync(Func<string> describe, CancellationToken cancellationToken,
+        params string?[] fields)
     {
         IActionResult page = await LoadAsync(cancellationToken);
         if (page is PageResult)
+        {
             Problem = describe();
+            foreach (string field in fields.OfType<string>())
+                ModelState.AddModelError(field, Problem);
+        }
         return page;
     }
 

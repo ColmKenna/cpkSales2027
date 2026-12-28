@@ -131,7 +131,7 @@ else if (!Model.Hub.IsAssigned)
         @if (due.OneOff is { } oneOff && Model.Hub.CanRecord)
         {
             <p><a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-visitFor="@oneOff.Id"
-                  aria-label="Record Call for the one-off visit, @due.DeadlineText">Record Call for this visit</a></p>
+                  aria-label="Record Call for this visit, @due.DeadlineText">Record Call for this visit</a></p>
         }
     }
 </section>

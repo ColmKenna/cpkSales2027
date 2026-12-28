@@ -64,6 +64,25 @@ public sealed class PromotionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task BuyerCannotSeeOffersWithinReachOnARepsPendingOrder()
+    {
+        await AddBundleAsync();
+        int order = await StartAsync(1m);
+        await SetAsync(order, _spf50, 1m);
+        await SubmitAsync(order);
+        Assert.Single((await ReadAsync(order)).WithinReach);
+
+        OrderTaker buyer = OrderTaker.From(new CustomerAccess
+        {
+            ContactId = 42, LocationId = _shop, Email = "buyer@example.org", RequestedBy = Colm
+        });
+        DraftOrder? placed = await _store.ReadPlacedAsync(_shop, buyer, order);
+        Assert.NotNull(placed);
+        Assert.Empty(placed.WithinReach);
+        Assert.Equal(2, placed.Lines.Count);
+    }
+
+    [Fact]
     public async Task Should_AddTheRewardAndFixItAtSubmission_When_AFreeOfferIsEarned()
     {
         int offer = await AddAsync();
@@ -856,6 +875,26 @@ public sealed class PromotionTests : IAsyncLifetime
             [.. (await ListAsync(status)).Select(promotion => promotion.Terms.Name)];
 
         Task<int> IdAsync(string name) => _db.Promotions.Where(p => p.Name == name).Select(p => p.Id).SingleAsync();
+    }
+
+    [Fact]
+    public async Task EndedPageMergesIrishMidnightAndExplicitEndsWithTheSameCursor()
+    {
+        int first = (await _promotions.AddSpendThresholdAsync("Explicit", 50m, 5m)).Id!.Value;
+        int second = (await _promotions.AddAsync(New("Scheduled"), new NewReach(null, new(2027, 3, 28), [], []))).Id!.Value;
+        _clock.SetUtcNow(BusinessCalendar.StartOf(new DateOnly(2027, 3, 29)));
+        await _promotions.EndAsync(first);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        int third = (await _promotions.AddSpendThresholdAsync("Later", 50m, 5m)).Id!.Value;
+        await _promotions.EndAsync(third);
+
+        Assert.Equal([third, second, first], await IdsAfterAsync(-1));
+        Assert.Equal([second, first], await IdsAfterAsync(third));
+        Assert.Equal([first], await IdsAfterAsync(second));
+        Assert.Empty(await IdsAfterAsync(first));
+
+        async Task<int[]> IdsAfterAsync(int id) =>
+            [.. (await _promotions.ListAsync(PromotionStatus.Ended, id)).Items.Select(item => item.Promotion.Id)];
     }
 
     [Fact]

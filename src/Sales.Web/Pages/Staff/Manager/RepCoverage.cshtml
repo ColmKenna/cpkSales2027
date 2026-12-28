@@ -36,7 +36,7 @@
         <p>A Location is carved out when another rep owns it, because it or an area around it is assigned to them more
             specifically.</p>
         <div class="table-scroll" role="region" aria-labelledby="territories-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="territories-heading">
                 <thead>
                     <tr>
                         <th scope="col">Territory</th>
@@ -49,10 +49,10 @@
                     @foreach (HeldTerritoryDto held in coverage.Territories)
                     {
                         <tr>
-                            <td class="cell-wrap">
+                            <th scope="row" class="cell-wrap">
                                 <a asp-page="./Territories" asp-all-route-data="@held.Route">@held.Name</a>
                                 @($"({held.KindText})")
-                            </td>
+                            </th>
                             <td class="cell-wrap">@TransferAreasModel.CountLocations(held.Locations), @held.CarvedOut.Sum(part => part.Count) carved out</td>
                             <td class="cell-wrap">@(held.CarvedOut.Length == 0 ? "Nobody" : string.Join(", ", held.CarvedOut.Select(part => $"{part.RepName} ({part.Count})")))</td>
                             <td>@{ await WriteTime(held.Since); }</td>
@@ -70,7 +70,7 @@
         <p>@TransferAreasModel.CountLocations(coverage.Assigned) @(coverage.Assigned == 1 ? "is" : "are") assigned to @rep.Name directly.
             @(coverage.Assigned > coverage.Locations.Length ? $"The first {coverage.Locations.Length} are listed." : null)</p>
         <div class="table-scroll" role="region" aria-labelledby="locations-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="locations-heading">
                 <thead>
                     <tr>
                         <th scope="col">Location</th>
@@ -81,7 +81,7 @@
                     @foreach (BatchLocationDto item in coverage.Locations)
                     {
                         <tr>
-                            <td class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@item.Location.Id">@item.Location.FullName</a></td>
+                            <th scope="row" class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@item.Location.Id">@item.Location.FullName</a></th>
                             <td class="cell-wrap">@item.Customer.Name</td>
                         </tr>
                     }
@@ -100,7 +100,7 @@
     {
         <p>A Specialist covers Locations beside their Primary Rep, so these don't count as owned.</p>
         <div class="table-scroll" role="region" aria-labelledby="specialist-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="specialist-heading">
                 <thead>
                     <tr>
                         <th scope="col">Scope</th>
@@ -113,7 +113,7 @@
                     @foreach (RepSpecialistDto specialist in coverage.Specialists)
                     {
                         <tr>
-                            <td class="cell-wrap"><a asp-page="./SpecialistDetails" asp-route-id="@specialist.Assignment.Id">@specialist.Assignment.ScopeText</a></td>
+                            <th scope="row" class="cell-wrap"><a asp-page="./SpecialistDetails" asp-route-id="@specialist.Assignment.Id">@specialist.Assignment.ScopeText</a></th>
                             <td>@(specialist.Assignment.EndedAt is null ? TransferAreasModel.CountLocations(specialist.Matching) : "Ended")</td>
                             <td>@{ await WriteTime(specialist.Assignment.At); }</td>
                             <td>
@@ -144,7 +144,7 @@
         <p>Every change of owner that @rep.Name was part of, latest first. The numbers count the Locations that exist
             now, so one added later counts as if it had been there all along.</p>
         <div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="history-heading">
                 <thead>
                     <tr>
                         <th scope="col">When</th>
@@ -156,7 +156,7 @@
                     @foreach (CoverageChangeDto change in coverage.Changes)
                     {
                         <tr>
-                            <td>@{ await WriteTime(change.At); }</td>
+                            <th scope="row">@{ await WriteTime(change.At); }</th>
                             <td class="cell-wrap">
                                 @switch (change.Kind)
                                 {

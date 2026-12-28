@@ -328,6 +328,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
+            due.HasIndex(d => new { d.State, d.EndsOn, d.LocationId });
+            due.HasIndex(d => new { d.State, d.ScheduledOn, d.LocationId });
             due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique().HasFilter("IsOneOff = 0");
             due.HasIndex(d => new { d.CampaignId, d.LocationId }).IsUnique().HasFilter("CampaignId IS NOT NULL");
             due.HasOne(d => d.RoutedTo).WithMany().HasForeignKey(d => d.RoutedToId).OnDelete(DeleteBehavior.Restrict);
@@ -1114,6 +1116,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             promotion.Property(p => p.Name).HasMaxLength(PromotionRules.MaxNameLength);
             UseCaseSensitiveCollation(
                 promotion.Property(p => p.NormalizedName).HasMaxLength(PromotionRules.MaxNameLength));
+            promotion.HasIndex(p => new { p.EndedAtUtc, p.Id });
+            promotion.HasIndex(p => new { p.EndsOn, p.Id }).HasFilter("EndedAtUtc IS NULL");
+            promotion.HasIndex(p => new { p.StartsOn, p.EndsOn }).HasFilter("EndedAtUtc IS NULL");
             promotion.HasIndex(p => p.NormalizedName).IsUnique().HasFilter("EndedAtUtc IS NULL");
             promotion.Property(p => p.CreatedAtUtc).HasConversion(UtcDateTime);
             promotion.Property(p => p.EndedAtUtc).HasConversion(UtcDateTime);

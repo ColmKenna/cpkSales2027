@@ -34,27 +34,30 @@ public sealed class IndexModel(BuyerClient api) : BuyerPageModel(api)
             ? Account.Locations[0] : Account.Locations.SingleOrDefault(l => l.Id == locationId);
         if (locationId != null && Selected == null)
             return NotFound();
-        Waiting =
-        [
-            .. (await Api.SendAsync<WaitingOrder[]>(HttpContext, "orders/waiting") ?? [])
-                .Where(order => Selected == null || order.LocationId == Selected.Id)
-        ];
-        if (Selected != null)
+        if (Selected == null)
         {
-            if (Search?.Length > 120 || Number is < 1 or > 100000)
-                return BadRequest();
-            string path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
-                $"locations/{Selected.Id}/products", new Dictionary<string, string?>
-                {
-                    ["search"] = Search, ["categoryId"] = CategoryId?.ToString(),
-                    ["all"] = All.ToString(), ["browse"] = Browse.ToString(), ["page"] = Number.ToString()
-                });
-            Catalogue = await Api.SendAsync<BuyerCatalogue>(HttpContext, path);
-            Order = await Api.SendAsync<BuyerOrder>(HttpContext, $"locations/{Selected.Id}/order");
-            if (Catalogue == null || Order == null)
-                return NotFound();
+            Waiting = await Api.SendAsync<WaitingOrder[]>(HttpContext, "orders/waiting") ?? [];
+            return Page();
         }
-        return Page();
+
+        if (Search?.Length > 120 || Number is < 1 or > 100000)
+            return BadRequest();
+        string path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+            $"locations/{Selected.Id}/products", new Dictionary<string, string?>
+            {
+                ["search"] = Search, ["categoryId"] = CategoryId?.ToString(),
+                ["all"] = All.ToString(), ["browse"] = Browse.ToString(), ["page"] = Number.ToString()
+            });
+
+        var pending = Api.SendAsync<WaitingOrder[]>(HttpContext, "orders/waiting");
+        var catalogue = Api.SendAsync<BuyerCatalogue>(HttpContext, path);
+        var order = Api.SendAsync<BuyerOrder>(HttpContext, $"locations/{Selected.Id}/order");
+        await Task.WhenAll(pending, catalogue, order);
+
+        Waiting = [.. (await pending ?? []).Where(item => item.LocationId == Selected.Id)];
+        Catalogue = await catalogue;
+        Order = await order;
+        return Catalogue == null || Order == null ? NotFound() : Page();
     }
 
     public async Task<IActionResult> OnPostSetAsync(int locationId, Guid productId, string? quantity, string? unit) =>

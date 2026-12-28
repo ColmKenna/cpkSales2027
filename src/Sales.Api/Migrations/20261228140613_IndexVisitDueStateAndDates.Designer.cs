@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228084526_CoverRepOwnedLocations")]
-partial class _20261228084526_CoverRepOwnedLocations
+[Migration("20261228140613_IndexVisitDueStateAndDates")]
+partial class _20261228140613_IndexVisitDueStateAndDates
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -761,10 +761,7 @@ partial class _20261228084526_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -1023,16 +1020,14 @@ partial class _20261228084526_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -3501,6 +3496,10 @@ partial class _20261228084526_CoverRepOwnedLocations
                 b.HasIndex("LocationId", "StartsOn")
                     .IsUnique()
                     .HasFilter("IsOneOff = 0");
+
+                b.HasIndex("State", "EndsOn", "LocationId");
+
+                b.HasIndex("State", "ScheduledOn", "LocationId");
 
                 b.ToTable("VisitDues");
             });

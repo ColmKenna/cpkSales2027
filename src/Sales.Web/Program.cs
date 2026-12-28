@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Duende.AccessTokenManagement.OpenIdConnect;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
@@ -7,6 +8,23 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.AddStaticAssetCompression();
 builder.AddOidcClientAuthentication("sales-web", "Sales.Web.Auth");
+
+// A failed invitation acceptance can issue two API requests. Limit submissions before
+// they reach the shared API quota, without charging customers for loading the form.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("customer-login", http => HttpMethods.IsPost(http.Request.Method)
+        ? RateLimitPartition.GetSlidingWindowLimiter(
+            http.Connection.RemoteIpAddress?.ToString() ?? "local",
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 24,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 6
+            })
+        : RateLimitPartition.GetNoLimiter("read"));
+});
 
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<ApiInfoCache>();
@@ -64,6 +82,7 @@ app.UseHttpsRedirection();
 app.UseCompressedStaticAssets();
 
 app.UseRouting();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

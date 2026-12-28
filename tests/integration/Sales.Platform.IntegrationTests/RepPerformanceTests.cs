@@ -205,8 +205,6 @@ public sealed class RepPerformanceTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains(note, heldQueue);
     }
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private static LocationOrder MakeAccepted(
         int locationId, string capturedBy, string attributedTo, Guid productId, decimal qty, DateTimeOffset at, DespatchProgress despatched) =>
         new()

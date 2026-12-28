@@ -101,6 +101,23 @@ public sealed class MemoryCurrentRolesCacheTests : IDisposable
         Assert.Equal(1, user2Calls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_KeepNewerEntry_When_AnOlderFetchCompletesAfterInvalidation(bool userExisted)
+    {
+        var pending = new TaskCompletionSource<CurrentRolesSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ValueTask<CurrentRolesSnapshot?> oldRead = _cache.GetOrFetchAsync("user-1", _ => pending.Task);
+        _cache.InvalidateUser("user-1");
+        var current = new CurrentRolesSnapshot("user-1", "User", null, true, null, []);
+        await _cache.GetOrFetchAsync("user-1", _ => Task.FromResult<CurrentRolesSnapshot?>(current));
+
+        pending.SetResult(userExisted ? current with { Roles = ["Manager"] } : null);
+        await oldRead;
+
+        Assert.Same(current, await _cache.GetOrFetchAsync("user-1", _ => throw new InvalidOperationException()));
+    }
+
     [Fact]
     public async Task Should_EvictAllUsersAndNotCacheInFlightStaleFetch_When_InvalidateAllIsCalled()
     {

@@ -54,7 +54,7 @@ internal static class StockAllocationEndpoints
     {
         if (request.Entries is { } entries &&
             entries.Any(e => e.Quantity < 0m || e.Quantity > StockLimits.MaxOnHand || !Quantities.IsPrecise(e.Quantity)))
-            return Problem(nameof(PreviewReleaseRequest.Entries),
+            return ValidationProblems.SingleField(nameof(PreviewReleaseRequest.Entries),
                 $"Each quantity must be between 0 and {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
 
         return await store.PreviewReleaseAsync(
@@ -75,11 +75,12 @@ internal static class StockAllocationEndpoints
         CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
-            return Problem(nameof(ConfirmReleaseRequest.SubmissionId), "Give the release a submission id.");
+            return ValidationProblems.SingleField(
+                nameof(ConfirmReleaseRequest.SubmissionId), "Give the release a submission id.");
 
         if (request.Entries is { } entries &&
             entries.Any(e => e.Quantity < 0m || e.Quantity > StockLimits.MaxOnHand || !Quantities.IsPrecise(e.Quantity)))
-            return Problem(nameof(ConfirmReleaseRequest.Entries),
+            return ValidationProblems.SingleField(nameof(ConfirmReleaseRequest.Entries),
                 $"Each quantity must be between 0 and {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
 
         ReleaseAllocationResult result = await store.ReleaseAsync(
@@ -97,7 +98,8 @@ internal static class StockAllocationEndpoints
             ReleaseAllocationStatus.Blocked => Results.Ok(
                 new ReleaseOutcome(false, null, 0m, result.Preview)),
             ReleaseAllocationStatus.NotFound => Results.NotFound(),
-            _ => Problem(nameof(ConfirmReleaseRequest.Entries), "Enter a whole number for a product sold as Each.")
+            _ => ValidationProblems.SingleField(
+                nameof(ConfirmReleaseRequest.Entries), "Enter a whole number for a product sold as Each.")
         };
     }
 
@@ -120,7 +122,7 @@ internal static class StockAllocationEndpoints
     {
         if (request.Entries is { } entries &&
             entries.Any(e => e.Quantity < 0m || e.Quantity > StockLimits.MaxOnHand || !Quantities.IsPrecise(e.Quantity)))
-            return Problem(nameof(SaveDraftRequest.Entries),
+            return ValidationProblems.SingleField(nameof(SaveDraftRequest.Entries),
                 $"Each quantity must be between 0 and {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
 
         SaveDraftResult result = await store.SaveDraftAsync(
@@ -133,7 +135,8 @@ internal static class StockAllocationEndpoints
         {
             SaveDraftStatus.Saved => Results.Ok(result.Draft),
             SaveDraftStatus.NotFound => Results.NotFound(),
-            _ => Problem(nameof(SaveDraftRequest.Entries), result.ErrorMessage ?? "Invalid draft quantities.")
+            _ => ValidationProblems.SingleField(
+                nameof(SaveDraftRequest.Entries), result.ErrorMessage ?? "Invalid draft quantities.")
         };
     }
 
@@ -165,7 +168,7 @@ internal static class StockAllocationEndpoints
     {
         if (request.OnHand is not { } onHand || onHand < 0m || onHand > StockLimits.MaxOnHand ||
             !Quantities.IsPrecise(onHand))
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(SetOnHandRequest.OnHand),
                 $"Enter a quantity from 0 to {StockLimits.MaxOnHand:0} with up to {Quantities.MaxDecimals} decimal places.");
 
@@ -175,7 +178,8 @@ internal static class StockAllocationEndpoints
         {
             SetOnHandStatus.Saved => Results.Ok(result.Stock),
             SetOnHandStatus.NotFound => Results.NotFound(),
-            _ => Problem(nameof(SetOnHandRequest.OnHand), "Enter a whole number for a product sold as Each.")
+            _ => ValidationProblems.SingleField(
+                nameof(SetOnHandRequest.OnHand), "Enter a whole number for a product sold as Each.")
         };
     }
 
@@ -188,15 +192,15 @@ internal static class StockAllocationEndpoints
     {
         if (request.Quantity is not { } quantity || quantity <= 0m || quantity > StockLimits.MaxIncomingQuantity ||
             !Quantities.IsPrecise(quantity))
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(AddIncomingRequest.Quantity),
                 $"Enter a quantity above 0 up to {StockLimits.MaxIncomingQuantity:0} with up to {Quantities.MaxDecimals} decimal places.");
 
         if (request.ExpectedOn is not { } expectedOn)
-            return Problem(nameof(AddIncomingRequest.ExpectedOn), "Choose the expected arrival date.");
+            return ValidationProblems.SingleField(nameof(AddIncomingRequest.ExpectedOn), "Choose the expected arrival date.");
 
         if (request.Note is not null && request.Note.Trim().Length > StockLimits.MaxIncomingNoteLength)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(AddIncomingRequest.Note),
                 $"Enter a note of up to {StockLimits.MaxIncomingNoteLength} characters.");
 
@@ -206,7 +210,8 @@ internal static class StockAllocationEndpoints
         {
             AddIncomingStatus.Saved => Results.Ok(result.Delivery),
             AddIncomingStatus.NotFound => Results.NotFound(),
-            _ => Problem(nameof(AddIncomingRequest.Quantity), "Enter a whole number for a product sold as Each.")
+            _ => ValidationProblems.SingleField(
+                nameof(AddIncomingRequest.Quantity), "Enter a whole number for a product sold as Each.")
         };
     }
 
@@ -215,7 +220,4 @@ internal static class StockAllocationEndpoints
         await store.RemoveIncomingAsync(productId, incomingId, cancellationToken)
             ? Results.Ok(new RemovedIncoming(incomingId))
             : Results.NotFound();
-
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

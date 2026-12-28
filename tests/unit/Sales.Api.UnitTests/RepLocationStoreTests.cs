@@ -357,12 +357,7 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     private async Task AssignAsync(PlaceKey place, string repId)
     {
         _clock.Advance(TimeSpan.FromDays(1));
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place,
-            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null));
     }
 
     private async Task<int> AddContactAsync(

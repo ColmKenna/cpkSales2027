@@ -70,36 +70,18 @@ internal sealed class ProductListStore(OrderingDbContext db)
         return await FindAsync(kind, entryId, cancellationToken);
     }
 
-    public async Task<DeleteListEntryResult> DeleteAsync(
-        ProductListKind kind, int entryId, CancellationToken cancellationToken = default)
-    {
-        // A product's links that this context still tracks would fail here, before the foreign keys can decide.
-        db.ChangeTracker.Clear();
-        ProductListEntry? entry = await Entries(kind).SingleOrDefaultAsync(e => e.Id == entryId, cancellationToken);
-        if (entry is null)
-            return new DeleteListEntryResult(DeleteListEntryStatus.NotFound);
-
-        db.Remove(entry);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return new DeleteListEntryResult(
-                DeleteListEntryStatus.Deleted, new ProductListSummary(entry.Id, entry.Name, entry.IsArchived, 0));
-        }
-        catch (DbUpdateException exception)
-        {
-            db.ChangeTracker.Clear();
-            if (exception is DbUpdateConcurrencyException)
-                return new DeleteListEntryResult(DeleteListEntryStatus.NotFound);
-
-            // The foreign keys decide, so a product or Specialist that starts using the entry at the same moment is not missed.
-            if (await FindAsync(kind, entryId, cancellationToken) is { ProductCount: > 0 } ||
+    public Task<DeleteListEntryResult> DeleteAsync(
+        ProductListKind kind, int entryId, CancellationToken cancellationToken = default) =>
+        db.DeleteIfUnusedAsync(
+            Entries(kind).Where(e => e.Id == entryId),
+            async () => await FindAsync(kind, entryId, cancellationToken) is { ProductCount: > 0 } ||
                 (kind == ProductListKind.Brands &&
-                 await db.SpecialistScopeGroups.AnyAsync(group => group.BrandId == entryId, cancellationToken)))
-                return new DeleteListEntryResult(DeleteListEntryStatus.InUse);
-            throw;
-        }
-    }
+                 await db.SpecialistScopeGroups.AnyAsync(group => group.BrandId == entryId, cancellationToken)),
+            entry => new DeleteListEntryResult(DeleteListEntryStatus.Deleted,
+                new ProductListSummary(entry.Id, entry.Name, entry.IsArchived, 0)),
+            new DeleteListEntryResult(DeleteListEntryStatus.NotFound),
+            new DeleteListEntryResult(DeleteListEntryStatus.InUse),
+            cancellationToken);
 
     private Task<ProductListSummary?> FindAsync(
         ProductListKind kind, int entryId, CancellationToken cancellationToken) =>

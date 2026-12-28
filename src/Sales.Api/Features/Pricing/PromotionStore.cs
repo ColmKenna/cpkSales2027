@@ -249,22 +249,37 @@ internal sealed class PromotionStore(OrderingDbContext db, TimeProvider timeProv
     }
 
     /// <summary>Finds the ids on a page of ended promotions, last to end first.</summary>
-    // When one ended is in either of two columns, so this sorts those of all of them here. They are few and small.
     private async Task<(int[] Ids, int? Next)> ReadEndedPageAsync(
         DateOnly today, int? after, CancellationToken cancellationToken)
     {
-        var ended = await db.Promotions
-            .Where(p => p.EndedAtUtc != null || p.EndsOn < today)
-            .Select(p => new { p.Id, p.EndedAtUtc, p.EndsOn })
-            .ToListAsync(cancellationToken);
-        List<int> ids =
-        [
-            .. ended.OrderByDescending(p => EndOf(p.EndedAtUtc, p.EndsOn)).ThenByDescending(p => p.Id).Select(p => p.Id)
-        ];
+        // Read at most a page plus one from each index. Merge in Irish time so a scheduled end
+        // is exactly midnight after its last day, even across a clock change.
+        const int take = CursorPagination.DefaultPageLimit + 1;
+        IQueryable<Promotion> stopped = db.Promotions.Where(p => p.EndedAtUtc != null);
+        IQueryable<Promotion> expired = db.Promotions.Where(p => p.EndedAtUtc == null && p.EndsOn < today);
+        if (after is { } id)
+        {
+            var cursor = await db.Promotions.Where(p => p.Id == id && (p.EndedAtUtc != null || p.EndsOn < today))
+                .Select(p => new { p.EndedAtUtc, p.EndsOn })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (cursor is not null)
+            {
+                DateTimeOffset moment = EndOf(cursor.EndedAtUtc, cursor.EndsOn);
+                DateOnly day = BusinessCalendar.DayOf(moment);
+                DateOnly last = day.AddDays(-1);
+                bool afterMidnight = moment > BusinessCalendar.StartOf(day);
+                stopped = stopped.Where(p => p.EndedAtUtc < moment || (p.EndedAtUtc == moment && p.Id < id));
+                expired = expired.Where(p => p.EndsOn < last || (p.EndsOn == last && (afterMidnight || p.Id < id)));
+            }
+        }
 
-        // An id that is not in the list, which no link has, starts at the first page.
-        int start = after is { } last ? ids.IndexOf(last) + 1 : 0;
-        List<int> page = [.. ids.Skip(start).Take(CursorPagination.DefaultPageLimit + 1)];
+        var early = await stopped.OrderByDescending(p => p.EndedAtUtc).ThenByDescending(p => p.Id)
+            .Select(p => new { p.Id, p.EndedAtUtc, p.EndsOn }).Take(take).ToListAsync(cancellationToken);
+        var scheduled = await expired.OrderByDescending(p => p.EndsOn).ThenByDescending(p => p.Id)
+            .Select(p => new { p.Id, p.EndedAtUtc, p.EndsOn }).Take(take).ToListAsync(cancellationToken);
+        List<int> page = [.. early.Concat(scheduled)
+            .OrderByDescending(p => EndOf(p.EndedAtUtc, p.EndsOn)).ThenByDescending(p => p.Id)
+            .Take(take).Select(p => p.Id)];
         return CursorPagination.TrimLookahead(page, CursorPagination.DefaultPageLimit) ? ([.. page], page[^1]) : ([.. page], null);
     }
 

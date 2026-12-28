@@ -533,6 +533,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 /* The script opens it as a modal. Without the script it still floats above the page. */
 .popover {
+    overflow-wrap: anywhere;
     overflow-y: auto;
     max-height: calc(100% - 2rem);
     position: fixed;
@@ -546,6 +547,16 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-radius: 8px;
     color: var(--text);
     box-shadow: 0 1rem 3rem rgb(19 47 52 / 35%);
+}
+
+.popover .products li > * {
+    min-width: 0;
+    max-width: 100%;
+}
+
+button[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: .7;
 }
 
 .popover::backdrop {
@@ -1545,6 +1556,13 @@ a[href^="tel:"] {
     top: 0;
     z-index: 3;
     margin-top: 1rem;
+}
+
+/* Notices can wrap to several lines or contain a whole list of conflicts. Let them
+   scroll with the page during keyboard navigation, whatever their current height. */
+body:has(:focus-visible) .planner-message,
+body:has(:focus-visible) .branch-quantities > .branch-summary {
+    position: static;
 }
 
 /* The colour and the letters of a day, in the week and on the map. */

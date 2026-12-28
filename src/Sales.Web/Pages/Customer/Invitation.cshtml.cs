@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Customer;
 
+[EnableRateLimiting("customer-login")]
 public sealed class InvitationModel(BuyerClient api) : PageModel
 {
     [BindProperty] public string? Code { get; set; }

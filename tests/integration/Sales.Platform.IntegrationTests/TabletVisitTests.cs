@@ -101,8 +101,6 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
 
     private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private async Task<CapturedMove> MoveAsync(RepSnapshot day, int location, DateOnly to)
     {
         MoveBook book = new(

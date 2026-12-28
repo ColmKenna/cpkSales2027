@@ -19,7 +19,7 @@
     <div class="field">
         <label for="all-quantity">Quantity for every branch@(Units.LabelSuffix(measure.Unit))</label>
         <input id="all-quantity" name="AllQuantity" value="@Model.Form.ForAll" type="text" inputmode="@Units.InputMode(measure.Unit)"
-               autocomplete="off" autofocus aria-describedby="@(rule)all-quantity-error" />
+               autocomplete="off" autofocus asp-error-key="AllQuantity" aria-describedby="@(rule)all-quantity-error" />
         @if (!measure.IsEach)
         {
             <span id="quantity-rule" class="source">Sold @measure.RuleText</span>
@@ -44,7 +44,7 @@
                 </div>
                 <input type="hidden" name="Entries[@index].BranchId" value="@branch.Id" />
                 <input id="@name" class="branch-quantity" name="Entries[@index].Quantity" value="@Model.Form.EntryFor(branch.Id)" type="text" inputmode="@Units.InputMode(measure.Unit)"
-                       autocomplete="off" placeholder="@(string.IsNullOrWhiteSpace(Model.Form.ForAll) ? "Same" : Model.Form.ForAll)" aria-describedby="@(rule)@name-error" />
+                       autocomplete="off" placeholder="@(string.IsNullOrWhiteSpace(Model.Form.ForAll) ? "Same" : Model.Form.ForAll)" asp-error-key="@name" aria-describedby="@(rule)@name-error" />
                 <span id="@name-error" class="branch-error">@Html.ValidationMessage(name)</span>
             </li>
             index++;

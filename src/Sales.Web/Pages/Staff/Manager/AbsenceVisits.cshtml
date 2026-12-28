@@ -60,7 +60,7 @@ else
             <div class="form-row">
                 <div class="field">
                     <label for="all-decision">What happens</label>
-                    <select id="all-decision" name="Decision" required aria-describedby="@(allFailed ? "all-problem" : null)">
+                    <select id="all-decision" name="Decision" required aria-invalid="@(allFailed && Model.ProblemField == nameof(Model.Decision) ? "true" : null)" aria-describedby="@(allFailed && Model.ProblemField == nameof(Model.Decision) ? "all-problem" : null)">
                         <option value="">Choose</option>
                         @foreach (string choice in new[] { "Extend", "Keep", "Cover" })
                         {
@@ -71,7 +71,7 @@ else
                 </div>
                 <div class="field cover-only">
                     <label for="all-rep">Covering rep</label>
-                    <select id="all-rep" name="CoveringRepId" aria-describedby="@(allFailed ? "all-problem" : null)">
+                    <select id="all-rep" name="CoveringRepId" aria-invalid="@(allFailed && Model.ProblemField == nameof(Model.CoveringRepId) ? "true" : null)" aria-describedby="@(allFailed && Model.ProblemField == nameof(Model.CoveringRepId) ? "all-problem" : null)">
                         <option value="">Choose a rep</option>
                         @foreach (CoveringRepDto rep in Model.Data.Reps)
                         {
@@ -137,7 +137,7 @@ else
                         <div class="form-row">
                             <div class="field">
                                 <label for="decision-@visit.Id">What happens<span class="sr-only"> at @visit.Location.FullName</span></label>
-                                <select id="decision-@visit.Id" name="Decision" required aria-describedby="@describedBy">
+                                <select id="decision-@visit.Id" name="Decision" required aria-invalid="@(failed && Model.ProblemField == nameof(Model.Decision) ? "true" : null)" aria-describedby="@(failed && Model.ProblemField == nameof(Model.Decision) ? describedBy : null)">
                                     <option value="">Choose</option>
                                     @foreach (string choice in new[] { "Extend", "Keep", "Cover" })
                                     {
@@ -147,11 +147,11 @@ else
                             </div>
                             <div class="field extend-only">
                                 <label for="extend-@visit.Id">New due date</label>
-                                <input id="extend-@visit.Id" name="ExtendTo" type="date" value="@Iso(extendTo)" aria-describedby="@describedBy" />
+                                <input id="extend-@visit.Id" name="ExtendTo" type="date" value="@Iso(extendTo)" aria-invalid="@(failed && Model.ProblemField == nameof(Model.ExtendTo) ? "true" : null)" aria-describedby="@(failed && Model.ProblemField == nameof(Model.ExtendTo) ? describedBy : null)" />
                             </div>
                             <div class="field cover-only">
                                 <label for="cover-@visit.Id">Covering rep</label>
-                                <select id="cover-@visit.Id" name="CoveringRepId" aria-describedby="@describedBy">
+                                <select id="cover-@visit.Id" name="CoveringRepId" aria-invalid="@(failed && Model.ProblemField == nameof(Model.CoveringRepId) ? "true" : null)" aria-describedby="@(failed && Model.ProblemField == nameof(Model.CoveringRepId) ? describedBy : null)">
                                     <option value="">Choose a rep</option>
                                     @foreach (CoveringRepDto rep in Model.Data.Reps)
                                     {

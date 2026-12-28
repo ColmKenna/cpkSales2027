@@ -135,7 +135,7 @@
             <div class="field">
                 <label asp-for="HoldNote">Internal hold note</label>
                 <input asp-for="HoldNote" type="text" required autocomplete="off" maxlength="@CallLimits.MaxHoldNoteLength"
-                       aria-describedby="hold-note-hint hold-note-error" />
+                       asp-error-key="HoldNote" aria-describedby="hold-note-hint hold-note-error" />
                 <small id="hold-note-hint">Hidden from reps and customers, e.g. "Credit limit query".</small>
                 <span id="hold-note-error" asp-validation-for="HoldNote"></span>
             </div>
@@ -146,7 +146,7 @@
             <div class="field">
                 <label asp-for="RejectionReason">Rejection reason</label>
                 <input asp-for="RejectionReason" type="text" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
-                       aria-describedby="reject-reason-hint reject-reason-error" />
+                       asp-error-key="RejectionReason" aria-describedby="reject-reason-hint reject-reason-error" />
                 <small id="reject-reason-hint">Shown to the rep and customer.</small>
                 <span id="reject-reason-error" asp-validation-for="RejectionReason"></span>
             </div>
@@ -169,7 +169,7 @@ else if (order.State == "Held")
             <div class="field">
                 <label asp-for="RejectionReason">Rejection reason</label>
                 <input asp-for="RejectionReason" type="text" required autocomplete="off" maxlength="@CallLimits.MaxRejectionReasonLength"
-                       aria-describedby="reject-reason-hint reject-reason-error" />
+                       asp-error-key="RejectionReason" aria-describedby="reject-reason-hint reject-reason-error" />
                 <small id="reject-reason-hint">Shown to the rep and customer.</small>
                 <span id="reject-reason-error" asp-validation-for="RejectionReason"></span>
             </div>

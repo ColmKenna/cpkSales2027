@@ -25,7 +25,7 @@
 
     private void WriteTickBox(CampaignLocationDto item, string? rep)
     {
-        <label><input type="checkbox" name="LocationIds" value="@item.Location.Id" checked="@Model.LocationIds.Contains(item.Location.Id)" />
+        <label><input type="checkbox" name="LocationIds" aria-invalid="@(ViewData.ModelState[nameof(Model.LocationIds)]?.Errors.Count > 0 ? "true" : null)" aria-describedby="locations-error" value="@item.Location.Id" checked="@Model.LocationIds.Contains(item.Location.Id)" />
             <span>@item.Location.FullName (@item.Customer.Name)@(rep is null ? null : $" · {rep}")@{ WriteClosure(item); }</span></label>
     }
 
@@ -43,7 +43,7 @@
         string? chosen = Model.FindRep(item)?.Id;
         <li>
             @{ WriteTickBox(item, null); }
-            <select name="RepIds[@item.Location.Id]" aria-label="Who visits @item.Location.FullName">
+            <select name="RepIds[@item.Location.Id]" asp-error-key="RepIds" aria-describedby="several-error" aria-label="Who visits @item.Location.FullName">
                 @if (item.NeedsChoice)
                 {
                     <option value="">Choose who visits</option>
@@ -252,7 +252,7 @@ else if (!ViewData.ModelState.IsValid)
             <div class="form-row">
                 <div class="field">
                     <label for="starts-on">First day of the Due Window</label>
-                    <input id="starts-on" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" min="@Iso(choices.Today)" aria-describedby="window-error" />
+                    <input id="starts-on" name="StartsOn" asp-error-key="EndsOn" type="date" required value="@Iso(Model.StartsOn)" min="@Iso(choices.Today)" aria-describedby="window-error" />
                 </div>
                 <div class="field">
                     <label for="ends-on">Last day, when the visits are due</label>
@@ -289,7 +289,7 @@ else if (!ViewData.ModelState.IsValid)
                     {
                         NewCampaignModel.OutcomeInput? outcome = Model.Outcomes.ElementAtOrDefault(i);
                         <li>
-                            <input name="Outcomes[@i].Name" value="@outcome?.Name" autocomplete="off" maxlength="@CampaignRules.MaxOutcomeLength" aria-label="Outcome @(i + 1)" />
+                            <input name="Outcomes[@i].Name" asp-error-key="Outcomes" aria-describedby="outcomes-error" value="@outcome?.Name" autocomplete="off" maxlength="@CampaignRules.MaxOutcomeLength" aria-label="Outcome @(i + 1)" />
                             <label><input type="checkbox" name="Outcomes[@i].Completes" value="true" checked="@(outcome?.Completes == true)" /> Completes the visit<span class="sr-only">: outcome @(i + 1)</span></label>
                         </li>
                     }

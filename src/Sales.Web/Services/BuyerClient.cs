@@ -28,9 +28,10 @@ public sealed class BuyerClient(HttpClient client)
             request.Content = JsonContent.Create(body);
         if (context.Request.Cookies[Cookie] is { Length: 64 } secret && secret.All(char.IsAsciiHexDigit))
             request.Headers.Add("X-Customer-Session", secret);
-        using var response = await client.SendAsync(request, context.RequestAborted);
+        CancellationToken token = context.RequestAborted;
+        using var response = await client.SendAsync(request, token);
         return new BuyerReply<T>(
-            response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<T>(context.RequestAborted) : null,
+            response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<T>(token) : null,
             response.StatusCode);
     }
 

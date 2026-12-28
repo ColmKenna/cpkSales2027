@@ -242,12 +242,7 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
     private async Task AssignAsync(int location, string repId)
     {
         var place = new PlaceKey(CoverageLevel.Location, location);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place,
-            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null));
     }
 
     private async Task<int> AddCallAsync(DateTimeOffset? at = null)

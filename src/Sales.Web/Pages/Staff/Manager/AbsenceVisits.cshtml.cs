@@ -29,6 +29,14 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The visit that <see cref="Problem" /> is about, or null when it is about all of them.</summary>
     public int? ProblemVisitId { get; private set; }
 
+    public string? ProblemField => Decision switch
+    {
+        "Extend" when ProblemVisitId is not null => nameof(ExtendTo),
+        "Cover" => nameof(CoveringRepId),
+        "Extend" or "Keep" => null,
+        _ => nameof(Decision)
+    };
+
     /// <summary>Why nothing was saved, when the absence is not the one that the manager saw.</summary>
     public string? ChangedMessage { get; private set; }
 
@@ -61,8 +69,6 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
         if (VisitIds.Length == 0 || seenStart is not { } start || seenEnd is not { } end)
             return BadRequest();
 
-        // The form shows its own message, so what could not be read counts as missing.
-        ModelState.Clear();
         string? missing = Decision switch
         {
             "Extend" when visitId is not null && ExtendTo is null => "Enter the new due date.",

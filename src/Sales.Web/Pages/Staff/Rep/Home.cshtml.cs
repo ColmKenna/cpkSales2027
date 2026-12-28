@@ -39,12 +39,16 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<RepHomeDto> result = await ReadAccessAsync(api.GetRepHomeAsync(cancellationToken));
+        var home = api.GetRepHomeAsync(cancellationToken);
+        var invitations = access.RequestsAsync(false, cancellationToken);
+        await Task.WhenAll(home, invitations);
+
+        var result = RecordAccess(await home);
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Home = result.Value;
-        var requests = await ReadAccessAsync(access.RequestsAsync(false, cancellationToken));
+        var requests = RecordAccess(await invitations);
         if (requests.Value == null)
             return StaffAccessFilter.Failure(requests.StatusCode);
         Requests = [.. requests.Value.OrderBy(request => request.IsAwaiting)];

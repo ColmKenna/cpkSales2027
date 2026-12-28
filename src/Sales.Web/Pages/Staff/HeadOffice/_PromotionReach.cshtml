@@ -24,7 +24,7 @@
     <div class="options">
         @foreach (TierChoiceDto tier in choices.PriceTiers)
         {
-            <label><input type="checkbox" name="Reach.TierIds" value="@tier.Id" checked="@form.TierIds.Contains(tier.Id)" /> @tier.Name</label>
+            <label><input type="checkbox" name="Reach.TierIds" asp-error-key="Reach.TierIds" aria-describedby="reach-tiers-error" value="@tier.Id" checked="@form.TierIds.Contains(tier.Id)" /> @tier.Name</label>
         }
     </div>
     <span id="reach-tiers-help" class="source">A Customer needs only one of them. Customers that get the Price Tier later are included too.</span>
@@ -44,11 +44,11 @@
         <div class="options">
             @foreach (CustomerDto customer in choices.Chosen)
             {
-                <label><input type="checkbox" name="Reach.CustomerIds" value="@customer.Id" checked /> @customer.Name</label>
+                <label><input type="checkbox" name="Reach.CustomerIds" asp-error-key="Reach.CustomerIds" aria-describedby="reach-customers-error" value="@customer.Id" checked /> @customer.Name</label>
             }
             @foreach (CustomerDto customer in choices.Found)
             {
-                <label><input type="checkbox" name="Reach.CustomerIds" value="@customer.Id" /> @customer.Name</label>
+                <label><input type="checkbox" name="Reach.CustomerIds" asp-error-key="Reach.CustomerIds" aria-describedby="reach-customers-error" value="@customer.Id" /> @customer.Name</label>
             }
         </div>
         @if (choices.HasMore)
