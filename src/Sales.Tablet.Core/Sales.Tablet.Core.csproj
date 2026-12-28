@@ -18,6 +18,13 @@
         <Compile Include="..\Shared\CallModels.cs" Link="Shared\CallModels.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
+        <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
+        <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />
+        <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
+        <Compile Include="..\Shared\PriceStart.cs" Link="Shared\PriceStart.cs" />
+        <Compile Include="..\Shared\PromotionModels.cs" Link="Shared\PromotionModels.cs" />
+        <Compile Include="..\Shared\RepProductDto.cs" Link="Shared\RepProductDto.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
         <Compile Include="..\Shared\SearchWords.cs" Link="Shared\SearchWords.cs" />
@@ -25,6 +32,18 @@
         <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
         <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />
+        <!-- The server's own rules for prices and offers, so that both always work out the same. -->
+        <Compile Include="..\Sales.Api\Features\Catalog\ProductAvailability.cs" Link="Rules\ProductAvailability.cs" />
+        <Compile Include="..\Sales.Api\Features\Catalog\ProductMeasure.cs" Link="Rules\ProductMeasure.cs" />
+        <Compile Include="..\Sales.Api\Features\Catalog\UnitOfMeasure.cs" Link="Rules\UnitOfMeasure.cs" />
+        <Compile Include="..\Sales.Api\Features\Pricing\CustomerPrice.cs" Link="Rules\CustomerPrice.cs" />
+        <Compile Include="..\Sales.Api\Features\Pricing\DiscountAllowance.cs" Link="Rules\DiscountAllowance.cs" />
+        <Compile Include="..\Sales.Api\Features\Pricing\OfferRules.cs" Link="Rules\OfferRules.cs" />
+        <Compile Include="..\Sales.Api\Features\Pricing\PriceStep.cs" Link="Rules\PriceStep.cs" />
+        <Compile Include="..\Sales.Api\Features\Pricing\TierPricing.cs" Link="Rules\TierPricing.cs" />
+        <Compile Include="..\Sales.Api\Features\Visits\OfferInput.cs" Link="Rules\OfferInput.cs" />
+        <Compile Include="..\Sales.Api\Features\Visits\OrderOffers.cs" Link="Rules\OrderOffers.cs" />
+        <Compile Include="..\Sales.Api\Features\Visits\RepProduct.cs" Link="Rules\RepProduct.cs" />
         <!-- The tablet looks like the staff website. -->
         <Content Include="..\Sales.Web\wwwroot\css\site.css" Link="wwwroot\css\site.css" />
         <Content Include="..\Sales.Web\wwwroot\css\staff.css" Link="wwwroot\css\staff.css" />

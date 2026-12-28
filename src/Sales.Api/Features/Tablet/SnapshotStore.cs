@@ -18,6 +18,7 @@ internal sealed class SnapshotStore(
     CallStore calls,
     StockSuggestionStore suggestions,
     LocationSetupStore setups,
+    SnapshotPricingStore pricing,
     BusinessCalendar calendar)
 {
     /// <summary>How many calls there are of each location.</summary>
@@ -29,8 +30,9 @@ internal sealed class SnapshotStore(
         DateTimeOffset takenAt = calendar.Now;
         var id = Guid.CreateVersion7(takenAt);
         IReadOnlyList<CountableProduct> countable = await products.ReadCountableAsync(rep.Id, cancellationToken);
-        (IReadOnlyList<SnapshotLocation> assigned, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
-            await ReadLocationsAsync(rep.Id, countable, cancellationToken);
+        (IReadOnlyList<SnapshotLocation> assigned, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels,
+                ILookup<int, int> tiersOf) = await ReadLocationsAsync(rep.Id, countable, cancellationToken);
+        int[] customerIds = [.. assigned.Select(location => location.CustomerId).Distinct()];
         var content = new SnapshotContent(
             id,
             BusinessCalendar.ToLocal(takenAt),
@@ -43,7 +45,8 @@ internal sealed class SnapshotStore(
             assigned,
             countable,
             await products.ReadCategoriesAsync(rep.Id, cancellationToken),
-            levels);
+            levels,
+            await pricing.ReadAsync(rep.Id, customerIds, tiersOf, countable, cancellationToken));
 
         db.RepSnapshots.Add(new RepSnapshot
         {
@@ -56,8 +59,8 @@ internal sealed class SnapshotStore(
         return content;
     }
 
-    private async Task<(IReadOnlyList<SnapshotLocation>, IReadOnlyList<IReadOnlyList<LowStockLevel>>)> ReadLocationsAsync(
-        string repId, IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<SnapshotLocation>, IReadOnlyList<IReadOnlyList<LowStockLevel>>, ILookup<int, int>)>
+        ReadLocationsAsync(string repId, IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
     {
         DateOnly today = calendar.Today;
         IQueryable<Location> assigned = locations.SearchableBy(repId);
@@ -67,6 +70,7 @@ internal sealed class SnapshotStore(
             .Select(l => new
             {
                 l.Id,
+                l.CustomerId,
                 Town = new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                 MainContact = l.MainContact == null
                     ? null
@@ -108,6 +112,8 @@ internal sealed class SnapshotStore(
         ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
             await ReadLowStockLevelsAsync(ids, [.. countable.Select(product => product.Id)], cancellationToken);
+        ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
+            [.. details.Values.Select(location => location.CustomerId).Distinct()], cancellationToken);
         return (
         [
             .. matches.Select(match => new SnapshotLocation(
@@ -120,8 +126,10 @@ internal sealed class SnapshotStore(
                 suggested[match.Id].LastCheckedAt,
                 suggested[match.Id].Items,
                 levelsOf.TryGetValue(match.Id, out int index) ? index : null,
-                [.. recent[match.Id]]))
-        ], levels);
+                [.. recent[match.Id]],
+                details[match.Id].CustomerId,
+                [.. tiersOf[details[match.Id].CustomerId]]))
+        ], levels, tiersOf);
     }
 
     private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(

@@ -1,4 +1,4 @@
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>How a product is sold, and what the pages call it.</summary>
 /// <param name="Unit">Each, Kilogram, Litre or Metre.</param>

@@ -1,8 +1,5 @@
 namespace Sales.Web.Services;
 
-/// <summary>What one of a Customer's Price Tiers asks for a product. It can be the Base Price, or even more.</summary>
-public sealed record TierCandidateDto(string TierName, decimal Price);
-
 /// <summary>What a product costs a Customer: the lowest of its Base Price and the price in each tier.</summary>
 /// <param name="TierName">The tier that gives the price, or null when it is the Base Price.</param>
 /// <param name="Candidates">What each of the Customer's tiers asks, lowest first.</param>
