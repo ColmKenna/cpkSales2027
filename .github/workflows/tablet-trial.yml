@@ -47,7 +47,7 @@ jobs:
           for u in https://localhost:7201/.well-known/openid-configuration https://localhost:7203; do
             curl --silent --fail --output /dev/null --retry 100 --retry-delay 3 --retry-max-time 300 --retry-all-errors $u; done
           sql=$(docker ps --format '{{.ID}} {{.Image}}' | grep mssql | cut -d' ' -f1)
-          docker exec $sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$password" -d IdentityDb -Q "
+          docker exec $sql /opt/mssql-tools18/bin/sqlcmd -I -b -C -S localhost -U sa -P "$password" -d IdentityDb -Q "
             IF NOT EXISTS (SELECT 1 FROM AspNetRoles WHERE Name='Field Salesperson') INSERT AspNetRoles(Id,Name,NormalizedName) VALUES('fs','Field Salesperson','FIELD SALESPERSON');
             INSERT AspNetUserRoles(UserId,RoleId) SELECT u.Id,r.Id FROM AspNetUsers u, AspNetRoles r WHERE u.UserName='testuser@example.com' AND r.Name='Field Salesperson';"
       - run: dotnet workload install maui-android
