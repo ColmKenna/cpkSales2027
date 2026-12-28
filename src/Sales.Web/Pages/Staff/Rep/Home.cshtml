@@ -23,7 +23,7 @@
     <section class="card">
         <h2>Customer requests</h2>
         <details class="requests" open="@(Model.RenewalMessage != null)">
-            <summary>@Model.RequestsText</summary>
+            <summary>@CustomerRequest.Count(Model.Requests)</summary>
             <ul class="visits" role="list">
                 @foreach (CustomerRequest row in Model.Requests)
                 {

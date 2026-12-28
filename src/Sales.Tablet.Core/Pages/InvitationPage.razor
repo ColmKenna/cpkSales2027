@@ -1,0 +1,30 @@
+@page "/invitations/{Id:guid}"
+@inherits DayView
+
+@if (Day.Invitations.Find(Id) is not { } invitation)
+{
+    <h1 tabindex="-1">Invitation not on this tablet</h1>
+    <p>An invitation stays here for a week after it was sent. <a href="">Home</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <span aria-current="page">@invitation.Title</span>
+    </nav>
+    <h1 tabindex="-1">@invitation.Title</h1>
+    <p>@invitation.Location, @invitation.Place</p>
+    <WorkActions @key="invitation.Id" Work="invitation" />
+    <section class="card">
+        <h2>Details</h2>
+        <p>The customer's last invitation to order online expired, and they asked for a new one. You approved it on @WorkText.Format(invitation.SavedAt ?? invitation.StartedAt).</p>
+        @if (invitation.CanDelete)
+        {
+            <p>Delete this if the customer should not get it.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

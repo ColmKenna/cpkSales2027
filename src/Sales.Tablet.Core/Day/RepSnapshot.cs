@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sales.Api.Features.Directory;
+using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Invitations;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -129,6 +131,7 @@ public sealed record RepSnapshot(
 /// <param name="Usual">What it usually orders of products that it ordered more than once.</param>
 /// <param name="Position">Where it is, or null when nobody has said.</param>
 /// <param name="TownPosition">Where a device should be when it is in the town, or null while Head Office has not said.</param>
+/// <param name="Chain">What a multi-branch order there needs. Null unless it is a Master Location.</param>
 public sealed record SnapshotLocation(
     RepLocationMatchDto Match,
     TownDto Town,
@@ -145,7 +148,8 @@ public sealed record SnapshotLocation(
     SnapshotOrder[] RecentOrders,
     UsualQuantity[] Usual,
     RepPositionDto? Position,
-    PositionDto? TownPosition)
+    PositionDto? TownPosition,
+    SnapshotChain? Chain)
 {
     /// <summary>
     ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
@@ -175,6 +179,16 @@ public sealed record SnapshotLocation(
     internal string SearchText => field ??= $"{Match.Name}\n{Match.Town}\n{Match.Customer}".ToUpperInvariant();
 }
 
+/// <summary>The branches of a Master Location, and what they agreed to stock.</summary>
+/// <param name="Branches">Those that were not closed for good.</param>
+/// <param name="ClosedBranches">How many are left out of Branches.</param>
+/// <param name="AgreedRanges">Oldest first.</param>
+/// <param name="IsOrderStarted">Whether the rep had a multi-branch order there on the website.</param>
+public sealed record SnapshotChain(
+    ChainBranchDto[] Branches, int ClosedBranches, SnapshotRange[] AgreedRanges, bool IsOrderStarted);
+
+public sealed record SnapshotRange(int Id, string Name, Guid[] ProductIds);
+
 /// <param name="Unit">What it is counted and sold in.</param>
 /// <param name="ExpectedBack">Around when it should be back, while it is Temporarily Unavailable and that is known.</param>
 /// <param name="BasePrice">What one cost at the last Sync, before any Price Tier.</param>
@@ -199,6 +213,8 @@ public sealed record SnapshotProduct(
     PriceStepDto[] Breaks)
 {
     internal string SearchText => field ??= $"{Name}\n{Sku}".ToUpperInvariant();
+
+    internal MeasureDto Measure => new(Unit, Minimum, Step);
 
     /// <summary>What to say about a product that is not Active, or null.</summary>
     public string? NoticeText => Availability switch
@@ -254,6 +270,11 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(PositionUpload))]
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
+[JsonSerializable(typeof(CapturedBranchOrder))]
+[JsonSerializable(typeof(BranchOrderUpload))]
+[JsonSerializable(typeof(CapturedInvitation))]
+[JsonSerializable(typeof(InvitationUpload))]
+[JsonSerializable(typeof(RequestList))]
 [JsonSerializable(typeof(SentWork))]
 [JsonSerializable(typeof(ReminderTimes))]
 internal sealed partial class TabletJson : JsonSerializerContext;

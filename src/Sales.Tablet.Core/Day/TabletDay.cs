@@ -1,5 +1,7 @@
 using System.Globalization;
+using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Invitations;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -42,14 +44,23 @@ public sealed class TabletDay(
     ProspectBook prospects,
     PositionBook positions,
     MoveBook moves,
+    BranchOrderBook branchOrders,
+    InvitationBook invitations,
+    RequestLists requests,
     TimeProvider timeProvider)
 {
     // Everything that the rep records here, in the order in which it is sent: the server has to know the Call that an Order
     // was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that completes it.
-    private readonly WorkBook[] _books = [moves, calls, orders, leads, prospects, positions];
+    private readonly WorkBook[] _books =
+        [moves, calls, orders, branchOrders, leads, prospects, positions, invitations];
+
+    // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
+    private readonly SemaphoreSlim _connection = new(1, 1);
+    private bool _isExchangeWaiting;
 
     // The latest ones, because a page asks for them each time that it is drawn.
-    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given, LocationPrices Prices)? _prices;
+    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given,
+        (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices)? _prices;
 
     private static readonly DayMessage WindowPassed = new(
         "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again.",
@@ -104,6 +115,15 @@ public sealed class TabletDay(
 
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
+
+    /// <summary>The multi-branch orders that the rep built here. It is empty while the day is closed.</summary>
+    public BranchOrderBook BranchOrders => branchOrders;
+
+    /// <summary>The invitations that the rep approved here. It is empty while the day is closed.</summary>
+    public InvitationBook Invitations => invitations;
+
+    /// <summary>The customers' requests as the server last gave them, or null while the tablet has none.</summary>
+    public RequestList? Requests { get; private set; }
 
     /// <summary>
     ///     The rep's visits of the week of the last Sync and the next one, with what they moved here since. Null while the
@@ -176,10 +196,12 @@ public sealed class TabletDay(
             return null;
 
         decimal given = orders.GivenSince(snapshot, Today, order);
+        (Guid, decimal)[] taken = orders.TakenSince(snapshot, order);
         if (_prices is not { } known || (known.LocationId, known.Day, known.Given) != (locationId, Today, given) ||
-            known.Snapshot != snapshot)
+            known.Snapshot != snapshot || !known.Taken.SequenceEqual(taken))
             _prices = known =
-                (snapshot, locationId, Today, given, new LocationPrices(snapshot, location, Today, given));
+                (snapshot, locationId, Today, given, taken,
+                    new LocationPrices(snapshot, location, Today, given, taken));
         return known.Prices;
     }
 
@@ -299,6 +321,7 @@ public sealed class TabletDay(
 
         (Progress, Message) = (progress, null);
         Changed?.Invoke();
+        await _connection.WaitAsync();
         try
         {
             await action();
@@ -306,8 +329,83 @@ public sealed class TabletDay(
         finally
         {
             Progress = null;
+            _connection.Release();
             Changed?.Invoke();
         }
+    }
+
+    /// <summary>
+    ///     Sends the invitations that the rep approved, and reads the customers' requests again. The app does this by itself
+    ///     while it is open and has a connection. It never says how it went: what fails is tried again the next time, and
+    ///     the next Sync tells the rep when they have to sign in.
+    /// </summary>
+    public async Task ExchangeAsync()
+    {
+        // The one that waits already will have everything since.
+        if (_isExchangeWaiting)
+            return;
+
+        _isExchangeWaiting = true;
+        await _connection.WaitAsync();
+        _isExchangeWaiting = false;
+        try
+        {
+            // A Sync that waits for this does the same.
+            if (Progress is not null || State != DayState.Open || Session is not { } session || !session.IsOpen(timeProvider.GetUtcNow()))
+                return;
+
+            if ((await signIn.RenewAsync(session)).Session is not { } renewed)
+                return;
+            if (Session != session)
+            {
+                // The rep signed out in the meantime, so nobody may use the new one.
+                if (renewed != session)
+                    await signIn.RevokeAsync(renewed);
+                return;
+            }
+
+            if (renewed != session)
+            {
+                Session = renewed;
+                await sessions.SaveAsync(renewed);
+            }
+
+            foreach (CapturedWork work in invitations.WorkToSend.ToArray())
+            {
+                // A Sync that has begun to wait sends the others.
+                if (Progress is not null || Session != renewed || State != DayState.Open)
+                    return;
+                if (work.State != WorkState.Ready)
+                    continue;
+                work.SentDuring = Snapshot?.Id;
+                if ((await invitations.SendAsync(work, () => uploads.SendAsync(work, renewed.AccessToken))).Status
+                    is UploadStatus.NoConnection or UploadStatus.SignInAgain or UploadStatus.NotAllowed)
+                    return;
+            }
+
+            await ReadRequestsAsync(renewed);
+        }
+        finally
+        {
+            _connection.Release();
+        }
+    }
+
+    /// <summary>Reads the customers' requests again. When that fails, the rep sees the earlier ones.</summary>
+    private async Task ReadRequestsAsync(TabletSession session)
+    {
+        RequestList? list = await requests.DownloadAsync(session.AccessToken) ?? WithoutAnswered(Requests);
+        if (list is null || Session != session || State != DayState.Open)
+            return;
+
+        Requests = list;
+        Changed?.Invoke();
+        await requests.SaveAsync(session.RepId, list);
+
+        // What an invitation was sent for since is answered, also when the server could not say so again.
+        RequestList? WithoutAnswered(RequestList? earlier) => invitations.All
+            .Where(invitation => invitation.State == WorkState.Sent && invitation.SavedAt >= earlier?.ReadAt)
+            .Aggregate(earlier, (left, invitation) => left?.Without(invitation.ContactId));
     }
 
     /// <summary>
@@ -375,6 +473,7 @@ public sealed class TabletDay(
         await DownloadAsync(sent);
         if (State == DayState.SignIn)
             return;
+        await ReadRequestsAsync(Session!);
 
         if (refused.Count > 0)
             Message = Message! with
@@ -508,6 +607,7 @@ public sealed class TabletDay(
         foreach (WorkBook book in _books)
             await book.OpenAsync(session.RepId);
         Snapshot = await files.ReadAsync(session.RepId);
+        Requests = await requests.ReadAsync(session.RepId);
         State = Snapshot is null ? DayState.Download : DayState.Open;
     }
 
@@ -519,6 +619,7 @@ public sealed class TabletDay(
     private async Task CloseAccountAsync(IReadOnlyCollection<CapturedWork> sent)
     {
         files.Delete(Session!.RepId);
+        requests.Delete(Session.RepId);
         ForgetSession();
         await LockAsync(new DayMessage(
             $"{SentText(sent)}This account can't open the reps' work. Ask your manager, or sign in with another account."));
@@ -548,6 +649,6 @@ public sealed class TabletDay(
     {
         foreach (WorkBook book in _books)
             book.Close();
-        (State, Snapshot, _prices) = (DayState.SignIn, null, null);
+        (State, Snapshot, Requests, _prices) = (DayState.SignIn, null, null, null);
     }
 }

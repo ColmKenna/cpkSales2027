@@ -306,8 +306,8 @@ public sealed class SignOutTests : IAsyncLifetime
     /// <summary>Makes the server refuse the session, as when it ended there.</summary>
     private Task EndSessionAsync()
     {
-        _tablet.Clock.Advance(TimeSpan.FromHours(2));
         _tablet.CanRenew = false;
+        _tablet.Clock.Advance(TimeSpan.FromHours(2));
         return Task.CompletedTask;
     }
 

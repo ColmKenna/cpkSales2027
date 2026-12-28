@@ -110,6 +110,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
     public DbSet<RepSnapshot> RepSnapshots => Set<RepSnapshot>();
     public DbSet<VisitMove> VisitMoves => Set<VisitMove>();
+    public DbSet<BranchOrderHandover> BranchOrderHandovers => Set<BranchOrderHandover>();
     public DbSet<ScheduleConflict> ScheduleConflicts => Set<ScheduleConflict>();
     public DbSet<MultiBranchOrder> MultiBranchOrders => Set<MultiBranchOrder>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
@@ -642,6 +643,17 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             snapshot.HasOne(s => s.Rep).WithMany().HasForeignKey(s => s.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(snapshot.Property(s => s.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             snapshot.Property(s => s.TakenAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<BranchOrderHandover>(handover =>
+        {
+            handover.HasOne(h => h.Rep).WithMany().HasForeignKey(h => h.RepId).OnDelete(DeleteBehavior.Restrict);
+            handover.HasOne(h => h.MasterLocation).WithMany().HasForeignKey(h => h.MasterLocationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            handover.HasOne<RepSnapshot>().WithMany().HasForeignKey(h => h.SnapshotId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(handover.Property(h => h.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            handover.Property(h => h.CapturedAtUtc).HasConversion(UtcDateTime);
+            handover.HasIndex(h => new { h.RepId, h.SubmissionId }).IsUnique();
         });
 
         modelBuilder.Entity<VisitMove>(move =>

@@ -1,0 +1,75 @@
+@* The quantities of one product on a multi-branch order: one for every branch, and others for some. *@
+<div class="field">
+    <label for="@AllId">Quantity for every branch@(Units.LabelSuffix(Product.Unit))</label>
+    <input id="@AllId" type="text" inputmode="@Units.InputMode(Product.Unit)" autocomplete="off"
+           aria-describedby="@($"{AllId}-error")" aria-invalid="@(Find(null) is null ? null : "true")"
+           @bind:event="oninput" @bind:get="Line.ForAll" @bind:set="SetForAllAsync" />
+    @if (!Product.Measure.IsEach)
+    {
+        <span class="source">Sold @Product.Measure.RuleText</span>
+    }
+    <span id="@($"{AllId}-error")" class="@(Find(null) is null ? null : "field-validation-error")">@Find(null)</span>
+</div>
+<button type="button" class="btn btn-secondary" aria-expanded="@(_isOpen ? "true" : "false")" aria-label="@($"Adjust branches: {Line.Name}")" @onclick="() => _isOpen = !_isOpen">@(_isOpen ? "Close branches" : "Adjust branches")</button>
+@if (_isOpen || Problems.Any(problem => problem.BranchId is not null))
+{
+    <p>Leave a branch empty to give it the quantity for every branch. Enter 0 to give it none.</p>
+    <ul class="products branch-quantities" role="list">
+        @foreach (ChainBranchDto branch in Branches)
+        {
+            string id = $"{Line.ProductId}-{BranchQuantityForm.KeyFor(branch.Id)}";
+            string? problem = Find(branch.Id);
+            <li @key="branch.Id">
+                <div>
+                    <label for="@id">@branch.Name, @branch.Town</label>
+                    @if (branch.DescribeClosure(Today) is { } closed)
+                    {
+                        <span class="notice">@closed</span>
+                    }
+                </div>
+                <input id="@id" class="branch-quantity" type="text" inputmode="@Units.InputMode(Product.Unit)" autocomplete="off"
+                       placeholder="@(string.IsNullOrWhiteSpace(Line.ForAll) ? "Same" : Line.ForAll)"
+                       aria-describedby="@($"{id}-error")" aria-invalid="@(problem is null ? null : "true")"
+                       @bind:event="oninput" @bind:get="Line.Form.EntryFor(branch.Id)" @bind:set="value => SetOwnAsync(branch.Id, value)" />
+                <span id="@($"{id}-error")" class="branch-error"><span class="@(problem is null ? null : "field-validation-error")">@problem</span></span>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    private bool _isOpen;
+
+    [Parameter, EditorRequired] public BranchOrderLine Line { get; set; } = null!;
+
+    /// <summary>The product as it is sold now.</summary>
+    [Parameter, EditorRequired] public SnapshotProduct Product { get; set; } = null!;
+
+    /// <summary>The branches that the order is for.</summary>
+    [Parameter, EditorRequired] public ChainBranchDto[] Branches { get; set; } = [];
+
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+
+    /// <summary>Raised after each change.</summary>
+    [Parameter, EditorRequired] public EventCallback Changed { get; set; }
+
+    private string AllId => $"all-{Line.ProductId}";
+
+    private List<(int? BranchId, string Text)> Problems =>
+        Line.Form.FindProblems(Product.Measure, [.. Branches.Select(branch => branch.Id)]);
+
+    private string? Find(int? branchId) =>
+        Problems.Where(problem => problem.BranchId == branchId).Select(problem => problem.Text).FirstOrDefault();
+
+    private Task SetForAllAsync(string? quantity)
+    {
+        Line.ForAll = quantity;
+        return Changed.InvokeAsync();
+    }
+
+    private Task SetOwnAsync(int branchId, string? quantity)
+    {
+        Line.SetOwn(branchId, quantity);
+        return Changed.InvokeAsync();
+    }
+}

@@ -76,6 +76,7 @@ internal sealed record SnapshotContent(
 /// <param name="Usual">See <see cref="DraftOrderStore.ReadUsualQuantitiesAsync" />.</param>
 /// <param name="Position">Where it is, or null when nobody has said.</param>
 /// <param name="TownPosition">Where a device should be when it is in the town, or null while Head Office has not said.</param>
+/// <param name="Chain">What a multi-branch order there needs. Null unless it is a Master Location.</param>
 internal sealed record SnapshotLocation(
     RepLocationMatch Match,
     TownSummary Town,
@@ -92,7 +93,22 @@ internal sealed record SnapshotLocation(
     IReadOnlyList<SnapshotOrder> RecentOrders,
     IReadOnlyList<UsualQuantity> Usual,
     RepPosition? Position,
-    GeoPosition? TownPosition);
+    GeoPosition? TownPosition,
+    SnapshotChain? Chain);
+
+/// <summary>The branches of a Master Location, and what they agreed to stock.</summary>
+/// <param name="Branches">Those that are not closed for good, in the order in which they are listed.</param>
+/// <param name="ClosedBranches">How many are left out of Branches.</param>
+/// <param name="AgreedRanges">Oldest first, without archived ones.</param>
+/// <param name="IsOrderStarted">Whether the rep has a multi-branch order there on the website.</param>
+internal sealed record SnapshotChain(
+    IReadOnlyList<ChainBranch> Branches,
+    int ClosedBranches,
+    IReadOnlyList<SnapshotRange> AgreedRanges,
+    bool IsOrderStarted);
+
+/// <param name="ProductIds">Its products that are among the snapshot's.</param>
+internal sealed record SnapshotRange(int Id, string Name, IReadOnlyList<Guid> ProductIds);
 
 /// <param name="At">In the reps' local time.</param>
 /// <param name="RepName">Who recorded it, or null when the reader did.</param>

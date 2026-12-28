@@ -17,6 +17,7 @@ internal static class SnapshotEndpoints
         services.AddScoped<SnapshotStore>();
         services.AddScoped<CapturedOrderStore>();
         services.AddScoped<CapturedMoveStore>();
+        services.AddScoped<BranchOrderHandoverStore>();
         return services;
     }
 

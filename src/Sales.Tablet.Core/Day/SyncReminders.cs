@@ -51,7 +51,8 @@ public sealed class SyncReminders(TabletDay day, ITabletDevice device, TabletSet
     // A Sync doesn't send what is in progress, so that alone is no reason to ask for one.
     private bool IsDue =>
         day.Snapshot is not null && !day.IsEarlierDay &&
-        day.Work.Any(work => work.State is WorkState.Ready or WorkState.Refused);
+        day.Work.Any(work =>
+            !work.GoesByItself && work.State is WorkState.Ready or WorkState.Refused);
 
     /// <summary>The app calls this when it opens the rep's day.</summary>
     public async Task OpenAsync()
@@ -75,7 +76,7 @@ public sealed class SyncReminders(TabletDay day, ITabletDevice device, TabletSet
     /// <summary>The app calls this when the rep saved something for the first time.</summary>
     public async Task CheckAsync(CapturedWork saved)
     {
-        if (HasMadeAllVisits(except: null))
+        if (!saved.GoesByItself && HasMadeAllVisits(except: null))
             await RemindAsync(
                 saved is CapturedCall && !HasMadeAllVisits(saved) ? ReminderReason.LastVisit : ReminderReason.LaterWork);
     }
