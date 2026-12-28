@@ -527,11 +527,6 @@ public sealed class CallStoreTests : IAsyncLifetime
 
     private async Task AssignAsync(PlaceKey place, string repId)
     {
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place,
-            new StaffMember(repId, repId, null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(repId, repId, null));
     }
 }

@@ -55,8 +55,7 @@ internal static class TemporaryClosureEndpoints
     {
         SetClosureStatus.Saved => Results.Ok(request),
         SetClosureStatus.NotFound => Results.NotFound(),
-        SetClosureStatus.NotAllowed => Results.ValidationProblem(
-            new Dictionary<string, string[]> { [nameof(request.Closure)] = [result.Problem!] }),
+        SetClosureStatus.NotAllowed => ValidationProblems.SingleField(nameof(request.Closure), result.Problem!),
         _ => Results.Conflict()
     };
 }

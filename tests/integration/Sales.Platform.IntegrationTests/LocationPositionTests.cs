@@ -11,6 +11,9 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class LocationPositionTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"href=""(/head-office/geography\?regionId=\d+&countyId=\d+)""")]
+    private static partial Regex GeographyLinkPattern();
+
     private const string Question = "Are you at Murphy's Pharmacy now?";
 
     [GeneratedRegex(@"name=""positionId"" value=""(\d+)""")]
@@ -168,8 +171,7 @@ public sealed partial class LocationPositionTests(StaffSite site) : IClassFixtur
         string path = $"/head-office/geography/towns/{await FindTownAsync(location)}";
         using HttpClient browser = site.Browser(site.CreateAccount(["Head Office User"]));
         string html = await ReadAsync(browser, path);
-        string list = await ReadAsync(browser, Regex.Match(
-            html, @"href=""(/head-office/geography\?regionId=\d+&countyId=\d+)""").Groups[1].Value);
+        string list = await ReadAsync(browser, GeographyLinkPattern().Match(html).Groups[1].Value);
         Assert.Contains($@"href=""{path}""", list);
 
         Assert.Contains("Enter the latitude, a comma and the longitude",

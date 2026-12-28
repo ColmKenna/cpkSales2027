@@ -10,13 +10,32 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 namespace Sales.Platform.IntegrationTests;
 
 /// <summary>
-///     Verifies that all seven multi-call staff pages dispatch independent Sales.Api reads concurrently via
+///     Verifies that multi-call staff pages dispatch independent Sales.Api reads concurrently via
 ///     Task.WhenAll (using a rendezvous barrier that times out if calls are awaited sequentially) and preserve
 ///     exact error precedence, redirects, and gating rules.
 /// </summary>
 public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private static readonly TimeSpan BarrierTimeout = TimeSpan.FromSeconds(3);
+
+    [Fact]
+    public async Task Should_LoadRepHomeAndRequestsTogether()
+    {
+        var (rep, _) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        using BarrierScope barrier = ArmBarrier(expectedCount: 2);
+        await ReadAsync(browser, "/rep/home");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+    }
+
+    [Fact]
+    public async Task Should_LoadTeamVisitsCoversAndConflictsTogether()
+    {
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.Manager]));
+        using BarrierScope barrier = ArmBarrier(expectedCount: 3);
+        await ReadAsync(browser, "/manager/visits");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+    }
 
     [Fact]
     public async Task Should_LoadArchiveCategoryInOneParallelWave_When_DestinationAndSearchAreGiven()

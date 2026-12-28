@@ -10,8 +10,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class LinePriceTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class LinePriceTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"<th scope=""row"">([^<]+)</th>\s*<td>([^<]+)</td>\s*<td>([^<]*)</td>")]
+    private static partial Regex BreakdownRowPattern();
+
     [Fact]
     public async Task Should_ListEveryPriceAndMarkTheBest_When_ARepReviewsALine()
     {
@@ -146,7 +149,7 @@ public sealed class LinePriceTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static (string Name, string Price, string Result)[] ReadBreakdown(string html) =>
     [
-        .. Regex.Matches(html, @"<th scope=""row"">([^<]+)</th>\s*<td>([^<]+)</td>\s*<td>([^<]*)</td>")
+        .. BreakdownRowPattern().Matches(html)
             .Select(row => (row.Groups[1].Value, row.Groups[2].Value, row.Groups[3].Value))
     ];
 

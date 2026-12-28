@@ -12,6 +12,15 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixture<StaffSite>, IAsyncLifetime
 {
+    [GeneratedRegex("<details")]
+    private static partial Regex HistoryDetailsPattern();
+
+    [GeneratedRegex("href=\"([^\"]*after=[^\"]*)\">Older orders")]
+    private static partial Regex OlderOrdersLinkPattern();
+
+    [GeneratedRegex(@"Order number (\d+)</a>")]
+    private static partial Regex OrderNumberPattern();
+
     private const string History = "/customer/orders";
     private const string RepName = "Pat Field";
 
@@ -146,7 +155,7 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
 
         string html = await ReadAsync(buyer, History);
         Assert.Equal([.. reps, single, .. online], NumbersIn(html));
-        Assert.Equal(2, Regex.Count(html, "<details"));
+        Assert.Equal(2, HistoryDetailsPattern().Count(html));
         string text = Text(html);
         Assert.Matches("Order for 2 branches Placed on [^O]* by you · 1 accepted, 1 sent", text);
         Assert.Matches("Order for 2 branches Placed on [^O]* through our rep · 1 accepted, 1 waiting to be processed", text);
@@ -184,7 +193,7 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
 
         string first = await ReadAsync(buyer, History);
         Assert.Equal([.. newer, .. together], NumbersIn(first));
-        string next = WebUtility.HtmlDecode(Regex.Match(first, "href=\"([^\"]*after=[^\"]*)\">Older orders").Groups[1].Value);
+        string next = WebUtility.HtmlDecode(OlderOrdersLinkPattern().Match(first).Groups[1].Value);
         string second = await ReadAsync(buyer, next);
         Assert.Equal([oldest], NumbersIn(second));
         Assert.DoesNotContain("Older orders", second);
@@ -249,7 +258,7 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
         .ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture);
 
     private static int[] NumbersIn(string html) =>
-        [.. Regex.Matches(html, @"Order number (\d+)</a>").Select(match => int.Parse(match.Groups[1].Value))];
+        [.. OrderNumberPattern().Matches(html).Select(match => int.Parse(match.Groups[1].Value))];
 
     private static string Text(string html) => Space().Replace(WebUtility.HtmlDecode(Tag().Replace(html, " ")), " ");
 }

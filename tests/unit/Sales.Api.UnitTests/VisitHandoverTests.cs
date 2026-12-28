@@ -414,9 +414,7 @@ public sealed class VisitHandoverTests : IAsyncLifetime
     private async Task AssignAsync(CoverageLevel level, int id, StaffMember rep)
     {
         var place = new PlaceKey(level, id);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, rep.Id))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place, rep, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, rep);
     }
 
     private async Task AddVisitAsync(

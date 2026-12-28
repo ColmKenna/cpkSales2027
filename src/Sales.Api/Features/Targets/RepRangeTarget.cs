@@ -7,7 +7,7 @@ namespace Sales.Api.Features.Targets;
 ///     Value and/or unit target set by a Sales Manager for one rep, one ProductRange, and one period.
 ///     Blank means no target is set (no row stored), never zero.
 /// </summary>
-internal sealed class RepRangeTarget
+internal sealed class RepRangeTarget : ITarget
 {
     public required string RepId { get; init; }
     public Rep Rep { get; init; } = null!;

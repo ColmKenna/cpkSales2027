@@ -104,5 +104,5 @@ internal static class PlannedAbsenceEndpoints
     }
 
     private static IResult Refuse(string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(RecordAbsence.EndsOn)] = [problem] });
+        ValidationProblems.SingleField(nameof(RecordAbsence.EndsOn), problem);
 }

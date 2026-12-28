@@ -9,8 +9,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class LocationTargetTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"name=""Rows\[\d+\]\.LocationId"" value=""(\d+)""")]
+    private static partial Regex LocationTargetFieldPattern();
+
     private const string ListPage = "/manager/targets/locations";
     private const string Endpoint = "/api/v1/staff/manager/targets/locations";
 
@@ -42,6 +45,13 @@ public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSit
         string hoHtml = Flat(await ReadAsync(browser, hoUrl));
         Assert.Contains("Chain Roll-up", hoHtml);
         Assert.Contains("Unrelated Locations of Hickey's", hoHtml);
+
+        string invalid = await PostPageAsync(browser, hoUrl, await ReadAsync(browser, hoUrl),
+            ("Period", "2027-Q2"), ("Rows[0].LocationId", headOfficeId.ToString()),
+            ("Rows[0].IsBranch", "false"), ("Rows[0].Units", "-1"));
+        Assert.Contains("<details open=", invalid);
+        Assert.Contains("Check the highlighted own shop targets.", invalid);
+        Assert.Contains("aria-invalid=\"true\"", invalid);
 
         List<int> orderedIds = ReadLocationIdsOrder(hoHtml);
         Assert.Equal(13, orderedIds.Count); // 12 branches + own shop target
@@ -117,11 +127,9 @@ public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSit
         }
     }
 
-    private static string Flat(string html) => Regex.Replace(html, @"\s+", " ");
-
     private static List<int> ReadLocationIdsOrder(string html) =>
     [
-        .. Regex.Matches(html, @"name=""Rows\[\d+\]\.LocationId"" value=""(\d+)""")
+        .. LocationTargetFieldPattern().Matches(html)
             .Select(m => int.Parse(m.Groups[1].Value))
     ];
 

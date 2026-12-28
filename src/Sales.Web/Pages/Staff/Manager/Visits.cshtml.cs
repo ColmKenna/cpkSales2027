@@ -33,17 +33,20 @@ public sealed class VisitsModel(ManagerClient api) : StaffDataPageModel
             return NotFound();
 
         IsByRegion = (By ?? Request.Cookies[GroupingCookie]) == Region;
-        ApiCallResult<TeamVisitOverviewDto> team = await ReadAccessAsync(
-            api.GetTeamVisitsAsync(IsByRegion, Everywhere, cancellationToken));
+        var visits = api.GetTeamVisitsAsync(IsByRegion, Everywhere, cancellationToken);
+        var teamCovers = api.GetTeamCoversAsync(cancellationToken);
+        var schedule = api.GetScheduleConflictsAsync(Everywhere, 1, cancellationToken);
+        await Task.WhenAll(visits, teamCovers, schedule);
+
+        var team = RecordAccess(await visits);
         if (team.Value is null)
             return StaffAccessFilter.Failure(team.StatusCode);
 
-        ApiCallResult<TeamCoversDto> covers = await ReadAccessAsync(api.GetTeamCoversAsync(cancellationToken));
+        var covers = RecordAccess(await teamCovers);
         if (covers.Value is null)
             return StaffAccessFilter.Failure(covers.StatusCode);
 
-        ApiCallResult<ScheduleConflictListDto> conflicts = await ReadAccessAsync(
-            api.GetScheduleConflictsAsync(Everywhere, 1, cancellationToken));
+        var conflicts = RecordAccess(await schedule);
         if (conflicts.Value is null)
             return StaffAccessFilter.Failure(conflicts.StatusCode);
 

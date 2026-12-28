@@ -114,7 +114,7 @@
                 <li>
                     <div><label for="@key">@line.Name@(Units.LabelSuffix(line.Unit))</label></div>
                     <input id="@key" class="branch-quantity" name="Own[@line.ProductId]" value="@Model.OwnFor(line.ProductId, quantity)" type="text"
-                           inputmode="@Units.InputMode(line.Unit)" autocomplete="off" aria-describedby="@key-error" />
+                           inputmode="@Units.InputMode(line.Unit)" autocomplete="off" asp-error-key="@key" aria-describedby="@key-error" />
                     <span id="@key-error" class="branch-error">@Html.ValidationMessage(key)</span>
                 </li>
             }

@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -31,8 +30,6 @@ public sealed class CreatePromotionModel(
     internal const string Free = "Free";
     internal const string Discounted = "Discounted";
 
-    private const int MaxFound = 20;
-
     /// <summary>The product to buy. Null while nothing is chosen, or a Range is.</summary>
     [BindProperty(SupportsGet = true)] public Guid? BuyProductId { get; set; }
 
@@ -63,8 +60,6 @@ public sealed class CreatePromotionModel(
 
     /// <summary>Empty without a limit.</summary>
     [BindProperty] public string? MaxRepeats { get; set; }
-
-    public string? ErrorMessage { get; private set; }
 
     /// <summary>Null while the reader has not chosen a product to buy.</summary>
     public CatalogItemDto? BuyProduct { get; private set; }
@@ -162,25 +157,8 @@ public sealed class CreatePromotionModel(
                 Name!, BuyProductId, BuyRangeId, buy!.Value, UnitToBuy, rewardId, get!.Value, reward.Measure.Unit, price,
                 (int?)repeats, Reach.ToDto(), AcceptedOverlaps),
             cancellationToken));
-        switch (result.StatusCode)
-        {
-            case HttpStatusCode.Conflict:
-                AddDuplicateNameError();
-                return page;
-            case HttpStatusCode.PreconditionFailed:
-                ErrorMessage = UnitChangedMessage;
-                return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        return ShowResult(result.Value);
+        return await FinishSaveAsync(result, page, cancellationToken, UnitChangedMessage);
     }
-
-    private const string UnitChangedMessage =
-        "Someone else changed the unit of a product while you had the page open, so nothing was saved. " +
-        "Check the quantities in the units shown now.";
 
     private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)
     {

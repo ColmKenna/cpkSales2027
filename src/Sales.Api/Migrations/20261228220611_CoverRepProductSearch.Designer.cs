@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228084657_CoverRepProductSearch")]
-partial class _20261228084657_CoverRepProductSearch
+[Migration("20261228220611_CoverRepProductSearch")]
+partial class _20261228220611_CoverRepProductSearch
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1538,6 +1538,14 @@ partial class _20261228084657_CoverRepProductSearch
 
                 b.HasIndex("NormalizedName")
                     .IsUnique()
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.HasIndex("EndedAtUtc", "Id");
+
+                b.HasIndex("EndsOn", "Id")
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.HasIndex("StartsOn", "EndsOn")
                     .HasFilter("EndedAtUtc IS NULL");
 
                 b.ToTable("Promotions", t =>
@@ -3500,6 +3508,10 @@ partial class _20261228084657_CoverRepProductSearch
                 b.HasIndex("LocationId", "StartsOn")
                     .IsUnique()
                     .HasFilter("IsOneOff = 0");
+
+                b.HasIndex("State", "EndsOn", "LocationId");
+
+                b.HasIndex("State", "ScheduledOn", "LocationId");
 
                 b.ToTable("VisitDues");
             });

@@ -371,11 +371,4 @@ public sealed class ReplacementTests(StaffSite site) : IClassFixture<StaffSite>
     private static string NewKey() => Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
 
     private static string Address(Guid product, Guid replacement) => $"{Products}/{product}/replacements/{replacement}";
-
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
 }

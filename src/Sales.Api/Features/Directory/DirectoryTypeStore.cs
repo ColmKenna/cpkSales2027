@@ -63,34 +63,16 @@ internal sealed class DirectoryTypeStore(OrderingDbContext db)
         return await FindAsync(kind, typeId, cancellationToken);
     }
 
-    public async Task<DeleteTypeResult> DeleteAsync(
-        DirectoryTypeKind kind, int typeId, CancellationToken cancellationToken = default)
-    {
-        // Locations, prospects and contacts that this context still tracks would fail here, before the foreign keys can decide.
-        db.ChangeTracker.Clear();
-        DirectoryType? type = await Types(kind).SingleOrDefaultAsync(t => t.Id == typeId, cancellationToken);
-        if (type is null)
-            return new DeleteTypeResult(DeleteTypeStatus.NotFound);
-
-        db.Remove(type);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return new DeleteTypeResult(
-                DeleteTypeStatus.Deleted, new DirectoryTypeSummary(type.Id, type.Name, type.IsArchived, 0));
-        }
-        catch (DbUpdateException exception)
-        {
-            db.ChangeTracker.Clear();
-            if (exception is DbUpdateConcurrencyException)
-                return new DeleteTypeResult(DeleteTypeStatus.NotFound);
-
-            // The foreign keys decide, so a location, prospect or contact that gets the type at the same moment is not missed.
-            if (await FindAsync(kind, typeId, cancellationToken) is { UseCount: > 0 })
-                return new DeleteTypeResult(DeleteTypeStatus.InUse);
-            throw;
-        }
-    }
+    public Task<DeleteTypeResult> DeleteAsync(
+        DirectoryTypeKind kind, int typeId, CancellationToken cancellationToken = default) =>
+        db.DeleteIfUnusedAsync(
+            Types(kind).Where(t => t.Id == typeId),
+            async () => await FindAsync(kind, typeId, cancellationToken) is { UseCount: > 0 },
+            type => new DeleteTypeResult(DeleteTypeStatus.Deleted,
+                new DirectoryTypeSummary(type.Id, type.Name, type.IsArchived, 0)),
+            new DeleteTypeResult(DeleteTypeStatus.NotFound),
+            new DeleteTypeResult(DeleteTypeStatus.InUse),
+            cancellationToken);
 
     private Task<DirectoryTypeSummary?> FindAsync(
         DirectoryTypeKind kind, int typeId, CancellationToken cancellationToken) =>

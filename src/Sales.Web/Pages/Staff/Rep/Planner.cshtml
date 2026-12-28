@@ -107,6 +107,7 @@
         </div>
     </form>
 }
+<p class="sr-only" id="planner-selection" role="status"></p>
 <div class="planner" id="planner">
     <section class="card" aria-labelledby="week-heading">
         <h2 id="week-heading">@planner.WeekText</h2>
@@ -159,7 +160,7 @@
                                         <partial name="_Campaign" model="campaign" />
                                     }
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
-                                       aria-label="Open @location.Location.Name">Open Location</a>
+                                       aria-label="Open Location, @location.Location.Name">Open Location</a>
                                     @if (canMove)
                                     {
                                         <partial name="_VisitDay" model="new VisitDayForm(Model, location, day)" />

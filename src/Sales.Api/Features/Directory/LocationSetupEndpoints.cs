@@ -57,20 +57,18 @@ internal static class LocationSetupEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Replaces is null)
-            return Refuse(nameof(request.Replaces), "Send the setup that this one replaces.");
+            return ValidationProblems.SingleField(nameof(request.Replaces), "Send the setup that this one replaces.");
 
         LocationSetup setup = new Setup(request.TypeId, request.ProfileIds, request.MasterLocationId).ToSetup();
         return await store.SetAsync(customerId, locationId, setup, request.Replaces.ToSetup(), cancellationToken) switch
         {
             SetLocationSetupStatus.Saved => Results.Ok(setup),
             SetLocationSetupStatus.LocationNotFound => Results.NotFound(),
-            SetLocationSetupStatus.UnknownProfile => Refuse(nameof(request.ProfileIds), "Choose Location Profiles."),
-            SetLocationSetupStatus.MasterNotAllowed => Refuse(
+            SetLocationSetupStatus.UnknownProfile => ValidationProblems.SingleField(
+                nameof(request.ProfileIds), "Choose Location Profiles."),
+            SetLocationSetupStatus.MasterNotAllowed => ValidationProblems.SingleField(
                 nameof(request.MasterLocationId), "Choose another Location of the same Customer."),
             _ => Results.Conflict()
         };
     }
-
-    private static IResult Refuse(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

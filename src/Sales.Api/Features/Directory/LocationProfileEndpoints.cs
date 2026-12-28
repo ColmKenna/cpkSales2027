@@ -149,8 +149,5 @@ internal static class LocationProfileEndpoints
     private static IResult? CheckThreshold(decimal? threshold, bool isWhole) =>
         threshold is not { } level || LocationProfileRules.IsThreshold(level, isWhole)
             ? null
-            : Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["Threshold"] = ["Enter a threshold above zero that fits the product's unit."]
-            });
+            : ValidationProblems.SingleField("Threshold", "Enter a threshold above zero that fits the product's unit.");
 }

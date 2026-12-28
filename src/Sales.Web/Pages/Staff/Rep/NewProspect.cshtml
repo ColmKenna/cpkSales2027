@@ -91,7 +91,7 @@ else
                 <legend>Susceptibility: how open are they to buying from us?</legend>
                 @foreach (string level in NewProspectModel.Levels)
                 {
-                    <label><input type="radio" asp-for="Susceptibility" id="susceptibility-@level.ToLowerInvariant()" value="@level" required /> @level</label>
+                    <label><input type="radio" asp-for="Susceptibility" asp-error-key="Susceptibility" aria-describedby="susceptibility-error" id="susceptibility-@level.ToLowerInvariant()" value="@level" required /> @level</label>
                 }
                 <span id="susceptibility-error" asp-validation-for="Susceptibility"></span>
             </fieldset>

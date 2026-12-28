@@ -37,15 +37,17 @@ internal sealed record OfferInput(
     ];
 
     /// <summary>Works out the offers that the order earns, with the spend threshold that applies on top of them.</summary>
-    public IReadOnlyList<OrderOffer> FindOffers()
-    {
-        IReadOnlyList<OrderOffer> offers = OrderOffers.Find(Lines, Candidates);
-        return FindSpendThreshold(offers) is { } spend ? [.. offers, spend] : offers;
-    }
+    public IReadOnlyList<OrderOffer> FindOffers() => WithThreshold(OrderOffers.Find(Lines, Candidates));
+
+    internal IReadOnlyList<OrderOffer> WithThreshold(IReadOnlyList<OrderOffer> offers) =>
+        Thresholds.Count > 0 && FindSpendThreshold(offers) is { } spend ? [.. offers, spend] : offers;
 
     /// <summary>Finds the spend threshold that the order is close to, or null.</summary>
     public SpendWithinReach? FindSpendWithinReach() =>
-        OrderOffers.FindSpendWithinReach(SpendOf(OrderOffers.Find(Lines, Candidates)), Thresholds);
+        FindSpendWithinReach(OrderOffers.Find(Lines, Candidates));
+
+    internal SpendWithinReach? FindSpendWithinReach(IReadOnlyList<OrderOffer> offers) =>
+        Thresholds.Count == 0 ? null : OrderOffers.FindSpendWithinReach(SpendOf(offers), Thresholds);
 
     /// <summary>
     ///     Finds the spend threshold that applies on top of an order's other offers. What the rep takes off does not stop

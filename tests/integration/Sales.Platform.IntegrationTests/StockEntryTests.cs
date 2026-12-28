@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -8,8 +9,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"id=""incoming-(\d+)""")]
+    private static partial Regex IncomingRowPattern();
+
     [Fact]
     public async Task Should_RequireHeadOfficeRole_ForStockEntryPageAndIncomingEndpoints()
     {
@@ -128,17 +132,10 @@ public sealed class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static int ExtractIncomingId(string html)
     {
-        System.Text.RegularExpressions.Match match =
-            System.Text.RegularExpressions.Regex.Match(html, @"id=""incoming-(\d+)""");
+        Match match =
+            IncomingRowPattern().Match(html);
         Assert.True(match.Success, "Expected an incoming delivery row on the page.");
         return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
     }
 
     private async Task AddAcceptedOrderAsync(

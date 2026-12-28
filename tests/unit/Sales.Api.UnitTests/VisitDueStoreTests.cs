@@ -58,6 +58,25 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_RecheckSeveralSitesAndRemoveOrphans_When_PollingAfterPlansChange()
+    {
+        await SetPlanAsync(4, CycleStart);
+        int town = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.TownId).SingleAsync();
+        var customers = new CustomerStore(_db);
+        int other = (await customers.AddLocationAsync(_customer, "Other shop", town)).Location!.Id;
+        await customers.AddLocationAsync(_customer, "No plan", town);
+        await _plans.SetAsync(other, new VisitPlan(4, null, CycleStart), (await _plans.FindAsync(other))!.Visits.Own, Fiona);
+
+        await _db.LocationVisitPlans.Where(plan => plan.LocationId == _shop).ExecuteDeleteAsync();
+        await _db.VisitDues.Where(due => due.LocationId == other).ExecuteDeleteAsync();
+
+        Assert.Equal(2, await _store.GenerateAsync());
+        Assert.Empty(await _store.ListAsync(_shop));
+        Assert.Equal(3, (await _store.ListAsync(other)).Count);
+        Assert.Equal(0, await _store.GenerateAsync());
+    }
+
+    [Fact]
     public async Task Should_KeepToTheCalendar_When_AVisitIsEarlyOrLate()
     {
         await SetPlanAsync(4, CycleStart);

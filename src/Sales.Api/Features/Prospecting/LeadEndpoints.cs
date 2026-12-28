@@ -45,16 +45,18 @@ internal static class LeadEndpoints
         CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
-            return Refuse(nameof(request.SubmissionId), "Give a submission id.");
+            return ValidationProblems.SingleField(nameof(request.SubmissionId), "Give a submission id.");
         if (request.Description?.Trim() is not { Length: > 0 and <= LeadRules.MaxTextLength } description)
-            return Refuse(nameof(request.Description), $"Say what and where it is in up to {LeadRules.MaxTextLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Description), $"Say what and where it is in up to {LeadRules.MaxTextLength} characters.");
         if (request.Source?.Trim() is not { Length: > 0 and <= LeadRules.MaxTextLength } source)
-            return Refuse(nameof(request.Source), $"Say where the lead came from in up to {LeadRules.MaxTextLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Source), $"Say where the lead came from in up to {LeadRules.MaxTextLength} characters.");
 
         // On a tablet, the rep chose from the days that its own clock allowed, however long ago that was.
         DateOnly today = request.Captured is { } capture ? DateOnly.FromDateTime(capture.At.DateTime) : calendar.Today;
         if (request.ActionableFrom is { } day && LeadRules.FindActionableFromProblem(day, today) is { } dayProblem)
-            return Refuse(nameof(request.ActionableFrom), dayProblem);
+            return ValidationProblems.SingleField(nameof(request.ActionableFrom), dayProblem);
 
         string repId = user.FindFirstValue("sub")!;
         var entry = new LeadEntry(request.SubmissionId, description, source, request.ActionableFrom);
@@ -62,7 +64,7 @@ internal static class LeadEndpoints
             return await store.CaptureOfflineAsync(repId, entry, captured, cancellationToken) switch
             {
                 { Status: CaptureLeadStatus.NotInSnapshot } =>
-                    Refuse(nameof(request.Captured), "Name a snapshot of yours."),
+                    ValidationProblems.SingleField(nameof(request.Captured), "Name a snapshot of yours."),
                 { LeadId: { } id } => Results.Ok(new SavedCapture(id, [])),
                 _ => Results.Conflict()
             };
@@ -82,7 +84,8 @@ internal static class LeadEndpoints
         int id, CloseLead request, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken) =>
         request.Reason?.Trim() is { Length: > 0 and <= LeadRules.MaxTextLength } reason
             ? Describe(await store.CloseAsync(user.FindFirstValue("sub")!, id, reason, cancellationToken))
-            : Refuse(nameof(request.Reason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
+            : ValidationProblems.SingleField(
+                nameof(request.Reason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
 
     private static IResult Describe(LeadChange change) => change switch
     {
@@ -90,7 +93,4 @@ internal static class LeadEndpoints
         { IsSaved: false } => Results.Conflict(),
         _ => Results.Ok(change.Lead)
     };
-
-    private static IResult Refuse(string field, string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });
 }

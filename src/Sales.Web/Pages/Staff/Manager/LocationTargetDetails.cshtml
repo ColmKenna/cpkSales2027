@@ -256,8 +256,12 @@ else
                     </ul>
                 }
 
-                <details open="@hasOwnTarget">
+                <details open="@(hasOwnTarget || InvalidField(ownValueKey) is not null || InvalidField(ownUnitsKey) is not null)">
                     <summary>Own shop target (only when this Master Location also trades as a shop)</summary>
+                    @if (InvalidField(ownValueKey) is not null || InvalidField(ownUnitsKey) is not null)
+                    {
+                        <p role="alert">Check the highlighted own shop targets.</p>
+                    }
                     <input type="hidden" name="Rows[@ownIndex].LocationId" value="@details.LocationId" />
                     <input type="hidden" name="Rows[@ownIndex].IsBranch" value="false" />
                     <div class="form-row">

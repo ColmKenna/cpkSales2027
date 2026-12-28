@@ -9,6 +9,27 @@ internal static partial class StaffForms
     [GeneratedRegex(@"name=""__RequestVerificationToken""[^>]*value=""([^""]+)""")]
     private static partial Regex AntiforgeryToken();
 
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhiteSpace();
+
+    [GeneratedRegex(@"<[^>]+>")]
+    private static partial Regex HtmlTag();
+
+    public static string Flat(string html) => WhiteSpace().Replace(html, " ");
+
+    public static string VisibleText(string html, bool decode = false)
+    {
+        string text = HtmlTag().Replace(html, " ");
+        return Flat(decode ? WebUtility.HtmlDecode(text) : text);
+    }
+
+    public static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
+    {
+        using HttpResponseMessage response = await request;
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        return response.Headers.Location!.OriginalString;
+    }
+
     // Apostrophes are encoded in the page, so compare what the reader sees.
     public static async Task<string> ReadAsync(HttpClient browser, string path) =>
         WebUtility.HtmlDecode(await browser.GetStringAsync(path));
