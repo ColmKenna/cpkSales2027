@@ -24,6 +24,8 @@ internal sealed class SnapshotStore(
     LocationPositionStore positions,
     LeadStore leads,
     GeographyStore geography,
+    PlannerStore planner,
+    ScheduleConflictStore conflicts,
     BusinessCalendar calendar)
 {
     /// <summary>How many calls there are of each location.</summary>
@@ -31,6 +33,9 @@ internal sealed class SnapshotStore(
 
     /// <summary>How many orders there are of each location.</summary>
     public const int RecentOrders = 5;
+
+    /// <summary>How many weeks of the planner there are. The rep moves visits to the days of this week and the next.</summary>
+    private const int PlannerWeeks = 2;
 
     public async Task<SnapshotContent> TakeAsync(StaffMember rep, CancellationToken cancellationToken = default)
     {
@@ -57,7 +62,11 @@ internal sealed class SnapshotStore(
             await pricing.ReadAsync(rep.Id, customerIds, tiersOf, countable, cancellationToken),
             await ReadReplacementsAsync(countable, cancellationToken),
             await leads.ReadOpenAsync(rep.Id, cancellationToken),
-            await geography.ReadTownsAsync(cancellationToken));
+            await geography.ReadTownsAsync(cancellationToken),
+            await planner.ReadAsync(rep.Id, null, PlannerWeeks, cancellationToken) with
+            {
+                Conflicts = await conflicts.ListOpenAsync(rep.Id, cancellationToken)
+            });
 
         db.RepSnapshots.Add(new RepSnapshot
         {

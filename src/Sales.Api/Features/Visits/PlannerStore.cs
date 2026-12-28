@@ -6,6 +6,7 @@ using Sales.Api.Features.Directory;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
+/// <param name="Id">What a tablet names it by when the rep moves it there.</param>
 /// <param name="IsOverdue">Whether it is still open after its last day.</param>
 /// <param name="NeedsDay">Whether the rep still has to choose a day, or another one because that day has passed.</param>
 /// <param name="ScheduledAtUtc">When it got its day. Those in the same town are made in this order unless the rep chose another.</param>
@@ -15,6 +16,7 @@ namespace Sales.Api.Features.Visits;
 /// <param name="InheritedFrom">Who had it before the location changed hands, while it is open. Otherwise null.</param>
 /// <param name="Campaign">The campaign that it is for, or null.</param>
 internal sealed record PlannedVisit(
+    int Id,
     DateOnly StartsOn,
     DateOnly EndsOn,
     VisitDueState State,
@@ -72,7 +74,11 @@ internal sealed record RepPlanner(
     WorkingDay WorkingDay,
     IReadOnlyList<AbsentDays> Absences,
     IReadOnlyList<PlannedLocation> Locations,
-    IReadOnlyList<HandedOverVisit> HandedOver);
+    IReadOnlyList<HandedOverVisit> HandedOver)
+{
+    /// <summary>The moves that the rep made on a tablet and that the office overtook, while they are open.</summary>
+    public IReadOnlyList<ScheduleConflictSummary> Conflicts { get; init; } = [];
+}
 
 /// <summary>Reads a week of a rep's planner.</summary>
 internal sealed class PlannerStore(
@@ -87,13 +93,14 @@ internal sealed class PlannerStore(
     ///     that were left with them or routed to them: otherwise a specialist only helps there. Locations without such visits are left out.
     /// </summary>
     /// <param name="day">Any day of the week, or null for this week. It is kept within a year from today.</param>
+    /// <param name="weeks">How many weeks to read, from that one on.</param>
     public async Task<RepPlanner> ReadAsync(
-        string repId, DateOnly? day, CancellationToken cancellationToken = default)
+        string repId, DateOnly? day, int weeks = 1, CancellationToken cancellationToken = default)
     {
         DateOnly today = calendar.Today;
         DateOnly shown = day ?? today;
         shown = shown < today.AddYears(-1) ? today.AddYears(-1) : shown > today.AddYears(1) ? today.AddYears(1) : shown;
-        DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(6);
+        DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(weeks * 7 - 1);
 
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
@@ -109,6 +116,7 @@ internal sealed class PlannerStore(
                     due.LocationId,
                     OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id),
                     Visit = new PlannedVisit(
+                        due.Id,
                         due.StartsOn,
                         due.EndsOn,
                         due.State,

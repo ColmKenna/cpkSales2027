@@ -27,6 +27,7 @@ internal static class RepHomeEndpoints
         services.AddScoped<AbsenceVisitStore>();
         services.AddScoped<TeamCoverStore>();
         services.AddScoped<TeamVisitStore>();
+        services.AddScoped<ScheduleConflictStore>();
         services.AddScoped<CampaignStore>();
         services.AddScoped<CampaignChangeStore>();
         services.AddScoped<OneOffStore>();
@@ -143,8 +144,16 @@ internal static class RepHomeEndpoints
 
     /// <param name="week">Any day of the week to read, or null for this week.</param>
     private static async Task<IResult> ReadPlannerAsync(
-        DateOnly? week, ClaimsPrincipal user, PlannerStore planner, CancellationToken cancellationToken) =>
-        Results.Ok(await planner.ReadAsync(user.FindFirstValue("sub")!, week, cancellationToken));
+        DateOnly? week,
+        ClaimsPrincipal user,
+        PlannerStore planner,
+        ScheduleConflictStore conflicts,
+        CancellationToken cancellationToken)
+    {
+        string repId = user.FindFirstValue("sub")!;
+        RepPlanner read = await planner.ReadAsync(repId, week, cancellationToken: cancellationToken);
+        return Results.Ok(read with { Conflicts = await conflicts.ListOpenAsync(repId, cancellationToken) });
+    }
 
     /// <summary>Answers 409 when the visit is not on the day that the caller saw, or is not theirs to make any more.</summary>
     private static async Task<IResult> ScheduleAsync(

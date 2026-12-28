@@ -31,11 +31,13 @@
         <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\OidcClientAuthenticationExtensions.cs" Link="Shared\OidcClientAuthenticationExtensions.cs" />
         <Compile Include="..\Shared\OneOffRules.cs" Link="Shared\OneOffRules.cs" />
+        <Compile Include="..\Shared\PlannerModels.cs" Link="Shared\PlannerModels.cs" />
         <Compile Include="..\Shared\PositionModels.cs" Link="Shared\PositionModels.cs" />
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceTierRules.cs" Link="Shared\PriceTierRules.cs" />
         <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />
         <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
+        <Compile Include="..\Shared\ScheduleConflictModels.cs" Link="Shared\ScheduleConflictModels.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
         <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />

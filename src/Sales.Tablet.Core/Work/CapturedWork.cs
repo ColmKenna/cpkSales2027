@@ -103,7 +103,7 @@ public abstract class CapturedWork
         (State, ServerId, Changes, Refusal) = (WorkState.Sent, sent.Id, sent.Changes, null);
 
     /// <summary>What a rep can record here, in the order in which it is counted.</summary>
-    private static readonly string[] Kinds = ["Call", "Order", "Lead", "Prospect", "Position"];
+    private static readonly string[] Kinds = ["Call", "Order", "Lead", "Prospect", "Position", "Visit move"];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
     internal static string Count(IEnumerable<CapturedWork> work) =>

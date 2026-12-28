@@ -1,0 +1,100 @@
+@* The days that the rep can move a stop's visit to, as on the website's planner. *@
+@inherits DayView
+
+@if (_problem is not null)
+{
+    <div class="alert alert-error" role="alert">@_problem</div>
+}
+@if (_late is { } late && Stop.FindMissedDeadline(late, From) is { } deadline)
+{
+    <div class="alert alert-warning" role="alert">
+        <strong>@Stop.Name @(deadline < Planner.Today ? "was" : "is") due by @VisitDueDto.Format(deadline).</strong><br />
+        @VisitDueDto.Name(late) is after that. Nothing is saved yet.
+        @foreach (CampaignDto campaign in Stop.FindLateCampaigns(late, From))
+        {
+            <VisitReason Campaign="campaign" />
+        }
+        <div class="actions">
+            <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(late)">Schedule it anyway</button>
+            <button type="button" class="btn btn-secondary" @onclick="() => _late = null">Choose another day</button>
+        </div>
+    </div>
+}
+else
+{
+    <div class="visit-day">
+        <form @onsubmit="ChooseAsync">
+            <label>
+                @(From is null ? "Schedule on…" : "Move to…")
+                @if (Stop.OneOff?.SuggestedText is { } suggested)
+                {
+                    <small>@suggested</small>
+                }
+                <select @bind="_day" required>
+                    <option value="">Choose a day</option>
+                    @foreach (DateOnly day in Planner.DaysToMoveTo.Where(day => day != From))
+                    {
+                        string? problem = Stop.FindProblem(day, Planner.Today, From, Planner.IsOff(day));
+                        <option value="@Iso(day)" disabled="@(problem is not null)">@VisitDueDto.Name(day)@(problem is null ? null : $": {problem}")</option>
+                    }
+                </select>
+            </label>
+            <button type="submit" class="btn btn-primary" aria-label="@($"{(From is null ? "Schedule" : "Move")} {Stop.Name}")">@(From is null ? "Schedule" : "Move")</button>
+        </form>
+        @if (From is not null)
+        {
+            <button type="button" class="btn btn-secondary" aria-label="@($"Take {Stop.Name} off this day")" @onclick="() => SaveAsync(null)">Take off this day</button>
+        }
+    </div>
+}
+
+@code {
+    private string _day = "";
+
+    /// <summary>A day after the deadline, while the rep has not said that they want it.</summary>
+    private DateOnly? _late;
+
+    private string? _problem;
+
+    [Parameter, EditorRequired] public PlannerDto Planner { get; set; } = null!;
+    [Parameter, EditorRequired] public PlannedLocationDto Stop { get; set; } = null!;
+
+    /// <summary>The day that the visit is on, or null when it needs one.</summary>
+    [Parameter] public DateOnly? From { get; set; }
+
+    /// <summary>Says what became of the visit, because it is then somewhere else on the page.</summary>
+    [Parameter] public EventCallback<string> Moved { get; set; }
+
+    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private Task ChooseAsync()
+    {
+        _problem = null;
+        if (!DateOnly.TryParseExact(_day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day))
+            _problem = "Choose a day.";
+
+        // The page can be open since yesterday.
+        else if (Stop.FindProblem(day, Day.Today, From, Planner.IsOff(day)) is { } problem)
+            _problem = problem;
+        else if (Stop.FindMissedDeadline(day, From) is null)
+            return SaveAsync(day);
+        else
+            _late = day;
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveAsync(DateOnly? day)
+    {
+        (_late, _problem) = (null, null);
+        string name = Stop.Name;
+        if (Day.Snapshot?.FindLocation(Stop.Location.Id) is not { } location)
+            return;
+
+        if (await Day.Moves.MoveAsync(Day.Snapshot, Day.Today, location, Stop.Stop, From, day))
+            await Moved.InvokeAsync(day is { } on
+                ? $"{name} is on {VisitDueDto.Name(on)} now."
+                : $"{name} has no day now.");
+        else
+            _problem = "The move is not saved. The tablet may be full. Free some space and move the visit again.";
+    }
+}

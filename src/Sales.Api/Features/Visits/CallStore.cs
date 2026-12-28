@@ -84,7 +84,7 @@ internal enum CaptureChange
 
     /// <summary>
     ///     The call did not complete the one-off or a campaign's visit that it would have completed, because that was
-    ///     made, missed or cancelled already.
+    ///     made, missed or cancelled already. Or the rep moved a visit that was made or missed already.
     /// </summary>
     VisitSettled,
 
@@ -101,7 +101,10 @@ internal enum CaptureChange
     LeadSettled,
 
     /// <summary>Someone took a position at the location after this one, so that is still where it is.</summary>
-    PositionReplaced
+    PositionReplaced,
+
+    /// <summary>The rep chose another day for the visit on the website after they moved it, so that one counts.</summary>
+    VisitMovedLater
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
