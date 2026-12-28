@@ -62,7 +62,7 @@
             <div class="options review">
                 @foreach (TownMoveVisit visit in move.Visits)
                 {
-                    VisitStop id = visit.Location.Stop;
+                    VisitStopDto id = visit.Location.Stop;
                     <label>
                         <input type="checkbox" name="stops" value="@id" checked="@(visit.CanMove && visit.MissedDeadline is null)" disabled="@(!visit.CanMove)" />
                         <span>@visit.Location.Name@if (visit.Location.OneOff is { ReasonText: { } why })

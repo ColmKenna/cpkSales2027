@@ -3,6 +3,7 @@ on:
   push:
     branches: [claude/project-thread-dj88wg]
 concurrency: { group: tablet-trial, cancel-in-progress: true }
+permissions: { contents: write }
 jobs:
   tablet:
     runs-on: ubuntu-latest
@@ -64,10 +65,18 @@ jobs:
         run: |
           mkdir -p /tmp/pw && npm --prefix /tmp/pw i playwright-core > /dev/null
           adb logcat -c
-          NODE_PATH=/tmp/pw/node_modules node .github/tablet-trial.js
+          NODE_PATH=/tmp/pw/node_modules set -o pipefail; node .github/tablet-trial.js 2>&1 | tee shots/out.txt
       - if: always()
         timeout-minutes: 2
         run: timeout 60 adb logcat -d > shots/logcat.txt; cp apphost.log shots/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }
+      - if: always()
+        run: |
+          mkdir -p .github/trial
+          cp shots/out.txt .github/trial/ || true; tail -c 60000 shots/logcat.txt > .github/trial/logcat.txt || true
+          tail -c 3000 shots/emulator.log > .github/trial/emulator.txt || true; tail -c 6000 apphost.log > .github/trial/apphost.txt || true
+          for f in shots/*.png; do convert "$f" -resize 1280x -quality 80 ".github/trial/$(basename "$f" .png).jpg" || cp "$f" .github/trial/; done
+          git config user.name trial; git config user.email trial@example.com
+          git add -f .github/trial; git commit -qm "Trial result (temporary)"; git pull -q --rebase; git push -q

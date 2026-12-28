@@ -18,7 +18,7 @@
         <Compile Include="..\Shared\SearchWords.cs" Link="Shared\SearchWords.cs" />
         <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
-        <Compile Include="..\Shared\VisitStop.cs" Link="Shared\VisitStop.cs" />
+        <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />
         <!-- The tablet looks like the staff website. -->
         <Content Include="..\Sales.Web\wwwroot\css\site.css" Link="wwwroot\css\site.css" />
         <Content Include="..\Sales.Web\wwwroot\css\staff.css" Link="wwwroot\css\staff.css" />

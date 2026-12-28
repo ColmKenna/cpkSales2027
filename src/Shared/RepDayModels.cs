@@ -128,7 +128,7 @@ public sealed record TodaysVisitDto(
     RecordedActivityDto? Activity,
     CampaignDto[] Campaigns)
 {
-    public VisitStop Stop => new(LocationId, Due.OneOff?.Id);
+    public VisitStopDto Stop => new(LocationId, Due.OneOff?.Id);
 
     /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
     public string Name => Stop.Describe(Location);

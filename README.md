@@ -439,6 +439,18 @@ If Head Office decides that a Prospect with Calls or Orders is a duplicate (**PL
 
 **HO-006b** is **Visit planning → Customer requests** for a Sales Manager, at `/manager/online-ordering`. It lists the online ordering accounts that reps requested (**SS-001**), longest waiting first, and every manager sees all of them. The email about a new request goes to `OrderingMail:ManagerInbox` and links to this page. **Approve and send invitation** emails the customer their invitation, which works for seven days. If the email can't be sent, the request stays in the list, where a manager can send it again or decline it. **Decline** needs a reason of up to 200 characters. The rep sees it under **Customer requests** on Rep home, and can request the account again from the Location. If someone else decided the request first, or the rep changed it, nothing is saved. A request can only be declined once the contact has left the location or the location has closed for good. This story has no migration.
 
+**OS-005A** is an app for the reps' Android tablets, in `src/Sales.Tablet`. A rep signs in on the identity server's own page and the app downloads their day: today's visits, what is overdue or due soon, the visits that they cover or have to finish for others, and every Location where they can work. For 24 hours after signing in, the app opens that day directly, with or without a connection. After that it asks them to sign in again, which needs a connection. **Find a Location** searches by location, town and customer as the website does. **Sync** downloads the day again, and if that fails, the saved one stays. When the last Sync was before today, the app says so, as in "As of 27 December sync". Someone else who signs in on the same tablet sees only their own day. The app records nothing yet: Calls and Orders belong to later stories, and reps use the website for them until then. The server keeps who downloaded a day and when, for those stories. Development applies the `AddRepSnapshots` migration on startup. Other environments need the updated ordering migration bundle, and `Seed:NativeClients` only registers the app in Development, so register it there as a client without a secret, with the redirect address `com.cpk.tablet:/signin`.
+
+To try the app, download **tablet-app** from the latest CI run and unpack it. Start the servers on your PC, connect a tablet by USB with [USB debugging](https://developer.android.com/studio/debug/dev-options) on, and run:
+
+```pwsh
+adb install -r com.cpk.tablet-Signed.apk
+adb reverse tcp:7201 tcp:7201
+adb reverse tcp:7202 tcp:7202
+```
+
+The browser on the tablet warns about the development certificate when you sign in. Choose **Advanced**, then **Proceed to localhost**. If `adb install` refuses the update because of its signature, remove the earlier app from the tablet first. To build the app yourself, run `dotnet workload install maui-android` and `dotnet build src/Sales.Tablet`, with the Android SDK installed. For other servers, add `-p:IdentityServerAddress=https://…/ -p:SalesApiAddress=https://…/`. The app is not in the solution, because it needs that SDK. Everything in it that is not Android's is in `src/Sales.Tablet.Core`, which is.
+
 Most of the manager page is a landing page. Team schedules belong to later stories.
 <!-- samples:end -->
 
@@ -521,7 +533,8 @@ A TV or a command-line tool can let its user sign in on a phone or computer inst
 | To see how to | Look at |
 |---|---|
 | Sign in from a server-rendered app and call an API as the user | `src/Sales.Web`, `src/Shared/OidcClientAuthenticationExtensions.cs` |
-| Keep tokens out of the browser for a React app | `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` |
+| Keep tokens out of the browser for a React app | `src/Sales.Tablet`, `src/Sales.Tablet.Core` | Sample Android app, and its screens and rules <!-- samples:line --> |
+| `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` |
 | Protect an API with scopes and roles | `src/Sales.Api/Program.cs`, `src/Sales.Api/Auth` |
 | Give an API its own database | `src/Sales.Api/Data`, and `AddSalesSample` in `src/AppHost/AppHost.cs` |
 | Page through results and handle duplicates | `CatalogStore.cs` and `OrderStore.cs` in `src/Sales.Api/Features` |
@@ -691,6 +704,7 @@ The console uses two components in `wwwroot/lib` that contain local accessibilit
 
 ```pwsh
 dotnet test tests/unit/Sales.Api.UnitTests
+dotnet test tests/unit/Sales.Tablet.UnitTests
 dotnet test tests/integration/Sales.Platform.IntegrationTests
 
 cd src/Sales.Spa.Client
@@ -819,6 +833,7 @@ The AppHost also reads `SqlServer:Port`, which gives the local SQL Server a fixe
 | `src/ServiceDefaults` | Shared telemetry, health checks and security headers |
 | `src/Sales.Api` | Sample API, with a folder for each feature: `Catalog` and `Orders` <!-- samples:line --> |
 | `src/Sales.Web` | Sample Razor Pages app <!-- samples:line --> |
+| `src/Sales.Tablet`, `src/Sales.Tablet.Core` | Sample Android app, and its screens and rules <!-- samples:line --> |
 | `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` | Sample React app and its backend <!-- samples:line --> |
 | `src/Shared` | Sign-in setup shared by the sample apps <!-- samples:line --> |
 | `tests/unit` | Tests that need no web server or database server |

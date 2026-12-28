@@ -42,7 +42,7 @@
         <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
         <Compile Include="..\Shared\VisitSequence.cs" Link="Shared\VisitSequence.cs" />
-        <Compile Include="..\Shared\VisitStop.cs" Link="Shared\VisitStop.cs" />
+        <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />
         <Compile Include="..\Shared\WorkingDayRules.cs" Link="Shared\WorkingDayRules.cs" />
     </ItemGroup>
 

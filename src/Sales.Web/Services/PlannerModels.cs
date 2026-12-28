@@ -108,7 +108,7 @@ public sealed record PlannedLocationDto(
     /// <summary>What a manager asked for, or null when these are the location's usual visits.</summary>
     public OneOffDto? OneOff { get; init; }
 
-    public VisitStop Stop => new(Location.Id, OneOff?.Id);
+    public VisitStopDto Stop => new(Location.Id, OneOff?.Id);
 
     /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
     public string Name => Stop.Describe(Location.Name);

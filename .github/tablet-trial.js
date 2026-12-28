@@ -15,6 +15,7 @@ async function app(device) {
   let page = await app(device);
   await page.waitForSelector('h1', { timeout: 60000 });
   console.log('1:', await page.innerText('body')); shot('1-start');
+  console.log('css:', await page.evaluate(() => getComputedStyle(document.querySelector('.site-header')).backgroundColor));
   await page.click('button');
   await sleep(15000); shot('2-browser');
   adb('forward tcp:9333 localabstract:chrome_devtools_remote');
