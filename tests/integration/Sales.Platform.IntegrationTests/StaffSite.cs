@@ -59,6 +59,7 @@ public sealed class StaffSite : IAsyncLifetime
         {
             builder.UseEnvironment("Development").UseSqliteOrderingDatabase();
             builder.UseSetting("OrderCutOff:Time", TestCutOff.FarAwayTime());
+            builder.UseSetting("SyncReminder:LateFrom", "15:30");
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IOrderingMail>(Mail);

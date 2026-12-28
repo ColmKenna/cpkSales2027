@@ -25,6 +25,7 @@ namespace Sales.Tablet.Core.Day;
 /// <param name="Leads">The rep's Active, Stale and Scheduled Leads, newest first.</param>
 /// <param name="Towns">Every active town, by name.</param>
 /// <param name="Planner">That week and the next. What the rep moved here since is in <see cref="TabletDay.Planner" />.</param>
+/// <param name="LateFrom">See <see cref="TabletDay.IsLate" />.</param>
 public sealed record RepSnapshot(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -42,7 +43,8 @@ public sealed record RepSnapshot(
     SnapshotReplacement[] Replacements,
     OpenLead[] Leads,
     TownDto[] Towns,
-    PlannerDto Planner)
+    PlannerDto Planner,
+    TimeOnly LateFrom)
 {
     private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
 
@@ -253,4 +255,5 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
 [JsonSerializable(typeof(SentWork))]
+[JsonSerializable(typeof(ReminderTimes))]
 internal sealed partial class TabletJson : JsonSerializerContext;

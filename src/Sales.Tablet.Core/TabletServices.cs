@@ -42,6 +42,7 @@ public static class TabletServices
         services.AddSingleton<MoveBook>();
         services.AddSingleton<WorkUploads>();
         services.AddSingleton<TabletDay>();
+        services.AddSingleton<SyncReminders>();
         return services;
     }
 }
