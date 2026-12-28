@@ -24,7 +24,7 @@
     else
     {
         <div class="table-scroll" role="region" aria-labelledby="batches-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="batches-heading">
                 <thead>
                     <tr>
                         <th scope="col">Batch</th>
@@ -38,7 +38,7 @@
                     @foreach (BatchSummaryDto batch in Model.Listed.Items)
                     {
                         <tr>
-                            <td class="cell-wrap"><a asp-page="./BatchDetails" asp-route-id="@batch.Id">@batch.Name</a></td>
+                            <th scope="row" class="cell-wrap"><a asp-page="./BatchDetails" asp-route-id="@batch.Id">@batch.Name</a></th>
                             <td class="cell-wrap">@batch.FromRep</td>
                             <td class="cell-wrap">@batch.ToRep</td>
                             <td>@batch.Locations</td>
