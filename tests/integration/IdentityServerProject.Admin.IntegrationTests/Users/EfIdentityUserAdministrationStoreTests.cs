@@ -5,7 +5,6 @@ using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using IdentityServerProject.Data.Adapters;
 using IdentityServerProject.Security;
-using IdentityServerProject.Services;
 using IdentityServerProject.Services.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
