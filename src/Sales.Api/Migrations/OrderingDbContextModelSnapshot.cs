@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228034518_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261228051719_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2110,6 +2110,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<byte[]>("Prices")
+                    .HasColumnType("varbinary(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2725,6 +2728,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
 
@@ -2745,6 +2751,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
@@ -4692,6 +4700,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");

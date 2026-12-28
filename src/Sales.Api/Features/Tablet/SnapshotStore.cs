@@ -18,10 +18,15 @@ internal sealed class SnapshotStore(
     CallStore calls,
     StockSuggestionStore suggestions,
     LocationSetupStore setups,
+    SnapshotPricingStore pricing,
+    DraftOrderStore orders,
     BusinessCalendar calendar)
 {
     /// <summary>How many calls there are of each location.</summary>
     public const int RecentCalls = 3;
+
+    /// <summary>How many orders there are of each location.</summary>
+    public const int RecentOrders = 5;
 
     public async Task<SnapshotContent> TakeAsync(StaffMember rep, CancellationToken cancellationToken = default)
     {
@@ -29,8 +34,9 @@ internal sealed class SnapshotStore(
         DateTimeOffset takenAt = calendar.Now;
         var id = Guid.CreateVersion7(takenAt);
         IReadOnlyList<CountableProduct> countable = await products.ReadCountableAsync(rep.Id, cancellationToken);
-        (IReadOnlyList<SnapshotLocation> assigned, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
-            await ReadLocationsAsync(rep.Id, countable, cancellationToken);
+        (IReadOnlyList<SnapshotLocation> assigned, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels,
+                ILookup<int, int> tiersOf) = await ReadLocationsAsync(rep.Id, countable, cancellationToken);
+        int[] customerIds = [.. assigned.Select(location => location.CustomerId).Distinct()];
         var content = new SnapshotContent(
             id,
             BusinessCalendar.ToLocal(takenAt),
@@ -43,21 +49,24 @@ internal sealed class SnapshotStore(
             assigned,
             countable,
             await products.ReadCategoriesAsync(rep.Id, cancellationToken),
-            levels);
+            levels,
+            await pricing.ReadAsync(rep.Id, customerIds, tiersOf, countable, cancellationToken),
+            await ReadReplacementsAsync(countable, cancellationToken));
 
         db.RepSnapshots.Add(new RepSnapshot
         {
             Id = id,
             RepId = rep.Id,
             TakenAtUtc = takenAt,
-            LocationIds = [.. assigned.Select(location => location.Match.Id)]
+            LocationIds = [.. assigned.Select(location => location.Match.Id)],
+            Prices = SnapshotFacts.Of(content).Pack()
         });
         await db.SaveChangesAsync(cancellationToken);
         return content;
     }
 
-    private async Task<(IReadOnlyList<SnapshotLocation>, IReadOnlyList<IReadOnlyList<LowStockLevel>>)> ReadLocationsAsync(
-        string repId, IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<SnapshotLocation>, IReadOnlyList<IReadOnlyList<LowStockLevel>>, ILookup<int, int>)>
+        ReadLocationsAsync(string repId, IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
     {
         DateOnly today = calendar.Today;
         IQueryable<Location> assigned = locations.SearchableBy(repId);
@@ -67,6 +76,7 @@ internal sealed class SnapshotStore(
             .Select(l => new
             {
                 l.Id,
+                l.CustomerId,
                 Town = new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                 MainContact = l.MainContact == null
                     ? null
@@ -106,8 +116,12 @@ internal sealed class SnapshotStore(
         IReadOnlyDictionary<int, SuggestedStock> suggested =
             await suggestions.ReadAtAsync(ids, repId, cancellationToken);
         ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
+        ILookup<int, SnapshotOrder> recentOrders = await ReadRecentOrdersAsync(ids, repId, cancellationToken);
+        ILookup<int, UsualQuantity> usual = await orders.ReadUsualQuantitiesAsync(ids, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
             await ReadLowStockLevelsAsync(ids, [.. countable.Select(product => product.Id)], cancellationToken);
+        ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
+            [.. details.Values.Select(location => location.CustomerId).Distinct()], cancellationToken);
         return (
         [
             .. matches.Select(match => new SnapshotLocation(
@@ -120,8 +134,12 @@ internal sealed class SnapshotStore(
                 suggested[match.Id].LastCheckedAt,
                 suggested[match.Id].Items,
                 levelsOf.TryGetValue(match.Id, out int index) ? index : null,
-                [.. recent[match.Id]]))
-        ], levels);
+                [.. recent[match.Id]],
+                details[match.Id].CustomerId,
+                [.. tiersOf[details[match.Id].CustomerId]],
+                [.. recentOrders[match.Id]],
+                [.. usual[match.Id]]))
+        ], levels, tiersOf);
     }
 
     private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(
@@ -163,6 +181,67 @@ internal sealed class SnapshotStore(
             call.PitchNotes,
             call.Stock,
             call.Notes));
+    }
+
+    private async Task<ILookup<int, SnapshotOrder>> ReadRecentOrdersAsync(
+        int[] locationIds, string repId, CancellationToken cancellationToken)
+    {
+        List<int> recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
+            .SelectMany(l => db.LocationOrders
+                .Where(order => order.LocationId == l.Id && order.State != LocationOrderState.Draft)
+                .OrderByDescending(order => order.CapturedAtUtc)
+                .ThenByDescending(order => order.Id)
+                .Take(RecentOrders)
+                .Select(order => order.Id))
+            .ToListAsync(cancellationToken);
+        var rows = await db.LocationOrders.AsNoTracking()
+            .Where(order => recent.Contains(order.Id))
+            .OrderByDescending(order => order.CapturedAtUtc)
+            .ThenByDescending(order => order.Id)
+            .Select(order => new
+            {
+                order.Id,
+                order.LocationId,
+                order.State,
+                order.CapturedAtUtc,
+                order.RepId,
+                TakenBy = order.Rep != null ? order.Rep.Name : order.CustomerContact!.Name + " (online)",
+                Lines = order.Lines
+                    .OrderBy(line => line.Product.Name)
+                    .ThenBy(line => line.Product.Sku)
+                    .ThenBy(line => line.IsFree || line.IsReward)
+                    .Select(line => new SnapshotOrderLine(
+                        line.ProductId, line.Quantity, line.Unit, line.UnitPrice ?? 0m, line.IsFree || line.IsReward))
+                    .ToList(),
+                Discounts = order.Offers.Select(offer => offer.Discount).ToList()
+            })
+            .AsSplitQuery()
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(order => order.LocationId, order => new SnapshotOrder(
+            order.Id,
+            order.State,
+            BusinessCalendar.ToLocal(order.CapturedAtUtc),
+            order.RepId == repId ? null : order.TakenBy,
+            order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice)) - order.Discounts.Sum(),
+            order.Lines));
+    }
+
+    private async Task<IReadOnlyList<ReplacedProduct>> ReadReplacementsAsync(
+        IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
+    {
+        HashSet<Guid> visible = [.. countable.Select(product => product.Id)];
+        HashSet<Guid> leaving =
+        [
+            .. countable.Where(product => product.Availability != ProductAvailability.Active).Select(product => product.Id)
+        ];
+        return
+        [
+            .. (await db.ProductReplacements.AsNoTracking()
+                    .Select(link => new { link.ProductId, link.ReplacementId })
+                    .ToListAsync(cancellationToken))
+                .Where(link => leaving.Contains(link.ProductId) && visible.Contains(link.ReplacementId))
+                .Select(link => new ReplacedProduct(link.ProductId, link.ReplacementId))
+        ];
     }
 
     /// <summary>Hundreds of locations share a few combinations of profiles, so each combination is settled once.</summary>

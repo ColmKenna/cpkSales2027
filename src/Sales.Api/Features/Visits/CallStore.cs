@@ -72,7 +72,7 @@ internal sealed record CallSubmission(
 /// <param name="SnapshotId">The snapshot that it had when they began.</param>
 internal sealed record OfflineCapture(Guid SnapshotId, DateTimeOffset At);
 
-/// <summary>What was not so any more when a call from a tablet arrived.</summary>
+/// <summary>What was not so any more when a call or an order from a tablet arrived.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<CaptureChange>))]
 internal enum CaptureChange
 {
@@ -86,7 +86,13 @@ internal enum CaptureChange
     ///     The call did not complete the one-off or a campaign's visit that it would have completed, because that was
     ///     made, missed or cancelled already.
     /// </summary>
-    VisitSettled
+    VisitSettled,
+
+    /// <summary>
+    ///     The rep has given more free of charge in the month than they may, with what the order gives. Something else took
+    ///     from the allowance in the meantime.
+    /// </summary>
+    OverFreeAllowance
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
@@ -597,10 +603,12 @@ internal sealed class CallStore(
             call.Outcomes.Select(outcome => outcome.OutcomeId).ToHashSet().SetEquals(submission.OutcomeIds) &&
             (call.RangeProposal?.Changes ?? []).Select(change => new RangeChange(change.RangeId, change.Kind))
                 .ToHashSet().SetEquals(submission.RangeChanges) &&
-            call.Orders.SelectMany(order => order.Lines)
+
+            // What was ordered on a call from a tablet comes by itself, and may have arrived before the call does again.
+            (submission.Captured is not null || call.Orders.SelectMany(order => order.Lines)
                 .Where(line => !line.IsReward)
                 .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))
-                .ToHashSet().SetEquals(submission.Order);
+                .ToHashSet().SetEquals(submission.Order));
         return isSame
             ? new SaveCallResult(SaveCallStatus.Saved, call.Id)
             : new SaveCallResult(SaveCallStatus.SavedDifferently);

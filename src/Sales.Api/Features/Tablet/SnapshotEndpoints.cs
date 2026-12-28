@@ -12,7 +12,9 @@ internal static class SnapshotEndpoints
         // Compressing over HTTPS can give away a secret that is in a response beside text that an attacker chose. The
         // snapshot has no secrets, and it is the only response that is compressed.
         services.AddResponseCompression(options => options.EnableForHttps = true);
+        services.AddScoped<SnapshotPricingStore>();
         services.AddScoped<SnapshotStore>();
+        services.AddScoped<CapturedOrderStore>();
         return services;
     }
 

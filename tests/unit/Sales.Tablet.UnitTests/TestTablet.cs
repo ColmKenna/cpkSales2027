@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Tablet.Core;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Prices;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -51,6 +52,21 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>The Calls that the API has, each once, by submission id.</summary>
     public Dictionary<Guid, int> CallsSaved { get; } = [];
 
+    /// <summary>What the API answers an Order with, given how many it was sent so far. Null when it saves it.</summary>
+    public Func<int, HttpStatusCode?> OrderStatus { get; set; } = _ => null;
+
+    /// <summary>Runs when the API has saved an Order and is about to say so.</summary>
+    public Action AfterOrder { get; set; } = () => { };
+
+    /// <summary>The products that the API says the cut-off will take off.</summary>
+    public Guid[] OffSale { get; set; } = [];
+
+    /// <summary>Every request with an Order, whatever the answer was.</summary>
+    public List<(string Path, JsonElement Order)> OrdersSent { get; } = [];
+
+    /// <summary>The Orders that the API has, each once, by submission id.</summary>
+    public Dictionary<Guid, int> OrdersSaved { get; } = [];
+
     /// <summary>Who signs in next, or null when they close the page.</summary>
     public string? Rep { get; set; } = "colm";
 
@@ -88,7 +104,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         return context;
     }
 
-    /// <param name="folder">Where the app keeps them: snapshots or calls.</param>
+    /// <param name="folder">Where the app keeps them: snapshots, calls or orders.</param>
     public void Damage(string folder)
     {
         foreach (string file in Files(folder))
@@ -164,6 +180,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return ApiStatus == HttpStatusCode.OK
                     ? Answer(Day(request.Headers.Authorization.Parameter!.Split('-')[1]))
                     : new HttpResponseMessage(ApiStatus);
+            case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
+                return await SaveOrderAsync(request, cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
             default:
@@ -182,6 +200,25 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         CallsSaved.TryAdd(submission, 700 + CallsSaved.Count);
         AfterCall();
         return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes });
+    }
+
+    private async Task<HttpResponseMessage> SaveOrderAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        JsonElement order = JsonElement.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+        OrdersSent.Add((request.RequestUri!.AbsolutePath, order));
+        if (OrderStatus(OrdersSent.Count) is { } status)
+            return new HttpResponseMessage(status);
+
+        Guid submission = order.GetProperty("submissionId").GetGuid();
+        OrdersSaved.TryAdd(submission, 900 + OrdersSaved.Count);
+        AfterOrder();
+        return Answer(new
+        {
+            id = OrdersSaved[submission],
+            cutOffAt = new DateTimeOffset(2026, 12, 28, 17, 0, 0, TimeSpan.Zero),
+            changes = Changes,
+            offSaleIds = OffSale
+        });
     }
 
     private string IdentityToken()
@@ -217,9 +254,12 @@ internal static class Days
     private static readonly TownDto Rathdrum = new(1, "Rathdrum", "Wicklow", "East");
     private static readonly TownDto Arklow = new(2, "Arklow", "Wicklow", "East");
 
-    public static readonly SnapshotProduct Plasters = new(Guid.NewGuid(), "PLA-1", "Plasters", "Each", 2, "Active", null);
-    public static readonly SnapshotProduct Cream = new(Guid.NewGuid(), "CRE-1", "Hand Cream", "Each", 3, "Active", null);
-    public static readonly SnapshotProduct Gauze = new(Guid.NewGuid(), "GAU-1", "Gauze Roll", "Metre", 2, "Active", null);
+    public static readonly SnapshotProduct Plasters = new(Guid.NewGuid(), "PLA-1", "Plasters", "Each", 2, "Active", null,
+        4m, 1m, 1m, null, false, []);
+    public static readonly SnapshotProduct Cream = new(Guid.NewGuid(), "CRE-1", "Hand Cream", "Each", 3, "Active", null,
+        10m, 1m, 1m, null, false, [new PriceStepDto(12m, 8m)]);
+    public static readonly SnapshotProduct Gauze = new(Guid.NewGuid(), "GAU-1", "Gauze Roll", "Metre", 2, "Active", null,
+        2m, 0.5m, 0.5m, null, false, []);
 
     /// <summary>A day with one scheduled visit, one that is overdue, and three locations.</summary>
     public static RepSnapshot Of(string rep, DateTimeOffset at)
@@ -264,17 +304,35 @@ internal static class Days
             ],
             [Gauze, Cream, Plasters],
             [new RepCategoryDto(1, ["Health"]), new RepCategoryDto(2, ["Health", "First Aid"]), new RepCategoryDto(3, ["Skin"])],
-            [[new LowStockLevelDto(Cream.Id, 5, "Each")]]);
+            [[new LowStockLevelDto(Cream.Id, 5, "Each")]],
+            new SnapshotPricing(10m, 10, 3m, [], []),
+            []);
     }
 
     public static SnapshotLocation Location(
         int id, string name, string customer, TownDto town, params VisitDueDto[] visitsDue) =>
         new(new RepLocationMatchDto(id, name, customer, town.Name, false, false, null, false), town, null, visitsDue,
-            [], [], null, [], null, []);
+            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, [], [], []);
 
     /// <summary>Changes one location of a day.</summary>
     public static RepSnapshot With(this RepSnapshot day, int id, Func<SnapshotLocation, SnapshotLocation> change) =>
         day with { Locations = [.. day.Locations.Select(row => row.Match.Id == id ? change(row) : row)] };
+
+    /// <summary>Changes one product of a day.</summary>
+    public static RepSnapshot With(this RepSnapshot day, SnapshotProduct product, Func<SnapshotProduct, SnapshotProduct> change) =>
+        day with { Products = [.. day.Products.Select(row => row.Id == product.Id ? change(row) : row)] };
+
+    /// <summary>Adds a promotion for everyone, from the day before this one on.</summary>
+    public static RepSnapshot With(
+        this RepSnapshot day, PromotionTermsDto terms, Func<SnapshotPromotion, SnapshotPromotion>? change = null)
+    {
+        var added = new SnapshotPromotion(
+            day.Pricing.Promotions.Length + 1, terms, day.Today.Date.AddDays(-1), null, true, [], [], [], null, []);
+        return day with
+        {
+            Pricing = day.Pricing with { Promotions = [.. day.Pricing.Promotions, change?.Invoke(added) ?? added] }
+        };
+    }
 
     public static RepSnapshot WithLocations(this RepSnapshot day, int count) => day with
     {

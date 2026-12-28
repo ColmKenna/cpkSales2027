@@ -1,0 +1,78 @@
+@* The website's summary of the offers on an Order. *@
+
+@if (Order.Offers.Length > 0 || Order.WithinReach.Length > 0 || Lost.Length > 0)
+{
+    <section class="card offers" id="offers" aria-labelledby="offers-heading">
+        <h2 id="offers-heading">Offers on these products</h2>
+        @if (Lost.Length > 0)
+        {
+            <div class="alert alert-warning" role="alert">
+                @foreach (string text in Lost)
+                {
+                    <p>@text</p>
+                }
+            </div>
+        }
+        @if (Order.OfferSavings > 0m)
+        {
+            <p>Offers save the Customer <strong>@Order.OfferSavings.ToString("C")</strong>.</p>
+        }
+        @if (Order.Offers.Length > 0)
+        {
+            <ul class="products" role="list">
+                @foreach (DraftOrderOfferDto offer in Order.Offers)
+                {
+                    <li @key="offer.PromotionId">
+                        <div>
+                            <strong>@offer.Name</strong>
+                            <div class="source">@offer.Terms?.Text</div>
+                            @if (offer.MoreText is { } more)
+                            {
+                                <div class="notice">@more</div>
+                            }
+                        </div>
+                        @if (offer.GetsText is { } gets)
+                        {
+                            <span>@gets@if ((offer.Discount > 0m ? $"{offer.Discount:C} off" : offer.WorthText) is { } worth)
+                                {<text>: <strong>@worth</strong></text>}</span>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (Order.WithinReach.Length > 0)
+        {
+            <h3>Within reach</h3>
+            <ul class="products" role="list">
+                @foreach (OfferWithinReachDto offer in Order.WithinReach)
+                {
+                    <li @key="offer.PromotionId">
+                        <div>
+                            <strong>@offer.Text</strong>
+                            <div class="source">@offer.Terms.Name: @offer.Terms.Text</div>
+                        </div>
+                        <div class="actions">
+                            @foreach (MissingProductDto missing in offer.Missing)
+                            {
+                                if (missing.Product is { } product)
+                                {
+                                    <button type="button" class="btn btn-secondary" @onclick="() => Add.InvokeAsync(missing)">Add @Units.Describe(missing.Quantity, missing.Unit) @product.Name</button>
+                                }
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public PricedOrder Order { get; set; } = null!;
+
+    /// <summary>What to say about the offers that the latest change took away.</summary>
+    [Parameter] public string[] Lost { get; set; } = [];
+
+    /// <summary>Raised when the rep adds what an offer needs.</summary>
+    [Parameter, EditorRequired] public EventCallback<MissingProductDto> Add { get; set; }
+}

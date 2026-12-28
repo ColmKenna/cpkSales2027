@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>What a promotion offers.</summary>
 [JsonDerivedType(typeof(BuyXGetYTermsDto), "BuyXGetY")]

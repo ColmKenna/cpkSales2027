@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228034518_CoverLocationHistoryQueries")]
-partial class _20261228034518_CoverLocationHistoryQueries
+[Migration("20261228043533_AddOfflineOrders")]
+partial class _20261228043533_AddOfflineOrders
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2108,6 +2108,9 @@ partial class _20261228034518_CoverLocationHistoryQueries
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<byte[]>("Prices")
+                    .HasColumnType("varbinary(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2387,6 +2390,8 @@ partial class _20261228034518_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("SnapshotId");
@@ -2395,10 +2400,6 @@ partial class _20261228034518_CoverLocationHistoryQueries
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2723,6 +2724,9 @@ partial class _20261228034518_CoverLocationHistoryQueries
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
 
@@ -2744,6 +2748,10 @@ partial class _20261228034518_CoverLocationHistoryQueries
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
+                b.HasIndex("LocationId");
+
+                b.HasIndex("SnapshotId");
+
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
 
@@ -2761,10 +2769,6 @@ partial class _20261228034518_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById", "CustomerContactId" });
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
@@ -4690,6 +4694,11 @@ partial class _20261228034518_CoverLocationHistoryQueries
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");

@@ -5,6 +5,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Work;
 using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
@@ -262,10 +263,10 @@ public sealed class OfflineCallTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.BadRequest, CallState.Refused, "1 Call not accepted.")]
-    [InlineData(HttpStatusCode.InternalServerError, CallState.Ready, "1 Call could not be sent.")]
+    [InlineData(HttpStatusCode.BadRequest, WorkState.Refused, "1 Call not accepted.")]
+    [InlineData(HttpStatusCode.InternalServerError, WorkState.Ready, "1 Call could not be sent.")]
     public async Task Should_SendTheOthersAndKeepIt_When_TheServerDoesNotTakeACall(
-        HttpStatusCode status, CallState expected, string message)
+        HttpStatusCode status, WorkState expected, string message)
     {
         await SavePhoneCallsAsync(2);
         _tablet.CallStatus = sent => sent == 1 ? status : null;
@@ -405,7 +406,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
         await RestartAsync(isOpen: false);
         await ClickAsync("Sign in");
 
-        Assert.Equal(CallState.Refused, Assert.Single(Calls.All).State);
+        Assert.Equal(WorkState.Refused, Assert.Single(Calls.All).State);
     }
 
     [Fact]

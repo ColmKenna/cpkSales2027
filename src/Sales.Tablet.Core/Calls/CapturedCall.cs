@@ -1,23 +1,9 @@
+using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Calls;
-
-[JsonConverter(typeof(JsonStringEnumConverter<CallState>))]
-public enum CallState
-{
-    /// <summary>The rep is still writing it. A Sync leaves it alone.</summary>
-    InProgress,
-
-    /// <summary>The rep saved it, and the next Sync sends it.</summary>
-    Ready,
-
-    /// <summary>The server has it. It can't change here any more.</summary>
-    Sent,
-
-    /// <summary>The server refused it, which only happens when something went wrong.</summary>
-    Refused
-}
 
 [JsonConverter(typeof(JsonStringEnumConverter<NoteLink>))]
 public enum NoteLink
@@ -27,49 +13,14 @@ public enum NoteLink
     Category
 }
 
-/// <summary>
-///     A Call that a rep recorded on this tablet. It has everything that its page shows, names included, because a later
-///     snapshot can lack the Location or a product.
-/// </summary>
-public sealed class CapturedCall
+/// <summary>A Call that a rep recorded on this tablet. Its snapshot is the one that the tablet had when they began.</summary>
+public sealed class CapturedCall : CapturedWork
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
 
     /// <summary>What <see cref="VisitFor" /> says when the Call is for no one-off visit.</summary>
     public const string UsualVisit = "Usual";
-
-    /// <summary>Sent with the Call, so that the server saves it once however often it arrives.</summary>
-    public required Guid Id { get; init; }
-
-    public required string RepId { get; init; }
-
-    /// <summary>The snapshot that the tablet had when the rep began.</summary>
-    public required Guid SnapshotId { get; init; }
-
-    public required int LocationId { get; init; }
-    public required string Location { get; init; }
-
-    /// <summary>The town and the customer.</summary>
-    public required string Place { get; init; }
-
-    public required DateTimeOffset StartedAt { get; init; }
-
-    /// <summary>When the rep first saved it, which is when the Call was. Correcting it doesn't change that.</summary>
-    public DateTimeOffset? SavedAt { get; set; }
-
-    public CallState State { get; set; }
-
-    /// <summary>
-    ///     Whether it was sent and no answer came. The server may have it, so it can't change until a Sync has found out.
-    /// </summary>
-    public bool MayHaveArrived { get; set; }
-
-    /// <summary>Its id on the server, or null until it was sent.</summary>
-    public int? ServerId { get; set; }
-
-    /// <summary>What the server said had changed by the time that it was sent. See <see cref="SentCall" />.</summary>
-    public string[] Changes { get; set; } = [];
 
     /// <summary>The Call on the server that it adds to, or null when it stands alone.</summary>
     public int? FollowUpOf { get; init; }
@@ -100,21 +51,14 @@ public sealed class CapturedCall
     /// <summary>The id of the one-off visit that it is for, or <see cref="UsualVisit" />. Null while the rep has not said.</summary>
     public string? VisitFor { get; set; }
 
-    [JsonIgnore] public bool IsUnsent => State != CallState.Sent;
-    [JsonIgnore] public bool CanEdit => State is CallState.Ready or CallState.Refused && !MayHaveArrived;
     [JsonIgnore] public bool IsVisit => Channel == InPerson;
 
-    [JsonIgnore] public string Title => RecordedActivityDto.DescribeCall(Channel, FollowUpOf is not null) ??
+    [JsonIgnore] public override string Title => RecordedActivityDto.DescribeCall(Channel, FollowUpOf is not null) ??
         (FollowUpOf is null ? "Call" : "Follow-up Call");
 
-    [JsonIgnore]
-    public string StateText => State switch
-    {
-        CallState.InProgress => "In progress",
-        CallState.Sent => "Sent",
-        CallState.Refused => "Needs attention",
-        _ => MayHaveArrived ? "Ready to send. The last try was interrupted" : "Ready to send"
-    };
+    [JsonIgnore] public override string Kind => "Call";
+    [JsonIgnore] public override string Page => $"calls/{Id}";
+    [JsonIgnore] internal override string WebsitePage => $"rep/locations/{LocationId}/calls/{ServerId}";
 
     [JsonIgnore] public CallOneOffDto? OneOff => Array.Find(OneOffs, item => $"{item.OneOff.Id}" == VisitFor);
 
@@ -127,6 +71,9 @@ public sealed class CapturedCall
         Outcomes.TryGetValue(campaign.Campaign.Id, out int id)
             ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
             : null;
+
+    internal override (string Path, JsonContent Content) ToRequest() =>
+        ("calls", JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
 
     /// <summary>Puts a product on the Call, unless it is full.</summary>
     public bool TryAdd(SnapshotProduct product, bool isLow, string? count)

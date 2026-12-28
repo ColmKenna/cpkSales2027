@@ -1,4 +1,4 @@
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>A price that a line could have.</summary>
 /// <param name="Name">What gives the price, such as "base price", "Tier A" or "quantity break 10+".</param>

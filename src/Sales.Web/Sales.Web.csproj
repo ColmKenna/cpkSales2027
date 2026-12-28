@@ -36,6 +36,13 @@
         <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />
         <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
+        <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
+        <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
+        <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />
+        <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
+        <Compile Include="..\Shared\PriceStart.cs" Link="Shared\PriceStart.cs" />
+        <Compile Include="..\Shared\PromotionModels.cs" Link="Shared\PromotionModels.cs" />
+        <Compile Include="..\Shared\RepProductDto.cs" Link="Shared\RepProductDto.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\StaffRoles.cs" Link="Shared\StaffRoles.cs" />
         <Compile Include="..\Shared\StockLimits.cs" Link="Shared\StockLimits.cs" />

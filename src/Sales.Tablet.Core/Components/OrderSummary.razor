@@ -1,0 +1,38 @@
+@* Everything that a finished Order says, at the prices that were agreed. *@
+<ul class="products" role="list">
+    @foreach (AgreedLine line in Agreed.Lines)
+    {
+        <li>
+            <div>
+                <strong>@line.Name</strong> @line.Sku
+                @if (line is { IsOverrideUsed: true, Override: { } lower })
+                {
+                    <div class="source override-reason">Price Override. Reason for @lower.Price.ToString("C"): @lower.Reason</div>
+                }
+            </div>
+            <span>@line.Text: <strong>@line.Total.ToString("C")</strong></span>
+        </li>
+    }
+</ul>
+@if (Agreed.Offers.Length > 0)
+{
+    <h3>Offers</h3>
+    <ul class="counts">
+        @foreach (AgreedOffer offer in Agreed.Offers)
+        {
+            <li>@(offer.Name ?? "An offer")@(offer.GetsText is null ? null : $": {offer.GetsText}")@if (offer.Discount > 0m)
+            {<text>, <strong>@offer.Discount.ToString("C") off</strong></text>}</li>
+        }
+    </ul>
+}
+<p class="order-total">Total without tax: <strong>@Agreed.Total.ToString("C")</strong></p>
+@if (Order.IsFlagged)
+{
+    <p><strong>Flagged for Head Office</strong>@(string.IsNullOrWhiteSpace(Order.FlagNote) ? null : $": {Order.FlagNote.Trim()}")</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public CapturedOrder Order { get; set; } = null!;
+
+    private AgreedOrder Agreed => Order.Agreed!;
+}
