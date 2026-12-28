@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Features.Directory;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -51,7 +52,7 @@ public sealed partial class GapListTests(StaffSite site) : IClassFixture<StaffSi
         path = FixPath("InactiveMainContact", branch.Locations[0]);
         form = await ReadAsync(browser, path);
         Assert.Contains(@"<optgroup label=""Others at Contact Branches"">", form);
-        int tom = int.Parse(System.Text.RegularExpressions.ReplacementValuePattern().Match(form).Groups[1].Value);
+        int tom = int.Parse(ReplacementValuePattern().Match(form).Groups[1].Value);
         (string, string)[] choice =
             [("CustomerId", $"{branch.Customer}"), ("ReplacesId", $"{tom}"), ("ContactId", $"{ann}")];
         Assert.Contains("not both", await PostPageAsync(

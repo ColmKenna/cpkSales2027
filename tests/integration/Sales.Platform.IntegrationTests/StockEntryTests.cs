@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -131,8 +132,8 @@ public sealed partial class StockEntryTests(StaffSite site) : IClassFixture<Staf
 
     private static int ExtractIncomingId(string html)
     {
-        System.Text.RegularExpressions.Match match =
-            System.Text.RegularExpressions.IncomingRowPattern().Match(html);
+        Match match =
+            IncomingRowPattern().Match(html);
         Assert.True(match.Success, "Expected an incoming delivery row on the page.");
         return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
     }
