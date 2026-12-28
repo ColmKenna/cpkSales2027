@@ -51,7 +51,7 @@ public sealed class TabletDay(
 {
     // Everything that the rep records here, in the order in which it is sent: the server has to know the Call that an Order
     // was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that completes it.
-    private readonly WorkBook[] _books = 
+    private readonly WorkBook[] _books =
         [moves, calls, orders, branchOrders, leads, prospects, positions, invitations];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.

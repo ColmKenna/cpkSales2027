@@ -107,7 +107,7 @@ public abstract class CapturedWork
         (State, ServerId, Changes, Refusal) = (WorkState.Sent, sent.Id, sent.Changes, null);
 
     /// <summary>What a rep can record here, in the order in which it is counted.</summary>
-    private static readonly string[] Kinds = 
+    private static readonly string[] Kinds =
         ["Call", "Order", "Multi-branch order", "Lead", "Prospect", "Position", "Visit move", "Invitation"];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
