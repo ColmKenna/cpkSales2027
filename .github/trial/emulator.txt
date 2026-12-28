@@ -1,0 +1,38 @@
+O0TnX30iiRSoCZXIKC3NdJlpPudvlvw09nnns/4Vr/u6v/bK12SNon2yDc5BYHTH+zr2vInRzzpj2v+tVQHdqaT1cYRUycMtgIHPm0Y0lRoxP0GerK1TkBilRFBq22/x9m3VrU/u0Wewn0Uk1LvDTzsX3jIGFWJPMYJLhl2Zf8cbZAJt9CGk5Yu8SIvawVMiIFu+ftZUlXqMI9P2Rt0Z1BM9iWrMZkq7G6wW4oC+HhSX2kjGb8oqKPWAkB82ejifb4MYmutULSUQ6dFa+BE9W/VVHaKFEF3q12WbRJlij8m957wZkgCgTFm/MyODb1wL4VbYlQEAAQA= runner@unknown
+INFO         |   androidboot.qemu.avd_name=tablet
+INFO         |   androidboot.qemu.camera_hq_edge_processing=0
+INFO         |   androidboot.qemu.camera_protocol_ver=1
+INFO         |   androidboot.qemu.cpuvulkan.version=4206592
+INFO         |   androidboot.qemu.gltransport.drawFlushInterval=800
+INFO         |   androidboot.qemu.gltransport.name=pipe
+INFO         |   androidboot.qemu.hwcodec.avcdec=2
+INFO         |   androidboot.qemu.hwcodec.hevcdec=2
+INFO         |   androidboot.qemu.hwcodec.vpxdec=2
+INFO         |   androidboot.qemu.settings.system.screen_off_timeout=2147483647
+INFO         |   androidboot.qemu.skin=2560x1600
+INFO         |   androidboot.qemu.virtiowifi=1
+INFO         |   androidboot.qemu.vsync=60
+INFO         |   androidboot.serialno=EMULATOR37X3X10X0
+INFO         |   androidboot.vbmeta.digest=b3271ba499104f4631ae3723913d5c12574e01715fce5b82d60beed097ead264
+INFO         |   androidboot.vbmeta.hash_alg=sha256
+INFO         |   androidboot.vbmeta.size=6720
+INFO         |   androidboot.veritymode=enforcing
+WARNING: cannnot unmap ptr 0x7fc54ce01000 as it is in the protected range from 0x7fc44ce00000 to 0x7fc54d000000
+pc_memory_init: above 4g size: 40000000
+INFO         | Monitoring duration of emulator setup.
+WARNING      | The emulator now requires a signed jwt token for gRPC access! Use the -grpc flag if you really want an open unprotected grpc port
+INFO         | Using security allow list from: /usr/local/lib/android/sdk/emulator/lib/emulator_access.json
+INFO         | The active JSON Web Key Sets can be found here: /run/user/1001/avd/running/2707/jwks/d1e43784-098a-497c-9210-a4e00da6a023/active.jwk
+INFO         | Scanning /run/user/1001/avd/running/2707/jwks/d1e43784-098a-497c-9210-a4e00da6a023 for jwk keys.
+INFO         | Started GRPC server at 127.0.0.1:8554, security: Local, auth: +token
+INFO         | Advertising in: /run/user/1001/avd/running/pid_2707.ini
+INFO         | Activated packet streamer for bluetooth emulation
+INFO         | Successfully initialized netsim WiFi
+INFO         | Setting display: 0 configuration to: 2560x1600, dpi: 320x320 
+INFO         | setDisplayActiveConfig: id:0, 2560x1600
+INFO         | emulatorSetupEnvironment: Environment scene is not required
+USER_INFO    | Emulator is performing a full startup. This may take upto two minutes, or more.
+WARNING      | Failed to process .ini file /home/runner/.android/emu-update-last-check.ini for reading.
+WARNING      | Failed to process .ini file /home/runner/.android/emu-update-last-check.ini for reading.
+INFO         | Boot completed in 32333 ms
+INFO         | Increasing screen off timeout, logcat buffer size to 2M.
