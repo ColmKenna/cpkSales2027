@@ -122,12 +122,13 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
         Branches = [.. location.Chain!.Branches.Select(b => new ChosenBranch(b.Id, b.Name, b.Town))]
     };
 
-    private static BranchOrderLine Line(Guid product, string name, string forAll, params (int Branch, string Quantity)[] own) =>
-        new()
-        {
-            ProductId = product, Name = name, Sku = name, Unit = "Each", ForAll = forAll,
-            Own = [.. own.Select(o => new Tablet::Sales.BranchEntry { BranchId = o.Branch, Quantity = o.Quantity })]
-        };
+    private static BranchOrderLine Line(Guid product, string name, string forAll, params (int Branch, string Quantity)[] own)
+    {
+        var line = new BranchOrderLine { ProductId = product, Name = name, Sku = name, Unit = "Each", ForAll = forAll };
+        foreach ((int branch, string quantity) in own)
+            line.SetOwn(branch, quantity);
+        return line;
+    }
 
     private async Task<int[]> AddBranchesAsync(int master, params string[] names)
     {
