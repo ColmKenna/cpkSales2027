@@ -376,9 +376,15 @@ internal sealed class DraftOrderStore(
         bool canEdit = canDraft || (state == LocationOrderState.Pending &&
             (repId is not null ? order!.RepId == repId : order!.CustomerContactId == taker.Buyer!.ContactId));
         OfferInput? input = order is null ? null : await ReadOfferInputAsync(order, visible, cancellationToken);
-        IReadOnlyList<OrderOffer> earned = input is not null && state == LocationOrderState.Draft ? input.FindOffers() : [];
-        IReadOnlyList<DraftOfferWithinReach> withinReach = input is not null && canEdit
-            ? await FindWithinReachAsync(order!, input, visible, cancellationToken)
+        // Use the same allocation for earned offers, remaining quantities and qualifying spend.
+        OrderOffers.Matches? matches = input is not null && (state == LocationOrderState.Draft || canEdit)
+            ? OrderOffers.Share(input.Lines, input.Candidates)
+            : null;
+        IReadOnlyList<OrderOffer> earned = matches is not null && state == LocationOrderState.Draft
+            ? input!.WithThreshold(matches.Offers)
+            : [];
+        IReadOnlyList<DraftOfferWithinReach> withinReach = matches is not null && canEdit
+            ? await FindWithinReachAsync(order!, input!, matches, visible, cancellationToken)
             : [];
         ILookup<Guid, LineOffer> lineOffers = (input is null || state == LocationOrderState.Draft ? earned : FindFixedOffers(order!, input))
             .SelectMany(offer => offer.Used.Select(used => (used.ProductId, Offer: new LineOffer(offer.Promotion.Id, used.Quantity))))
@@ -607,7 +613,7 @@ internal sealed class DraftOrderStore(
         return added ? new DraftOrderResult(DraftOrderStatus.Done, order.Id) : await AddToAsync(other!.Value);
 
         Task<DraftOrderResult> AddToAsync(int orderId) =>
-            ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, AddMissingAsync, cancellationToken);
+            ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, (draft, _) => AddMissingAsync(draft), cancellationToken);
 
         async Task<DraftOrderStatus> AddMissingAsync(LocationOrder draft)
         {
@@ -706,7 +712,7 @@ internal sealed class DraftOrderStore(
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
         ChangeAsync(
-            locationId, repId, orderId, state, order => GiveAsync(order, entry, cancellationToken), cancellationToken);
+            locationId, repId, orderId, state, (order, _) => GiveAsync(order, entry, cancellationToken), cancellationToken);
 
     /// <summary>
     ///     Takes back what the rep gives of a product free of charge, which they can give again at once. Doing it again
@@ -720,7 +726,7 @@ internal sealed class DraftOrderStore(
         Guid productId,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, order =>
+        ChangeAsync(locationId, repId, orderId, state, (order, _) =>
         {
             if (FindLine(order, productId, isFree: true) is { } line)
             {
@@ -753,9 +759,8 @@ internal sealed class DraftOrderStore(
         decimal? seenPrice = null,
         Guid? replaces = null,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, taker, orderId, state, async order =>
+        ChangeAsync(locationId, taker, orderId, state, async (order, product) =>
         {
-            RepProduct? product = await FindVisibleAsync(locationId, taker.RepId, entry.ProductId, cancellationToken);
             if (product is null)
                 return DraftOrderStatus.ProductUnavailable;
 
@@ -810,7 +815,7 @@ internal sealed class DraftOrderStore(
         Guid productId,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, taker, orderId, state, order =>
+        ChangeAsync(locationId, taker, orderId, state, (order, _) =>
         {
             if (FindLine(order, productId) is { } line)
             {
@@ -841,7 +846,7 @@ internal sealed class DraftOrderStore(
         string reason,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, async order =>
+        ChangeAsync(locationId, repId, orderId, state, async (order, _) =>
         {
             if (FindLine(order, productId) is not { } line)
                 return DraftOrderStatus.Changed;
@@ -876,7 +881,7 @@ internal sealed class DraftOrderStore(
         Guid productId,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, order =>
+        ChangeAsync(locationId, repId, orderId, state, (order, _) =>
         {
             if (FindLine(order, productId) is { } line)
             {
@@ -901,7 +906,7 @@ internal sealed class DraftOrderStore(
         IReadOnlyCollection<ReviewedLine> reviewed,
         IReadOnlyCollection<ReviewedOffer>? reviewedOffers = null,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, order => FixAsync(
+        ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, (order, _) => FixAsync(
             order,
             taker,
             (lines, offers) => reviewed.ToHashSet().SetEquals(lines) && (reviewedOffers ?? []).ToHashSet().SetEquals(offers),
@@ -1001,7 +1006,7 @@ internal sealed class DraftOrderStore(
     /// <summary>Cancels a submitted order that is not accepted yet. Cancelling it again changes nothing.</summary>
     public Task<DraftOrderResult> CancelAsync(
         int locationId, OrderTaker taker, int orderId, CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, taker, orderId, LocationOrderState.Pending, order =>
+        ChangeAsync(locationId, taker, orderId, LocationOrderState.Pending, (order, _) =>
         {
             order.State = LocationOrderState.Cancelled;
             return Task.FromResult(DraftOrderStatus.Done);
@@ -1019,7 +1024,7 @@ internal sealed class DraftOrderStore(
         string? note,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, order =>
+        ChangeAsync(locationId, repId, orderId, state, (order, _) =>
         {
             string? cleaned = isFlagged && !string.IsNullOrWhiteSpace(note) ? note.Trim() : null;
             order.IsFlagged = isFlagged;
@@ -1033,7 +1038,7 @@ internal sealed class DraftOrderStore(
     /// </summary>
     public Task<DraftOrderResult> DeleteAsync(
         int locationId, string repId, int orderId, CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, LocationOrderState.Draft, order =>
+        ChangeAsync(locationId, repId, orderId, LocationOrderState.Draft, (order, _) =>
         {
             db.LocationOrders.Remove(order);
             return Task.FromResult(DraftOrderStatus.Done);
@@ -1088,7 +1093,7 @@ internal sealed class DraftOrderStore(
         OrderTaker taker,
         int orderId,
         LocationOrderState state,
-        Func<LocationOrder, Task<DraftOrderStatus>> changeAsync,
+        Func<LocationOrder, RepProduct?, Task<DraftOrderStatus>> changeAsync,
         CancellationToken cancellationToken,
         Func<LocationOrder, bool>? isDoneAlready = null,
         bool needsLocation = true,
@@ -1115,15 +1120,17 @@ internal sealed class DraftOrderStore(
 
             Dictionary<Guid, RepProduct> sold = [];
             IReadOnlyList<OrderOffer> before = [];
-            if (changedProductId is { } changed && order.Lines.Any(IsPaid))
+            if (changedProductId is { } changed)
             {
                 sold = (await products.ReadAtAsync(
                         locationId, taker.RepId, [.. order.Lines.Select(line => line.ProductId).Append(changed).Distinct()], cancellationToken))
                     .ToDictionary(product => product.Id);
-                before = [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)];
+                if (order.Lines.Any(IsPaid))
+                    before = [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)];
             }
 
-            DraftOrderStatus status = await changeAsync(order);
+            RepProduct? product = changedProductId is { } id ? sold.GetValueOrDefault(id) : null;
+            DraftOrderStatus status = await changeAsync(order, product);
             if (status != DraftOrderStatus.Done)
             {
                 // The order and its lines are read one after the other. Another request can have changed them in between,
@@ -1300,7 +1307,8 @@ internal sealed class DraftOrderStore(
     /// </summary>
     /// <param name="sold">The products on the order that the rep may see.</param>
     private async Task<IReadOnlyList<DraftOfferWithinReach>> FindWithinReachAsync(
-        LocationOrder order, OfferInput input, IReadOnlyDictionary<Guid, RepProduct> sold, CancellationToken cancellationToken)
+        LocationOrder order, OfferInput input, OrderOffers.Matches matches,
+        IReadOnlyDictionary<Guid, RepProduct> sold, CancellationToken cancellationToken)
     {
         bool isPending = order.State == LocationOrderState.Pending;
         Dictionary<Guid, RepProduct> known = new(sold);
@@ -1318,7 +1326,7 @@ internal sealed class DraftOrderStore(
         }
 
         List<DraftOfferWithinReach> found = [];
-        IReadOnlyList<OfferWithinReach> close = OrderOffers.FindWithinReach(input.Lines, input.Candidates, Raise);
+        IReadOnlyList<OfferWithinReach> close = OrderOffers.FindWithinReach(input.Lines, input.Candidates, Raise, matches);
         HashSet<Guid> visible = await ReadVisibleAsync(
             order.RepId,
             close.Select(offer => offer.Candidate.Promotion).OfType<MixAndMatchPromotion>().SelectMany(mix => mix.NamedProductIds),
@@ -1339,7 +1347,7 @@ internal sealed class DraftOrderStore(
                 offer.Saving,
                 0m,
                 offer.IsRepeat));
-        if (input.FindSpendWithinReach() is { } spend)
+        if (input.FindSpendWithinReach(matches.Offers) is { } spend)
             found.Add(new DraftOfferWithinReach(
                 spend.Promotion.Id,
                 PromotionTerms.Of(spend.Promotion),
@@ -1409,16 +1417,19 @@ internal sealed class DraftOrderStore(
         [
             .. rewarding.Select(p => p.TriggerRangeId).Concat(mixes.Select(p => p.RangeId)).Where(id => id is not null).Distinct()
         ];
-        ILookup<int, Guid> inRanges = (await db.RangeProducts.AsNoTracking()
+        ILookup<int, Guid> inRanges = rangeIds.Length == 0
+            ? Array.Empty<(int, Guid)>().ToLookup(link => link.Item1, link => link.Item2)
+            : (await db.RangeProducts.AsNoTracking()
                 .Where(link => rangeIds.Contains(link.RangeId) && productIds.Contains(link.ProductId))
                 .ToListAsync(cancellationToken))
             .ToLookup(link => link.RangeId, link => link.ProductId);
         ILookup<int, Guid> inCategories = mixes.Any(mix => mix.CategoryId is not null)
             ? await ReadCategoriesAboveAsync(productIds, cancellationToken)
             : Array.Empty<(int, Guid)>().ToLookup(link => link.Item1, link => link.Item2);
-        Dictionary<Guid, RepProduct> rewards = (await products.ReadAtAsync(
-                order.LocationId, order.RepId, [.. rewarding.Select(p => p.RewardProductId).Distinct()], cancellationToken))
-            .ToDictionary(product => product.Id);
+        Dictionary<Guid, RepProduct> rewards = rewarding.Length == 0 ? [] :
+            (await products.ReadAtAsync(order.LocationId, order.RepId,
+                [.. rewarding.Select(p => p.RewardProductId).Distinct()], cancellationToken))
+                .ToDictionary(product => product.Id);
         return
         [
             .. rewarding.Select(Describe).OfType<BuyXGetYCandidate>(),
