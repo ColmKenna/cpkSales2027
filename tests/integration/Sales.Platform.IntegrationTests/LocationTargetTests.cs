@@ -43,6 +43,13 @@ public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains("Chain Roll-up", hoHtml);
         Assert.Contains("Unrelated Locations of Hickey's", hoHtml);
 
+        string invalid = await PostPageAsync(browser, hoUrl, await ReadAsync(browser, hoUrl),
+            ("Period", "2027-Q2"), ("Rows[0].LocationId", headOfficeId.ToString()),
+            ("Rows[0].IsBranch", "false"), ("Rows[0].Units", "-1"));
+        Assert.Contains("<details open=", invalid);
+        Assert.Contains("Check the highlighted own shop targets.", invalid);
+        Assert.Contains("aria-invalid=\"true\"", invalid);
+
         List<int> orderedIds = ReadLocationIdsOrder(hoHtml);
         Assert.Equal(13, orderedIds.Count); // 12 branches + own shop target
         List<(string, string)> form =
