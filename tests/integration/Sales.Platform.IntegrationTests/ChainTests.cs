@@ -300,7 +300,8 @@ public sealed class ChainTests(StaffSite site) : IClassFixture<StaffSite>
 
         string empty = await ReadAsync(browser, grid);
         Assert.Matches($"(?s){word} range · Agreed Range.*data-product=\"{balm}\".*Other products.*data-product=\"{oil}\"", empty);
-        Assert.Contains($"aria-label=\"Bray shop, {word} balm\"", empty);
+        Assert.Contains("<table class=\"table\" aria-label=\"Quantities by product and branch\">", empty);
+        Assert.Contains($"aria-label=\"Bray shop, Rathdrum, {word} balm\"", empty);
 
         Assert.Equal((200, "{\"isOnOrder\":true}"), await SaveAsync(balm, "24", (1, "12")));
         Assert.Equal((200, "{\"isOnOrder\":true}"), await SaveAsync(oil, "", (2, "5")));
