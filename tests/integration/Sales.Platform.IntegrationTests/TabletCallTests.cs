@@ -1,12 +1,12 @@
 extern alias Tablet;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Calls;
 using Tablet::Sales.Tablet.Core.Day;
+using Tablet::Sales.Tablet.Core.Work;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
 using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
@@ -25,7 +25,7 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         Guid[] products = await site.AddProductsAsync($"Balm {location}", $"Gauze {location}", $"Tea {location}");
         await site.RestrictAsync(products[2]);
-        RepSnapshot day = await DownloadAsync(rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
         Assert.Null(day.FindProduct(products[2]));
         Assert.Empty(day.FindLocation(location)!.RecentCalls);
 
@@ -41,10 +41,10 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
         Assert.Empty(call.FindProblems());
         Assert.True(await book.FinishAsync(call));
 
-        UploadResult sent = await SendAsync(call, rep);
+        UploadResult sent = await site.SendAsync(call, rep);
         Assert.Equal(UploadStatus.Done, sent.Status);
         Assert.Empty(sent.Sent!.Changes);
-        Assert.Equal(sent.Sent.Id, (await SendAsync(call, rep)).Sent!.Id);
+        Assert.Equal(sent.Sent.Id, (await site.SendAsync(call, rep)).Sent!.Id);
 
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         Call saved = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Calls
@@ -59,7 +59,7 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
         Assert.Contains("Call back in May.", page);
 
         // The next download starts a Stock Check from this one.
-        SnapshotLocation after = (await DownloadAsync(rep)).FindLocation(location)!;
+        SnapshotLocation after = (await site.DownloadAsync(rep)).FindLocation(location)!;
         Assert.NotNull(after.LastCheckedAt);
         Assert.Equal(products[..2], after.Suggested.Select(product => product.Id));
         SnapshotCall recent = Assert.Single(after.RecentCalls);
@@ -73,7 +73,7 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         Guid product = Assert.Single(await site.AddProductsAsync($"Balm {location}"));
-        RepSnapshot day = await DownloadAsync(rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
         CallBook book = Book();
         CapturedCall call = book.Start(day, day.FindLocation(location)!);
         call.Channel = CapturedCall.Phone;
@@ -83,27 +83,27 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
         await site.RestrictAsync(product);
         await site.AssignAsync(location, site.CreateAccount(["Field Salesperson"]).Subject);
 
-        UploadResult sent = await SendAsync(call, rep);
+        UploadResult sent = await site.SendAsync(call, rep);
         Assert.Equal(["LocationReassigned"], sent.Sent!.Changes);
-        Assert.All(sent.Sent.Changes, change => Assert.NotNull(SentCall.Describe(change)));
+        Assert.All(sent.Sent.Changes, change => Assert.NotNull(SentWork.Describe(change, "Call")));
     }
 
     [Fact]
     public async Task Should_LinkTheFollowUp_When_TheFirstCallWasSentBeforeIt()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
-        RepSnapshot day = await DownloadAsync(rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
         CallBook book = Book();
         CapturedCall first = book.Start(day, day.FindLocation(location)!);
         (first.Channel, first.PitchNotes) = (CapturedCall.Phone, "First");
         await book.FinishAsync(first);
-        await book.SendAsync(first, () => SendAsync(first, rep));
-        Assert.Equal(CallState.Sent, first.State);
+        await book.SendAsync(first, () => site.SendAsync(first, rep));
+        Assert.Equal(WorkState.Sent, first.State);
 
         CapturedCall second = book.StartFollowUp(day, day.FindLocation(location)!, first);
         (second.Channel, second.PitchNotes) = (CapturedCall.Phone, "Second");
         await book.FinishAsync(second);
-        await book.SendAsync(second, () => SendAsync(second, rep));
+        await book.SendAsync(second, () => site.SendAsync(second, rep));
 
         using HttpClient browser = site.Browser(rep);
         Assert.Contains(
@@ -115,13 +115,13 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
     public async Task Should_NotSaveACall_When_TheServerCannotAcceptIt()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
-        RepSnapshot day = await DownloadAsync(rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
         CapturedCall call = Book().Start(day with { Id = Guid.NewGuid() }, day.FindLocation(location)!);
         (call.Channel, call.PitchNotes, call.SavedAt) = (CapturedCall.Phone, "Notes", DateTimeOffset.Now);
 
-        Assert.Equal(UploadStatus.Refused, (await SendAsync(call, rep)).Status);
+        Assert.Equal(UploadStatus.Refused, (await site.SendAsync(call, rep)).Status);
         Assert.Equal(
-            UploadStatus.NotAllowed, (await SendAsync(call, site.CreateAccount(["Sales Manager"]))).Status);
+            UploadStatus.NotAllowed, (await site.SendAsync(call, site.CreateAccount(["Sales Manager"]))).Status);
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         await site.AddProductsAsync($"Hand Cream {location}", $"Night Cream {location}", $"Plasters {location}");
-        RepSnapshot day = await DownloadAsync(rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
         using HttpClient api = site.Api(rep);
 
         foreach (string search in new[] { $"cream {location}", $"{location} HAND", $"plasters {location}", $"none {location}x" })
@@ -141,29 +141,7 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
         }
     }
 
-    private TabletSettings Settings =>
-        new(new Uri("https://identity.test/"), new Uri("https://localhost/"), new Uri("https://website.test/"), _folder);
-
-    private CallBook Book() => new(new CallFiles(Settings), TimeProvider.System);
-
-    private async Task<RepSnapshot> DownloadAsync(StaffSite.Account rep)
-    {
-        using HttpClient http = site.Api();
-        SnapshotDownload download = await new SnapshotClient(http, Settings).DownloadAsync(rep.Token);
-        return SnapshotFiles.Parse(download.Content!, rep.Subject)!;
-    }
-
-    private async Task<UploadResult> SendAsync(CapturedCall call, StaffSite.Account rep)
-    {
-        using HttpClient http = site.Api();
-        return await new CallUploads(http, Settings, new Device(), NullLogger<CallUploads>.Instance)
-            .SendAsync(call, rep.Token);
-    }
-
-    private sealed class Device : ITabletDevice
-    {
-        public bool HasConnection => true;
-        public event Action? ConnectionChanged { add { } remove { } }
-        public Task OpenAsync(Uri address) => Task.CompletedTask;
-    }
+    private CallBook Book() => new(
+        new WorkFiles<CapturedCall>(RepTablet.Settings(_folder), "calls", TabletJson.Default.CapturedCall),
+        TimeProvider.System);
 }

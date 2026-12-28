@@ -1,6 +1,8 @@
 using System.Globalization;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Day;
 
@@ -30,17 +32,42 @@ public sealed class TabletDay(
     SignInClient signIn,
     SnapshotClient downloads,
     SnapshotFiles files,
-    CallUploads uploads,
+    WorkUploads uploads,
     CallBook calls,
+    OrderBook orders,
     TimeProvider timeProvider)
 {
     // The latest ones, because a page asks for them each time that it is drawn.
-    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, LocationPrices Prices)? _prices;
+    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given, LocationPrices Prices)? _prices;
 
     public event Action? Changed;
 
-    /// <summary>What the rep recorded here. It is empty while the day is closed.</summary>
+    /// <summary>A list of the rep's Calls or Orders has changed.</summary>
+    public event Action? WorkChanged
+    {
+        add
+        {
+            calls.Changed += value;
+            orders.Changed += value;
+        }
+        remove
+        {
+            calls.Changed -= value;
+            orders.Changed -= value;
+        }
+    }
+
+    /// <summary>The Calls that the rep recorded here. It is empty while the day is closed.</summary>
     public CallBook Calls => calls;
+
+    /// <summary>The Orders that the rep took here. It is empty while the day is closed.</summary>
+    public OrderBook Orders => orders;
+
+    /// <summary>Every Call and Order that the rep recorded here, latest first.</summary>
+    public IEnumerable<CapturedWork> Work =>
+        calls.All.Concat<CapturedWork>(orders.All).OrderByDescending(work => work.SavedAt ?? work.StartedAt);
+
+    public CapturedWork[] Unsent => [.. Work.Where(work => work.IsUnsent)];
 
     public DayState State { get; private set; } = DayState.Starting;
     public TabletSession? Session { get; private set; }
@@ -67,15 +94,43 @@ public sealed class TabletDay(
     ///     What products cost at a location today. The prices are those of the last Sync, and a promotion counts on its own
     ///     days. Null when the snapshot does not have the location.
     /// </summary>
-    public LocationPrices? PricesAt(int locationId)
+    /// <param name="order">The Order that they are for, or null. What others give free is not there for this one.</param>
+    public LocationPrices? PricesAt(int locationId, CapturedOrder? order = null)
     {
         if (Snapshot is not { } snapshot || snapshot.FindLocation(locationId) is not { } location)
             return null;
 
-        if (_prices is not { } known || known.Snapshot != snapshot || known.LocationId != locationId || known.Day != Today)
-            _prices = known = (snapshot, locationId, Today, new LocationPrices(snapshot, location, Today));
+        decimal given = orders.GivenSince(snapshot, Today, order);
+        if (_prices is not { } known || (known.LocationId, known.Day, known.Given) != (locationId, Today, given) ||
+            known.Snapshot != snapshot)
+            _prices = known =
+                (snapshot, locationId, Today, given, new LocationPrices(snapshot, location, Today, given));
         return known.Prices;
     }
+
+    /// <summary>
+    ///     Works out what an Order comes to now. It stays as it was last priced when the snapshot does not have its location
+    ///     any more.
+    /// </summary>
+    /// <param name="quote">The Order's own lines.</param>
+    /// <param name="isSame">See <see cref="Quote.Price" />.</param>
+    internal void Price(CapturedOrder order, Quote quote, bool isSame = false)
+    {
+        if (PricesAt(order.LocationId, order) is not { } prices)
+            return;
+
+        quote.Price(prices, isSame);
+        (order.SnapshotId, order.PricedAt, order.Agreed) = (
+            Snapshot!.Id, timeProvider.GetLocalNow(), quote.IsComplete ? AgreedOrder.Of(quote.Order) : null);
+    }
+
+    /// <summary>Opens something that was not sent for changes.</summary>
+    internal Task EditAsync(CapturedWork work) => work switch
+    {
+        CapturedCall call => calls.EditAsync(call),
+        CapturedOrder order => orders.EditAsync(order),
+        _ => throw new NotSupportedException($"A {work.Kind} can't be edited.")
+    };
 
     /// <summary>Opens what is saved on the tablet. It needs no connection.</summary>
     public async Task StartAsync()
@@ -153,32 +208,41 @@ public sealed class TabletDay(
         Progress = "Syncing…";
         Changed?.Invoke();
         await calls.ForgetSentAsync();
+        await orders.ForgetSentAsync();
 
-        CapturedCall[] ready = [.. calls.Ready];
-        int sent = 0, refused = 0, failed = 0;
-        foreach ((int i, CapturedCall call) in ready.Index())
+        // The Calls go first, so that the server knows the Call that an Order was taken on.
+        CapturedWork[] ready = [.. calls.Ready, .. orders.Ready];
+        List<CapturedWork> sent = [], refused = [], failed = [];
+        foreach ((int i, CapturedWork work) in ready.Index())
         {
             if (!await RenewAsync())
                 return;
 
             // The rep can open one for changes while others are sent.
-            if (call.State != CallState.Ready)
+            if (work.State != WorkState.Ready)
                 continue;
 
             Progress = $"Sending {i + 1} of {ready.Length}…";
             Changed?.Invoke();
             string token = Session!.AccessToken;
-            UploadResult result = await calls.SendAsync(call, () => uploads.SendAsync(call, token));
+            if (work is CapturedOrder order)
+                order.SentDuring = Snapshot?.Id;
+            UploadResult result = work switch
+            {
+                CapturedCall one => await calls.SendAsync(one, () => uploads.SendAsync(one, token)),
+                CapturedOrder one => await orders.SendAsync(one, () => uploads.SendAsync(one, token)),
+                _ => throw new NotSupportedException($"A {work.Kind} can't be sent.")
+            };
             switch (result.Status)
             {
                 case UploadStatus.Done:
-                    sent++;
+                    sent.Add(work);
                     break;
                 case UploadStatus.Refused:
-                    refused++;
+                    refused.Add(work);
                     break;
                 case UploadStatus.Failed:
-                    failed++;
+                    failed.Add(work);
                     break;
                 default:
                     Message = Describe(result.Status switch
@@ -197,15 +261,15 @@ public sealed class TabletDay(
             return;
         await DownloadAsync(sent);
 
-        if (refused > 0)
+        if (refused.Count > 0)
             Message = Message! with
             {
-                Text = $"{Message.Text} {CountCalls(refused)} not accepted. See Unsent work.", IsProblem = true
+                Text = $"{Message.Text} {CapturedWork.Count(refused)} not accepted. See Unsent work.", IsProblem = true
             };
-        if (failed > 0)
+        if (failed.Count > 0)
             Message = Message! with
             {
-                Text = $"{Message.Text} {CountCalls(failed)} could not be sent. Sync again later.", IsProblem = true
+                Text = $"{Message.Text} {CapturedWork.Count(failed)} could not be sent. Sync again later.", IsProblem = true
             };
 
         async Task<bool> RenewAsync()
@@ -234,7 +298,7 @@ public sealed class TabletDay(
         }
     }
 
-    private async Task DownloadAsync(int sent)
+    private async Task DownloadAsync(IReadOnlyCollection<CapturedWork> sent)
     {
         SnapshotDownload download = await downloads.DownloadAsync(Session!.AccessToken);
         RepSnapshot? snapshot =
@@ -261,48 +325,49 @@ public sealed class TabletDay(
             IsProblem: false);
     }
 
-    /// <param name="sent">How many Calls were sent before it went wrong.</param>
-    private DayMessage Describe(DownloadStatus status, int sent)
+    /// <param name="sent">What was sent before it went wrong.</param>
+    private DayMessage Describe(DownloadStatus status, IReadOnlyCollection<CapturedWork> sent)
     {
-        int waiting = calls.Ready.Count();
+        CapturedWork[] waiting = [.. calls.Ready, .. orders.Ready];
         DayMessage message = status switch
         {
             DownloadStatus.NoConnection => new DayMessage(Snapshot is null
                 ? "No connection. Connect to the internet to download your day."
                 : "No connection — your work is saved on this tablet."),
             DownloadStatus.SignInAgain => new DayMessage(
-                waiting == 0 ? "Sign in again to Sync." : $"Sign in again to send {CountCalls(waiting)}.",
+                waiting.Length == 0 ? "Sign in again to Sync." : $"Sign in again to send {CapturedWork.Count(waiting)}.",
                 AsksToSignIn: true),
             DownloadStatus.NotAllowed => new DayMessage(
                 "This account can't open the reps' work. Ask your manager, or sign in with another account." +
-                (waiting == 0 ? null : $" Still on this tablet and not sent: {CountCalls(waiting)}."),
+                (waiting.Length == 0 ? null : $" Still on this tablet and not sent: {CapturedWork.Count(waiting)}."),
                 AsksToSignIn: true),
             _ => new DayMessage("The Sync did not work. Try again.")
         };
         return message with { Text = SentText(sent) + message.Text };
     }
 
-    private static string SentText(int sent) => sent == 0 ? "" : $"{CountCalls(sent)} sent. ";
-
-    private static string CountCalls(int count) => count == 1 ? "1 Call" : $"{count} Calls";
+    private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>
+        sent.Count == 0 ? "" : $"{CapturedWork.Count(sent)} sent. ";
 
     private async Task OpenAsync(TabletSession session)
     {
         await calls.OpenAsync(session.RepId);
+        await orders.OpenAsync(session.RepId);
         Snapshot = await files.ReadAsync(session.RepId);
         State = Snapshot is null ? DayState.Download : DayState.Open;
     }
 
     private void Lock()
     {
-        int unsent = calls.Unsent.Count();
+        CapturedWork[] unsent = Unsent;
         calls.Close();
+        orders.Close();
         (State, Snapshot, _prices) = (DayState.SignIn, null, null);
         Message = Session is null
             ? null
             : new DayMessage(
                 "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again." +
-                (unsent == 0 ? null : $" Still on this tablet and not sent: {CountCalls(unsent)}."),
+                (unsent.Length == 0 ? null : $" Still on this tablet and not sent: {CapturedWork.Count(unsent)}."),
                 IsProblem: false);
     }
 }

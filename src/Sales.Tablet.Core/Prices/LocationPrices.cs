@@ -1,5 +1,6 @@
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 using Sales.Tablet.Core.Day;
 
@@ -14,38 +15,63 @@ public sealed class LocationPrices
     /// <summary>How many offers within reach an Order shows at most, as on the website.</summary>
     private const int MaxWithinReach = 5;
 
+    /// <summary>How many times a chain of replacements goes on, as on the website.</summary>
+    private const int MaxReplacementSteps = 5;
+
     private readonly RepSnapshot _snapshot;
-    private readonly SnapshotPriceTier[] _tiers;
-    private readonly Dictionary<int, SnapshotPromotion> _promotions;
-    private readonly Dictionary<Guid, RepProduct?> _products = [];
-    private readonly decimal _freeRemaining;
+    private readonly SnapshotPrices _prices;
+    private readonly Dictionary<int, PromotionTermsDto> _terms;
 
     /// <param name="day">The day that the Order is taken on, which decides the promotions.</param>
-    public LocationPrices(RepSnapshot snapshot, SnapshotLocation location, DateOnly day)
+    /// <param name="givenSince">What the rep gave free in that month that the snapshot doesn't count.</param>
+    public LocationPrices(RepSnapshot snapshot, SnapshotLocation location, DateOnly day, decimal givenSince = 0m)
     {
         _snapshot = snapshot;
-        _tiers = [.. snapshot.Pricing.PriceTiers.Where(tier => location.PriceTierIds.Contains(tier.Id))];
-        _promotions = snapshot.Pricing.Promotions
-            .Where(promotion => promotion.CountsFor(location.CustomerId, location.PriceTierIds, day))
-            .ToDictionary(promotion => promotion.Id);
-
-        // The allowance starts afresh with each month, also between two Syncs.
-        _freeRemaining = (day.Year, day.Month) == (snapshot.TakenAt.Year, snapshot.TakenAt.Month)
-            ? snapshot.Pricing.FreeRemaining
-            : snapshot.Pricing.FreePerMonth;
+        SnapshotPricing pricing = snapshot.Pricing;
+        var promotions = pricing.Promotions
+            .Select(promotion => (promotion.Terms, Facts: ToFacts(promotion)))
+            .Where(promotion => promotion.Facts.CountsFor(location.CustomerId, location.PriceTierIds, day))
+            .ToArray();
+        _terms = promotions.ToDictionary(promotion => promotion.Facts.Id, promotion => promotion.Terms);
+        _prices = new SnapshotPrices(
+            id => snapshot.FindProduct(id) is { } product ? ToFacts(product) : null,
+            [.. pricing.PriceTiers.Where(tier => location.PriceTierIds.Contains(tier.Id)).Select(ToFacts)],
+            [.. promotions.Select(promotion => promotion.Facts)]);
+        FreeRemaining = Math.Max(0m, SnapshotPrices.FreeOn(
+            day, snapshot.TakenAt, pricing.FreeRemaining, pricing.FreePerMonth) - givenSince);
     }
 
     public decimal DiscountPercent => _snapshot.Pricing.DiscountPercent;
 
     /// <summary>How much the rep may give free of charge in the month of the day.</summary>
-    public decimal FreeRemaining => _freeRemaining;
+    public decimal FreeRemaining { get; }
 
     /// <summary>The promotions that count here, by name.</summary>
     public IEnumerable<PromotionTermsDto> Promotions =>
-        _promotions.Values.Select(promotion => promotion.Terms).OrderBy(terms => terms.Name, StringComparer.OrdinalIgnoreCase);
+        _terms.Values.OrderBy(terms => terms.Name, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A product with what it costs here. Null when the rep may not see it any more.</summary>
-    public RepProductDto? Find(Guid productId) => Read(productId) is { } product ? Describe(product) : null;
+    public RepProductDto? Find(Guid productId) => Find(productId, []);
+
+    // Chains of replacements can meet or go round in a circle, so what is above a product is left out beneath it.
+    private RepProductDto? Find(Guid productId, Guid[] above)
+    {
+        if (_snapshot.FindProduct(productId) is not { } named || Read(productId) is not { } product)
+            return null;
+
+        Guid[] path = [.. above, productId];
+        return Describe(product, named) with
+        {
+            Replacements = path.Length > MaxReplacementSteps
+                ? []
+                :
+                [
+                    .. _snapshot.FindReplacements(productId).Where(replacement => !path.Contains(replacement.Id))
+                        .Select(replacement => Find(replacement.Id, path))
+                        .OfType<RepProductDto>()
+                ]
+        };
+    }
 
     /// <summary>Works out everything that the website shows for a Draft with these lines.</summary>
     /// <param name="entered">Each product at most once to buy and once free of charge.</param>
@@ -57,7 +83,7 @@ public sealed class LocationPrices
             .SelectMany(offer => offer.Used.Select(used =>
                 (used.ProductId, Offer: new LineOfferDto(offer.Promotion.Id, used.Quantity))))
             .ToLookup(used => used.ProductId, used => used.Offer);
-        decimal freeRemaining = _freeRemaining - entered.Where(line => line.IsFree).Sum(line => line.Quantity);
+        decimal freeRemaining = FreeRemaining - entered.Where(line => line.IsFree).Sum(line => line.Quantity);
         return new PricedOrder(
             [
                 .. entered.Where(line => !line.IsFree).Select(DescribePaid)
@@ -121,28 +147,9 @@ public sealed class LocationPrices
     private DraftOrderLineDto DescribeWithoutPrice(Guid productId, decimal quantity, string unit) =>
         new(productId, Find(productId), quantity, unit, 0m, null, false) { ResolvedPrice = 0m };
 
-    private OfferInput ReadOfferInput(IReadOnlyCollection<EnteredLine> entered)
-    {
-        // A line has no price while its product is hidden or sold by another unit.
-        PricedLine[] priced =
-        [
-            .. entered.Where(line => !line.IsFree)
-                .Select(line => (Line: line, Product: Read(line.ProductId)))
-                .Where(line => line.Product is { } product && $"{product.Measure.Unit}" == line.Line.Unit)
-                .Select(line => new PricedLine(
-                    line.Line.ProductId,
-                    line.Line.Quantity,
-                    line.Product!.Measure.Unit,
-                    line.Product.PriceAt(line.Line.Quantity),
-                    line.Line.Override?.Price))
-        ];
-        OfferLine[] lines = OfferInput.LinesFor(priced);
-        return new OfferInput(
-            priced,
-            lines,
-            lines.Length == 0 ? [] : [.. _promotions.Values.Select(ToCandidate).OfType<OfferCandidate>()],
-            priced.Length == 0 ? [] : [.. _promotions.Values.Select(ToThreshold).OfType<SpendThresholdPromotion>()]);
-    }
+    private OfferInput ReadOfferInput(IReadOnlyCollection<EnteredLine> entered) =>
+        _prices.ReadOfferInput(entered.Where(line => !line.IsFree).Select(line =>
+            new BoughtLine(line.ProductId, line.Quantity, ReadUnit(line.Unit), line.Override?.Price)));
 
     private OfferWithinReachDto[] FindWithinReach(OfferInput input, IReadOnlyCollection<EnteredLine> entered)
     {
@@ -153,7 +160,7 @@ public sealed class LocationPrices
                 TermsOf(offer.Candidate.Promotion),
                 [
                     .. offer.Missing.Select(missing => new MissingProductDto(
-                        missing.ProductId is { } id && Read(id) is { } product
+                        missing.ProductId is { } id && _snapshot.FindProduct(id) is { } product
                             ? new NamedProductDto(id, product.Sku, product.Name)
                             : null,
                         missing.Quantity,
@@ -198,115 +205,73 @@ public sealed class LocationPrices
         }
     }
 
-    private PromotionTermsDto TermsOf(Promotion promotion) => _promotions[promotion.Id].Terms;
+    private PromotionTermsDto TermsOf(Promotion promotion) => _terms[promotion.Id];
 
-    private OfferCandidate? ToCandidate(SnapshotPromotion promotion)
+    private RepProduct? Read(Guid productId) => _prices.Find(productId);
+
+    private static ProductFacts ToFacts(SnapshotProduct product) => new(
+        product.Id,
+        product.BasePrice,
+        ReadUnit(product.Unit),
+        product.Minimum,
+        product.Step,
+        Enum.Parse<ProductAvailability>(product.Availability),
+        product.RunOutRemaining,
+        [.. product.Breaks.Select(step => new PriceStep(step.FromQuantity, step.Price))]);
+
+    private static TierFacts ToFacts(SnapshotPriceTier tier) => new(tier.Id, tier.Name, tier.PercentOff,
+    [
+        .. tier.Products.Select(own => new TierProductFacts(own.ProductId, own.FixedPrice, own.PercentOff, ReadUnit(own.Unit)))
+    ]);
+
+    private static PromotionFacts ToFacts(SnapshotPromotion promotion)
     {
-        switch (promotion.Terms)
+        var facts = new PromotionFacts(
+            promotion.Id,
+            promotion.StartsOn,
+            promotion.EndsOn,
+            promotion.IsForEveryone,
+            promotion.PriceTierIds,
+            promotion.CustomerIds,
+            promotion.ProductIds);
+        return promotion.Terms switch
         {
-            // The rep must be able to order the reward now.
-            case BuyXGetYTermsDto terms:
-                UnitOfMeasure rewardUnit = ReadUnit(terms.RewardUnit);
-                return Read(promotion.RewardId!.Value) is { IsOrderable: true } reward && reward.Measure.Unit == rewardUnit
-                    ? new BuyXGetYCandidate(
-                        new BuyXGetYPromotion
-                        {
-                            Id = promotion.Id,
-                            TriggerProductId = terms.IsRange ? null : promotion.ProductIds[0],
-
-                            // The snapshot has the products of the range instead of its id, which only has to be there.
-                            TriggerRangeId = terms.IsRange ? 0 : null,
-                            TriggerQuantity = terms.TriggerQuantity,
-                            TriggerUnit = ReadUnit(terms.TriggerUnit),
-                            RewardProductId = reward.Id,
-                            RewardQuantity = terms.RewardQuantity,
-                            RewardUnit = rewardUnit,
-                            RewardPrice = terms.RewardPrice,
-                            MaxRepeats = terms.MaxRepeats
-                        },
-                        promotion.ProductIds.ToHashSet(),
-                        reward,
-                        CallLimits.MaxOrderQuantity)
-                    : null;
-            case BundleTermsDto terms:
-                return new BundleCandidate(new BundlePromotion
-                {
-                    Id = promotion.Id,
-                    BundlePrice = terms.Price,
-                    Items =
-                    [
-                        .. promotion.BundleItems.Select(item => new BundleItem
-                        {
-                            ProductId = item.ProductId, Quantity = item.Quantity, Unit = ReadUnit(item.Unit)
-                        })
-                    ]
-                });
-            case MixAndMatchTermsDto terms:
-                return new MixAndMatchCandidate(
-                    new MixAndMatchPromotion { Id = promotion.Id, SetQuantity = terms.Quantity, SetPrice = terms.Price },
-                    promotion.ProductIds.ToHashSet());
-            default:
-                return null;
-        }
-    }
-
-    private static SpendThresholdPromotion? ToThreshold(SnapshotPromotion promotion) =>
-        promotion.Terms is SpendThresholdTermsDto terms
-            ? new SpendThresholdPromotion
+            BuyXGetYTermsDto terms => facts with
             {
-                Id = promotion.Id, MinimumSpend = terms.MinimumSpend, OrderDiscount = terms.Discount
-            }
-            : null;
-
-    private RepProduct? Read(Guid productId)
-    {
-        if (!_products.TryGetValue(productId, out RepProduct? product))
-            _products[productId] = product = _snapshot.FindProduct(productId) is { } found ? PriceOne(found) : null;
-        return product;
-    }
-
-    private RepProduct PriceOne(SnapshotProduct product)
-    {
-        UnitOfMeasure unit = ReadUnit(product.Unit);
-        CustomerPrice price = CustomerPrice.Choose(product.BasePrice, _tiers.Select(tier =>
-        {
-            SnapshotTierProduct? own = Array.Find(tier.Products, row => row.ProductId == product.Id);
-            return new TierCandidate(tier.Name, TierPricing.Resolve(
-                product.BasePrice,
-                unit,
-                tier.PercentOff,
-                own is null ? TierTerms.None : new TierTerms(own.FixedPrice, own.PercentOff),
-                own is null ? null : ReadUnit(own.Unit)));
-        }));
-        PriceStep[] breaks = [.. product.Breaks.Select(step => new PriceStep(step.FromQuantity, step.Price))];
-        return new RepProduct(
-            product.Id,
-            product.Sku,
-            product.Name,
-            price.Price,
-            new ProductMeasure(unit, product.Minimum, product.Step),
-            Enum.Parse<ProductAvailability>(product.Availability),
-            product.RunOutRemaining,
-            product.ExpectedBack,
-            product.IsRetired)
-        {
-            BasePrice = product.BasePrice,
-            TierPrices = price.Candidates,
-            AllBreaks = breaks,
-            Breaks = PriceStep.Below(price.Price, breaks)
+                Reward = new RewardFacts(
+                    terms.IsRange,
+                    terms.TriggerQuantity,
+                    ReadUnit(terms.TriggerUnit),
+                    promotion.RewardId!.Value,
+                    terms.RewardQuantity,
+                    ReadUnit(terms.RewardUnit),
+                    terms.RewardPrice,
+                    terms.MaxRepeats)
+            },
+            BundleTermsDto terms => facts with
+            {
+                Bundle = new BundleFacts(terms.Price,
+                [
+                    .. promotion.BundleItems.Select(item =>
+                        new BundleItemFacts(item.ProductId, item.Quantity, ReadUnit(item.Unit)))
+                ])
+            },
+            MixAndMatchTermsDto terms => facts with { Mix = new MixFacts(terms.Quantity, terms.Price) },
+            SpendThresholdTermsDto terms => facts with { Spend = new SpendFacts(terms.MinimumSpend, terms.Discount) },
+            _ => facts
         };
     }
 
-    private static RepProductDto Describe(RepProduct product) => new(
+    private static RepProductDto Describe(RepProduct product, SnapshotProduct named) => new(
         product.Id,
-        product.Sku,
-        product.Name,
+        named.Sku,
+        named.Name,
         product.UnitPrice,
         new MeasureDto($"{product.Measure.Unit}", product.Measure.Minimum, product.Measure.Step),
         $"{product.Availability}",
         product.RunOutRemaining,
-        product.ExpectedBack,
-        product.IsRetired)
+        named.ExpectedBack,
+        named.IsRetired)
     {
         BasePrice = product.BasePrice,
         TierPrices = [.. product.TierPrices.Select(tier => new TierCandidateDto(tier.TierName, tier.Price))],

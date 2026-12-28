@@ -1,0 +1,48 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Sales.Tablet.Core.Day;
+
+namespace Sales.Tablet.Core.Work;
+
+/// <summary>
+///     Keeps each Call or Order that a rep records here in a file of its own, apart from the snapshots and from other
+///     reps' work. Nothing but the rep, or the server having it for a week, ever deletes one.
+/// </summary>
+/// <param name="name">The folder that they are in.</param>
+public sealed class WorkFiles<T>(TabletSettings settings, string name, JsonTypeInfo<T> json) where T : CapturedWork
+{
+    /// <summary>Reads everything of a rep. Unreadable is how many files are damaged. They stay where they are.</summary>
+    public async Task<(List<T> Items, int Unreadable)> ReadAsync(string repId)
+    {
+        List<T> items = [];
+        int unreadable = 0;
+        string folder = FolderOf(repId);
+        foreach (string path in Directory.Exists(folder) ? Directory.GetFiles(folder, "*.json") : [])
+        {
+            try
+            {
+                T? item = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path), json);
+                if (item?.RepId == repId)
+                    items.Add(item);
+                else
+                    unreadable++;
+            }
+            catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+            {
+                unreadable++;
+            }
+        }
+
+        return (items, unreadable);
+    }
+
+    public Task WriteAsync(T item, byte[] content) => DeviceFile.WriteAsync(PathOf(item), content);
+
+    public void Delete(T item) => File.Delete(PathOf(item));
+
+    internal byte[] Serialize(T item) => JsonSerializer.SerializeToUtf8Bytes(item, json);
+
+    private string FolderOf(string repId) => Path.Combine(settings.Folder, name, DeviceFile.NameFor(repId));
+
+    private string PathOf(T item) => Path.Combine(FolderOf(item.RepId), $"{item.Id:N}.json");
+}

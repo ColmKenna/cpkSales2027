@@ -35,12 +35,6 @@ public sealed record SnapshotPromotion(
     int[] CustomerIds,
     Guid[] ProductIds,
     Guid? RewardId,
-    SnapshotBundleItem[] BundleItems)
-{
-    /// <summary>Whether it counts for a customer on a day. It starts and ends with whole days.</summary>
-    internal bool CountsFor(int customerId, int[] priceTierIds, DateOnly day) =>
-        StartsOn <= day && !(EndsOn < day) &&
-        (IsForEveryone || CustomerIds.Contains(customerId) || PriceTierIds.Intersect(priceTierIds).Any());
-}
+    SnapshotBundleItem[] BundleItems);
 
 public sealed record SnapshotBundleItem(Guid ProductId, decimal Quantity, string Unit);

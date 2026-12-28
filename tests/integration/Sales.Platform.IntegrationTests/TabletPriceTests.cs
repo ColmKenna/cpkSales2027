@@ -15,7 +15,9 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Day;
+using Tablet::Sales.Tablet.Core.Orders;
 using Tablet::Sales.Tablet.Core.Prices;
+using Line = Sales.Platform.IntegrationTests.TabletLine;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -23,20 +25,17 @@ namespace Sales.Platform.IntegrationTests;
 public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string PromotionsApi = "/api/v1/staff/head-office/promotions";
-    private const string Reason = "A good customer";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>Writes 5 and 5.00 the same.</summary>
     private static readonly JsonSerializerOptions Comparable = new(Json) { Converters = { new Amounts() } };
-
-    /// <summary>A line of an Order: some of a product, at a lower price, or free of charge.</summary>
-    private sealed record Line(Guid Product, decimal Quantity, decimal? Price = null, bool IsFree = false);
 
     [Fact]
     public async Task Should_WorkOutWhatTheServerDoes_When_ACustomerHasTiersBreaksAndOffers()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         await AllowAsync(rep, new Allowances(10m, 5));
+        using HttpClient api = site.Api(rep);
         int customer = await FindCustomerAsync(location);
 
         Guid suncream = await AddProductAsync("Suncream", 10m), sunSpray = await AddProductAsync("Sun Spray", 14m);
@@ -94,7 +93,9 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
             Reach = new { CustomerIds = new[] { await FindCustomerAsync(elsewhere) } }
         });
 
-        LocationPrices prices = await DownloadAsync(rep, location);
+        RepSnapshot snapshot = await site.DownloadAsync(rep);
+        var prices = new LocationPrices(snapshot, snapshot.FindLocation(location)!, Today);
+        List<Line[]> orders = [];
         Assert.Equal(
             ["First aid set", "Lotion deal", "Spend 100", "Spend 200", "Summer", "Three soaps"],
             prices.Promotions.Select(terms => terms.Name));
@@ -132,9 +133,27 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal(5, order.Offers.Length);
         Assert.Contains(order.Lines, line => line.IsReward && line.ProductId == aftersun);
 
+        // The server takes each of them as an Order of the tablet, at the total that the customer was told.
+        Assert.NotEmpty(orders);
+        foreach (Line[] lines in orders)
+        {
+            CapturedOrder taken = snapshot.TakeOrder(location, lines);
+            int id = (await site.SendAcceptedAsync(taken, rep)).Id;
+            JsonElement saved = await api.GetFromJsonAsync<JsonElement>($"/api/v1/staff/rep/locations/{location}/orders/{id}");
+            Assert.Equal("Pending", saved.GetProperty("state").GetString());
+            Assert.Equal(
+                prices.Price(Array.ConvertAll(lines, Enter)).Lines
+                    .Select(line => (line.ProductId, line.Quantity, line.UnitPrice!.Value, line.IsFree, line.IsReward)),
+                saved.GetProperty("lines").EnumerateArray().Select(line => (
+                    line.GetProperty("productId").GetGuid(), line.GetProperty("quantity").GetDecimal(),
+                    line.GetProperty("unitPrice").GetDecimal(), line.GetProperty("isFree").GetBoolean(),
+                    line.GetProperty("isReward").GetBoolean())));
+        }
+
         // Prices the lines on both, and says what the tablet made of them.
         async Task<PricedOrder> CompareAsync(Line[] lines)
         {
+            orders.Add(lines);
             JsonElement server = await PriceOnServerAsync(rep, location, lines);
             PricedOrder tablet = prices.Price(Array.ConvertAll(lines, Enter));
 
@@ -167,7 +186,7 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
         await CreateAsync("/mix-and-match", new { Name = "Mixed gels", Quantity = 2, Price = 9m, RangeId = mixedRange, Reach = reach });
         await site.RestrictAsync(hidden);
 
-        RepSnapshot snapshot = await DownloadAsync(rep);
+        RepSnapshot snapshot = await site.DownloadAsync(rep);
 
         Assert.DoesNotContain("Hidden", JsonSerializer.Serialize(snapshot, Json));
         Assert.DoesNotContain($"{hidden}", JsonSerializer.Serialize(snapshot, Json));
@@ -195,7 +214,7 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
             Reach = new { StartsOn = Today.AddDays(1), CustomerIds = customers }
         });
 
-        RepSnapshot snapshot = await DownloadAsync(rep);
+        RepSnapshot snapshot = await site.DownloadAsync(rep);
 
         Assert.Equal(["Last day"], NamesOn(Today));
         Assert.Equal(["From tomorrow"], NamesOn(Today.AddDays(1)));
@@ -204,13 +223,13 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
             new LocationPrices(snapshot, snapshot.FindLocation(location)!, day).Promotions.Select(terms => terms.Name);
     }
 
-    private static DateOnly Today => new BusinessCalendar(TimeProvider.System).Today;
+    private static DateOnly Today => RepTablet.Today;
 
     /// <summary>Reads what the tablet prices from JSON, as the types within it have the same names as the website's.</summary>
     private static EnteredLine Enter(Line line) => JsonSerializer.SerializeToElement(new
     {
         ProductId = line.Product, line.Quantity, Unit = "Each", line.IsFree,
-        Override = line.Price is { } price ? new { Price = price, Reason } : null
+        Override = line.Price is { } price ? new { Price = price, RepTablet.Reason } : null
     }, Json).Deserialize<EnteredLine>(Json)!;
 
     /// <summary>Compares part of the server's order with what the tablet made of the same.</summary>
@@ -249,7 +268,7 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
             if (line.Price is { } price)
             {
                 using HttpResponseMessage lowered = await api.PutAsJsonAsync(
-                    $"{address}/override", new { Price = price, Reason });
+                    $"{address}/override", new { Price = price, RepTablet.Reason });
                 lowered.EnsureSuccessStatusCode();
             }
         }
@@ -258,22 +277,6 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
         using HttpResponseMessage deleted = await api.DeleteAsync(order);
         deleted.EnsureSuccessStatusCode();
         return read;
-    }
-
-    private async Task<LocationPrices> DownloadAsync(StaffSite.Account rep, int location)
-    {
-        RepSnapshot snapshot = await DownloadAsync(rep);
-        return new LocationPrices(snapshot, snapshot.FindLocation(location)!, Today);
-    }
-
-    private async Task<RepSnapshot> DownloadAsync(StaffSite.Account rep)
-    {
-        using HttpClient http = site.Api();
-        var settings = new TabletSettings(
-            new Uri("https://identity.test/"), new Uri("https://localhost/"), new Uri("https://website.test/"), string.Empty);
-        SnapshotDownload download = await new SnapshotClient(http, settings).DownloadAsync(rep.Token);
-        Assert.Equal(DownloadStatus.Done, download.Status);
-        return SnapshotFiles.Parse(download.Content!, rep.Subject)!;
     }
 
     private async Task CreateAsync(string kind, object promotion)

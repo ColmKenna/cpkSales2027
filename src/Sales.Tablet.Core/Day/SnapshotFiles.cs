@@ -9,7 +9,7 @@ namespace Sales.Tablet.Core.Day;
 public sealed class SnapshotFiles(TabletSettings settings)
 {
     // Goes up when the app can't read what an earlier version saved. The rep then downloads their day again.
-    private const int Format = 3;
+    private const int Format = 4;
 
     private string Folder => Path.Combine(settings.Folder, "snapshots");
 
