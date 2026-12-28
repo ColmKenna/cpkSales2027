@@ -4,7 +4,7 @@
     Deletes the sample applications, leaving the identity server and its admin console.
 
 .DESCRIPTION
-    Removes the sample API, Razor web app, SPA and BFF with their tests, and every part of a shared
+    Removes the sample API, Razor web app, SPA, BFF and tablet app with their tests, and every part of a shared
     file that exists only for them. Run it before or after rename-template.ps1: it reads the project
     names from the solution, so it works under any prefix.
 
@@ -66,6 +66,8 @@ if ((Test-Path -LiteralPath (Join-Path $Root '.git')) -and -not $Force -and -not
 $directories = @($projects | ForEach-Object { (Split-Path -Parent $_).Replace('\', '/') })
 # The React client has no .csproj, so the solution does not list it.
 $directories += @($directories | Where-Object { $_ -like '*.Spa.Bff' } | ForEach-Object { $_ -replace '\.Bff$', '.Client' })
+# Nor does it list the Android app, because building that needs the Android SDK.
+$directories += @($directories | Where-Object { $_ -like '*.Tablet.Core' } | ForEach-Object { $_ -replace '\.Core$', '' })
 $targets = $directories + @(
     'src/Shared',                       # compiled into the sample web hosts only
     'IdentityOnly.slnf',                # the whole solution is identity-only afterwards

@@ -81,7 +81,7 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
     /// <param name="before">The stop to visit right after this one, or null to visit this one last.</param>
     /// <param name="isUp">Which button the rep used, or null when they dragged the visit.</param>
     public async Task<IActionResult> OnPostSequenceAsync(
-        VisitStop stop, DateOnly? day, VisitStop? before, bool? isUp, CancellationToken cancellationToken)
+        VisitStopDto stop, DateOnly? day, VisitStopDto? before, bool? isUp, CancellationToken cancellationToken)
     {
         if (day is not { } shown || !ModelState.IsValid)
             return BadRequest();
@@ -98,7 +98,7 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Moved = string.Create(
-            CultureInfo.InvariantCulture, $"{PlannedLocationDto.Describe(moved.Location, stop)} is now visit {moved.Number} of {moved.Count}.");
+            CultureInfo.InvariantCulture, $"{stop.Describe(moved.Location)} is now visit {moved.Number} of {moved.Count}.");
 
         // The browser focuses the button, so that the rep can go on. At either end only the other button works.
         return RedirectToPage(null, null, null, isUp is { } up
@@ -107,10 +107,10 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
     }
 
     /// <summary>The id of one of today's visits on the page.</summary>
-    public static string VisitId(VisitStop stop) => $"visit-{stop}";
+    public static string VisitId(VisitStopDto stop) => $"visit-{stop}";
 
     /// <summary>The id of the button that moves one of today's visits up or down.</summary>
-    public static string MoveId(VisitStop stop, bool isUp) => $"{VisitId(stop)}-{(isUp ? "up" : "down")}";
+    public static string MoveId(VisitStopDto stop, bool isUp) => $"{VisitId(stop)}-{(isUp ? "up" : "down")}";
 
     private IActionResult ShowAgain(int orderId, ApiCallResult<ChangedOrderDto> result) =>
         result.Value is null

@@ -91,7 +91,8 @@ public class DevelopmentSeederTests
             ConfigurationDbContext configDb = sp.GetRequiredService<ConfigurationDbContext>();
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                SeedData.SeedClientsAndResourcesAsync(configDb, clients, TokenLifetimes.Default, cts.Token));
+                SeedData.SeedClientsAndResourcesAsync(
+                    configDb, [.. Config.Clients(clients, TokenLifetimes.Default)], cts.Token));
 
             Assert.Equal(0, await configDb.Clients.CountAsync());
             Assert.Equal(0, await configDb.IdentityResources.CountAsync());

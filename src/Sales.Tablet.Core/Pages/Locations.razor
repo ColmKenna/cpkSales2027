@@ -1,0 +1,60 @@
+@page "/locations"
+@inherits DayView
+@inject NavigationManager Navigation
+
+@{
+    SnapshotLocation[] matches = [.. Day.Snapshot!.Search(Search)];
+}
+<h1 tabindex="-1">Find a Location</h1>
+<section class="card">
+    <div class="field" role="search">
+        <label for="search">Location, town or customer</label>
+        <input id="search" type="search" maxlength="@CustomerDirectory.MaxNameLength" autocomplete="off"
+               value="@Search" @oninput="Find" />
+    </div>
+    <p role="status">@Summarize(matches.Length)</p>
+    <ul class="found" role="list">
+        @foreach (SnapshotLocation location in matches.Take(_shown))
+        {
+            RepLocationMatchDto match = location.Match;
+            <li @key="match.Id">
+                <a href="@($"locations/{match.Id}")">
+                    <strong>@match.Name@(match.IsClosed ? " (closed)" : null)</strong>
+                    @match.Town, @(match.IsProspect ? "Prospect" : match.Customer)@(match.IsSpecialist ? " · You are a Specialist here" : null)@(match.CoveringFor is { } owner ? $" · {RepCoverDto.Describe(owner)}" : null)@(match.IsFinishing ? $" · {RepHandoverDto.FinishVisit}" : null)
+                </a>
+            </li>
+        }
+    </ul>
+    @if (matches.Length > _shown)
+    {
+        <p class="actions"><button type="button" class="btn btn-secondary" @onclick="() => _shown += Step">Show more</button></p>
+    }
+</section>
+
+@code {
+    /// <summary>How many locations are listed before the rep asks for more. A tablet is slow to draw hundreds.</summary>
+    internal const int Step = 50;
+
+    private int _shown = Step;
+
+    /// <summary>In the address, so that coming back from a location shows the same search.</summary>
+    [SupplyParameterFromQuery] public string? Search { get; set; }
+
+    private void Find(ChangeEventArgs change)
+    {
+        _shown = Step;
+        string? search = change.Value as string;
+        Navigation.NavigateTo(
+            Navigation.GetUriWithQueryParameter("search", string.IsNullOrWhiteSpace(search) ? null : search),
+            replace: true);
+    }
+
+    private string Summarize(int count) => count switch
+    {
+        0 when !string.IsNullOrWhiteSpace(Search) => $"No assigned locations match '{Search}'",
+        0 => "No Locations are assigned to you",
+        1 => "1 Location",
+        _ when count > _shown => $"Showing {_shown} of {count} Locations",
+        _ => $"{count} Locations"
+    };
+}

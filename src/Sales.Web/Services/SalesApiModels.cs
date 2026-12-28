@@ -114,29 +114,6 @@ public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMes
     internal string[]? StaffRoles { get; init; }
 }
 
-/// <summary>How much of an order the warehouse has sent, as the API names it.</summary>
-internal static class DespatchProgressNames
-{
-    public const string Part = "Part";
-    public const string All = "All";
-
-    /// <summary>What an order's state is called on the page.</summary>
-    public static string DescribeState(string state, string despatched) => despatched switch
-    {
-        Part => $"{state}, partly despatched",
-        All => $"{state} (all despatched)",
-        _ => state
-    };
-
-    /// <summary>What to add to an order in a list of one state, or null when nothing was sent.</summary>
-    public static string? Describe(string despatched) => despatched switch
-    {
-        Part => "Partly despatched",
-        All => "All despatched",
-        _ => null
-    };
-}
-
 public sealed record LineDespatchDto(DateOnly On, decimal Quantity);
 
 public sealed record SavedProductDto(string Sku, string Name);

@@ -31,7 +31,7 @@ public sealed class CurrentRolesTests
         {
             IServiceProvider services = scope.ServiceProvider;
             await SeedData.SeedClientsAndResourcesAsync(
-                services.GetRequiredService<ConfigurationDbContext>(), [], TokenLifetimes.Default);
+                services.GetRequiredService<ConfigurationDbContext>(), []);
             var roles = services.GetRequiredService<RoleManager<IdentityRole>>();
             Assert.True((await roles.CreateAsync(new IdentityRole(Role))).Succeeded);
         }
@@ -371,7 +371,7 @@ public sealed class CurrentRolesTests
         {
             IServiceProvider services = scope.ServiceProvider;
             await SeedData.SeedClientsAndResourcesAsync(
-                services.GetRequiredService<ConfigurationDbContext>(), [], TokenLifetimes.Default);
+                services.GetRequiredService<ConfigurationDbContext>(), []);
             var roles = services.GetRequiredService<RoleManager<IdentityRole>>();
             Assert.True((await roles.CreateAsync(new IdentityRole(Role))).Succeeded);
         }

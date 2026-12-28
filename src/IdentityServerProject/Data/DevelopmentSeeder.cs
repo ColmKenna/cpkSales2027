@@ -1,4 +1,5 @@
 using Duende.IdentityServer.EntityFramework.DbContexts;
+using Duende.IdentityServer.Models;
 using IdentityServerProject.Configuration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -84,12 +85,14 @@ public static class DevelopmentSeeder
                     configuration.Required("Seed:TestUserEmail"),
                     configuration.Required("Seed:TestUserPassword"));
 
-            IReadOnlyList<SeedClientSpec> seedClients = SeedClientSpec.FromConfiguration(configuration);
-            if (seedClients.Count > 0)
+            var tokenLifetimes = TokenLifetimes.FromConfiguration(configuration);
+            Client[] seedClients =
+            [
+                .. Config.Clients(SeedClientSpec.FromConfiguration(configuration), tokenLifetimes),
+                .. Config.NativeClients(SeedNativeClientSpec.FromConfiguration(configuration), tokenLifetimes)
+            ];
+            if (seedClients.Length > 0)
                 await SeedData.SeedClientsAndResourcesAsync(
-                    scopedServices.GetRequiredService<ConfigurationDbContext>(),
-                    seedClients,
-                    TokenLifetimes.FromConfiguration(configuration),
-                    ct);
+                    scopedServices.GetRequiredService<ConfigurationDbContext>(), seedClients, ct);
         }, cancellationToken);
 }

@@ -113,7 +113,7 @@ else if (!Model.Hub.IsAssigned)
     }
     @if (Model.Hub.MainContact is { IsActive: false } inactive)
     {
-        <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
+        <div class="alert alert-warning">Main contact: <strong>@RepMainContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
     }
     else if (Model.Hub.MainContact is { } active)
     {

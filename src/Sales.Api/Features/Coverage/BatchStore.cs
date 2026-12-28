@@ -204,7 +204,7 @@ internal static class BatchLocations
     public static IQueryable<Location> Matching(
         this IQueryable<Location> locations, LocationFilter filter, OrderingDbContext db)
     {
-        foreach (string word in NameRules.SplitWords(filter.Search))
+        foreach (string word in SearchWords.Split(filter.Search))
             locations = locations.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||

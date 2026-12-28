@@ -76,7 +76,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $OldPrefix = 'IdentityServerProject'
-$ProjectPattern = 'IdentityServerProject|(?<!\w)Sales(?=\.(?:Api|Web|Spa\.(?:Bff|Client)|Platform\.IntegrationTests)\b)'
+$ProjectPattern = 'IdentityServerProject|(?<!\w)Sales(?=\.(?:Api|Web|Tablet|Spa\.(?:Bff|Client)|Platform\.IntegrationTests)\b)'
 # Every form the sample's name takes, each in a group that $Replacement answers in kind.
 $TemplatePattern = @(
     "(?<project>$ProjectPattern|\bSales(?=\.slnx\b))"
