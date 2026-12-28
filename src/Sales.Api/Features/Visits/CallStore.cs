@@ -72,7 +72,7 @@ internal sealed record CallSubmission(
 /// <param name="SnapshotId">The snapshot that it had when they began.</param>
 internal sealed record OfflineCapture(Guid SnapshotId, DateTimeOffset At);
 
-/// <summary>What was not so any more when a call or an order from a tablet arrived.</summary>
+/// <summary>What was not so any more when something that a rep recorded on a tablet arrived.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<CaptureChange>))]
 internal enum CaptureChange
 {
@@ -92,7 +92,16 @@ internal enum CaptureChange
     ///     The rep has given more free of charge in the month than they may, with what the order gives. Something else took
     ///     from the allowance in the meantime.
     /// </summary>
-    OverFreeAllowance
+    OverFreeAllowance,
+
+    /// <summary>
+    ///     The prospect does not come from the lead that the rep visited, because that was closed or converted already, or
+    ///     never arrived.
+    /// </summary>
+    LeadSettled,
+
+    /// <summary>Someone took a position at the location after this one, so that is still where it is.</summary>
+    PositionReplaced
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
@@ -198,15 +207,9 @@ internal sealed class CallStore(
         DateTimeOffset now = timeProvider.GetUtcNow();
         if (submission.Captured is { } captured)
         {
-            RepSnapshot? snapshot = await db.RepSnapshots.AsNoTracking()
-                .SingleOrDefaultAsync(s => s.Id == captured.SnapshotId && s.RepId == repId, cancellationToken);
-            if (snapshot?.LocationIds.Contains(locationId) != true)
+            if (await db.FindCapturedAtAsync(repId, captured, locationId, now, cancellationToken) is not { } capturedAt)
                 return new SaveCallResult(SaveCallStatus.NotInSnapshot);
-
-            // The tablet's clock can be wrong, but the rep recorded it after the snapshot and before now.
-            now = captured.At < snapshot.TakenAtUtc ? snapshot.TakenAtUtc
-                : captured.At > now ? now
-                : captured.At.ToUniversalTime();
+            now = capturedAt;
         }
         else if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return new SaveCallResult(SaveCallStatus.NotAssigned);
@@ -381,13 +384,9 @@ internal sealed class CallStore(
     private async Task<bool> CanRecordAsync(
         string repId, CallSubmission submission, Guid[] productIds, CancellationToken cancellationToken)
     {
+        // The rep could see them when they recorded the call.
         if (submission.Captured is not null)
-        {
-            // The rep could see them when they recorded the call. Nothing is ever deleted, so what is unknown never was there.
-            int[] categoryIds = [.. submission.CompetitorNotes.Select(note => note.CategoryId).OfType<int>().Distinct()];
-            return await db.CatalogItems.CountAsync(item => productIds.Contains(item.Id), cancellationToken) == productIds.Length &&
-                await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length;
-        }
+            return await products.ExistAsync(productIds, submission.CompetitorNotes, cancellationToken);
 
         Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);

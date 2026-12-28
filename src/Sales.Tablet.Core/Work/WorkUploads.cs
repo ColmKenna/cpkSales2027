@@ -29,28 +29,32 @@ public enum UploadStatus
 ///     Whether the server may have saved it without saying so. Null when this try can't have changed that.
 /// </param>
 /// <param name="Sent">What the server saved, when it did.</param>
-public sealed record UploadResult(UploadStatus Status, bool? MayHaveArrived = false, SentWork? Sent = null);
+/// <param name="RefusedWith">The HTTP status of the answer, when the server refused it.</param>
+public sealed record UploadResult(
+    UploadStatus Status, bool? MayHaveArrived = false, SentWork? Sent = null, int? RefusedWith = null);
 
-/// <summary>What the server answers when it has a Call or an Order.</summary>
+/// <summary>What the server answers when it has something that the rep recorded.</summary>
 /// <param name="Changes">
-///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled or OverFreeAllowance. It
-///     was saved all the same.
+///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
+///     LeadSettled or PositionReplaced. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
-    /// <summary>When an Order is accepted, or null for a Call or when that has happened.</summary>
+    /// <summary>When an Order is accepted, or null for anything else or when that has happened.</summary>
     public DateTimeOffset? CutOffAt { get; init; }
 
     /// <summary>The products that the cut-off will take off an Order.</summary>
     public Guid[] OffSaleIds { get; init; } = [];
 
-    /// <param name="kind">Call or Order.</param>
+    /// <param name="kind">See <see cref="CapturedWork.Kind" />.</param>
     public static string? Describe(string change, string kind) => change switch
     {
         "LocationReassigned" => $"This Location was no longer yours when the {kind} was sent. The {kind} is saved all the same.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",
         "OverFreeAllowance" => "With this Order you have given more free of charge this month than you may, because something else used your allowance since your Sync. The Order is saved all the same. Tell your Sales Manager.",
+        "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
+        "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         _ => null
     };
 }
@@ -68,7 +72,7 @@ public sealed class WorkUploads(
     {
         (string path, JsonContent content) = work.ToRequest();
         using var request = new HttpRequestMessage(
-            HttpMethod.Post, new Uri(settings.SalesApi, $"api/v1/staff/rep/locations/{work.LocationId}/{path}"));
+            HttpMethod.Post, new Uri(settings.SalesApi, $"api/v1/staff/rep/{path}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Content = content;
         bool hadConnection = device.HasConnection;
@@ -90,7 +94,7 @@ public sealed class WorkUploads(
             logger.LogWarning("The server answered {Status} to {Kind}.", (int)response.StatusCode, work.Kind);
             return (int)response.StatusCode is >= 500 or 408 or 429
                 ? new UploadResult(UploadStatus.Failed, MayHaveArrived: true)
-                : new UploadResult(UploadStatus.Refused);
+                : new UploadResult(UploadStatus.Refused, RefusedWith: (int)response.StatusCode);
         }
         catch (JsonException)
         {

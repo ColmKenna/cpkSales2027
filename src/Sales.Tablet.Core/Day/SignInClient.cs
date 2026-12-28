@@ -89,6 +89,33 @@ public sealed class SignInClient(
         return new SignInResult(result.Error == "invalid_grant" ? SignInStatus.SignInAgain : SignInStatus.Failed);
     }
 
+    /// <summary>
+    ///     Tells the identity server that nobody may renew a session any more. When it can't be reached, that ends by itself
+    ///     24 hours after the rep signed in.
+    /// </summary>
+    public async Task RevokeAsync(TabletSession session)
+    {
+        using var timeout = new CancellationTokenSource(ReachTimeout);
+        using var request = new TokenRevocationRequest
+        {
+            Address = new Uri(settings.IdentityServer, "connect/revocation").AbsoluteUri,
+            ClientId = TabletSettings.ClientId,
+            ClientCredentialStyle = ClientCredentialStyle.PostBody,
+            Token = session.RefreshToken,
+            TokenTypeHint = "refresh_token"
+        };
+        try
+        {
+            TokenRevocationResponse response = await http.RevokeTokenAsync(request, timeout.Token);
+            if (response.IsError)
+                logger.LogWarning("Ending the session on the server failed: {Error}", response.Error);
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogWarning("Ending the session on the server took too long.");
+        }
+    }
+
     // The library reports a missing connection like any other error, so this asks first.
     private async Task<bool> IsReachableAsync(CancellationToken cancellationToken)
     {

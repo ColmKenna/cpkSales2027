@@ -112,14 +112,19 @@ internal sealed class GeographyStore(OrderingDbContext db)
         return MatchAsync(db.Towns.Where(t => normalized.EndsWith(" " + t.NormalizedName)), cancellationToken);
     }
 
+    /// <summary>Lists every active town, by name.</summary>
+    public async Task<IReadOnlyList<TownSummary>> ReadTownsAsync(CancellationToken cancellationToken = default) =>
+        await InListOrder(db.Towns.AsNoTracking().Where(t => !t.IsArchived))
+            .Select(DirectoryProjections.ToTownSummary)
+            .ToListAsync(cancellationToken);
+
+    private static IQueryable<Town> InListOrder(IQueryable<Town> towns) =>
+        towns.OrderBy(t => t.NormalizedName).ThenBy(t => t.County.NormalizedName).ThenBy(t => t.Id);
+
     private static async Task<TownMatches> MatchAsync(IQueryable<Town> matching, CancellationToken cancellationToken)
     {
         const int limit = CursorPagination.DefaultPageLimit;
-        List<TownSummary> towns = await matching.AsNoTracking()
-            .Where(t => !t.IsArchived)
-            .OrderBy(t => t.NormalizedName)
-            .ThenBy(t => t.County.NormalizedName)
-            .ThenBy(t => t.Id)
+        List<TownSummary> towns = await InListOrder(matching.AsNoTracking().Where(t => !t.IsArchived))
             .Take(limit + 1)
             .Select(DirectoryProjections.ToTownSummary)
             .ToListAsync(cancellationToken);

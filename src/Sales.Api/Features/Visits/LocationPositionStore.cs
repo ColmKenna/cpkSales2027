@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 
 namespace Sales.Api.Features.Visits;
 
@@ -22,6 +23,19 @@ internal sealed record FarReading(double DistanceKm, string? Town);
 /// <param name="Far">Why the rep must confirm the reading before it is saved, or null when it was saved.</param>
 /// <param name="IsClosed">Whether nothing was saved because the location is closed for good.</param>
 internal sealed record CapturePositionResult(FarReading? Far, bool IsClosed = false);
+
+internal enum CaptureOfflineStatus
+{
+    Saved,
+
+    /// <summary>The snapshot that the reading names is not the rep's, or the location was not in it.</summary>
+    NotInSnapshot,
+
+    /// <summary>The submission id was used already, for another reading.</summary>
+    SavedDifferently
+}
+
+internal readonly record struct CaptureOfflineResult(CaptureOfflineStatus Status, SavedCapture? Saved = null);
 
 internal enum RevertPositionStatus
 {
@@ -56,6 +70,27 @@ internal readonly record struct EnterPositionResult(EnterPositionStatus Status, 
 /// <summary>Keeps the positions that reps take at their locations, and those that Head Office enters.</summary>
 internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore coverage, TimeProvider timeProvider)
 {
+    /// <summary>Reads the positions of those of some locations that have one, by location.</summary>
+    public async Task<IReadOnlyDictionary<int, RepPosition>> ReadLatestAsync(
+        IReadOnlyCollection<int> locationIds, string repId, CancellationToken cancellationToken = default)
+    {
+        var positions = await LatestFirst(db.LocationPositions.AsNoTracking()
+                .Where(p => locationIds.Contains(p.LocationId) && p.RevertedAtUtc == null))
+            .Select(p => new
+            {
+                p.LocationId, p.Id, p.Latitude, p.Longitude, p.AccuracyMetres, p.RepId, RepName = p.Rep!.Name,
+                p.CapturedAtUtc
+            })
+            .ToListAsync(cancellationToken);
+        return positions.DistinctBy(p => p.LocationId).ToDictionary(p => p.LocationId, p => new RepPosition(
+            p.Id,
+            p.Latitude,
+            p.Longitude,
+            p.AccuracyMetres,
+            p.RepId == repId ? null : p.RepName,
+            BusinessCalendar.ToLocal(p.CapturedAtUtc)));
+    }
+
     /// <summary>
     ///     Reads the location's position and then the one before it, which a rep can go back to. There are fewer than
     ///     two when it has no more.
@@ -117,6 +152,57 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             await db.SaveChangesAsync(cancellation);
             return new CapturePositionResult(Far: null);
         }, cancellationToken);
+
+    /// <summary>
+    ///     Saves a reading that the rep took with a tablet and sends now, whatever happened to the location since the
+    ///     snapshot. The tablet has asked the rep about one that was far from where the location should be. Sending the same
+    ///     reading again saves it once.
+    /// </summary>
+    public async Task<CaptureOfflineResult> CaptureOfflineAsync(
+        int locationId,
+        string repId,
+        Guid submissionId,
+        PositionReading reading,
+        OfflineCapture captured,
+        CancellationToken cancellationToken = default)
+    {
+        LocationPosition? position = await FindAsync();
+        if (position is null)
+        {
+            if (await db.FindCapturedAtAsync(
+                    repId, captured, locationId, timeProvider.GetUtcNow(), cancellationToken) is not { } capturedAt)
+                return new CaptureOfflineResult(CaptureOfflineStatus.NotInSnapshot);
+
+            var taken = new LocationPosition
+            {
+                SubmissionId = submissionId,
+                LocationId = locationId,
+                Latitude = reading.Position.Latitude,
+                Longitude = reading.Position.Longitude,
+                AccuracyMetres = reading.AccuracyMetres,
+                RepId = repId,
+                CapturedAtUtc = capturedAt
+            };
+            if (await db.TryInsertAsync(taken, async () => (position = await FindAsync()) is not null, cancellationToken))
+                position = taken;
+        }
+
+        if ((position!.LocationId, position.Latitude, position.Longitude, position.AccuracyMetres) !=
+            (locationId, reading.Position.Latitude, reading.Position.Longitude, reading.AccuracyMetres))
+            return new CaptureOfflineResult(CaptureOfflineStatus.SavedDifferently);
+
+        List<CaptureChange> changes = [];
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
+            changes.Add(CaptureChange.LocationReassigned);
+        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
+            changes.Add(CaptureChange.LocationClosed);
+        if (await Standing(locationId).Select(p => p.Id).FirstOrDefaultAsync(cancellationToken) != position.Id)
+            changes.Add(CaptureChange.PositionReplaced);
+        return new CaptureOfflineResult(CaptureOfflineStatus.Saved, new SavedCapture(position.Id, changes));
+
+        Task<LocationPosition?> FindAsync() => db.LocationPositions.AsNoTracking()
+            .SingleOrDefaultAsync(p => p.RepId == repId && p.SubmissionId == submissionId, cancellationToken);
+    }
 
     /// <summary>
     ///     Goes back to the position before this one, or to none when there is no earlier one. Doing it again is safe.
@@ -199,7 +285,13 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
     }
 
     private IQueryable<LocationPosition> Standing(int locationId) =>
-        db.LocationPositions.AsNoTracking()
-            .Where(p => p.LocationId == locationId && p.RevertedAtUtc == null)
-            .OrderByDescending(p => p.Id);
+        LatestFirst(db.LocationPositions.AsNoTracking()
+            .Where(p => p.LocationId == locationId && p.RevertedAtUtc == null));
+
+    // A tablet can send a reading long after it was taken. What was read on site counts before what a map said. The
+    // planner sorts them in the same way.
+    private static IQueryable<LocationPosition> LatestFirst(IQueryable<LocationPosition> positions) =>
+        positions.OrderByDescending(p => p.RepId != null)
+            .ThenByDescending(p => p.CapturedAtUtc)
+            .ThenByDescending(p => p.Id);
 }

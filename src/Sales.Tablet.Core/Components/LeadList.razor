@@ -1,0 +1,37 @@
+@* Leads that the rep can work, with what became of each on this tablet. *@
+@inject TabletDay Day
+@inject NavigationManager Navigation
+
+<ul class="visits" role="list">
+    @foreach (OpenLead lead in Leads)
+    {
+        CapturedLead? captured = Day.Leads.Find(lead.SubmissionId);
+        <li @key="lead.SubmissionId">
+            <strong>@lead.Description</strong>
+            <div>@lead.Source</div>
+            <div>@lead.DatesText</div>
+            @if (lead.StaleText is { } stale)
+            {
+                <div><strong>@stale</strong></div>
+            }
+            @if (captured?.IsUnsent == true)
+            {
+                <div><a href="@captured.Page" aria-label="@captured.StateText: @lead.Description">@captured.StateText</a></div>
+            }
+            @if (Day.Prospects.FindFrom(lead.SubmissionId) is { } prospect)
+            {
+                <div class="actions"><a class="btn btn-secondary" href="@prospect.Page" aria-label="@(prospect.State == WorkState.InProgress ? "Continue Prospect" : "See the Prospect"): @lead.Description">@(prospect.State == WorkState.InProgress ? "Continue Prospect" : "See the Prospect")</a></div>
+            }
+            else if (!lead.IsScheduledOn(Day.Today))
+            {
+                <div class="actions"><button type="button" class="btn btn-primary" aria-label="Visit: @lead.Description" @onclick="() => Visit(lead)">Visit</button></div>
+            }
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public OpenLead[] Leads { get; set; } = [];
+
+    private void Visit(OpenLead lead) => Navigation.NavigateTo(Day.Prospects.Start(Day.Snapshot!, lead).Page);
+}

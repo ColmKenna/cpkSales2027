@@ -263,6 +263,24 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     font-size: 1.1rem;
 }
 
+/* What the server did not accept, with buttons for each. */
+.attention {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.attention li {
+    display: grid;
+    gap: .5rem;
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+}
+
+.attention .actions {
+    margin-top: .25rem;
+}
+
 .day p {
     margin-top: .25rem;
 }

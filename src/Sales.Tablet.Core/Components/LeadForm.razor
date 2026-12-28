@@ -1,0 +1,71 @@
+@* The website's form for a Lead. Every change is saved at once, so nothing is lost when the app closes. *@
+@inherits DayView
+@inject NavigationManager Navigation
+
+<div class="call-form">
+    <ProblemList Kind="Lead" Problems="_problems" />
+    <section class="card">
+        <div class="form-row">
+            <div class="field">
+                <label for="description">What and where</label>
+                <input id="description" autocomplete="off" maxlength="@LeadRules.MaxTextLength" aria-describedby="description-hint description-error" aria-invalid="@Invalid(nameof(Lead.Description))"
+                       @bind:event="oninput" @bind:get="Lead.Description" @bind:set="value => SetAsync(() => Lead.Description = value)" />
+                <small id="description-hint">Such as "New chemist, Main Street Arklow".</small>
+                <FieldProblem Id="description-error" Text="@Problem(nameof(Lead.Description))" />
+            </div>
+            <div class="field">
+                <label for="source">Source</label>
+                <input id="source" autocomplete="off" maxlength="@LeadRules.MaxTextLength" aria-describedby="source-hint source-error" aria-invalid="@Invalid(nameof(Lead.Source))"
+                       @bind:event="oninput" @bind:get="Lead.Source" @bind:set="value => SetAsync(() => Lead.Source = value)" />
+                <small id="source-hint">Such as "Mentioned by Murphy's Rathdrum".</small>
+                <FieldProblem Id="source-error" Text="@Problem(nameof(Lead.Source))" />
+            </div>
+            <div class="field">
+                <label for="actionable-from">Actionable From (optional)</label>
+                <input id="actionable-from" type="date" min="@Day.Leads.DayOf(Lead).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" aria-describedby="actionable-hint actionable-error" aria-invalid="@Invalid(nameof(Lead.ActionableFrom))"
+                       @bind:get="Lead.ActionableFrom" @bind:set="value => SetAsync(() => Lead.ActionableFrom = value)" />
+                <small id="actionable-hint">The Lead is Scheduled until this day. Leave it empty to follow up now.</small>
+                <FieldProblem Id="actionable-error" Text="@Problem(nameof(Lead.ActionableFrom))" />
+            </div>
+        </div>
+    </section>
+    <p>What you enter is kept on this tablet as you go.</p>
+    @if (_isDiscarding)
+    {
+        <DeleteQuestion Work="Lead" Deleted="@(() => Navigation.NavigateTo("leads", replace: true))" Keep="() => _isDiscarding = false" />
+    }
+    <div class="actions">
+        <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Lead</button>
+        <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
+    </div>
+</div>
+
+@code {
+    private Dictionary<string, string> _problems = [];
+    private bool _isDiscarding;
+
+    [Parameter, EditorRequired] public CapturedLead Lead { get; set; } = null!;
+
+    /// <summary>Raised when the rep saved it.</summary>
+    [Parameter, EditorRequired] public EventCallback Saved { get; set; }
+
+    private string? Problem(string field) => _problems.GetValueOrDefault(field);
+
+    private string? Invalid(string field) => _problems.ContainsKey(field) ? "true" : null;
+
+    private Dictionary<string, string> FindProblems() => Lead.FindProblems(Day.Leads.DayOf(Lead));
+
+    private Task SetAsync(Action change)
+    {
+        change();
+        _problems = FormProblems.Left(_problems, FindProblems);
+        return Day.Leads.KeepAsync(Lead);
+    }
+
+    private async Task FinishAsync()
+    {
+        _problems = FindProblems();
+        if (_problems.Count == 0 && await Day.Leads.FinishAsync(Lead))
+            await Saved.InvokeAsync();
+    }
+}

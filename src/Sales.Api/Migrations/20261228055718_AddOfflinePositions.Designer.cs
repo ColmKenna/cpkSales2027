@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228051358_CoverRepProductSearch")]
-partial class _20261228051358_CoverRepProductSearch
+[Migration("20261228055718_AddOfflinePositions")]
+partial class _20261228055718_AddOfflinePositions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261228051358_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2897,11 +2893,16 @@ partial class _20261228051358_CoverRepProductSearch
                 b.Property<DateTime?>("RevertedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<Guid?>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.HasKey("Id");
 
                 b.HasIndex("LocationId");
 
-                b.HasIndex("RepId");
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique()
+                    .HasFilter("SubmissionId IS NOT NULL");
 
                 b.ToTable("LocationPositions");
             });
