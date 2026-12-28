@@ -1,6 +1,29 @@
 using System.Globalization;
 
-namespace Sales.Web.Services;
+namespace Sales;
+
+/// <summary>The first and the last day on which a location is closed.</summary>
+public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn)
+{
+    /// <summary>Such as "Closed until 14 Oct 2026", or "Will be closed on 14 Oct 2026" before it begins.</summary>
+    public string Describe(DateOnly today) =>
+        StartsOn <= today ? $"Closed until {Format(EndsOn)}"
+        : StartsOn == EndsOn ? $"Will be closed on {Format(StartsOn)}"
+        : $"Will be closed from {Format(StartsOn)} until {Format(EndsOn)}";
+
+    private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+}
+
+/// <summary>The first and the last day on which a rep is off.</summary>
+/// <param name="MinutesOff">How much of that one day the rep is off, or null for whole days.</param>
+public sealed record AbsentDaysDto(DateOnly StartsOn, DateOnly EndsOn, int? MinutesOff)
+{
+    /// <summary>Such as "Mon 12 Oct 2026 to Wed 14 Oct 2026", "Mon 12 Oct 2026" or "4h on Mon 12 Oct 2026".</summary>
+    public string Text =>
+        MinutesOff is { } minutes ? $"{DayLoad.Format(minutes)} on {VisitDueDto.Format(StartsOn)}"
+        : StartsOn == EndsOn ? VisitDueDto.Format(StartsOn)
+        : $"{VisitDueDto.Format(StartsOn)} to {VisitDueDto.Format(EndsOn)}";
+}
 
 /// <summary>A visit due with the day that the rep chose for it, or null while they have not.</summary>
 /// <param name="State">Open, Done, Missed or Cancelled.</param>
@@ -26,6 +49,9 @@ public sealed record PlannedVisitDto(
     int? SequenceNumber = null,
     CampaignDto? Campaign = null)
 {
+    /// <summary>What a tablet names it by when the rep moves it there.</summary>
+    public int Id { get; init; }
+
     public bool IsDone => State == "Done";
 }
 
@@ -177,13 +203,16 @@ public sealed record PlannedLocationDto(
             ? VisitDayRules.FindProblem(day, today, startsOn, isOff, Closure?.StartsOn, Closure?.EndsOn, Cover?.EndsOn)
             : null;
 
-    /// <summary>The first deadline that a visit misses when it moves to a day, or null when it is still in time.</summary>
-    /// <param name="from">The day that it is moved from. One Call completes what needs a day as well.</param>
-    public DateOnly? FindMissedDeadline(DateOnly day, DateOnly from) =>
+    /// <summary>The first deadline that the visit misses on a day, or null when it is still in time.</summary>
+    /// <param name="from">The day that it is moved from, or null when it needs one. One Call completes what needs a day as well.</param>
+    public DateOnly? FindMissedDeadline(DateOnly day, DateOnly? from) =>
         FindLate(day, from).Min(visit => (DateOnly?)visit.EndsOn);
 
+    /// <summary>The campaigns that such a move is late for.</summary>
+    public IEnumerable<CampaignDto> FindLateCampaigns(DateOnly day, DateOnly? from) => CampaignsOf(FindLate(day, from));
+
     /// <summary>The visits whose deadline such a move misses.</summary>
-    internal IEnumerable<PlannedVisitDto> FindLate(DateOnly day, DateOnly from) =>
+    internal IEnumerable<PlannedVisitDto> FindLate(DateOnly day, DateOnly? from) =>
         Visits.Where(visit => visit.State == "Open" && visit.StartsOn <= day && visit.EndsOn < day &&
             (visit.NeedsDay || visit.ScheduledOn == from));
 
@@ -228,6 +257,9 @@ public sealed record PlannerDto(
 
     /// <summary>The rep's own visits that others still have to make while the rep is off.</summary>
     public HandedOverVisitDto[] HandedOver { get; init; } = [];
+
+    /// <summary>The moves that the rep made on a tablet and that the office overtook, first day first.</summary>
+    public ScheduleConflictDto[] Conflicts { get; init; } = [];
 
     public IEnumerable<DateOnly> Days => Enumerable.Range(0, 7).Select(WeekStartsOn.AddDays);
 
@@ -320,59 +352,4 @@ public sealed record PlannerDto(
 
     /// <summary>The style that gives a day its colour, such as "day-monday".</summary>
     public static string Style(DateOnly day) => $"day-{day.DayOfWeek.ToString().ToLowerInvariant()}";
-}
-
-/// <summary>
-///     Places positions on a plain map without streets, which nothing outside the application has to draw. The map is as
-///     large as its positions need, and 4 wide to 3 high, as its style is.
-/// </summary>
-public sealed class PlannerMap
-{
-    private const double Ratio = 4.0 / 3;
-    private const double KmPerDegree = 111.2;
-
-    /// <summary>The least that the map shows, so that one shop is not blown up to fill it.</summary>
-    private const double MinWidthKm = 2;
-
-    /// <summary>Keeps the outermost pins away from the edge.</summary>
-    private const double Margin = 1.25;
-
-    private readonly double _kmPerDegreeEast;
-    private readonly double _centreX;
-    private readonly double _centreY;
-    private readonly double _widthKm;
-
-    /// <param name="positions">At least one.</param>
-    public PlannerMap(IReadOnlyCollection<PositionDto> positions)
-    {
-        double latitude = (positions.Min(p => p.Latitude) + positions.Max(p => p.Latitude)) / 2;
-        _kmPerDegreeEast = KmPerDegree * Math.Cos(latitude * Math.PI / 180);
-        double west = positions.Min(p => p.Longitude) * _kmPerDegreeEast;
-        double east = positions.Max(p => p.Longitude) * _kmPerDegreeEast;
-        double height = (positions.Max(p => p.Latitude) - positions.Min(p => p.Latitude)) * KmPerDegree;
-        _centreX = (west + east) / 2;
-        _centreY = latitude * KmPerDegree;
-        _widthKm = Math.Max(Math.Max(east - west, height * Ratio), MinWidthKm) * Margin;
-
-        // The longest of 0.5, 1, 2, 5, 10 and so on that takes up to a quarter of the width.
-        double unit = Math.Pow(10, Math.Floor(Math.Log10(_widthKm / 4)));
-        ScaleKm = new[] { 5, 2, 1 }.Select(step => step * unit).First(km => km <= _widthKm / 4);
-    }
-
-    /// <summary>How long the scale bar is on the ground.</summary>
-    public double ScaleKm { get; }
-
-    public string ScaleText => ScaleKm < 1
-        ? string.Create(CultureInfo.InvariantCulture, $"{ScaleKm * 1000:0} m")
-        : string.Create(CultureInfo.InvariantCulture, $"{ScaleKm:0} km");
-
-    public string ScaleStyle => $"width: {Percent(ScaleKm / _widthKm)}";
-
-    /// <summary>Where a position goes, such as "left: 50.00%; top: 12.50%".</summary>
-    public string Place(PositionDto position) =>
-        $"left: {Percent(0.5 + (position.Longitude * _kmPerDegreeEast - _centreX) / _widthKm)}; " +
-        $"top: {Percent(0.5 - (position.Latitude * KmPerDegree - _centreY) / (_widthKm / Ratio))}";
-
-    private static string Percent(double share) =>
-        string.Create(CultureInfo.InvariantCulture, $"{share * 100:F2}%");
 }

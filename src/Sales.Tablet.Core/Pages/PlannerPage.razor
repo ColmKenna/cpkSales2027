@@ -1,0 +1,108 @@
+@page "/planner"
+@inherits DayView
+
+@{
+    PlannerDto planner = Day.Planner!;
+    DateOnly[] days = [.. planner.DaysToMoveTo];
+}
+<nav class="path" aria-label="Breadcrumb">
+    <a href="">Home</a>
+    <span aria-current="page">Planner</span>
+</nav>
+<h1 tabindex="-1" @ref="_heading">Planner</h1>
+@if (_message is not null && _announcedOn == Day.Snapshot)
+{
+    <div class="alert alert-success" role="status">@_message @(Day.Moves.Unsent.Any() ? "It is saved on this tablet, and goes at your next Sync." : null)</div>
+}
+@if (planner.Conflicts.Length > 0)
+{
+    <section class="alert alert-warning" id="conflicts" aria-labelledby="conflicts-heading">
+        <h2 id="conflicts-heading">Schedule Conflicts</h2>
+        <p>You moved these visits on your tablet, but they had changed at the office. The office's version counts. To settle one, choose another day here if the visit is still yours, or ask your Sales Manager.</p>
+        <ul class="visits" role="list">
+            @foreach (ScheduleConflictDto conflict in planner.Conflicts)
+            {
+                <li>
+                    <strong>@conflict.Name, @conflict.Town</strong>
+                    <div>You moved it @conflict.MoveText. @conflict.ReasonText @conflict.MeanwhileText</div>
+                </li>
+            }
+        </ul>
+    </section>
+}
+<section class="card" id="no-day">
+    <h2>Needs a day</h2>
+    @if (planner.UnscheduledTowns.Count == 0)
+    {
+        <p>Every visit until @VisitDueDto.Name(planner.WeekStartsOn.AddDays(13)) has a day.</p>
+    }
+    @foreach (PlannerTown town in planner.UnscheduledTowns)
+    {
+        <h3>@town.Town.Name, @town.Town.County (@town.Locations.Count)</h3>
+        <ul class="visits" role="list">
+            @foreach (PlannedLocationDto stop in town.Locations)
+            {
+                <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" Moved="AnnounceAsync" />
+            }
+        </ul>
+    }
+</section>
+<section class="card" id="days">
+    <h2>This week and next</h2>
+    @if (days.Length == 0)
+    {
+        <p>These weeks have passed. Sync to plan the next ones.</p>
+    }
+    <ol class="week" role="list">
+        @foreach (DateOnly day in days)
+        {
+            <li class="@(day == planner.Today ? "today" : null)" @key="day">
+                <h3>
+                    <span class="day-mark @PlannerDto.Style(day)" aria-hidden="true">@PlannerDto.Mark(day)</span>
+                    @VisitDueDto.Name(day)@(day == planner.Today ? " (today)" : null)
+                </h3>
+                @if (planner.IsOff(day))
+                {
+                    <p class="notice">Day off</p>
+                }
+                else if (planner.MinutesOff(day) is { } minutesOff)
+                {
+                    <p class="notice">Off for @DayLoad.Format(minutesOff)</p>
+                }
+                @if (planner.LoadOn(day) is { } load)
+                {
+                    <p class="@(load.IsOver ? "notice" : null)">@load.Text</p>
+                }
+                @if (planner.On(day).Any())
+                {
+                    <ul class="visits" role="list">
+                        @foreach (PlannedLocationDto stop in planner.On(day))
+                        {
+                            <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" On="day" Moved="AnnounceAsync" />
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <p>No visits</p>
+                }
+            </li>
+        }
+    </ol>
+</section>
+
+@code {
+    private ElementReference _heading;
+    private string? _message;
+
+    /// <summary>The snapshot when the message was true. After a Sync, the office can have another version.</summary>
+    private RepSnapshot? _announcedOn;
+
+    private async Task AnnounceAsync(string message)
+    {
+        (_message, _announcedOn) = (message, Day.Snapshot);
+
+        // What had the focus is somewhere else on the page now.
+        await _heading.FocusAsync();
+    }
+}

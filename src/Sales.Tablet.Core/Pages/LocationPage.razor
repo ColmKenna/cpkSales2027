@@ -11,6 +11,7 @@
 else
 {
     RepLocationMatchDto match = location.Match;
+    PlannerDto planner = Day.Planner!;
     CapturedCall[] recorded = [.. Day.Calls.All.Where(call => call.LocationId == Id)];
     CapturedOrder[] taken = [.. Day.Orders.All.Where(order => order.LocationId == Id)];
     CapturedOrder? draft = Array.Find(taken, order => order.State == WorkState.InProgress);
@@ -78,6 +79,29 @@ else
             <a class="btn btn-secondary" href="@($"locations/{Id}/prices")">Prices and offers</a>
         </p>
     }
+    @if (planner.Locations.Where(stop => stop.Location.Id == Id && stop.CanSchedule).ToArray() is { Length: > 0 } stops)
+    {
+        <section class="card" id="planned">
+            <h2>Planned visits</h2>
+            @if (_moved is { } moved && moved.On == Day.Snapshot)
+            {
+                <div class="alert alert-success" role="status">@moved.Text</div>
+            }
+            <ul class="visits" role="list">
+                @foreach (PlannedLocationDto stop in stops)
+                {
+                    @if (stop.Unscheduled.Any())
+                    {
+                        <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" Moved="text => _moved = (text, Day.Snapshot!)" />
+                    }
+                    @foreach (DateOnly on in stop.Days.Where(stop.CanMove))
+                    {
+                        <PlannedStop @key="(stop.Stop, on)" Planner="planner" Stop="stop" On="on" Moved="text => _moved = (text, Day.Snapshot!)" />
+                    }
+                }
+            </ul>
+        </section>
+    }
     <WorkList Title="On this tablet" Items="[.. WorkHere]" />
     <PositionCard @key="Id" Location="location" />
     <section class="card" id="recent-calls">
@@ -144,6 +168,9 @@ else
 
 @code {
     [Parameter] public int Id { get; set; }
+
+    /// <summary>What became of the visit that the rep has just moved. After a Sync, the office can have another version.</summary>
+    private (string Text, RepSnapshot On)? _moved;
 
     private IEnumerable<LocationWork> WorkHere => Day.Work.OfType<LocationWork>().Where(item => item.LocationId == Id);
 

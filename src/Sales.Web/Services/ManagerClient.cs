@@ -179,6 +179,17 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             }),
             cancellationToken);
 
+    /// <summary>Reads which moves that reps made on their tablets were overtaken by a change at the office.</summary>
+    /// <param name="page">Which page of those that are settled, from 1.</param>
+    internal Task<ApiCallResult<ScheduleConflictListDto>> GetScheduleConflictsAsync(
+        bool everywhere, int page, CancellationToken cancellationToken) =>
+        _sender.GetAsync<ScheduleConflictListDto>(
+            QueryHelpers.AddQueryString($"{TeamVisitsPath}/conflicts", new Dictionary<string, string?>
+            {
+                ["everywhere"] = everywhere ? "true" : null, ["page"] = page.ToString(CultureInfo.InvariantCulture)
+            }),
+            cancellationToken);
+
     /// <summary>Reads what is behind one line of that. Without a rep and a region, that is the line for no rep.</summary>
     internal Task<ApiCallResult<TeamVisitDetailsDto>> GetTeamVisitDetailsAsync(
         string? repId, int? regionId, bool everywhere, CancellationToken cancellationToken) =>

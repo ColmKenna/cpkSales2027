@@ -22,6 +22,9 @@ public sealed class VisitsModel(ManagerClient api) : StaffDataPageModel
 
     public TeamCoversDto Covers { get; private set; } = null!;
 
+    /// <summary>How many Schedule Conflicts are open where <see cref="Team" /> counts.</summary>
+    public int OpenConflicts { get; private set; }
+
     public TeamVisitOverviewDto Team { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
@@ -39,6 +42,11 @@ public sealed class VisitsModel(ManagerClient api) : StaffDataPageModel
         if (covers.Value is null)
             return StaffAccessFilter.Failure(covers.StatusCode);
 
+        ApiCallResult<ScheduleConflictListDto> conflicts = await ReadAccessAsync(
+            api.GetScheduleConflictsAsync(Everywhere, 1, cancellationToken));
+        if (conflicts.Value is null)
+            return StaffAccessFilter.Failure(conflicts.StatusCode);
+
         if (By is not null)
             Response.Cookies.Append(GroupingCookie, By, new CookieOptions
             {
@@ -48,7 +56,7 @@ public sealed class VisitsModel(ManagerClient api) : StaffDataPageModel
                 IsEssential = true,
                 MaxAge = TimeSpan.FromDays(365)
             });
-        (Team, Covers) = (team.Value, covers.Value);
+        (Team, Covers, OpenConflicts) = (team.Value, covers.Value, conflicts.Value.Open.Length);
         return Page();
     }
 }

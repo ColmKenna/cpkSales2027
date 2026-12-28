@@ -178,6 +178,7 @@ manager.MapVisitPlanEndpoints();
 manager.MapPlannedAbsenceEndpoints();
 manager.MapTeamCoverEndpoints();
 manager.MapTeamVisitEndpoints();
+manager.MapScheduleConflictEndpoints();
 manager.MapCampaignEndpoints();
 manager.MapOneOffEndpoints();
 manager.MapDueReasonTypeEndpoints();
@@ -199,6 +200,7 @@ rep.MapProspectEndpoints();
 rep.MapRepPerformanceEndpoints();
 rep.MapSnapshotEndpoints();
 rep.MapCapturedOrderEndpoints();
+rep.MapCapturedMoveEndpoints();
 rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();

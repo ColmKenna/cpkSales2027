@@ -1039,6 +1039,68 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     /// <summary>As the application connects, so that a change that lost a deadlock starts again.</summary>
+    [Fact]
+    public async Task Should_KeepOneConflict_When_ATabletSendsItsMoveSeveralTimesAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
+        var rep = new StaffMember("rep-a", "Colm", null);
+        Assert.Equal(AssignStatus.Assigned, await new CoverageStore(
+            db, geography, new RepStore(db), TimeProvider.System).AssignAsync(
+            new PlaceKey(CoverageLevel.County, county), rep, "manager", [new ExpectedMove(null, 1)]));
+        Assert.True(await new ManagedAreaStore(db).SetAsync("manager", [new PlaceKey(CoverageLevel.Region, region)]));
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        VisitDue visit = new()
+        {
+            LocationId = shop, StartsOn = today, EndsOn = today.AddDays(2), State = VisitDueState.Open, ScheduledOn = today
+        };
+        RepSnapshot snapshot = new()
+        {
+            Id = Guid.NewGuid(), RepId = rep.Id, TakenAtUtc = DateTimeOffset.UtcNow, LocationIds = [shop]
+        };
+        db.AddRange(visit, snapshot);
+        await db.SaveChangesAsync();
+        var move = new CapturedMove(
+            Guid.NewGuid(), new OfflineCapture(snapshot.Id, DateTimeOffset.UtcNow), null, today, today.AddDays(5),
+            [new SeenVisit(visit.Id, today, today.AddDays(6))]);
+
+        CapturedMoveResult[] results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => SendAsync()));
+
+        Assert.All(results, result => Assert.Equal([ScheduleConflictReason.WindowMoved], result.Saved!.Conflicts));
+        Assert.Single(results.Select(result => result.Saved!.Id).Distinct());
+        ScheduleConflictSummary open = Assert.Single((await ListAsync()).Open);
+        Assert.Equal((today.AddDays(5), today, "Colm"), (open.Day, open.ScheduledOn!.Value, open.MakerName));
+
+        // The visit goes, for instance because the plan changed. That settles the conflict once, and the history stays.
+        await db.VisitDues.Where(due => due.Id == visit.Id).ExecuteDeleteAsync();
+        await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => ListAsync()));
+        ScheduleConflicts listed = await ListAsync();
+        Assert.Empty(listed.Open);
+        Assert.Equal(ScheduleConflictEnd.WindowMoved, Assert.Single(listed.Resolved).End!.How);
+
+        async Task<CapturedMoveResult> SendAsync()
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new CapturedMoveStore(
+                    own, new ScheduleConflictStore(own, new ManagedAreaStore(own), TimeProvider.System), TimeProvider.System)
+                .SaveAsync(shop, rep.Id, move);
+        }
+
+        async Task<ScheduleConflicts> ListAsync()
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new ScheduleConflictStore(own, new ManagedAreaStore(own), TimeProvider.System)
+                .ListAsync("manager", everywhere: false, page: 1);
+        }
+    }
+
     private OrderingDbContext CreateRetryingContext() =>
         new(new DbContextOptionsBuilder<OrderingDbContext>()
             .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
