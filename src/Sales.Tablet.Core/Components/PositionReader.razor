@@ -1,0 +1,52 @@
+@* A button that asks the tablet where it is. What the rep can do when that fails is beneath it. *@
+@implements IDisposable
+@inject ITabletDevice Device
+
+<div class="actions">
+    <button type="button" class="btn btn-secondary" disabled="@_isReading" @onclick="ReadAsync">@Text</button>
+    @ChildContent
+</div>
+<p role="status">@(_isReading ? "Finding your position… This can take a minute without a connection." : _problem ?? Hint)</p>
+
+@code {
+    private bool _isReading;
+    private bool _isDisposed;
+    private string? _problem;
+
+    /// <summary>What the button says.</summary>
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>What to say while nothing is wrong.</summary>
+    [Parameter] public string? Hint { get; set; }
+
+    /// <summary>Buttons beside this one.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Raised with a position that is close enough to use.</summary>
+    [Parameter, EditorRequired] public EventCallback<ReadPositionDto> Read { get; set; }
+
+    public void Dispose() => _isDisposed = true;
+
+    private async Task ReadAsync()
+    {
+        (_isReading, _problem) = (true, null);
+        PositionResult result = await Device.ReadPositionAsync();
+        _isReading = false;
+
+        // A rep who has left the page does not expect it to save anything any more.
+        if (_isDisposed)
+            return;
+
+        if (result.Reading is not { } reading)
+            _problem = result.Status switch
+            {
+                PositionStatus.NotAllowed => "This app is not allowed to use your location. Allow it in the tablet's settings and try again.",
+                PositionStatus.SwitchedOff => "The tablet's location is switched off. Switch it on and try again.",
+                _ => "The tablet could not find where you are. Move outside or near a window and try again."
+            };
+        else if (!PositionRules.IsAccurate(reading.AccuracyMetres))
+            _problem = "The tablet could only tell roughly where you are. Allow this app your precise location, or move outside, and try again.";
+        else
+            await Read.InvokeAsync(reading);
+    }
+}

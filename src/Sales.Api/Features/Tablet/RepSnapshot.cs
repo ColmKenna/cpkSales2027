@@ -1,6 +1,7 @@
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
@@ -38,6 +39,8 @@ internal sealed class RepSnapshot
 /// <param name="LowStockLevels">The levels of locations with the same profiles, once for all of those.</param>
 /// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
 /// <param name="Replacements">The products that replace those that are not active. The rep may see both.</param>
+/// <param name="Leads">The rep's active, stale and scheduled leads, newest first.</param>
+/// <param name="Towns">Every active town, by name, because a rep can visit a business anywhere.</param>
 internal sealed record SnapshotContent(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -52,7 +55,9 @@ internal sealed record SnapshotContent(
     IReadOnlyList<CategoryMatch> Categories,
     IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
     SnapshotPricing Pricing,
-    IReadOnlyList<ReplacedProduct> Replacements);
+    IReadOnlyList<ReplacedProduct> Replacements,
+    IReadOnlyList<OpenLead> Leads,
+    IReadOnlyList<TownSummary> Towns);
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
 /// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>
@@ -65,6 +70,8 @@ internal sealed record SnapshotContent(
 /// <param name="PriceTierIds">The tiers of that customer.</param>
 /// <param name="RecentOrders">The latest submitted orders for it, whoever took them, latest first.</param>
 /// <param name="Usual">See <see cref="DraftOrderStore.ReadUsualQuantitiesAsync" />.</param>
+/// <param name="Position">Where it is, or null when nobody has said.</param>
+/// <param name="TownPosition">Where a device should be when it is in the town, or null while Head Office has not said.</param>
 internal sealed record SnapshotLocation(
     RepLocationMatch Match,
     TownSummary Town,
@@ -79,7 +86,9 @@ internal sealed record SnapshotLocation(
     int CustomerId,
     IReadOnlyList<int> PriceTierIds,
     IReadOnlyList<SnapshotOrder> RecentOrders,
-    IReadOnlyList<UsualQuantity> Usual);
+    IReadOnlyList<UsualQuantity> Usual,
+    RepPosition? Position,
+    GeoPosition? TownPosition);
 
 /// <param name="At">In the reps' local time.</param>
 /// <param name="RepName">Who recorded it, or null when the reader did.</param>

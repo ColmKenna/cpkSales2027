@@ -9,6 +9,7 @@ using Microsoft.Extensions.Time.Testing;
 using Sales.Tablet.Core;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Prospecting;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -67,6 +68,15 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>The Orders that the API has, each once, by submission id.</summary>
     public Dictionary<Guid, int> OrdersSaved { get; } = [];
 
+    /// <summary>What the API answers each kind of prospecting work or position with, by what its address ends with.</summary>
+    public Dictionary<string, HttpStatusCode> Refusals { get; } = [];
+
+    /// <summary>Every request with a Lead, a Prospect or a position, whatever the answer was.</summary>
+    public List<(string Path, JsonElement Work)> OthersSent { get; } = [];
+
+    /// <summary>Where the tablet is, or why it can't tell.</summary>
+    public PositionResult Position { get; set; } = new(PositionStatus.NotFound);
+
     /// <summary>Who signs in next, or null when they close the page.</summary>
     public string? Rep { get; set; } = "colm";
 
@@ -83,6 +93,9 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
 
     /// <summary>The refresh tokens that the identity server was asked with.</summary>
     public List<string> Renewals { get; } = [];
+
+    /// <summary>The refresh tokens that the app told the identity server to end.</summary>
+    public List<string> Revoked { get; } = [];
 
     public string? SignInAddress { get; private set; }
 
@@ -104,7 +117,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         return context;
     }
 
-    /// <param name="folder">Where the app keeps them: snapshots, calls or orders.</param>
+    /// <param name="folder">Where the app keeps them: snapshots, or a kind of work such as calls.</param>
     public void Damage(string folder)
     {
         foreach (string file in Files(folder))
@@ -120,6 +133,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         return Task.CompletedTask;
     }
 
+    public Task<PositionResult> ReadPositionAsync() => Task.FromResult(Position);
+
     public Task<string?> ReadAsync(string key) => Task.FromResult(_secrets.GetValueOrDefault(key));
 
     public Task WriteAsync(string key, string value)
@@ -127,6 +142,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         _secrets[key] = value;
         return Task.CompletedTask;
     }
+
+    public void Delete(string key) => _secrets.Remove(key);
 
     public Task<BrowserResult> InvokeAsync(BrowserOptions options, CancellationToken cancellationToken = default)
     {
@@ -173,6 +190,9 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                     token_type = "Bearer",
                     expires_in = 3600
                 });
+            case "https://identity.test/connect/revocation":
+                Revoked.Add(HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(cancellationToken))["token"]!);
+                return new HttpResponseMessage(HttpStatusCode.OK);
             case "https://identity.test/connect/userinfo":
                 return Answer(new { sub = Rep, name = $"{Rep} the rep" });
             case "https://api.test/api/v1/staff/rep/snapshots":
@@ -182,6 +202,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                     : new HttpResponseMessage(ApiStatus);
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
+            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions":
+                return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
             default:
@@ -221,6 +243,17 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         });
     }
 
+    private async Task<HttpResponseMessage> SaveOtherAsync(
+        HttpRequestMessage request, string kind, CancellationToken cancellationToken)
+    {
+        OthersSent.Add((
+            request.RequestUri!.AbsolutePath,
+            JsonElement.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))));
+        return Refusals.TryGetValue(kind, out HttpStatusCode status)
+            ? new HttpResponseMessage(status)
+            : Answer(new { id = 1100 + OthersSent.Count, changes = Changes });
+    }
+
     private string IdentityToken()
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -251,6 +284,9 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
 
 internal static class Days
 {
+    /// <summary>The Active Lead that ends with the name of one town.</summary>
+    public static readonly Guid NewChemist = Guid.NewGuid();
+
     private static readonly TownDto Rathdrum = new(1, "Rathdrum", "Wicklow", "East");
     private static readonly TownDto Arklow = new(2, "Arklow", "Wicklow", "East");
 
@@ -306,13 +342,19 @@ internal static class Days
             [new RepCategoryDto(1, ["Health"]), new RepCategoryDto(2, ["Health", "First Aid"]), new RepCategoryDto(3, ["Skin"])],
             [[new LowStockLevelDto(Cream.Id, 5, "Each")]],
             new SnapshotPricing(10m, 10, 3m, [], []),
-            []);
+            [],
+            [
+                new OpenLead(NewChemist, "New chemist, Main Street Arklow", "Mentioned by Murphy's", null, today.AddDays(-2), null, null),
+                new OpenLead(Guid.NewGuid(), "Vet opening in spring", "Newspaper", today.AddDays(30), today.AddDays(-9), null, null),
+                new OpenLead(Guid.NewGuid(), "Garden centre, Ashford", "Seen from the road", null, today.AddDays(-90), null, 9)
+            ],
+            [Arklow, new TownDto(3, "Ashford", "Kerry", "South"), new TownDto(4, "Ashford", "Wicklow", "East"), Rathdrum]);
     }
 
     public static SnapshotLocation Location(
         int id, string name, string customer, TownDto town, params VisitDueDto[] visitsDue) =>
         new(new RepLocationMatchDto(id, name, customer, town.Name, false, false, null, false), town, null, visitsDue,
-            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, [], [], []);
+            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, [], [], [], null, new PositionDto(52.9, -6.2));
 
     /// <summary>Changes one location of a day.</summary>
     public static RepSnapshot With(this RepSnapshot day, int id, Func<SnapshotLocation, SnapshotLocation> change) =>

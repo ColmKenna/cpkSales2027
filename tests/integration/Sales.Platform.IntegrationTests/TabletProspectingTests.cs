@@ -1,0 +1,252 @@
+extern alias Tablet;
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Sales.Api.Data;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Visits;
+using Tablet::Sales.Tablet.Core.Calls;
+using Tablet::Sales.Tablet.Core.Day;
+using Tablet::Sales.Tablet.Core.Positions;
+using Tablet::Sales.Tablet.Core.Prospecting;
+using Tablet::Sales.Tablet.Core.Work;
+using OpenLead = Tablet::Sales.Tablet.Core.Prospecting.OpenLead;
+using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
+using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
+
+namespace Sales.Platform.IntegrationTests;
+
+/// <summary>Leads, Prospects and positions that a rep records on a tablet, and that the tablet's own code sends.</summary>
+public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<StaffSite>, IDisposable
+{
+    // rename-template.ps1 can't rename the namespace that the tablet's reading is in, so this never names its type.
+    private static readonly PositionResult InTheShop = new(PositionStatus.Found, new(52.9339, -6.2244, 12.5));
+    private readonly string _folder = Directory.CreateTempSubdirectory("tablet").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Fact]
+    public async Task Should_ConvertTheLead_When_ItAndItsProspectWereBothCapturedOffline()
+    {
+        (StaffSite.Account rep, int town, string name) = await AddTownAsync();
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Assert.Contains(day.Towns, row => (row.Id, row.Name) == (town, name));
+        CapturedLead lead = await SaveLeadAsync(day, $"New chemist, Main Street {name}");
+
+        ProspectBook prospects = Prospects();
+        CapturedProspect prospect = prospects.Start(day, lead.ToOpen());
+        Assert.Equal(town, prospect.Town!.Id);
+        (prospect.Name, prospect.Susceptibility, prospect.SusceptibilityNotes, prospect.Position) =
+            ("Main Street Pharmacy", "High", "Unhappy with deliveries", InTheShop.Reading);
+        prospect.Sells.Add(new CapturedNote { Text = "Rival plasters" });
+        Assert.Empty(prospect.FindProblems());
+        Assert.True(await prospects.FinishAsync(prospect));
+
+        SentWork sentLead = await site.SendAcceptedAsync(lead, rep);
+        Assert.Equal(sentLead.Id, (await site.SendAcceptedAsync(lead, rep)).Id);
+        SentWork sent = await site.SendAcceptedAsync(prospect, rep);
+        SentWork again = await site.SendAcceptedAsync(prospect, rep);
+        Assert.Equal((sent.Id, 0, 0), (again.Id, sent.Changes.Length, again.Changes.Length));
+
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        Prospect saved = await db.Prospects.SingleAsync(row => row.RepId == rep.Subject);
+        Assert.Equal((sentLead.Id, prospect.SavedAt!.Value), (saved.LeadId, saved.CreatedAtUtc));
+        using HttpClient browser = site.Browser(rep);
+        string page = await browser.GetStringAsync($"/rep/prospects/{sent.Id}");
+        Assert.Contains("Main Street Pharmacy", page);
+        Assert.Contains("Unhappy with deliveries", page);
+        Assert.Contains("Rival plasters", page);
+        Assert.Contains("52.93390, -6.22440, to within about 13 m", page);
+        Assert.Contains("Converted (1)</h2>", await browser.GetStringAsync("/rep/leads?show=converted"));
+        Assert.Empty((await site.DownloadAsync(rep)).Leads);
+    }
+
+    [Fact]
+    public async Task Should_DownloadTheLead_When_ItWasSentBefore()
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        CapturedLead lead = await SaveLeadAsync(
+            await site.DownloadAsync(rep), $"Vet, {town}", RepTablet.Today.AddDays(30));
+        await site.SendAcceptedAsync(lead, rep);
+
+        OpenLead open = Assert.Single((await site.DownloadAsync(rep)).Leads);
+
+        Assert.Equal(
+            (lead.Id, $"Vet, {town}", "Mary Walsh", RepTablet.Today.AddDays(30), RepTablet.Today),
+            (open.SubmissionId, open.Description, open.Source, open.ActionableFrom, open.CapturedOn));
+        Assert.True(open.IsScheduledOn(RepTablet.Today));
+    }
+
+    [Fact]
+    public async Task Should_SaveTheProspectWithoutItsLead_When_TheRepClosedThatOnTheWebsite()
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        CapturedLead lead = await SaveLeadAsync(await site.DownloadAsync(rep), $"New chemist, {town}");
+        int leadId = (await site.SendAcceptedAsync(lead, rep)).Id;
+        CapturedProspect prospect = await SaveProspectAsync(await site.DownloadAsync(rep));
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<LeadStore>().CloseAsync(rep.Subject, leadId, "Now a bank");
+
+        SentWork sent = await site.SendAcceptedAsync(prospect, rep);
+
+        Assert.Equal(["LeadSettled"], sent.Changes);
+        Assert.NotNull(SentWork.Describe("LeadSettled", "Prospect"));
+        using HttpClient browser = site.Browser(rep);
+        Assert.Contains("Dead (1)</h2>", await browser.GetStringAsync("/rep/leads?show=dead"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_RefuseTheProspectOnlyWithoutItsTown_When_HeadOfficeChangedTheTowns(bool isDeleted)
+    {
+        (StaffSite.Account rep, int town, string name) = await AddTownAsync();
+        await site.SendAcceptedAsync(
+            await SaveLeadAsync(await site.DownloadAsync(rep), $"New chemist, {name}"), rep);
+        CapturedProspect prospect = await SaveProspectAsync(await site.DownloadAsync(rep));
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            GeographyStore geography = scope.ServiceProvider.GetRequiredService<GeographyStore>();
+            if (isDeleted)
+                Assert.Equal(DeleteTownStatus.Deleted, (await geography.DeleteTownAsync(town)).Status);
+            else
+                await geography.SetTownArchivedAsync(town, true);
+        }
+
+        UploadResult sent = await site.SendAsync(prospect, rep);
+
+        Assert.Equal(isDeleted ? UploadStatus.Refused : UploadStatus.Done, sent.Status);
+        Assert.Equal(isDeleted ? (int)HttpStatusCode.Gone : null, sent.RefusedWith);
+        Assert.DoesNotContain((await site.DownloadAsync(rep)).Towns, row => row.Id == town);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheLatestPosition_When_AnEarlierOneArrivesAfterIt()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Assert.Null(day.FindLocation(location)!.Position);
+        CapturedPosition first = await TakeAsync(day, location);
+        CapturedPosition second = await TakeAsync(day, location, latitude: 52.934);
+        await site.SendAcceptedAsync(second, rep);
+
+        SentWork late = await site.SendAcceptedAsync(first, rep);
+        await site.SendAcceptedAsync(first, rep);
+
+        Assert.Equal(["PositionReplaced"], late.Changes);
+        SnapshotLocation after = (await site.DownloadAsync(rep)).FindLocation(location)!;
+        Assert.Equal((52.934, 12.5, null), (after.Position!.Latitude, after.Position.AccuracyMetres, after.Position.RepName));
+        using HttpClient browser = site.Browser(rep);
+        Assert.Contains("52.93400, -6.22440", await browser.GetStringAsync($"/rep/locations/{location}"));
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        Assert.Equal(2, await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().LocationPositions
+            .CountAsync(row => row.LocationId == location));
+    }
+
+    [Fact]
+    public async Task Should_AcceptAPositionAndSaySo_When_TheLocationWentToAnotherRepAndClosed()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        CapturedPosition position = await TakeAsync(await site.DownloadAsync(rep), location);
+        await site.AssignAsync(location, site.CreateAccount(["Field Salesperson"]).Subject);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            db.PermanentClosures.Add(new PermanentClosure
+            {
+                LocationId = location, ClosedById = "office", ClosedAtUtc = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            ["LocationReassigned", "LocationClosed"], (await site.SendAcceptedAsync(position, rep)).Changes);
+    }
+
+    [Fact]
+    public async Task Should_RefuseIt_When_TheSnapshotIsAnotherRepsOrLacksTheLocation()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        (StaffSite.Account other, int elsewhere) = await site.AddRepAsync();
+        RepSnapshot day = await site.DownloadAsync(rep);
+        RepSnapshot otherDay = await site.DownloadAsync(other);
+
+        CapturedPosition notInIt = await TakeAsync(otherDay, elsewhere);
+        notInIt.SnapshotId = day.Id;
+        Assert.Equal(400, (await site.SendAsync(notInIt, rep)).RefusedWith);
+        Assert.Equal(400, (await site.SendAsync(await SaveLeadAsync(day, "Shop"), other)).RefusedWith);
+        CapturedPosition someoneElses = await TakeAsync(day, location);
+        Assert.Equal(400, (await site.SendAsync(someoneElses, other)).RefusedWith);
+    }
+
+    [Fact]
+    public async Task Should_MeasureFromTheTown_When_HeadOfficeSaidWhereItIs()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            int town = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Locations
+                .Where(row => row.Id == location).Select(row => row.TownId).SingleAsync();
+            await scope.ServiceProvider.GetRequiredService<GeographyStore>()
+                .SetTownPositionAsync(town, new GeoPosition(52.9329, -6.2244));
+        }
+
+        SnapshotLocation downloaded = (await site.DownloadAsync(rep)).FindLocation(location)!;
+
+        Assert.Null(downloaded.FindFar(InTheShop.Reading!));
+        Assert.Equal("Rathdrum", downloaded.FindFar(InTheShop.Reading! with { Latitude = 53 })!.Town);
+    }
+
+    private async Task<(StaffSite.Account Rep, int Town, string Name)> AddTownAsync()
+    {
+        string unique = Guid.NewGuid().ToString("N")[..12];
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        GeographyStore geography = scope.ServiceProvider.GetRequiredService<GeographyStore>();
+        int region = (await geography.AddAsync($"Region {unique}", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        string name = $"Town {unique}";
+        int town = (await geography.AddAsync(name, region, county)).Place!.Id;
+        return (site.CreateAccount(["Field Salesperson"]), town, name);
+    }
+
+    private async Task<CapturedLead> SaveLeadAsync(RepSnapshot day, string description, DateOnly? actionableFrom = null)
+    {
+        LeadBook book = Leads();
+        CapturedLead lead = book.Start(day);
+        (lead.Description, lead.Source, lead.ActionableFrom) = (description, "Mary Walsh", actionableFrom);
+        Assert.Empty(lead.FindProblems(RepTablet.Today));
+        Assert.True(await book.FinishAsync(lead));
+        return lead;
+    }
+
+    /// <summary>Visits the only Lead of a day.</summary>
+    private async Task<CapturedProspect> SaveProspectAsync(RepSnapshot day)
+    {
+        ProspectBook book = Prospects();
+        CapturedProspect prospect = book.Start(day, Assert.Single(day.Leads));
+        prospect.Susceptibility = "Low";
+        Assert.Empty(prospect.FindProblems());
+        Assert.True(await book.FinishAsync(prospect));
+        return prospect;
+    }
+
+    private async Task<CapturedPosition> TakeAsync(RepSnapshot day, int location, double latitude = 52.9339)
+    {
+        // Each has its own book, because one book keeps only the last that was not sent.
+        PositionBook book = new(
+            new WorkFiles<CapturedPosition>(RepTablet.Settings(_folder), "positions", TabletJson.Default.CapturedPosition),
+            TimeProvider.System);
+        Assert.True(await book.TakeAsync(day, day.FindLocation(location)!, InTheShop.Reading! with { Latitude = latitude }));
+        return Assert.Single(book.All);
+    }
+
+    private LeadBook Leads() => new(
+        new WorkFiles<CapturedLead>(RepTablet.Settings(_folder), "leads", TabletJson.Default.CapturedLead),
+        TimeProvider.System);
+
+    private ProspectBook Prospects() => new(
+        new WorkFiles<CapturedProspect>(RepTablet.Settings(_folder), "prospects", TabletJson.Default.CapturedProspect),
+        TimeProvider.System);
+}

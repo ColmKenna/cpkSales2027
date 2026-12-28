@@ -70,18 +70,7 @@
     {
         <dt>Competitor Notes</dt>
         <dd>
-            <ul class="counts">
-                @foreach (CapturedNote note in Call.CompetitorNotes)
-                {
-                    <li>
-                        <div class="typed">@note.Text?.Trim()</div>
-                        @if (note.LinkText is { } link)
-                        {
-                            <p class="source">@link</p>
-                        }
-                    </li>
-                }
-            </ul>
+            <NoteList Notes="Call.CompetitorNotes" />
         </dd>
     }
 </dl>

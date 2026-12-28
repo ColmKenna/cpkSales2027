@@ -1,0 +1,38 @@
+@page "/leads"
+@inherits DayView
+@inject NavigationManager Navigation
+
+@{
+    CapturedWork[] unfinished = [.. Day.Work.Where(item => item is CapturedLead or CapturedProspect && item.State == WorkState.InProgress)];
+    CapturedWork[] prospects = [.. Day.Prospects.All.Where(prospect => prospect.State != WorkState.InProgress)];
+    ILookup<bool, OpenLead> leads = Day.Leads.FindOpen(Day.Snapshot!).ToLookup(lead => lead.IsScheduledOn(Day.Today));
+    OpenLead[] open = [.. leads[false]];
+    OpenLead[] scheduled = [.. leads[true].OrderBy(lead => lead.ActionableFrom)];
+}
+<nav class="path" aria-label="Breadcrumb">
+    <a href="">Home</a>
+    <span aria-current="page">Leads and Prospects</span>
+</nav>
+<h1 tabindex="-1">Leads and Prospects</h1>
+<p class="actions">
+    <button type="button" class="btn btn-primary" @onclick="() => Navigation.NavigateTo(Day.Leads.Start(Day.Snapshot!).Page)">Add a Lead</button>
+    <button type="button" class="btn btn-secondary" @onclick="() => Navigation.NavigateTo(Day.Prospects.Start(Day.Snapshot!).Page)">New Prospect</button>
+</p>
+<WorkList Title="Not finished" Items="unfinished" />
+<section class="card" id="open-leads">
+    <h2>Active and Stale Leads (@open.Length)</h2>
+    @if (open.Length == 0)
+    {
+        <p>You have no Leads to visit.</p>
+    }
+    <LeadList Leads="open" />
+</section>
+@if (scheduled.Length > 0)
+{
+    <section class="card" id="scheduled-leads">
+        <h2>Scheduled Leads (@scheduled.Length)</h2>
+        <LeadList Leads="scheduled" />
+    </section>
+}
+<WorkList Title="Prospects from this tablet" Items="prospects" />
+<p>To follow up or archive a Lead, or to see your other Prospects, use the website.</p>

@@ -83,5 +83,7 @@ internal static class RepTablet
         public bool HasConnection => true;
         public event Action? ConnectionChanged { add { } remove { } }
         public Task OpenAsync(Uri address) => Task.CompletedTask;
+        public Task<PositionResult> ReadPositionAsync() =>
+            Task.FromResult(new PositionResult(PositionStatus.NotFound));
     }
 }

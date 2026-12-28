@@ -3,18 +3,7 @@
 @inject NavigationManager Navigation
 
 <div class="call-form">
-    @if (_problems.Count > 0)
-    {
-        <div class="alert alert-error" role="alert">
-            <strong>The Call is not finished yet.</strong>
-            <ul>
-                @foreach (string problem in _problems.Values.Distinct())
-                {
-                    <li>@problem</li>
-                }
-            </ul>
-        </div>
-    }
+    <ProblemList Kind="Call" Problems="_problems" />
     <section class="card">
         <fieldset class="choices" aria-describedby="channel-error">
             <legend>How did you make contact?</legend>
@@ -170,17 +159,12 @@
             </ul>
         }
     </section>
-    <CompetitorNotes Call="Call" Problems="_problems" Changed="KeepAsync" />
+    <CompetitorNotes Notes="Call.CompetitorNotes" Wording="NoteWording.OnCall" Likely="@(Call.Stock.Where(line => !line.IsBlank).Select(line => new LinkedProduct(line.ProductId, line.Name)))"
+                     Problems="_problems" Changed="KeepAsync" />
     <p>What you enter is kept on this tablet as you go.@(Call.IsVisit ? " You check a summary before an in-person Call is saved." : null)</p>
     @if (_isDiscarding)
     {
-        <div class="alert alert-warning" role="alert">
-            This deletes the Call from this tablet. It was not sent, so nobody else has it.
-            <div class="actions">
-                <button type="button" class="btn btn-primary" @onclick="DiscardAsync">Delete the Call</button>
-                <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = false">Keep it</button>
-            </div>
-        </div>
+        <DeleteQuestion Work="Call" Deleted="Leave" Keep="() => _isDiscarding = false" />
     }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Call</button>
@@ -219,13 +203,7 @@
 
     private Task KeepAsync()
     {
-        // Once the rep tried to save the Call, a problem goes as soon as they solve it. A new one can wait.
-        if (_problems.Count > 0)
-        {
-            Dictionary<string, string> now = Call.FindProblems();
-            _problems = _problems.Where(problem => now.ContainsKey(problem.Key)).ToDictionary(problem => problem.Key, problem => now[problem.Key]);
-        }
-
+        _problems = FormProblems.Left(_problems, Call.FindProblems);
         return Day.Calls.KeepAsync(Call);
     }
 
@@ -243,9 +221,5 @@
         return _problems.Count == 0 ? Finish.InvokeAsync(Call) : Task.CompletedTask;
     }
 
-    private async Task DiscardAsync()
-    {
-        await Day.Calls.DiscardAsync(Call);
-        Navigation.NavigateTo($"locations/{Call.LocationId}", replace: true);
-    }
+    private void Leave() => Navigation.NavigateTo($"locations/{Call.LocationId}", replace: true);
 }

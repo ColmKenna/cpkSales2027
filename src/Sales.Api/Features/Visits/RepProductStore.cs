@@ -246,6 +246,19 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     }
 
     /// <summary>
+    ///     Whether there are such products and categories, also when the rep may not see them any more. Neither is ever
+    ///     deleted, so what a rep saw once is still there.
+    /// </summary>
+    /// <param name="productIds">Each once.</param>
+    public async Task<bool> ExistAsync(
+        Guid[] productIds, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
+    {
+        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        return await db.CatalogItems.CountAsync(item => productIds.Contains(item.Id), cancellationToken) == productIds.Length &&
+            await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length;
+    }
+
+    /// <summary>
     ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
     ///     products is left out, because its name could give them away. Every rep has every active range.
     /// </summary>

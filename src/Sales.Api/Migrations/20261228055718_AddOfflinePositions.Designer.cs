@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228051719_CoverLocationHistoryQueries")]
-partial class _20261228051719_CoverLocationHistoryQueries
+[Migration("20261228055718_AddOfflinePositions")]
+partial class _20261228055718_AddOfflinePositions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2390,6 +2390,8 @@ partial class _20261228051719_CoverLocationHistoryQueries
 
                 b.HasIndex("FollowUpOfId");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("SnapshotId");
@@ -2398,10 +2400,6 @@ partial class _20261228051719_CoverLocationHistoryQueries
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2750,6 +2748,8 @@ partial class _20261228051719_CoverLocationHistoryQueries
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
+                b.HasIndex("LocationId");
+
                 b.HasIndex("SnapshotId");
 
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
@@ -2769,10 +2769,6 @@ partial class _20261228051719_CoverLocationHistoryQueries
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
-
-                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById", "CustomerContactId" });
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
@@ -2897,11 +2893,16 @@ partial class _20261228051719_CoverLocationHistoryQueries
                 b.Property<DateTime?>("RevertedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<Guid?>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.HasKey("Id");
 
                 b.HasIndex("LocationId");
 
-                b.HasIndex("RepId");
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique()
+                    .HasFilter("SubmissionId IS NOT NULL");
 
                 b.ToTable("LocationPositions");
             });

@@ -215,6 +215,10 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal(0, await UseAsync(db => db.LocationOrders.CountAsync(o =>
             o.LocationId == location || o.LocationId == elsewhere)));
 
+        // Being refused does not use up its id, so the rep can correct the same Order and send it again.
+        cheap.Agreed = Take().Agreed;
+        await site.SendAcceptedAsync(cheap, rep);
+
         CapturedOrder Take() => day.TakeOrder(location, [new(products[0], 3m)]);
 
         async Task RefuseAsync(CapturedOrder order, StaffSite.Account account) =>

@@ -40,4 +40,6 @@ public sealed class SessionStore(ITabletSecrets secrets)
 
     public Task SaveAsync(TabletSession session) =>
         secrets.WriteAsync(Key, JsonSerializer.Serialize(session, TabletJson.Default.TabletSession));
+
+    public void Clear() => secrets.Delete(Key);
 }

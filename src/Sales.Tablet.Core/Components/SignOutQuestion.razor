@@ -1,0 +1,56 @@
+@* Asks before the rep signs out, with what that means for what they have not sent. *@
+@inherits DayView
+@inject ITabletDevice Device
+
+@{
+    CapturedWork[] unsent = Day.Unsent;
+}
+<div class="alert alert-warning" role="alert" id="sign-out">
+    @if (unsent.Length > 0)
+    {
+        <p><strong>@CapturedWork.Count(unsent) @(unsent.Length == 1 ? "is" : "are") not sent yet.</strong> Signing out keeps @(unsent.Length == 1 ? "it" : "them") on this tablet. Nobody else who signs in here can open @(unsent.Length == 1 ? "it" : "them"), and only you can send @(unsent.Length == 1 ? "it" : "them").</p>
+    }
+    @if (Day.WorkProblem is not null)
+    {
+        <p><strong>Your last change is not saved, and signing out loses it.</strong> Free some space on the tablet and change something on that page again.</p>
+    }
+    @if (!Device.HasConnection)
+    {
+        <p><strong>There is no connection.</strong> You can't sign in again, or see your day, until there is one.</p>
+    }
+    <div class="actions">
+        @if (Device.HasConnection && unsent.Any(work => work.State == WorkState.Ready))
+        {
+            <button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="SyncAsync">Sync first</button>
+        }
+        <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOut">Sign out anyway</button>
+        <button type="button" class="btn btn-secondary" @onclick="Stay">Stay signed in</button>
+    </div>
+</div>
+
+@code {
+    /// <summary>Whether signing out now has a consequence that the rep may not think of.</summary>
+    internal static bool IsNeeded(TabletDay day, ITabletDevice device) =>
+        day.Unsent.Length > 0 || !device.HasConnection || day.WorkProblem is not null;
+
+    [Parameter, EditorRequired] public EventCallback SignOut { get; set; }
+    [Parameter, EditorRequired] public EventCallback Stay { get; set; }
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Device.ConnectionChanged += Refresh;
+    }
+
+    public override void Dispose()
+    {
+        Device.ConnectionChanged -= Refresh;
+        base.Dispose();
+    }
+
+    private async Task SyncAsync()
+    {
+        await Stay.InvokeAsync();
+        await Day.SyncAsync();
+    }
+}

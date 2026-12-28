@@ -1,4 +1,4 @@
-@* Calls and Orders that the rep recorded on this tablet. It shows nothing when there are none. *@
+@* What the rep recorded on this tablet. It shows nothing when there are none. *@
 @if (Items.Length > 0)
 {
     <section class="card">
@@ -9,7 +9,7 @@
                 <li @key="item.Id">
                     <a href="@item.Page">
                         <strong>@item.Title</strong>
-                        @item.Location · @(item.SavedAt is { } savedAt ? WorkText.Format(savedAt) : $"Started {WorkText.Format(item.StartedAt)}") · @item.StateText
+                        @item.About · @(item.SavedAt is { } savedAt ? WorkText.Format(savedAt) : $"Started {WorkText.Format(item.StartedAt)}") · @item.StateText
                     </a>
                 </li>
             }

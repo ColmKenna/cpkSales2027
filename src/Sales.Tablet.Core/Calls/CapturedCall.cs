@@ -14,7 +14,7 @@ public enum NoteLink
 }
 
 /// <summary>A Call that a rep recorded on this tablet. Its snapshot is the one that the tablet had when they began.</summary>
-public sealed class CapturedCall : CapturedWork
+public sealed class CapturedCall : LocationWork
 {
     public const string InPerson = "InPerson";
     public const string Phone = "Phone";
@@ -73,7 +73,7 @@ public sealed class CapturedCall : CapturedWork
             : null;
 
     internal override (string Path, JsonContent Content) ToRequest() =>
-        ("calls", JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
+        ($"locations/{LocationId}/calls", JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
 
     /// <summary>Puts a product on the Call, unless it is full.</summary>
     public bool TryAdd(SnapshotProduct product, bool isLow, string? count)
@@ -122,24 +122,11 @@ public sealed class CapturedCall : CapturedWork
                 problems[CountField(line)] = "Enter a count or tick Low.";
         }
 
-        foreach ((int i, CapturedNote note) in CompetitorNotes.Index())
-        {
-            if (string.IsNullOrWhiteSpace(note.Text))
-                problems[NoteField(i)] = "Enter the note or remove it.";
-            else if (note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength)
-                problems[NoteField(i)] = $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters.";
-            if (note is { Link: NoteLink.Products, Products.Count: 0 })
-                problems[NoteLinkField(i)] = "Add a product, or link the note to None.";
-            if (note is { Link: NoteLink.Category, CategoryId: null })
-                problems[NoteLinkField(i)] = "Choose a category, or link the note to None.";
-        }
-
+        CapturedNote.FindProblems(CompetitorNotes, problems);
         return problems;
     }
 
     internal static string CountField(CountedProduct line) => $"count-{line.ProductId}";
-    internal static string NoteField(int index) => $"note-text-{index}";
-    internal static string NoteLinkField(int index) => $"note-link-{index}";
 }
 
 /// <summary>A product on a Call.</summary>
@@ -183,7 +170,9 @@ public sealed class CountedProduct
     };
 }
 
-/// <summary>What the rep noticed about competitors. It is linked to one kind of thing at most.</summary>
+/// <summary>
+///     What the rep noticed about competitors on a Call, or what a Prospect sells. It is linked to one kind of thing at most.
+/// </summary>
 public sealed class CapturedNote
 {
     public string? Text { get; set; }
@@ -211,6 +200,25 @@ public sealed class CapturedNote
         Products.Clear();
         (CategoryId, CategoryName) = (null, null);
     }
+
+    /// <summary>Adds what keeps notes from being saved, by the field that it is about. The rules are the website's.</summary>
+    internal static void FindProblems(IEnumerable<CapturedNote> notes, Dictionary<string, string> problems)
+    {
+        foreach ((int i, CapturedNote note) in notes.Index())
+        {
+            if (string.IsNullOrWhiteSpace(note.Text))
+                problems[TextField(i)] = "Enter the note or remove it.";
+            else if (note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength)
+                problems[TextField(i)] = $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters.";
+            if (note is { Link: NoteLink.Products, Products.Count: 0 })
+                problems[LinkField(i)] = "Add a product, or link the note to None.";
+            if (note is { Link: NoteLink.Category, CategoryId: null })
+                problems[LinkField(i)] = "Choose a category, or link the note to None.";
+        }
+    }
+
+    internal static string TextField(int index) => $"note-text-{index}";
+    internal static string LinkField(int index) => $"note-link-{index}";
 }
 
 public sealed record LinkedProduct(Guid Id, string Name);

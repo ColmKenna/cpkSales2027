@@ -16,7 +16,7 @@ public sealed class TabletApplication(TabletDay day) : Application
         {
             Content = screens, SafeAreaEdges = SafeAreaEdges.All, BackgroundColor = Colors.White
         });
-        window.Resumed += (_, _) => day.CheckWindow();
+        window.Resumed += async (_, _) => await day.CheckWindowAsync();
         return window;
     }
 }
