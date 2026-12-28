@@ -3,6 +3,14 @@
 
 @{
     RepSnapshot day = Day.Snapshot!;
+    PlannerDto planner = Day.Planner!;
+
+    // What was not scheduled for today at the last Sync, or not on that day's list because it has passed.
+    PlannedLocationDto[] added =
+    [
+        .. planner.On(Day.Today).Where(stop =>
+            Day.IsEarlierDay || !Array.Exists(day.Today.Visits, visit => visit.Stop == stop.Stop))
+    ];
 }
 <p class="eyebrow">Field salesperson</p>
 <h1 tabindex="-1">Home</h1>
@@ -10,6 +18,22 @@
 @if (Day.Unsent is { Length: > 0 } unsent)
 {
     <p id="unsent"><a href="sync">@CapturedWork.Count(unsent) @(unsent.Length == 1 ? "is" : "are") not sent yet@(unsent.Count(work => work.State == WorkState.Refused) is > 0 and var refused ? $", {refused} of them {(refused == 1 ? "needs" : "need")} attention" : null)</a></p>
+}
+@if (planner.Conflicts.Length > 0)
+{
+    <div class="alert alert-warning" id="conflicts">The office changed @(planner.Conflicts.Length == 1 ? "a visit" : $"{planner.Conflicts.Length} visits") that you moved on your tablet. <a href="planner#conflicts">See Schedule Conflicts</a></div>
+}
+@if (added.Length > 0)
+{
+    <section class="card" id="added">
+        <h2>@(Day.IsEarlierDay ? "Planned for today" : "Moved to today")</h2>
+        <ul class="visits" role="list">
+            @foreach (PlannedLocationDto stop in added)
+            {
+                <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" On="Day.Today" />
+            }
+        </ul>
+    </section>
 }
 <section class="card" id="today">
     <h2>@(Day.IsEarlierDay ? "Scheduled for that day" : "Today")</h2>
@@ -39,6 +63,10 @@
                     {
                         <div>Visit due: @visit.Due.DeadlineText</div>
                     }
+                    @if (visit.MadeAt is null && FindDay(planner, visit.Stop, visit.Due, day.Today.Date) is var now && now != day.Today.Date)
+                    {
+                        <div><strong>@CapturedMove.Describe(now)</strong></div>
+                    }
                     <VisitReason OneOff="visit.Due.OneOff" />
                     @foreach (CampaignDto campaign in visit.Campaigns)
                     {
@@ -54,7 +82,7 @@
     <section class="card">
         <h2>Covering for other reps</h2>
         <ul class="visits" role="list">
-            @foreach (CoveredVisitDto visit in day.Covering)
+            @foreach (CoveredVisitDto visit in day.Covering.Select(visit => visit with { ScheduledOn = FindDay(planner, new VisitStopDto(visit.LocationId, visit.Due.OneOff?.Id), visit.Due, visit.ScheduledOn) }))
             {
                 <VisitRow LocationId="visit.LocationId" Location="@visit.Location" Place="@($"{visit.Customer}, {visit.Town}")"
                           Role="@($"{RepCoverDto.Describe(visit.ForRepName)} until {VisitDueDto.Format(visit.CoverEndsOn)}")"
@@ -69,7 +97,7 @@
         <h2>@RepHandoverDto.FinishVisit</h2>
         <p>These Locations went to someone else, but the open visit is still yours.</p>
         <ul class="visits" role="list">
-            @foreach (LeftVisitDto visit in day.Left)
+            @foreach (LeftVisitDto visit in day.Left.Select(visit => visit with { ScheduledOn = FindDay(planner, new VisitStopDto(visit.LocationId, visit.Due.OneOff?.Id), visit.Due, visit.ScheduledOn) }))
             {
                 <VisitRow LocationId="visit.LocationId" Location="@visit.Location" Place="@($"{visit.Customer}, {visit.Town}")"
                           Role="@RepHandoverDto.DescribeOwner(visit.OwnerName)"
@@ -84,7 +112,7 @@
     {
         <p>No @(day.Today.Visits.Length == 0 ? null : "other ")visits are overdue or due within @VisitPlanRules.DueSoonDays days.</p>
     }
-    @foreach (IGrouping<string, UpcomingVisitDto> group in day.Upcoming.GroupBy(visit => visit.DescribeUrgency(day.Today.Date)).OrderBy(group => group.First().IsForLater(day.Today.Date)))
+    @foreach (IGrouping<string, UpcomingVisitDto> group in day.Upcoming.Select(visit => visit with { ScheduledOn = FindDay(planner, new VisitStopDto(visit.LocationId, visit.Due.OneOff?.Id), visit.Due, visit.ScheduledOn) }).GroupBy(visit => visit.DescribeUrgency(day.Today.Date)).OrderBy(group => group.First().IsForLater(day.Today.Date)))
     {
         UpcomingVisitDto[] visits = [.. group];
         <h3>@group.Key (@visits.Length)</h3>
@@ -102,4 +130,12 @@
 @code {
     /// <summary>How many visits of a kind are in view before the rep asks for the rest.</summary>
     internal const int FirstVisits = 10;
+
+    /// <summary>The day that a visit is on, now that the rep can have moved it here.</summary>
+    /// <param name="known">The day at the last Sync, for one that the planner does not have.</param>
+    private static DateOnly? FindDay(PlannerDto planner, VisitStopDto stop, VisitDueDto due, DateOnly? known) =>
+        planner.Locations.FirstOrDefault(planned => planned.Stop == stop)?.Visits.FirstOrDefault(visit =>
+            (visit.StartsOn, visit.EndsOn, visit.Campaign?.Id) == (due.StartsOn, due.EndsOn, due.Campaign?.Id)) is { } found
+            ? found.ScheduledOn
+            : known;
 }

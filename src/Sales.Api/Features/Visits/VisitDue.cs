@@ -77,8 +77,9 @@ internal sealed class VisitDue
     public DateOnly? ScheduledOn { get; set; }
 
     /// <summary>
-    ///     When the visit last got a day. Those in the same town are made in this order unless the rep chose another, so a
-    ///     visit that moves joins the end. Null when it never had one, or got it before this was kept.
+    ///     When the rep last chose a day for the visit, or took it off one. Those in the same town are made in this order
+    ///     unless the rep chose another, so a visit that moves joins the end. Null when they never did, or did before this
+    ///     was kept.
     /// </summary>
     public DateTimeOffset? ScheduledAtUtc { get; set; }
 

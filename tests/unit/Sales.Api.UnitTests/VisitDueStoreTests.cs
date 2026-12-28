@@ -273,6 +273,11 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
             .AddScoped(_ => Interlocked.Increment(ref attempts) == 1
                 ? throw new InvalidOperationException("The database is away.")
                 : new VisitDueStore(_database.CreateContext(), _clock))
+            .AddScoped(_ =>
+            {
+                OrderingDbContext db = _database.CreateContext();
+                return new ScheduleConflictStore(db, new ManagedAreaStore(db), _clock);
+            })
             .BuildServiceProvider();
         using var service = new VisitDueService(services.GetRequiredService<IServiceScopeFactory>(), _clock, logger);
 

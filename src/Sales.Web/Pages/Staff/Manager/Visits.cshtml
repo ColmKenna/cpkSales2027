@@ -31,6 +31,10 @@
     <a asp-page="./UnassignedLocations" asp-route-everywhere="@everywhere"><strong>@TransferAreasModel.CountLocations(team.Unassigned) unassigned</strong></a>
     @(hasArea && !Model.Everywhere ? "in your area" : "everywhere")
 </p>
+<p>
+    <a asp-page="./ScheduleConflicts" asp-route-everywhere="@everywhere"><strong>@ScheduleConflictsModel.Count(Model.OpenConflicts)</strong></a>
+    @(hasArea && !Model.Everywhere ? "in your area" : "everywhere")
+</p>
 @if (Model.Covers.NeedsArea)
 {
     <p>Other managers have asked reps to cover visits. <a asp-page="./MyArea">Choose your area</a> to see here when your

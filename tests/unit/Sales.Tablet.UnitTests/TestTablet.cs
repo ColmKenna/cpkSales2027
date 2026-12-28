@@ -71,7 +71,10 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>What the API answers each kind of prospecting work or position with, by what its address ends with.</summary>
     public Dictionary<string, HttpStatusCode> Refusals { get; } = [];
 
-    /// <summary>Every request with a Lead, a Prospect or a position, whatever the answer was.</summary>
+    /// <summary>Why the API says that a visit that was moved stays as the office has it.</summary>
+    public string[] Conflicts { get; set; } = [];
+
+    /// <summary>Every request with a Lead, a Prospect, a position or a moved visit, whatever the answer was.</summary>
     public List<(string Path, JsonElement Work)> OthersSent { get; } = [];
 
     /// <summary>Where the tablet is, or why it can't tell.</summary>
@@ -202,7 +205,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                     : new HttpResponseMessage(ApiStatus);
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
-            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions":
+            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
@@ -251,7 +254,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             JsonElement.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))));
         return Refusals.TryGetValue(kind, out HttpStatusCode status)
             ? new HttpResponseMessage(status)
-            : Answer(new { id = 1100 + OthersSent.Count, changes = Changes });
+            : Answer(new { id = 1100 + OthersSent.Count, changes = Changes, conflicts = Conflicts });
     }
 
     private string IdentityToken()
@@ -348,8 +351,43 @@ internal static class Days
                 new OpenLead(Guid.NewGuid(), "Vet opening in spring", "Newspaper", today.AddDays(30), today.AddDays(-9), null, null),
                 new OpenLead(Guid.NewGuid(), "Garden centre, Ashford", "Seen from the road", null, today.AddDays(-90), null, 9)
             ],
-            [Arklow, new TownDto(3, "Ashford", "Kerry", "South"), new TownDto(4, "Ashford", "Wicklow", "East"), Rathdrum]);
+            [Arklow, new TownDto(3, "Ashford", "Kerry", "South"), new TownDto(4, "Ashford", "Wicklow", "East"), Rathdrum],
+            new PlannerDto(
+                today,
+                today.AddDays(-(((int)today.DayOfWeek + 6) % 7)),
+                new WorkingDayDto(450, 15),
+                [
+                    Stop(2, "Harbour Chemist", "Byrne Ltd", Arklow, null, Visit(62, overdue, today)),
+                    Stop(1, "Murphy's Pharmacy", "Murphy Group", Rathdrum, 30, Visit(61, due, today) with { ScheduledOn = today })
+                ]));
     }
+
+    /// <summary>What the planner has of a location with its usual visits.</summary>
+    public static PlannedLocationDto Stop(
+        int id, string name, string customer, TownDto town, int? minutes, params PlannedVisitDto[] visits) =>
+        new(new LocationDto(id, name, town), customer, null, null, null, minutes, visits);
+
+    /// <summary>A visit that needs a day.</summary>
+    public static PlannedVisitDto Visit(int id, VisitDueDto due, DateOnly today) =>
+        new(due.StartsOn, due.EndsOn, due.State, due.EndsOn < today, null, true) { Id = id };
+
+    /// <summary>Changes one stop of the planner.</summary>
+    public static RepSnapshot Plan(this RepSnapshot day, VisitStopDto stop, Func<PlannedLocationDto, PlannedLocationDto> change) =>
+        day.Plan(planner => [.. planner.Locations.Select(row => row.Stop == stop ? change(row) : row)], day.Planner.Absences);
+
+    /// <summary>Changes the planner. It is made anew, because it works out its towns once.</summary>
+    public static RepSnapshot Plan(
+        this RepSnapshot day,
+        Func<PlannerDto, PlannedLocationDto[]> locations,
+        AbsentDaysDto[]? absences = null,
+        ScheduleConflictDto[]? conflicts = null) => day with
+    {
+        Planner = new PlannerDto(
+            day.Planner.Today, day.Planner.WeekStartsOn, day.Planner.WorkingDay, locations(day.Planner))
+        {
+            Absences = absences ?? [], Conflicts = conflicts ?? []
+        }
+    };
 
     public static SnapshotLocation Location(
         int id, string name, string customer, TownDto town, params VisitDueDto[] visitsDue) =>

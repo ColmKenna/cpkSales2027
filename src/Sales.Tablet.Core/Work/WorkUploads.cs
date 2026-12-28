@@ -36,7 +36,7 @@ public sealed record UploadResult(
 /// <summary>What the server answers when it has something that the rep recorded.</summary>
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
-///     LeadSettled or PositionReplaced. It was saved all the same.
+///     LeadSettled, PositionReplaced or VisitMovedLater. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -46,15 +46,20 @@ public sealed record SentWork(int Id, string[] Changes)
     /// <summary>The products that the cut-off will take off an Order.</summary>
     public Guid[] OffSaleIds { get; init; } = [];
 
+    /// <summary>Why a visit that the rep moved stays as the office has it: see <see cref="ScheduleConflictDto.Reason" />.</summary>
+    public string[] Conflicts { get; init; } = [];
+
     /// <param name="kind">See <see cref="CapturedWork.Kind" />.</param>
     public static string? Describe(string change, string kind) => change switch
     {
         "LocationReassigned" => $"This Location was no longer yours when the {kind} was sent. The {kind} is saved all the same.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
+        "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",
         "OverFreeAllowance" => "With this Order you have given more free of charge this month than you may, because something else used your allowance since your Sync. The Order is saved all the same. Tell your Sales Manager.",
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
+        "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
         _ => null
     };
 }

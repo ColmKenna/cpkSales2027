@@ -109,6 +109,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
     public DbSet<RepSnapshot> RepSnapshots => Set<RepSnapshot>();
+    public DbSet<VisitMove> VisitMoves => Set<VisitMove>();
+    public DbSet<ScheduleConflict> ScheduleConflicts => Set<ScheduleConflict>();
     public DbSet<MultiBranchOrder> MultiBranchOrders => Set<MultiBranchOrder>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
@@ -644,6 +646,32 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             snapshot.HasOne(s => s.Rep).WithMany().HasForeignKey(s => s.RepId).OnDelete(DeleteBehavior.Restrict);
             UseCaseSensitiveCollation(snapshot.Property(s => s.RepId).HasMaxLength(Order.MaxSubjectIdLength));
             snapshot.Property(s => s.TakenAtUtc).HasConversion(UtcDateTime);
+        });
+
+        modelBuilder.Entity<VisitMove>(move =>
+        {
+            move.HasOne(m => m.Rep).WithMany().HasForeignKey(m => m.RepId).OnDelete(DeleteBehavior.Restrict);
+            move.HasOne(m => m.Location).WithMany().HasForeignKey(m => m.LocationId).OnDelete(DeleteBehavior.Restrict);
+            move.HasOne<RepSnapshot>().WithMany().HasForeignKey(m => m.SnapshotId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(move.Property(m => m.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            move.Property(m => m.CapturedAtUtc).HasConversion(UtcDateTime);
+            move.HasIndex(m => new { m.RepId, m.SubmissionId }).IsUnique();
+            move.HasMany(m => m.Conflicts).WithOne(c => c.Move).HasForeignKey(c => c.MoveId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ScheduleConflict>(conflict =>
+        {
+            // The history stays when the visit due is not in the location's plan any more.
+            conflict.HasOne(c => c.Visit).WithMany().HasForeignKey(c => c.VisitDueId).OnDelete(DeleteBehavior.SetNull);
+            conflict.HasOne(c => c.Maker).WithMany().HasForeignKey(c => c.MakerId).OnDelete(DeleteBehavior.Restrict);
+            conflict.HasOne(c => c.EndedMaker).WithMany().HasForeignKey(c => c.EndedMakerId)
+                .OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(conflict.Property(c => c.MakerId).HasMaxLength(Order.MaxSubjectIdLength));
+            UseCaseSensitiveCollation(conflict.Property(c => c.EndedMakerId).HasMaxLength(Order.MaxSubjectIdLength));
+            conflict.Property(c => c.RaisedAtUtc).HasConversion(UtcDateTime);
+            conflict.Property(c => c.EndedAtUtc).HasConversion(UtcDateTime);
+            conflict.HasIndex(c => c.EndedAtUtc);
         });
 
         modelBuilder.Entity<MultiBranchOrder>(order =>
