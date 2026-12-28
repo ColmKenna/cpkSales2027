@@ -30,10 +30,10 @@ else
         {
             @if (Model.Problem != null)
             {
-                <p role="alert">@Model.Problem</p>
+                <p role="alert" id="password-error">@Model.Problem</p>
             }
             <label for="password">Create a password (12 to 128 characters)</label>
-            <input id="password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required />
+            <input id="password" type="password" name="password" autocomplete="new-password" aria-invalid="@(Model.Problem is null ? null : "true")" aria-describedby="@(Model.Problem is null ? null : "password-error")" minlength="12" maxlength="128" required />
             <button type="submit" class="btn btn-primary" name="operation" value="accept">Set password and sign in</button>
         }
     </form>

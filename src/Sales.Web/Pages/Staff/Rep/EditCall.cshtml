@@ -35,8 +35,8 @@
     <section class="card">
         <fieldset class="choices" aria-describedby="channel-error">
             <legend>How did you make contact?</legend>
-            <label><input type="radio" asp-for="Channel" id="channel-in-person" value="@RecordCallModel.InPerson" required /> In person</label>
-            <label><input type="radio" asp-for="Channel" id="channel-phone" value="@RecordCallModel.Phone" required /> Phone</label>
+            <label><input type="radio" asp-for="Channel" asp-error-key="Channel" aria-describedby="channel-error" id="channel-in-person" value="@RecordCallModel.InPerson" required /> In person</label>
+            <label><input type="radio" asp-for="Channel" asp-error-key="Channel" aria-describedby="channel-error" id="channel-phone" value="@RecordCallModel.Phone" required /> Phone</label>
             <span id="channel-error" asp-validation-for="Channel"></span>
         </fieldset>
         @if (call.PitchNotes is not null)
