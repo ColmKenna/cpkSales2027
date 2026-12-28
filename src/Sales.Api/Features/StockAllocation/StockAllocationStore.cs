@@ -386,11 +386,16 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
     ///     Builds the Allocation View (H-10) for one product, ranking newly arrived waiting orders since any saved Draft
     ///     Allocation first, then Sole Blockers, then oldest waiting order first.
     /// </summary>
-    public async Task<AllocationView?> ReadAllocationViewAsync(
+    public Task<AllocationView?> ReadAllocationViewAsync(
         Guid productId,
         IReadOnlyCollection<int>? includeIncomingIds = null,
         bool ignoreDraft = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        LoadAllocationAsync(productId, includeIncomingIds, ignoreDraft, rankBlockers: true, cancellationToken);
+
+    private async Task<AllocationView?> LoadAllocationAsync(
+        Guid productId, IReadOnlyCollection<int>? includeIncomingIds, bool ignoreDraft, bool rankBlockers,
+        CancellationToken cancellationToken)
     {
         var item = await db.CatalogItems.AsNoTracking()
             .Where(i => i.Id == productId)
@@ -461,7 +466,7 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
         {
             int[] orderIds = [.. headers.Select(h => h.Id)];
             var allLines = await db.LocationOrderLines.AsNoTracking()
-                .Where(line => orderIds.Contains(line.OrderId))
+                .Where(line => orderIds.Contains(line.OrderId) && (rankBlockers || line.ProductId == productId))
                 .Select(line => new
                 {
                     line.OrderId, line.ProductId, line.Unit, ProductUnit = line.Product.Unit, line.Quantity
@@ -469,7 +474,8 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                 .ToListAsync(cancellationToken);
             var allDespatches = await db.Despatches.AsNoTracking()
                 .Where(d => orderIds.Contains(d.OrderId))
-                .SelectMany(d => d.Lines, (d, line) => new { d.OrderId, line.ProductId, line.Quantity })
+                .SelectMany(d => d.Lines.Where(line => rankBlockers || line.ProductId == productId),
+                    (d, line) => new { d.OrderId, line.ProductId, line.Quantity })
                 .ToListAsync(cancellationToken);
 
             Dictionary<(int OrderId, Guid ProductId), decimal> ordered = [];
@@ -489,7 +495,7 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             }
 
             Dictionary<(int OrderId, Guid ProductId), decimal> released =
-                await ReadReleasedAsync(db, orderIds, null, cancellationToken);
+                await ReadReleasedAsync(db, orderIds, rankBlockers ? null : [productId], cancellationToken);
 
             Dictionary<int, List<Guid>> otherOutstandingByOrder = [];
             foreach (var ((orderId, otherProductId), qty) in ordered)
@@ -512,7 +518,9 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             HashSet<Guid> shortProductIds = [];
             if (otherOutstandingByOrder.Count > 0)
             {
-                IReadOnlyList<ShortProductSummary> shortProducts = await ReadShortProductsAsync(cancellationToken);
+                // Demand still includes every order for these products, but unrelated products cannot block this order.
+                Guid[] related = [.. otherOutstandingByOrder.Values.SelectMany(ids => ids).Distinct()];
+                var shortProducts = await ReadShortfallsAsync(related, cancellationToken);
                 shortProductIds = [.. shortProducts.Select(p => p.ProductId)];
             }
 
@@ -658,11 +666,26 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
     public async Task<IReadOnlyList<ShortProductSummary>> ReadShortProductsAsync(
         CancellationToken cancellationToken = default)
     {
-        var tracked = await db.ProductStocks.AsNoTracking()
+        var shortProducts = await ReadShortfallsAsync(null, cancellationToken);
+        return await DescribeShortfallsAsync(shortProducts, cancellationToken);
+    }
+
+    private async Task<List<ShortProductSummary>> ReadShortfallsAsync(
+        Guid[]? productIds, CancellationToken cancellationToken)
+    {
+        var stocks = db.ProductStocks.AsNoTracking();
+        var products = db.CatalogItems.AsNoTracking();
+        if (productIds is not null)
+        {
+            stocks = stocks.Where(stock => productIds.Contains(stock.ProductId));
+            products = products.Where(item => productIds.Contains(item.Id));
+        }
+
+        var tracked = await stocks
             .Select(s => new { s.ProductId, s.OnHand })
             .ToDictionaryAsync(s => s.ProductId, s => s.OnHand, cancellationToken);
 
-        var candidates = await db.CatalogItems.AsNoTracking()
+        var candidates = await products
             .Where(item => tracked.Keys.Contains(item.Id) ||
                 (item.MarkedAs == ProductAvailability.RunOut && item.RunOutQuantity != null))
             .Select(item => new
@@ -733,6 +756,12 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
                 candidate.MarkedAs == ProductAvailability.RunOut));
         }
 
+        return shortProducts;
+    }
+
+    private async Task<IReadOnlyList<ShortProductSummary>> DescribeShortfallsAsync(
+        List<ShortProductSummary> shortProducts, CancellationToken cancellationToken)
+    {
         if (shortProducts.Count == 0)
             return [];
 
@@ -1358,8 +1387,8 @@ internal sealed class StockAllocationStore(OrderingDbContext db, TimeProvider ti
             return new SaveDraftResult(
                 SaveDraftStatus.NotWhole, ErrorMessage: "Enter a whole number for a product sold as Each.");
 
-        AllocationView view = (await ReadAllocationViewAsync(
-            productId, includeIncomingIds, ignoreDraft: true, cancellationToken))!;
+        AllocationView view = (await LoadAllocationAsync(
+            productId, includeIncomingIds, ignoreDraft: true, rankBlockers: false, cancellationToken))!;
         Dictionary<int, decimal> requested = entries
             .GroupBy(e => e.OrderId)
             .ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity));
