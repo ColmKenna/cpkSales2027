@@ -18,22 +18,11 @@ public sealed class IdentityResourceListService(
     private readonly ConfigurationDbContext _configurationDbContext = configurationDbContext;
     private readonly IScopeUsageService _scopeUsageService = scopeUsageService;
 
-    public async Task<ListResult<IdentityResourceListItem>> GetIdentityResourcesAsync(
+    public Task<ListResult<IdentityResourceListItem>> GetIdentityResourcesAsync(
         ListQuery query,
         CancellationToken cancellationToken = default)
     {
-        Pagination pagination = query.Pagination.Normalize();
-
-        IQueryable<IdentityResource> dbQuery =
-            ApplyFilter(_configurationDbContext.IdentityResources.AsNoTracking(), query.Filter);
-
-        int totalCount = await dbQuery.CountAsync(cancellationToken);
-
-        List<IdentityResourceListItem> items = await dbQuery
-            .OrderBy(r => r.Name)
-            .ThenBy(r => r.DisplayName)
-            .Skip(pagination.Skip)
-            .Take(pagination.PageSize)
+        var rows = _configurationDbContext.IdentityResources.AsNoTracking()
             .Select(r => new IdentityResourceListItem
             {
                 Name = r.Name,
@@ -46,23 +35,8 @@ public sealed class IdentityResourceListService(
                 UserClaimsCount = r.UserClaims.Count,
                 NonEditable = r.NonEditable,
                 ClientReferenceCount = 0
-            })
-            .ToListAsync(cancellationToken);
-
-        var scopeNames = ScopeSet.FromStrings(items.Select(i => i.Name));
-        ScopeUsageCounts referenceCounts =
-            await _scopeUsageService.GetClientReferenceCountsAsync(scopeNames, cancellationToken);
-
-        foreach (IdentityResourceListItem item in items)
-            item.ClientReferenceCount = referenceCounts[ScopeName.Create(item.Name)];
-
-        return new ListResult<IdentityResourceListItem>
-        {
-            Items = items,
-            TotalCount = totalCount,
-            PageNumber = pagination.PageNumber,
-            PageSize = pagination.PageSize
-        };
+            });
+        return ScopeResourceWorkflowHelper.ListAsync(rows, query, _scopeUsageService, cancellationToken);
     }
 
     public async Task<IdentityResourceDeleteResult> DeleteIdentityResourceAsync(string name,
@@ -98,17 +72,5 @@ public sealed class IdentityResourceListService(
                     ? (AuditReasonCode.ProtectedResource, $"Identity Resource '{name}' is not editable.")
                     : null),
             cancellationToken);
-    }
-
-    private static IQueryable<IdentityResource> ApplyFilter(IQueryable<IdentityResource> query, string? filter)
-    {
-        if (string.IsNullOrWhiteSpace(filter))
-            return query;
-
-        string? escaped = LikeExtensions.EscapeLikePattern(filter.Trim());
-        string pattern = $"{escaped}%";
-
-        return query.Where(r => EF.Functions.Like(r.Name, pattern) ||
-                                (r.DisplayName != null && EF.Functions.Like(r.DisplayName, pattern)));
     }
 }
