@@ -1553,6 +1553,13 @@ a[href^="tel:"] {
     margin-top: 1rem;
 }
 
+/* Notices can wrap to several lines or contain a whole list of conflicts. Let them
+   scroll with the page during keyboard navigation, whatever their current height. */
+body:has(:focus-visible) .planner-message,
+body:has(:focus-visible) .branch-quantities > .branch-summary {
+    position: static;
+}
+
 /* The colour and the letters of a day, in the week and on the map. */
 .day-mark {
     display: inline-flex;
