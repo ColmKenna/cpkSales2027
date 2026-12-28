@@ -18,6 +18,10 @@
 {
     <div class="alert alert-success" role="status">@Model.StatusMessage</div>
 }
+@if (ViewData.ModelState[string.Empty]?.Errors.Count > 0)
+{
+    <div asp-validation-summary="ModelOnly" class="alert alert-error" role="alert"></div>
+}
 <section class="card" id="allocation-summary">
     <h2>Allocation summary</h2>
     @if (view.IsRunOut)
@@ -126,7 +130,7 @@
                         }
                         <div>Waiting since <time datetime="@order.WaitingAt.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@order.WaitingAt.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture)</time> · Rep: @order.RepName · Outstanding: @Units.Describe(order.Outstanding, unit)</div>
                         <div class="field">
-                            <label for="alloc-@order.OrderId">Allocate@(Units.LabelSuffix(unit))</label>
+                            <label for="alloc-@order.OrderId">Allocate@(Units.LabelSuffix(unit))<span class="sr-only"> for Order @order.OrderId</span></label>
                             <input id="alloc-@order.OrderId"
                                    name="Allocations[@order.OrderId]"
                                    value="@Model.Allocations.GetValueOrDefault(order.OrderId)"
@@ -136,25 +140,25 @@
                                    data-allocation-input
                                    aria-describedby="alloc-status-@order.OrderId alloc-err-@order.OrderId"
                                    aria-invalid="@(rowError is not null ? "true" : null)" />
-                            <div id="alloc-status-@order.OrderId" class="source" data-row-status>@rowStatus</div>
-                            <span id="alloc-err-@order.OrderId" class="field-validation-error">@rowError</span>
+                            <div id="alloc-status-@order.OrderId" class="source" data-row-status role="status">@rowStatus</div>
+                            <span id="alloc-err-@order.OrderId" class="field-validation-error" role="alert" data-row-error>@rowError</span>
                         </div>
                         <div class="actions">
                             <button class="btn btn-secondary"
                                     type="submit"
                                     data-release-button
-                                    disabled="@Model.IsOverAllocated"
+                                    disabled="@(Model.IsOverAllocated || Model.RowErrors.Count > 0)"
                                     asp-page="./ReleaseAllocation"
                                     asp-page-handler="Preview"
                                     asp-route-productId="@view.ProductId"
-                                    asp-route-singleOrderId="@order.OrderId">Release this Order</button>
+                                    asp-route-singleOrderId="@order.OrderId">Release this Order<span class="sr-only"> @order.OrderId</span></button>
                         </div>
                     </li>
                 }
             </ul>
         }
         <div class="actions">
-            <button class="btn btn-primary" type="submit" data-release-button disabled="@Model.IsOverAllocated" asp-page="./ReleaseAllocation" asp-page-handler="Preview" asp-route-productId="@view.ProductId">Review &amp; Release</button>
+            <button class="btn btn-primary" type="submit" data-release-button disabled="@(Model.IsOverAllocated || Model.RowErrors.Count > 0)" asp-page="./ReleaseAllocation" asp-page-handler="Preview" asp-route-productId="@view.ProductId">Review &amp; Release</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="SaveDraft">Save Draft</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="Recalculate">Recalculate</button>
             <button class="btn btn-secondary" type="submit" asp-page-handler="ProposedSplit">Reset to Proposed Split</button>
