@@ -235,78 +235,12 @@ internal sealed class TeamVisitStore(
     {
         DateOnly today = calendar.Today, last = today.AddDays(VisitPlanRules.DueSoonDays);
         DateTimeOffset missedSince = BusinessCalendar.StartOf(today.AddDays(-VisitPlanRules.MissedDays));
-        IQueryable<Location> scope = db.Locations.AsNoTracking();
-        if (managerId is not null)
-            scope = areas.In(managerId, scope);
-
-        // Keep the entire workday for capacity calculations, even for stops outside the manager's area.
-        var owners = db.OwnersNow();
-        IQueryable<VisitDue> candidates = db.VisitDues.AsNoTracking();
-        if (managerId is not null)
-        {
-            var planned = candidates.Where(due => due.State != VisitDueState.Cancelled &&
-                due.ScheduledOn >= today && due.ScheduledOn <= last);
-            owners = owners.Where(owner => scope.Any(l => l.Id == owner.Location.Id) ||
-                planned.Any(due => due.LocationId == owner.Location.Id));
-            candidates = candidates.Where(due => scope.Any(l => l.Id == due.LocationId) ||
-                (due.ScheduledOn >= today && due.ScheduledOn <= last));
-        }
-
-        List<Place> places = await owners
-            .Select(owner => new Place(
-                owner.Location.Id,
-                owner.Location.Town.County.RegionId,
-                owner.RepId,
-                managerId == null || scope.Any(l => l.Id == owner.Location.Id),
-                !owner.Location.PermanentClosures.Any(closure => closure.ReopenedAtUtc == null)))
-            .ToListAsync(cancellationToken);
+        var (places, dues, coveredBy) = await ReadVisitsAsync(managerId, today, last, missedSince, cancellationToken);
         Dictionary<int, Place> placeOf = places.ToDictionary(place => place.LocationId);
-        Dictionary<string, string> repNames = await db.Reps.AsNoTracking()
-            .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, StringComparer.Ordinal, cancellationToken);
-        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
-        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
-        var relevant = candidates
-            .Where(due =>
-                (due.State == VisitDueState.Open &&
-                    ((due.StartsOn <= today && due.EndsOn <= last) || due.LeftWithId != null)) ||
-                (due.State == VisitDueState.Missed && due.SettledAtUtc >= missedSince) ||
-                (due.State != VisitDueState.Cancelled && due.ScheduledOn >= today && due.ScheduledOn <= last));
-        List<Due> dues = await relevant
-            .Join(db.Locations, due => due.LocationId, location => location.Id, (due, location) => new { due, location })
-            .OrderBy(row => row.due.EndsOn).ThenBy(row => row.location.Name).ThenBy(row => row.due.Id)
-            .Select(row => new Due(
-                row.due.Id,
-                new TeamVisit(
-                    row.location.Id,
-                    row.location.Name,
-                    row.location.Town.Name,
-                    row.location.Town.County.Name,
-                    null,
-                    row.due.EndsOn,
-                    row.due.State == VisitDueState.Open && row.due.ScheduledOn >= today ? row.due.ScheduledOn : null,
-                    campaigns.FirstOrDefault(campaign => campaign.Id == row.due.CampaignId),
-                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == row.due.Id)),
-                row.due.State,
-                row.due.StartsOn,
-                row.due.ScheduledOn,
-                row.due.Minutes,
-                row.due.RoutedToId,
-                row.due.LeftWithId,
-                row.due.SettledById,
-                row.due.SettledAtUtc,
-                row.due.KeptDueBy,
-                row.due.MissedReason))
-            .ToListAsync(cancellationToken);
         // A newly scheduled out-of-area stop may not have been present in the ownership snapshot.
         dues.RemoveAll(due => !placeOf.ContainsKey(due.Visit.LocationId));
-        Dictionary<int, string> coveredBy = (await db.CoversThatCount(today)
-                .Where(cover => relevant.Any(due => due.Id == cover.VisitDueId))
-                .Where(cover => cover.IsOpen || db.VisitDues.Any(due =>
-                    due.Id == cover.VisitDueId && due.ScheduledOn >= today))
-                .Select(cover => new { cover.VisitDueId, cover.RepId })
-                .ToListAsync(cancellationToken))
-            .GroupBy(cover => cover.VisitDueId)
-            .ToDictionary(cover => cover.Key, cover => cover.First().RepId);
+        Dictionary<string, string> repNames = await db.Reps.AsNoTracking()
+            .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, StringComparer.Ordinal, cancellationToken);
 
         List<Found<OverdueVisit>> overdue = [];
         List<Found<TeamVisit>> dueSoon = [];
@@ -380,60 +314,8 @@ internal sealed class TeamVisitStore(
                             row.Visit.OneOff),
                         row.AbsenceId)))
         ];
-        return new Findings(
-            repNames, places, overdue, missed, toDecide, dueSoon, await FindOverDaysAsync(), handovers);
-
-        async Task<IReadOnlyList<Found<OverDay>>> FindOverDaysAsync()
-        {
-            Due[] planned = [.. dues.Where(due => due.PlannedOn >= today && due.PlannedOn <= last)];
-            if (planned.Length == 0)
-                return [];
-
-            IReadOnlyDictionary<int, int> minutes = await setups.ReadVisitMinutesAsync(
-                [.. planned.Select(due => due.Visit.LocationId).Distinct()], cancellationToken);
-            IReadOnlyDictionary<string, WorkingDay> own = await workingDays.ListAsync(cancellationToken);
-            ILookup<string, AbsentDays> daysOff = (await db.PlannedAbsences.AsNoTracking()
-                    .Where(absence => absence.StartsOn <= last && absence.EndsOn >= today)
-                    .Select(absence => new
-                    {
-                        absence.RepId, Days = new AbsentDays(absence.StartsOn, absence.EndsOn, absence.MinutesOff)
-                    })
-                    .ToListAsync(cancellationToken))
-                .ToLookup(absence => absence.RepId, absence => absence.Days);
-
-            List<Found<OverDay>> over = [];
-            foreach (var day in planned.GroupBy(due => (Day: due.PlannedOn!.Value, RepId: FindMaker(due)))
-                         .OrderBy(day => day.Key.Day).ThenBy(day => NameOf(day.Key.RepId)))
-            {
-                int[] regions =
-                [
-                    .. day.Select(due => placeOf[due.Visit.LocationId]).Where(place => place.IsInScope)
-                        .Select(place => place.RegionId).Distinct()
-                ];
-                if (day.Key.RepId is not { } repId || regions.Length == 0)
-                    continue;
-
-                AbsentDays? off = daysOff[repId]
-                    .FirstOrDefault(days => days.StartsOn <= day.Key.Day && days.EndsOn >= day.Key.Day);
-                if (off is { MinutesOff: null })
-                    continue;
-
-                WorkingDay workingDay = own.GetValueOrDefault(repId, WorkingDay.Usual);
-                int?[] visits =
-                [
-                    .. day.GroupBy(due => new VisitStop(due.Visit.LocationId, due.Visit.OneOff?.Id))
-                        .Select(visit => visit.Max(due => due.Minutes ?? due.Visit.OneOff?.Minutes) ??
-                            (minutes.TryGetValue(visit.Key.LocationId, out int usual) ? usual : null))
-                ];
-                int total = WorkingDayRules.AddUp(visits, workingDay.TravelMinutes);
-                int available = WorkingDayRules.Shorten(workingDay.Minutes, off?.MinutesOff);
-                if (total > available)
-                    over.Add(new Found<OverDay>(repId, regions, new OverDay(
-                        repNames[repId], day.Key.Day, total, available, visits.Count(visit => visit is null))));
-            }
-
-            return over;
-        }
+        var overDays = await FindOverDaysAsync(dues, today, last, placeOf, repNames, FindMaker, cancellationToken);
+        return new Findings(repNames, places, overdue, missed, toDecide, dueSoon, overDays, handovers);
 
         string? FindMaker(Due due) =>
             coveredBy.GetValueOrDefault(due.Id) ?? due.RoutedToId ?? due.LeftWithId ?? placeOf[due.Visit.LocationId].OwnerId;
@@ -443,5 +325,133 @@ internal sealed class TeamVisitStore(
         int[] RegionsOf(int locationId) => [placeOf[locationId].RegionId];
 
         Found<TeamVisit> At(string? repId, TeamVisit visit) => new(repId, RegionsOf(visit.LocationId), visit);
+    }
+
+    private async Task<(List<Place> Places, List<Due> Dues, Dictionary<int, string> CoveredBy)> ReadVisitsAsync(
+        string? managerId, DateOnly today, DateOnly last, DateTimeOffset missedSince, CancellationToken cancellationToken)
+    {
+        IQueryable<Location> scope = db.Locations.AsNoTracking();
+        if (managerId is not null)
+            scope = areas.In(managerId, scope);
+
+        // Keep the entire workday for capacity calculations, even for stops outside the manager's area.
+        var owners = db.OwnersNow();
+        IQueryable<VisitDue> candidates = db.VisitDues.AsNoTracking();
+        if (managerId is not null)
+        {
+            var planned = candidates.Where(due => due.State != VisitDueState.Cancelled &&
+                due.ScheduledOn >= today && due.ScheduledOn <= last);
+            owners = owners.Where(owner => scope.Any(l => l.Id == owner.Location.Id) ||
+                planned.Any(due => due.LocationId == owner.Location.Id));
+            candidates = candidates.Where(due => scope.Any(l => l.Id == due.LocationId) ||
+                (due.ScheduledOn >= today && due.ScheduledOn <= last));
+        }
+
+        List<Place> places = await owners
+            .Select(owner => new Place(
+                owner.Location.Id,
+                owner.Location.Town.County.RegionId,
+                owner.RepId,
+                managerId == null || scope.Any(l => l.Id == owner.Location.Id),
+                !owner.Location.PermanentClosures.Any(closure => closure.ReopenedAtUtc == null)))
+            .ToListAsync(cancellationToken);
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
+        var relevant = candidates
+            .Where(due =>
+                (due.State == VisitDueState.Open &&
+                    ((due.StartsOn <= today && due.EndsOn <= last) || due.LeftWithId != null)) ||
+                (due.State == VisitDueState.Missed && due.SettledAtUtc >= missedSince) ||
+                (due.State != VisitDueState.Cancelled && due.ScheduledOn >= today && due.ScheduledOn <= last));
+        List<Due> dues = await relevant
+            .Join(db.Locations, due => due.LocationId, location => location.Id, (due, location) => new { due, location })
+            .OrderBy(row => row.due.EndsOn).ThenBy(row => row.location.Name).ThenBy(row => row.due.Id)
+            .Select(row => new Due(
+                row.due.Id,
+                new TeamVisit(
+                    row.location.Id,
+                    row.location.Name,
+                    row.location.Town.Name,
+                    row.location.Town.County.Name,
+                    null,
+                    row.due.EndsOn,
+                    row.due.State == VisitDueState.Open && row.due.ScheduledOn >= today ? row.due.ScheduledOn : null,
+                    campaigns.FirstOrDefault(campaign => campaign.Id == row.due.CampaignId),
+                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == row.due.Id)),
+                row.due.State,
+                row.due.StartsOn,
+                row.due.ScheduledOn,
+                row.due.Minutes,
+                row.due.RoutedToId,
+                row.due.LeftWithId,
+                row.due.SettledById,
+                row.due.SettledAtUtc,
+                row.due.KeptDueBy,
+                row.due.MissedReason))
+            .ToListAsync(cancellationToken);
+        Dictionary<int, string> coveredBy = (await db.CoversThatCount(today)
+                .Where(cover => relevant.Any(due => due.Id == cover.VisitDueId))
+                .Where(cover => cover.IsOpen || db.VisitDues.Any(due =>
+                    due.Id == cover.VisitDueId && due.ScheduledOn >= today))
+                .Select(cover => new { cover.VisitDueId, cover.RepId })
+                .ToListAsync(cancellationToken))
+            .GroupBy(cover => cover.VisitDueId)
+            .ToDictionary(cover => cover.Key, cover => cover.First().RepId);
+
+        return (places, dues, coveredBy);
+    }
+
+    private async Task<IReadOnlyList<Found<OverDay>>> FindOverDaysAsync(
+        List<Due> dues, DateOnly today, DateOnly last, IReadOnlyDictionary<int, Place> placeOf,
+        IReadOnlyDictionary<string, string> repNames, Func<Due, string?> findMaker, CancellationToken cancellationToken)
+    {
+        Due[] planned = [.. dues.Where(due => due.PlannedOn >= today && due.PlannedOn <= last)];
+        if (planned.Length == 0)
+            return [];
+
+        IReadOnlyDictionary<int, int> minutes = await setups.ReadVisitMinutesAsync(
+            [.. planned.Select(due => due.Visit.LocationId).Distinct()], cancellationToken);
+        IReadOnlyDictionary<string, WorkingDay> own = await workingDays.ListAsync(cancellationToken);
+        ILookup<string, AbsentDays> daysOff = (await db.PlannedAbsences.AsNoTracking()
+                .Where(absence => absence.StartsOn <= last && absence.EndsOn >= today)
+                .Select(absence => new
+                {
+                    absence.RepId, Days = new AbsentDays(absence.StartsOn, absence.EndsOn, absence.MinutesOff)
+                })
+                .ToListAsync(cancellationToken))
+            .ToLookup(absence => absence.RepId, absence => absence.Days);
+
+        List<Found<OverDay>> over = [];
+        foreach (var day in planned.GroupBy(due => (Day: due.PlannedOn!.Value, RepId: findMaker(due)))
+                     .OrderBy(day => day.Key.Day).ThenBy(day => day.Key.RepId is null ? null : repNames.GetValueOrDefault(day.Key.RepId)))
+        {
+            int[] regions =
+            [
+                .. day.Select(due => placeOf[due.Visit.LocationId]).Where(place => place.IsInScope)
+                    .Select(place => place.RegionId).Distinct()
+            ];
+            if (day.Key.RepId is not { } repId || regions.Length == 0)
+                continue;
+
+            AbsentDays? off = daysOff[repId]
+                .FirstOrDefault(days => days.StartsOn <= day.Key.Day && days.EndsOn >= day.Key.Day);
+            if (off is { MinutesOff: null })
+                continue;
+
+            WorkingDay workingDay = own.GetValueOrDefault(repId, WorkingDay.Usual);
+            int?[] visits =
+            [
+                .. day.GroupBy(due => new VisitStop(due.Visit.LocationId, due.Visit.OneOff?.Id))
+                    .Select(visit => visit.Max(due => due.Minutes ?? due.Visit.OneOff?.Minutes) ??
+                        (minutes.TryGetValue(visit.Key.LocationId, out int usual) ? usual : null))
+            ];
+            int total = WorkingDayRules.AddUp(visits, workingDay.TravelMinutes);
+            int available = WorkingDayRules.Shorten(workingDay.Minutes, off?.MinutesOff);
+            if (total > available)
+                over.Add(new Found<OverDay>(repId, regions, new OverDay(
+                    repNames[repId], day.Key.Day, total, available, visits.Count(visit => visit is null))));
+        }
+
+        return over;
     }
 }

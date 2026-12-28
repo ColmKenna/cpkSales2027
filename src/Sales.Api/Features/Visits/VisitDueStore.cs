@@ -216,25 +216,30 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
                         .Where(period => !closures[location.Id].Any(
                             closure => closure.StartsOn <= period.StartsOn && closure.EndsOn >= period.EndsOn))
                 ];
-            Dictionary<DateOnly, VisitDue> saved = dues[location.Id].ToDictionary(due => due.StartsOn);
-            HashSet<DateOnly> starts = [.. wanted.Select(period => period.StartsOn)];
-            var changes = new Changes(
-                location.Id,
-                [
-                    .. saved.Values.Where(due =>
-                        due.State == VisitDueState.Open && due.PeriodEndsOn >= today && !starts.Contains(due.StartsOn))
-                ],
-                [
-                    .. wanted.Where(period => saved.TryGetValue(period.StartsOn, out VisitDue? due) &&
-                            due.State == VisitDueState.Open && due.PeriodEndsOn != period.EndsOn)
-                        .Select(period => (saved[period.StartsOn], period.EndsOn))
-                ],
-                [.. wanted.Where(period => !saved.ContainsKey(period.StartsOn))]);
+            Changes changes = Compare(location.Id, wanted, dues[location.Id], today);
             if (changes is not { Unwanted: [], Resized: [], Missing: [] })
                 all.Add(changes);
         }
 
         return all;
+    }
+
+    private static Changes Compare(int locationId, CyclePeriod[] wanted, IEnumerable<VisitDue> dues, DateOnly today)
+    {
+        Dictionary<DateOnly, VisitDue> saved = dues.ToDictionary(due => due.StartsOn);
+        HashSet<DateOnly> starts = [.. wanted.Select(period => period.StartsOn)];
+        return new Changes(
+            locationId,
+            [
+                .. saved.Values.Where(due =>
+                    due.State == VisitDueState.Open && due.PeriodEndsOn >= today && !starts.Contains(due.StartsOn))
+            ],
+            [
+                .. wanted.Where(period => saved.TryGetValue(period.StartsOn, out VisitDue? due) &&
+                        due.State == VisitDueState.Open && due.PeriodEndsOn != period.EndsOn)
+                    .Select(period => (saved[period.StartsOn], period.EndsOn))
+            ],
+            [.. wanted.Where(period => !saved.ContainsKey(period.StartsOn))]);
     }
 }
 
