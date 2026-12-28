@@ -1,0 +1,12 @@
+Using launch settings from src/AppHost/Properties/launchSettings.json...
+[2m🔐[0m[2m Trusting certificates...[0m
+[2mConnecting to AppHost...[0m
+[2mStarting dashboard...[0m
+
+     [1mAppHost[0m:  AppHost.csproj                                                     
+                                                                                  
+   [1mDashboard[0m:  https://localhost:17256/login?t=e1c82ae55652de0b9da50f10db4a87dd   
+                                                                                  
+        [1mLogs[0m:  /home/runner/.aspire/logs/cli_20261228T014619_3bdb340a.log         
+                                                            
+               Press [1mCTRL+C[0m to stop the AppHost and exit.   

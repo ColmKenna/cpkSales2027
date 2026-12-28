@@ -1,0 +1,122 @@
+sdk_gphone64_x86_64 Starting: Intent { cmp=com.cpk.tablet/crc643cb9fc4233240e00.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.cpk.tablet/crc643cb9fc4233240e00.MainActivity
+TotalTime: 3898
+WaitTime: 3902
+Complete
+
+1: Field Sales
+Sign in
+
+Signing in downloads your day to this tablet. You can then open it without a connection for 24 hours.
+
+Sign in
+css: rgb(255, 255, 255)
+pages [
+  'https://localhost:7201/Account/Login?ReturnUrl=%2Fconnect%2Fauthorize%2Fcallback%3Frequest_uri%3Durn%253Aietf%253Aparams%253Aoauth%253Arequest_uri%253ACBD47686A3A271BAB7F09B951D67F9AD981AD7A13895CE16CC8D48167B6A861C%26client_id%3Dsales-tablet%26suppressed_prompt%3Dlogin'
+]
+2: https://localhost:7201/Account/Login?ReturnUrl=%2Fconnect%2Fauthorize%2Fcallback%3Frequest_uri%3Durn%253Aietf%253Aparams%253Aoauth%253Arequest_uri%253ACBD47686A3A271BAB7F09B951D67F9AD981AD7A13895CE16CC8D48167B6A861C%26client_id%3Dsales-tablet%26suppressed_prompt%3Dlogin id
+IdentityServer
+AUTHENTICATION
+Welcome back
+
+Sign in to your account to continue
+
+Fields marked with *
+an asterisk
+ are required.
+
+Username *
+Password *
+Sign in
+Forgot your password?
+Create an account
+Protected by IdentityServer authentication
+4: Skip to main content
+Field Sales
+Home
+Find a Location
+Test User
+Sync
+Synced at 01:51.
+
+FIELD SALESPERSON
+
+Home
+
+Find a Location
+
+Today
+
+Monday 28 December 2026
+
+You have no visits scheduled for today.
+
+Overdue and due soon
+
+No visits are overdue or due within 14 days.
+Starting: Intent { cmp=com.cpk.tablet/crc643cb9fc4233240e00.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.cpk.tablet/crc643cb9fc4233240e00.MainActivity
+TotalTime: 4590
+WaitTime: 4613
+Complete
+
+5: Skip to main content
+Field Sales
+Home
+Find a Location
+Test User
+Sync
+
+FIELD SALESPERSON
+
+Home
+
+Find a Location
+
+Today
+
+Monday 28 December 2026
+
+You have no visits scheduled for today.
+
+Overdue and due soon
+
+No visits are overdue or due within 14 days.
+6: Skip to main content
+Field Sales
+Home
+Find a Location
+Test User
+Sync
+No connection — your day is still saved on this tablet.
+
+FIELD SALESPERSON
+
+Home
+
+Find a Location
+
+Today
+
+Monday 28 December 2026
+
+You have no visits scheduled for today.
+
+Overdue and due soon
+
+No visits are overdue or due within 14 days.
+7: Skip to main content
+Field Sales
+Home
+Find a Location
+Test User
+Sync
+No connection — your day is still saved on this tablet.
+Find a Location
+Location, town or customer
+
+No Locations are assigned to you
