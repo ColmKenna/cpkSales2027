@@ -13,11 +13,7 @@ public sealed record LocationDto(int Id, string Name, TownDto Town, bool IsClose
 public sealed record CustomerDetailsDto(CustomerDto Customer, string[] PriceTiers, LocationDto[] Locations, int? Next);
 
 /// <param name="Type">Their Contact Type, where the page needs it. Null also means that they have none.</param>
-public sealed record ContactDto(int Id, string Name, TypeChoiceDto? Type = null)
-{
-    /// <summary>What a location shows while its main contact is inactive, to Head Office and to reps alike.</summary>
-    public static string DescribeReplacementNeeded(string name) => $"{name} (inactive) — replacement needed";
-}
+public sealed record ContactDto(int Id, string Name, TypeChoiceDto? Type = null);
 
 /// <param name="NewMainContact">Who replaced them at the location where they were marked inactive, if anyone.</param>
 /// <param name="NeedReplacement">The locations whose main contact they are while inactive.</param>

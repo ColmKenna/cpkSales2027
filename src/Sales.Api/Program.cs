@@ -14,6 +14,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.StockAllocation;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 
@@ -94,6 +95,7 @@ builder.Services.AddVisitsFeature();
 builder.Services.AddProspectingFeature();
 builder.Services.AddStockAllocationFeature();
 builder.Services.AddTargetsFeature();
+builder.Services.AddTabletFeature();
 
 WebApplication app = builder.Build();
 
@@ -102,6 +104,7 @@ app.UseExceptionHandler();
 app.UseDefaultSecurityHeaders(includeFrameOptions: false);
 
 app.UseHttpsRedirection();
+app.UseSnapshotCompression();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -181,6 +184,7 @@ manager.MapDueReasonTypeEndpoints();
 manager.MapAbsenceVisitEndpoints();
 manager.MapTargetEndpoints();
 manager.MapCustomerAccess(manager: true);
+manager.MapCustomerAccessDecisions();
 RouteGroupBuilder rep = staff.MapGroup("/rep").RequireStaffRole(StaffRoles.Rep);
 rep.MapRepHomeEndpoints();
 rep.MapCycleEndEndpoints();
@@ -193,6 +197,7 @@ rep.MapSavedRecordEndpoints();
 rep.MapLeadEndpoints();
 rep.MapProspectEndpoints();
 rep.MapRepPerformanceEndpoints();
+rep.MapSnapshotEndpoints();
 rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();

@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261227135137_CoverRepProductSearch")]
-partial class _20261227135137_CoverRepProductSearch
+[Migration("20261228004334_AddRepSnapshots")]
+partial class _20261228004334_AddRepSnapshots
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -196,10 +196,6 @@ partial class _20261227135137_CoverRepProductSearch
                 var index0 = b.HasIndex("CategoryId", "Sku");
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep" });
-
-                var index1 = b.HasIndex("Name", "Sku");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index1, new[] { "UnitPrice", "Unit", "MinimumQuantity", "QuantityStep", "CategoryId", "RestrictionGroupId", "HasLeftRange", "MarkedAs", "ExpectedBack" });
 
                 b.ToTable("CatalogItems");
             });
@@ -2101,6 +2097,27 @@ partial class _20261227135137_CoverRepProductSearch
                     {
                         t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
                     });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime>("TakenAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId");
+
+                b.ToTable("RepSnapshots");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
@@ -4388,6 +4405,17 @@ partial class _20261227135137_CoverRepProductSearch
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>

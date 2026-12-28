@@ -1,0 +1,99 @@
+@page "/customer/orders/{orderId:int}/repeat"
+@using System.Globalization
+@model RepeatModel
+@{
+    RepeatOrder earlier = Model.Earlier;
+    ViewData["Title"] = $"Repeat order number {earlier.Id}";
+}
+<p><a asp-page="./PlacedOrder" asp-route-orderId="@earlier.Id">Order number @earlier.Id</a> · <a asp-page="./Order" asp-route-locationId="@earlier.LocationId">Your order (@Model.Order.CountText)</a></p>
+<p><strong>@earlier.Location</strong> · @earlier.Town</p>
+<partial name="_Messages" model="Model" />
+@if (Model.Ready.Length > 0)
+{
+    <section class="card">
+        <h2>Order again</h2>
+        <p>These are the quantities from @earlier.PlacedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture) at today's prices. They go on your order, where you can change them before you place it.</p>
+        @if (Model.Changed.Length > 0)
+        {
+            <p>@(Model.Changed.Length == 1 ? "1 product" : $"{Model.Changed.Length} products") can't be ordered as before. See <a href="#changed">what you can do instead</a>.</p>
+        }
+        <form method="post" asp-page="./Repeat" asp-page-handler="Add" asp-route-orderId="@earlier.Id">
+            <input type="hidden" name="locationId" value="@earlier.LocationId" />
+            <ul class="products" role="list">
+                @for (int i = 0; i < Model.Ready.Length; i++)
+                {
+                    RepeatLine line = Model.Ready[i];
+                    <li class="choices">
+                        <input type="hidden" name="lines[@i].ProductId" value="@line.ProductId" />
+                        <input type="hidden" name="lines[@i].Quantity" value="@Units.Format(line.Quantity)" />
+                        <input type="hidden" name="lines[@i].Unit" value="@line.Unit" />
+                        <label>
+                            @if (Model.Ready.Length > 1)
+                            {
+                                <input type="checkbox" name="lines[@i].IsTicked" value="true" />
+                            }
+                            <span>
+                                <strong>@line.Name</strong> @line.Product!.Sku
+                                <span class="source">@line.QuantityText at @Units.RateText(line.UnitPrice!.Value, line.Unit): <strong>@Quantities.Cost(line.Quantity, line.UnitPrice.Value).ToString("C")</strong>@(line.Product.Availability != "Active" ? $" · {line.Product.Status}" : null)</span>
+                            </span>
+                        </label>
+                    </li>
+                }
+            </ul>
+            <div class="actions">
+                @if (Model.Ready.Length == 1)
+                {
+                    <button class="btn btn-primary" type="submit" name="all" value="true">Add to your order</button>
+                }
+                else
+                {
+                    <button class="btn btn-primary" type="submit" name="all" value="true">Add all @Model.Ready.Length products</button>
+                    <button class="btn btn-secondary" type="submit">Add only the ticked ones</button>
+                }
+            </div>
+        </form>
+    </section>
+}
+@if (Model.OnOrder.Length > 0)
+{
+    <section class="card">
+        <h2>On your order already</h2>
+        <p>These keep the quantity that they have on <a asp-page="./Order" asp-route-locationId="@earlier.LocationId">your order</a>. You can change it there.</p>
+        <ul class="products" role="list">
+            @foreach (RepeatLine line in Model.OnOrder)
+            {
+                <li>
+                    <div><strong>@line.Name</strong> @line.Product?.Sku</div>
+                    <span>@Model.Order.Find(line.ProductId)!.QuantityText now, @line.QuantityText then</span>
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (Model.Changed.Length > 0)
+{
+    <section class="card" id="changed">
+        <h2>Can't be ordered as before</h2>
+        <ul class="products" role="list">
+            @foreach (RepeatLine line in Model.Changed)
+            {
+                <li>
+                    <div>
+                        <strong>@line.Name</strong> @line.Product?.Sku
+                        <div class="source">You ordered @line.QuantityText. @line.ProblemText</div>
+                    </div>
+                    @if (line.Product is { } product)
+                    {
+                        <partial name="_RepeatChoice" model="(Model, product)" />
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (earlier.Lines.Length == 0)
+{
+    <section class="card">
+        <p>There is nothing on this order that you can order again.</p>
+    </section>
+}

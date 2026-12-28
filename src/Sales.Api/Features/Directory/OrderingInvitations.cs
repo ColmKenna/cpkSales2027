@@ -3,7 +3,9 @@ using System.Text;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
+using Microsoft.EntityFrameworkCore;
 using MimeKit;
+using Sales.Api.Data;
 
 namespace Sales.Api.Features.Directory;
 
@@ -51,5 +53,29 @@ internal static class OrderingInvitations
         account.ExpiresAtUtc = now.AddDays(7);
         account.State = AccessState.Invited;
         return $"/customer/invitation/{account.ContactId}#code={code}";
+    }
+
+    /// <summary>Emails a new invitation. The one that was sent before stops working.</summary>
+    internal static async Task<IResult> SendAsync(CustomerAccess account, OrderingDbContext db, IOrderingMail mail,
+        DateTimeOffset now, ILogger logger, CancellationToken token)
+    {
+        string link = Prepare(account, now);
+        account.EmailSent = false;
+        account.Revision++;
+        try { await db.SaveChangesAsync(token); }
+        catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+        try { await mail.SendAsync(account.Email, link, token); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Ordering email failed for contact {Id} ({Type})", account.ContactId, ex.GetType().Name);
+            // Sales.Web repeats a request that failed with a 5xx, and the repeat would find that the account has changed.
+            return Results.UnprocessableEntity();
+        }
+        account.EmailSent = true;
+        account.RenewalRequested = false;
+        account.Revision++;
+        try { await db.SaveChangesAsync(token); }
+        catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Ok(new { account.ContactId });
     }
 }

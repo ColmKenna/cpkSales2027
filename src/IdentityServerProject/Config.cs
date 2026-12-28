@@ -25,6 +25,24 @@ public sealed record SeedClientSpec(string ClientId, string ClientName, Absolute
 }
 
 /// <summary>
+///     A development registration for an app that people install, read from <c>Seed:NativeClients:{clientId}</c>. It has
+///     no secret, because anyone who has the app could read it.
+/// </summary>
+/// <param name="RedirectUri">An address that the device opens the app with, such as <c>com.example.app:/signin</c>.</param>
+public sealed record SeedNativeClientSpec(string ClientId, string ClientName, string RedirectUri)
+{
+    public const string SectionName = "Seed:NativeClients";
+
+    public static IReadOnlyList<SeedNativeClientSpec> FromConfiguration(IConfiguration configuration) =>
+    [
+        .. configuration.GetSection(SectionName).GetChildren().Select(client => new SeedNativeClientSpec(
+            client.Key,
+            string.IsNullOrWhiteSpace(client["DisplayName"]) ? client.Key : client["DisplayName"]!,
+            configuration.Required($"{client.Path}:RedirectUri")))
+    ];
+}
+
+/// <summary>
 ///     Token lifetimes applied to the seeded example clients. Duende's own <see cref="Client" />
 ///     defaults these exact values (3600/300/300) when a Client sets none of them, so this record
 ///     changes nothing on its own — it exists so <c>IdentityServer:TokenLifetimes</c> in
@@ -105,6 +123,37 @@ public static class Config
                 ApiScopeName
             },
             AllowOfflineAccess = true,
+            RequireConsent = false,
+            AccessTokenLifetime = tokenLifetimes.AccessTokenLifetimeSeconds,
+            IdentityTokenLifetime = tokenLifetimes.IdentityTokenLifetimeSeconds,
+            AuthorizationCodeLifetime = tokenLifetimes.AuthorizationCodeLifetimeSeconds
+        });
+
+    /// <summary>
+    ///     PKCE proves that whoever started the sign-in finishes it. A refresh token works once, so a stolen one is
+    ///     noticed, and people sign in again a day after they last did.
+    /// </summary>
+    public static IEnumerable<Client> NativeClients(
+        IReadOnlyList<SeedNativeClientSpec> clients, TokenLifetimes tokenLifetimes) =>
+        clients.Select(spec => new Client
+        {
+            ClientId = spec.ClientId,
+            ClientName = spec.ClientName,
+            AllowedGrantTypes = GrantTypes.Code,
+            RequirePkce = true,
+            RequireClientSecret = false,
+            RedirectUris = { spec.RedirectUri },
+            AllowedScopes =
+            {
+                IdentityServerConstants.StandardScopes.OpenId,
+                IdentityServerConstants.StandardScopes.Profile,
+                "roles",
+                ApiScopeName
+            },
+            AllowOfflineAccess = true,
+            RefreshTokenUsage = TokenUsage.OneTimeOnly,
+            RefreshTokenExpiration = TokenExpiration.Absolute,
+            AbsoluteRefreshTokenLifetime = (int)TimeSpan.FromHours(24).TotalSeconds,
             RequireConsent = false,
             AccessTokenLifetime = tokenLifetimes.AccessTokenLifetimeSeconds,
             IdentityTokenLifetime = tokenLifetimes.IdentityTokenLifetimeSeconds,

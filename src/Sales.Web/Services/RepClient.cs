@@ -40,7 +40,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <param name="day">The day that the rep saw.</param>
     /// <param name="before">The stop to visit right after this one, or null to visit this one last.</param>
     internal Task<ApiCallResult<SequencedVisitDto>> MoveInSequenceAsync(
-        VisitStop stop, DateOnly day, VisitStop? before, CancellationToken cancellationToken) =>
+        VisitStopDto stop, DateOnly day, VisitStopDto? before, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<SequencedVisitDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{stop.LocationId}/sequence"),
             new { day, stop.OneOffId, beforeId = before?.LocationId, beforeOneOffId = before?.OneOffId },
@@ -63,7 +63,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <param name="day">The day to visit on, or null for none.</param>
     /// <param name="isLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
     internal Task<ApiCallResult<ScheduledVisitDto>> ScheduleVisitAsync(
-        VisitStop stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
+        VisitStopDto stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ScheduledVisitDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/day"),
             new { from, day, isLateConfirmed, stop.OneOffId },
@@ -74,7 +74,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="minutes">Null for what the visit takes unless the rep says so.</param>
     internal Task<ApiCallResult<ScheduledVisitDto>> SetVisitDurationAsync(
-        VisitStop stop, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
+        VisitStopDto stop, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ScheduledVisitDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/duration"),
             new { day, minutes, stop.OneOffId },

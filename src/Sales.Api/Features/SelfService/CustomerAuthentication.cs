@@ -22,6 +22,8 @@ internal static class CustomerAuthentication
         group.MapBuyerOrders();
         group.MapBuyerBranchOrders();
         group.MapBuyerPlacedOrders();
+        group.MapBuyerOrderHistory();
+        group.MapBuyerRepeatOrders();
         group.MapPost("/sign-out", async (HttpContext http, OrderingDbContext db, TimeProvider clock, CancellationToken token) =>
         {
             if (await CurrentAsync(http, db, clock, token) is { } account)

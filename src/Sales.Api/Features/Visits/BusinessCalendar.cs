@@ -5,7 +5,9 @@ internal sealed class BusinessCalendar(TimeProvider timeProvider)
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
 
-    public DateOnly Today => DayOf(timeProvider.GetUtcNow());
+    public DateTimeOffset Now => timeProvider.GetUtcNow();
+
+    public DateOnly Today => DayOf(Now);
 
     /// <summary>The day that it was for the reps at a moment.</summary>
     public static DateOnly DayOf(DateTimeOffset moment) => DateOnly.FromDateTime(ToLocal(moment).DateTime);

@@ -3285,9 +3285,16 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             (LocationOrderState.Pending, (string?)null, (int?)mary, 4),
             (saved.State, saved.RepId, saved.CustomerContactId, saved.Lines.Count));
 
-        // The next order is a new one, and an order always has one person who took it.
-        Assert.NotEqual(order, (await RunAsync((store, taker) =>
-            store.StartAsync(location, taker, Guid.NewGuid(), new OrderEntry(products[0], 1m)))).OrderId);
+        // Repeating it from several pages at once starts one new order, with each product once.
+        OrderEntry[] entries = [.. products.Select(product => new OrderEntry(product, 3m))];
+        DraftOrderResult[] repeats = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => RunAsync((store, taker) =>
+            store.AddLinesAsync(location, taker.Buyer!, i % 2 == 0 ? entries : entries[..2]))));
+        Assert.All(repeats, result => Assert.Equal(DraftOrderStatus.Done, result.Status));
+        int next = Assert.Single(repeats.Select(result => result.OrderId).Distinct())!.Value;
+        Assert.NotEqual(order, next);
+        Assert.Equal(12m, await db.LocationOrderLines.Where(line => line.OrderId == next).SumAsync(line => line.Quantity));
+
+        // An order always has one person who took it.
         db.LocationOrders.Add(new LocationOrder
         {
             LocationId = location, RepId = "rep-a", CustomerContactId = mary, State = LocationOrderState.Accepted, CapturedAtUtc = FixedUtcNow
@@ -3352,6 +3359,15 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal([(arklow, 24m), (bray, 12m)], placed.Select(o => (o.LocationId, Assert.Single(o.Lines).Quantity)));
         Assert.All(placed, o => Assert.Equal(LocationOrderState.Pending, o.State));
         Assert.False(await db.MultiBranchOrders.AnyAsync());
+
+        // Their history has them as one entry, and each by itself for its branch.
+        CustomerAccess reader = await db.CustomerAccesses.Include(a => a.Contact).SingleAsync(a => a.ContactId == mary);
+        OrderCutOff far = TestCutOff.FarAway();
+        HistoryEntry together = Assert.Single((await BuyerOrderHistory.ReadAsync(db, reader, far, null, null))!.Entries);
+        Assert.Equal(["Arklow", "Bray"], together.Orders.Select(o => o.Location));
+        HistoryEntry alone = Assert.Single((await BuyerOrderHistory.ReadAsync(db, reader, far, bray, null))!.Entries);
+        Assert.Null(alone.TogetherId);
+        Assert.Empty((await BuyerOrderHistory.ReadAsync(db, reader, far, null, together.Orders.Max(o => o.Id)))!.Entries);
 
         async Task<T> RunAsync<T>(Func<MultiBranchOrderStore, BuyerBranchOrderStore, CustomerAccess, Task<T>> act)
         {
