@@ -17,7 +17,7 @@
     var map = new PlannerMap(
         [.. pinned.Select(stops => stops.First().Position!), .. towns.Select(town => town.TownPosition!)]);
 
-    <p>Pins show the day of the visit. <span class="day-mark day-none" aria-hidden="true"></span> has no day yet. The map has no roads. Zoom in where pins overlap.</p>
+    <p>Pins show the day of the visit. A hollow pin <span class="day-mark day-none" aria-hidden="true"></span> has no day yet. The map has no roads. Zoom in where pins overlap.</p>
     @* The script shows the buttons, because they do nothing without it. *@
     <div class="actions" id="map-zoom" hidden>
         <button class="btn btn-secondary" type="button" data-zoom="2">Zoom in</button>
