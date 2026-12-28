@@ -10,8 +10,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex("<p>No visits</p>")]
+    private static partial Regex EmptyDayPattern();
+
     private const string Page = "/rep/planner";
     private const string Endpoint = "/api/v1/staff/rep/planner";
     private const string WorkingDays = "/manager/working-days";
@@ -29,7 +32,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 
         string list = await ReadAsync(browser, Page);
         Assert.Contains($"{Name(Today)}</time> (today)", list);
-        Assert.Equal(6, Regex.Count(list, "<p>No visits</p>"));
+        Assert.Equal(6, EmptyDayPattern().Count(list));
         Assert.Contains("<h3>Rathdrum, Wicklow</h3>", list);
         Assert.Contains($"<div>Overdue since {Today.AddDays(-10).ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture)}</div>", list);
         Assert.Contains($"<div>Scheduled for {Name(Today)}</div>", list);
@@ -55,7 +58,7 @@ public sealed class PlannerTests(StaffSite site) : IClassFixture<StaffSite>
 
         // The visit with a day is only in its own week, and the other one waits in every week.
         string next = Flat(await ReadAsync(browser, $"{Page}?week={Today.AddDays(7):yyyy-MM-dd}&view=Map"));
-        Assert.Equal(7, Regex.Count(next, "<p>No visits</p>"));
+        Assert.Equal(7, EmptyDayPattern().Count(next));
         Assert.Contains(@"class=""day-mark pin day-none""", next);
         Assert.Contains("Murphy's Pharmacy, Rathdrum: no day yet", next);
         Assert.Contains(">This week</a>", next);

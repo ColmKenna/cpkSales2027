@@ -9,8 +9,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class LocationTargetTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"name=""Rows\[\d+\]\.LocationId"" value=""(\d+)""")]
+    private static partial Regex LocationTargetFieldPattern();
+
     private const string ListPage = "/manager/targets/locations";
     private const string Endpoint = "/api/v1/staff/manager/targets/locations";
 
@@ -126,7 +129,7 @@ public sealed class LocationTargetTests(StaffSite site) : IClassFixture<StaffSit
 
     private static List<int> ReadLocationIdsOrder(string html) =>
     [
-        .. Regex.Matches(html, @"name=""Rows\[\d+\]\.LocationId"" value=""(\d+)""")
+        .. LocationTargetFieldPattern().Matches(html)
             .Select(m => int.Parse(m.Groups[1].Value))
     ];
 

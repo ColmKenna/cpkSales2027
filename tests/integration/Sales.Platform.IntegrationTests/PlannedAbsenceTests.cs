@@ -10,8 +10,20 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"<p class=""notice"">Day off</p>")]
+    private static partial Regex DayOffPattern();
+
+    [GeneratedRegex(@"<strong>Aoife Byrne</strong>.*?<form [^>]*action=""[^""]*\bid=(\d+)")]
+    private static partial Regex AbsenceFormPattern();
+
+    [GeneratedRegex(@"href=""([^""]+/visits)""")]
+    private static partial Regex VisitsLinkPattern();
+
+    [GeneratedRegex(@"<li id=""visit-(\d+)""")]
+    private static partial Regex VisitRowPattern();
+
     private const string Page = "/manager/absences";
     private const string Endpoint = "/api/v1/staff/manager/absences";
 
@@ -35,7 +47,7 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains(
             $"Aoife Byrne is off: {Short(Monday)} to {Short(wednesday)}. 1 visit was on these days and needs another day.", page);
         string week = Flat(await ReadAsync(browser, planner));
-        Assert.Equal(3, Regex.Count(week, @"<p class=""notice"">Day off</p>"));
+        Assert.Equal(3, DayOffPattern().Count(week));
         Assert.Contains($"{Name(tuesday)}: You are off on this day.</option>", week);
         Assert.DoesNotContain($@"data-day=""{tuesday:yyyy-MM-dd}""", week);
         Assert.Contains($@"data-day=""{thursday:yyyy-MM-dd}""", week);
@@ -73,8 +85,7 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         async Task SaveAsync((string, string)[] fields) =>
             await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, Page, form, fields));
 
-        string Id(string html) => Regex.Match(
-            html, @"<strong>Aoife Byrne</strong>.*?<form [^>]*action=""[^""]*\bid=(\d+)").Groups[1].Value;
+        string Id(string html) => AbsenceFormPattern().Match(html).Groups[1].Value;
     }
 
     [Fact]
@@ -92,11 +103,11 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
             HttpStatusCode.Redirect, PostAsync(manager, Page, form, Form(rep, Monday, Monday.AddDays(2), "")));
         string flagged = await ReadAbsenceAsync();
         Assert.Contains("Needs a decision:</strong> 2 of 2 visits", flagged);
-        string path = Regex.Match(flagged, @"href=""([^""]+/visits)""").Groups[1].Value;
+        string path = VisitsLinkPattern().Match(flagged).Groups[1].Value;
         string page = Flat(await ReadAsync(manager, path));
         Assert.Contains($"Was scheduled for {Short(Monday)}", page);
         Assert.DoesNotContain($@"<option value=""{rep.Subject}""", page);
-        string[] ids = [.. Regex.Matches(page, @"<li id=""visit-(\d+)""").Select(match => match.Groups[1].Value)];
+        string[] ids = [.. VisitRowPattern().Matches(page).Select(match => match.Groups[1].Value)];
         Assert.Equal(2, ids.Length);
         (string, string)[] seen =
             [("seenStart", $"{Monday:yyyy-MM-dd}"), ("seenEnd", $"{Monday.AddDays(2):yyyy-MM-dd}")];
@@ -167,7 +178,7 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         string path = Regex.Match(
             Flat(await ReadAsync(manager, Page)), @"<strong>Colm Kelly</strong>.*?href=""([^""]+/visits)""").Groups[1].Value;
         string page = Flat(await ReadAsync(manager, path));
-        string id = Regex.Match(page, @"<li id=""visit-(\d+)""").Groups[1].Value;
+        string id = VisitRowPattern().Match(page).Groups[1].Value;
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(hub));
         Assert.DoesNotContain("Covering for other reps", await ReadAsync(browser, "/rep/home"));
 
@@ -228,7 +239,7 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         string page = await ReadAsync(manager, path);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, path, page,
             ("seenStart", $"{Monday:yyyy-MM-dd}"), ("seenEnd", $"{Monday.AddDays(2):yyyy-MM-dd}"),
-            ("VisitIds", Regex.Match(page, @"<li id=""visit-(\d+)""").Groups[1].Value),
+            ("VisitIds", VisitRowPattern().Match(page).Groups[1].Value),
             ("Decision", "Cover"), ("CoveringRepId", cover.Subject)));
 
         // Nobody can say who her reps are until she chooses her area.

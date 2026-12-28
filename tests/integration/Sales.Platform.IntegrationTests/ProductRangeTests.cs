@@ -7,8 +7,23 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"name=""ProductIds""[^>]*checked=""checked""")]
+    private static partial Regex SelectedProductFieldPattern();
+
+    [GeneratedRegex(@"name=""ProductIds""")]
+    private static partial Regex ProductFieldPattern();
+
+    [GeneratedRegex(@"name=""ProductIds""[^>]*checked")]
+    private static partial Regex CheckedProductPattern();
+
+    [GeneratedRegex(@"<input[^>]*name=""Search""[^>]*>")]
+    private static partial Regex SearchInputPattern();
+
+    [GeneratedRegex(@"<span[^>]*id=""filter-error""[^>]*>")]
+    private static partial Regex FilterErrorPattern();
+
     private const string List = "/head-office/ranges";
     private const string Build = "/head-office/ranges/build";
     private const string Api = "/api/v1/staff/head-office/ranges";
@@ -32,7 +47,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("4 products found.", review);
         Assert.Contains($@"formaction=""{Build}?handler=Save""", review);
         Assert.Contains($@"value=""{name}""", review);
-        Assert.Equal(4, Regex.Count(review, @"name=""ProductIds""[^>]*checked=""checked"""));
+        Assert.Equal(4, SelectedProductFieldPattern().Count(review));
         Assert.DoesNotContain($"OTHER-{key}", review);
 
         string range = await RedirectAsync(PostAsync(browser, $"{Build}?handler=Save", review,
@@ -72,9 +87,9 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
             [.. shown, ("Name", $"TAKEN {key}"), ("ProductIds", $"{products[1]}")]);
         Assert.Contains("An active Range already has this name.", duplicate);
         Assert.Contains($@"value=""TAKEN {key}""", duplicate);
-        Assert.Equal(4, Regex.Count(duplicate, @"name=""ProductIds"""));
+        Assert.Equal(4, ProductFieldPattern().Count(duplicate));
         Assert.Contains($@"name=""ProductIds"" value=""{products[1]}"" checked=""checked""", duplicate);
-        Assert.Single(Regex.Matches(duplicate, @"name=""ProductIds""[^>]*checked"));
+        Assert.Single(CheckedProductPattern().Matches(duplicate));
 
         string blank = await PostPageAsync(browser, $"{Build}?handler=Save", page, [.. shown, ("Name", " ")]);
         Assert.Contains("Enter a name.", blank);
@@ -93,18 +108,18 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         string initial = await ReadAsync(browser, Build);
         Assert.DoesNotContain(@"aria-invalid=""true""", initial);
         Assert.DoesNotContain(@"role=""alert""", initial);
-        Match initialSearch = Regex.Match(initial, @"<input[^>]*name=""Search""[^>]*>");
+        Match initialSearch = SearchInputPattern().Match(initial);
         Assert.True(initialSearch.Success);
         Assert.Contains(@"aria-describedby=""filter-error""", initialSearch.Value);
         Assert.DoesNotContain("autofocus", initialSearch.Value);
 
         string invalid = await PostPageAsync(browser, $"{Build}?handler=Filter", initial, ("Name", "Empty"));
         Assert.Contains("Choose a brand, supplier or category, or enter part of a name or code.", invalid);
-        Match errorSpan = Regex.Match(invalid, @"<span[^>]*id=""filter-error""[^>]*>");
+        Match errorSpan = FilterErrorPattern().Match(invalid);
         Assert.True(errorSpan.Success);
         Assert.Contains(@"role=""alert""", errorSpan.Value);
 
-        Match invalidSearch = Regex.Match(invalid, @"<input[^>]*name=""Search""[^>]*>");
+        Match invalidSearch = SearchInputPattern().Match(invalid);
         Assert.True(invalidSearch.Success);
         Assert.Contains(@"aria-describedby=""filter-error""", invalidSearch.Value);
         Assert.Contains(@"aria-invalid=""true""", invalidSearch.Value);
@@ -113,7 +128,7 @@ public sealed class ProductRangeTests(StaffSite site) : IClassFixture<StaffSite>
         string products = await ReadAsync(browser, "/head-office/products");
         Assert.DoesNotContain(@"aria-invalid=""true""", products);
         Assert.DoesNotContain(@"role=""alert""", products);
-        Match productsSearch = Regex.Match(products, @"<input[^>]*name=""Search""[^>]*>");
+        Match productsSearch = SearchInputPattern().Match(products);
         Assert.True(productsSearch.Success);
         Assert.DoesNotContain("aria-describedby", productsSearch.Value);
         Assert.DoesNotContain("autofocus", productsSearch.Value);

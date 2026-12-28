@@ -12,8 +12,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class ProductMeasureTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class ProductMeasureTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"href=""([^""]*products/new[^""]*)""")]
+    private static partial Regex NewProductLinkPattern();
+
     private static readonly ProductMeasure HalfKilograms = new(UnitOfMeasure.Kilogram, 1m, 0.5m);
 
     [Fact]
@@ -182,7 +185,7 @@ public sealed class ProductMeasureTests(StaffSite site) : IClassFixture<StaffSit
                 .AddAsync($"Measures {Guid.NewGuid():N}", null)).Category!.Id;
         using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
         string categoryPage = await ReadAsync(office, $"/head-office/categories/{category}");
-        string path = Regex.Match(categoryPage, @"href=""([^""]*products/new[^""]*)""").Groups[1].Value;
+        string path = NewProductLinkPattern().Match(categoryPage).Groups[1].Value;
         Assert.NotEmpty(path);
         string form = await ReadAsync(office, path);
         (string, string)[] fields =

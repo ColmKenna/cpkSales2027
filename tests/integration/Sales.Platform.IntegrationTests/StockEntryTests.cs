@@ -8,8 +8,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"id=""incoming-(\d+)""")]
+    private static partial Regex IncomingRowPattern();
+
     [Fact]
     public async Task Should_RequireHeadOfficeRole_ForStockEntryPageAndIncomingEndpoints()
     {
@@ -129,7 +132,7 @@ public sealed class StockEntryTests(StaffSite site) : IClassFixture<StaffSite>
     private static int ExtractIncomingId(string html)
     {
         System.Text.RegularExpressions.Match match =
-            System.Text.RegularExpressions.Regex.Match(html, @"id=""incoming-(\d+)""");
+            System.Text.RegularExpressions.IncomingRowPattern().Match(html);
         Assert.True(match.Success, "Expected an incoming delivery row on the page.");
         return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
     }

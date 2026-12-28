@@ -13,6 +13,9 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"href=""([^""]+)"">Transfer from Colm to Aoife</a>")]
+    private static partial Regex TransferLinkPattern();
+
     private const string Transfers = "/api/v1/staff/manager/territories/transfers";
     private const string Page = "/manager/territories/transfer";
 
@@ -64,7 +67,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
 
         string held = await browser.GetStringAsync($"/manager/territories/county/{area.WicklowId}?repId={aoife.Subject}");
         Assert.Contains("Colm already holds Wicklow.", Text(held));
-        string link = WebUtility.HtmlDecode(Regex.Match(held, @"href=""([^""]+)"">Transfer from Colm to Aoife</a>").Groups[1].Value);
+        string link = WebUtility.HtmlDecode(TransferLinkPattern().Match(held).Groups[1].Value);
         string preview = await browser.GetStringAsync(link);
         Assert.Contains("3 Locations move from Colm to Aoife", Text(preview));
 

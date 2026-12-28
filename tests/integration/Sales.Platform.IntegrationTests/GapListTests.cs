@@ -6,8 +6,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class GapListTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class GapListTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"ReplacesId"" value=""(\d+)""")]
+    private static partial Regex ReplacementValuePattern();
+
     private const string Page = "/head-office/gap-lists";
     private const string HeadOfficeApi = "/api/v1/staff/head-office";
 
@@ -48,7 +51,7 @@ public sealed class GapListTests(StaffSite site) : IClassFixture<StaffSite>
         path = FixPath("InactiveMainContact", branch.Locations[0]);
         form = await ReadAsync(browser, path);
         Assert.Contains(@"<optgroup label=""Others at Contact Branches"">", form);
-        int tom = int.Parse(System.Text.RegularExpressions.Regex.Match(form, @"ReplacesId"" value=""(\d+)""").Groups[1].Value);
+        int tom = int.Parse(System.Text.RegularExpressions.ReplacementValuePattern().Match(form).Groups[1].Value);
         (string, string)[] choice =
             [("CustomerId", $"{branch.Customer}"), ("ReplacesId", $"{tom}"), ("ContactId", $"{ann}")];
         Assert.Contains("not both", await PostPageAsync(
