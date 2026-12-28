@@ -1,16 +1,5 @@
 namespace Sales.Web.Services;
 
-/// <summary>The first and the last day on which a rep is off.</summary>
-/// <param name="MinutesOff">How much of that one day the rep is off, or null for whole days.</param>
-public sealed record AbsentDaysDto(DateOnly StartsOn, DateOnly EndsOn, int? MinutesOff)
-{
-    /// <summary>Such as "Mon 12 Oct 2026 to Wed 14 Oct 2026", "Mon 12 Oct 2026" or "4h on Mon 12 Oct 2026".</summary>
-    public string Text =>
-        MinutesOff is { } minutes ? $"{DayLoad.Format(minutes)} on {VisitDueDto.Format(StartsOn)}"
-        : StartsOn == EndsOn ? VisitDueDto.Format(StartsOn)
-        : $"{VisitDueDto.Format(StartsOn)} to {VisitDueDto.Format(EndsOn)}";
-}
-
 /// <param name="WorkingDayMinutes">How long the rep works on a day.</param>
 public sealed record AbsenceRepDto(string Id, string Name, string? Email, int WorkingDayMinutes);
 

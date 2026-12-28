@@ -4,6 +4,13 @@ namespace Sales;
 
 public sealed record TownDto(int Id, string Name, string County, string Region);
 
+/// <param name="IsClosed">Whether it is closed for good, and not just for a while.</param>
+public sealed record LocationDto(int Id, string Name, TownDto Town, bool IsClosed = false)
+{
+    /// <summary>Tells it from the customer's other locations, which often share its name.</summary>
+    public string FullName => $"{Name}, {Town.Name}, {Town.County}{(IsClosed ? " (closed)" : "")}";
+}
+
 /// <summary>How much of an order the warehouse has sent, as the API names it.</summary>
 internal static class DespatchProgressNames
 {

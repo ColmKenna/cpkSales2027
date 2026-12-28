@@ -4,6 +4,7 @@ using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Prospecting;
+using Sales.Tablet.Core.Visits;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Day;
@@ -40,11 +41,12 @@ public sealed class TabletDay(
     LeadBook leads,
     ProspectBook prospects,
     PositionBook positions,
+    MoveBook moves,
     TimeProvider timeProvider)
 {
     // Everything that the rep records here, in the order in which it is sent: the server has to know the Call that an Order
-    // was taken on, and the Lead that a Prospect comes from.
-    private readonly WorkBook[] _books = [calls, orders, leads, prospects, positions];
+    // was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that completes it.
+    private readonly WorkBook[] _books = [moves, calls, orders, leads, prospects, positions];
 
     // The latest ones, because a page asks for them each time that it is drawn.
     private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given, LocationPrices Prices)? _prices;
@@ -84,6 +86,15 @@ public sealed class TabletDay(
 
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;
+
+    /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
+    public MoveBook Moves => moves;
+
+    /// <summary>
+    ///     The rep's visits of the week of the last Sync and the next one, with what they moved here since. Null while the
+    ///     day is closed.
+    /// </summary>
+    public PlannerDto? Planner => Snapshot is { } snapshot ? moves.Plan(snapshot, Today) : null;
 
     /// <summary>Everything that the rep recorded here, latest first.</summary>
     public IEnumerable<CapturedWork> Work =>
@@ -352,6 +363,13 @@ public sealed class TabletDay(
             Message = Message! with
             {
                 Text = $"{Message.Text} {CapturedWork.Count(failed)} could not be sent. Sync again later.", IsProblem = true
+            };
+        if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you " +
+                       "moved. See Schedule Conflicts in your Planner.",
+                IsProblem = true
             };
         if (waiting.Count > 0)
             Message = Message! with

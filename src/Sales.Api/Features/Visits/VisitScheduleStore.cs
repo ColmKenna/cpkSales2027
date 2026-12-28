@@ -131,8 +131,9 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             }
             else
             {
+                // A move that the rep made on a tablet before this must not bring the day back.
                 foreach (VisitDue due in chosen)
-                    due.ScheduledOn = null;
+                    (due.ScheduledOn, due.ScheduledAtUtc) = (null, timeProvider.GetUtcNow());
             }
 
             await db.SaveChangesAsync(cancellation);

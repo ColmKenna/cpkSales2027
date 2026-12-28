@@ -23,6 +23,7 @@
         <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
         <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
         <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />
+        <Compile Include="..\Shared\PlannerModels.cs" Link="Shared\PlannerModels.cs" />
         <Compile Include="..\Shared\PositionModels.cs" Link="Shared\PositionModels.cs" />
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
@@ -32,11 +33,15 @@
         <Compile Include="..\Shared\RepProductDto.cs" Link="Shared\RepProductDto.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
+        <Compile Include="..\Shared\ScheduleConflictModels.cs" Link="Shared\ScheduleConflictModels.cs" />
         <Compile Include="..\Shared\SearchWords.cs" Link="Shared\SearchWords.cs" />
         <Compile Include="..\Shared\Units.cs" Link="Shared\Units.cs" />
+        <Compile Include="..\Shared\VisitDayRules.cs" Link="Shared\VisitDayRules.cs" />
         <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
+        <Compile Include="..\Shared\VisitSequence.cs" Link="Shared\VisitSequence.cs" />
         <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />
+        <Compile Include="..\Shared\WorkingDayRules.cs" Link="Shared\WorkingDayRules.cs" />
         <!-- The server's own rules for prices, offers and distances, so that both always work out the same. -->
         <Compile Include="..\Sales.Api\Features\Catalog\ProductAvailability.cs" Link="Rules\ProductAvailability.cs" />
         <Compile Include="..\Sales.Api\Features\Catalog\ProductMeasure.cs" Link="Rules\ProductMeasure.cs" />
