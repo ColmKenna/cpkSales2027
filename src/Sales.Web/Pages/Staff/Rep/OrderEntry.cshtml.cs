@@ -467,21 +467,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     };
 
     /// <summary>Says which offers use a line, and how much of it when that is not everything.</summary>
-    internal LineOfferNote[] DescribeOffers(DraftOrderLineDto line)
-    {
-        const string unnamed = "Part of an offer on this Order";
-        if (line is { IsInOffer: true, Offers.Length: 0 })
-            return [new LineOfferNote(unnamed, null)];
-
-        return Array.ConvertAll(line.Offers, used =>
-        {
-            PromotionTermsDto? terms = Array.Find(Order.Offers, offer => offer.PromotionId == used.PromotionId)?.Terms;
-            string text = terms is null ? unnamed : $"Offer: {terms.Name}";
-            return new LineOfferNote(
-                used.Quantity < line.Quantity ? $"{text}, on {Units.Format(used.Quantity)} of {line.QuantityText}" : text,
-                terms);
-        });
-    }
+    internal LineOfferNote[] DescribeOffers(DraftOrderLineDto line) => LineOfferNote.ListFor(line, Order.Offers);
 
     /// <summary>Says what a line on a submitted order costs for one, such as "12 at €2.00 each (fixed price)".</summary>
     internal static string DescribeFixedPrice(DraftOrderLineDto line)

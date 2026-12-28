@@ -1,0 +1,53 @@
+@* The website's price of a line or product, which opens every price that it was chosen from. *@
+
+<details class="line-price">
+    <summary>@(Quantity is { } amount ? $"{Units.Describe(amount, Unit)} at " : null)@Units.RateText(_breakdown.Winner.Price, Unit) — @_breakdown.SourceText@if (Total is { } total)
+        {<text>: <strong>@total.ToString("C")</strong></text>}</summary>
+    <table aria-label="Prices for @Product.Name, without tax">
+        <thead>
+            <tr><th scope="col">Price from</th><th scope="col">Price</th><th scope="col">Result</th></tr>
+        </thead>
+        <tbody>
+            @foreach (PriceCandidate price in _breakdown.Candidates)
+            {
+                bool isWinner = ReferenceEquals(price, _breakdown.Winner);
+                <tr class="@(isWinner ? "winner" : null)">
+                    <th scope="row">@price.Title</th>
+                    <td>@Units.PriceText(price.Price, Unit)</td>
+                    <td>@(isWinner ? "Best price" : price.Needs is not null ? $"Needs {price.Needs}" : null)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @foreach (LineOfferNote offer in Offers.Where(offer => offer.Terms is not null))
+    {
+        <p class="source">@offer.Terms!.Name: @offer.Terms.Text. This offer counts for the whole Order, so it doesn't change the price of one.</p>
+    }
+</details>
+@foreach (LineOfferNote offer in Offers)
+{
+    <div class="source">@offer.Text</div>
+}
+
+@code {
+    private PriceBreakdown _breakdown = null!;
+
+    [Parameter, EditorRequired] public RepProductDto Product { get; set; } = null!;
+
+    /// <summary>How much is ordered, or null for a product by itself.</summary>
+    [Parameter] public decimal? Quantity { get; set; }
+
+    /// <summary>What the line costs, or null for a product by itself.</summary>
+    [Parameter] public decimal? Total { get; set; }
+
+    /// <summary>The lower price that the rep gives, or null.</summary>
+    [Parameter] public decimal? Override { get; set; }
+
+    /// <summary>The offers that use the line. They leave this price as it is.</summary>
+    [Parameter] public LineOfferNote[] Offers { get; set; } = [];
+
+    private string Unit => Product.Measure.Unit;
+
+    protected override void OnParametersSet() =>
+        _breakdown = PriceBreakdown.For(Product, Quantity ?? Product.Measure.Minimum, Override);
+}

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Prices;
 
 namespace Sales.Tablet.Core.Day;
 
@@ -33,6 +34,9 @@ public sealed class TabletDay(
     CallBook calls,
     TimeProvider timeProvider)
 {
+    // The latest ones, because a page asks for them each time that it is drawn.
+    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, LocationPrices Prices)? _prices;
+
     public event Action? Changed;
 
     /// <summary>What the rep recorded here. It is empty while the day is closed.</summary>
@@ -58,6 +62,20 @@ public sealed class TabletDay(
     public string? AsOfText => IsEarlierDay
         ? $"As of {Snapshot!.TakenAt.ToString("d MMMM", CultureInfo.InvariantCulture)} sync"
         : null;
+
+    /// <summary>
+    ///     What products cost at a location today. The prices are those of the last Sync, and a promotion counts on its own
+    ///     days. Null when the snapshot does not have the location.
+    /// </summary>
+    public LocationPrices? PricesAt(int locationId)
+    {
+        if (Snapshot is not { } snapshot || snapshot.FindLocation(locationId) is not { } location)
+            return null;
+
+        if (_prices is not { } known || known.Snapshot != snapshot || known.LocationId != locationId || known.Day != Today)
+            _prices = known = (snapshot, locationId, Today, new LocationPrices(snapshot, location, Today));
+        return known.Prices;
+    }
 
     /// <summary>Opens what is saved on the tablet. It needs no connection.</summary>
     public async Task StartAsync()
@@ -279,7 +297,7 @@ public sealed class TabletDay(
     {
         int unsent = calls.Unsent.Count();
         calls.Close();
-        (State, Snapshot) = (DayState.SignIn, null);
+        (State, Snapshot, _prices) = (DayState.SignIn, null, null);
         Message = Session is null
             ? null
             : new DayMessage(
